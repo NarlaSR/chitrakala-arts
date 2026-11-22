@@ -267,7 +267,8 @@ const AdminDashboard = () => {
       loadArtworks();
     } catch (error) {
       console.error('Failed to save artwork:', error);
-      alert('Failed to save artwork');
+      // INV-SIZE-01: show the server's reason (e.g. a size that is still in use cannot be removed).
+      alert(error.response?.data?.error || 'Failed to save artwork');
     }
   };
 
@@ -277,14 +278,17 @@ const AdminDashboard = () => {
     let sizes = [];
     if (Array.isArray(artwork.sizes) && artwork.sizes.length > 0) {
       sizes = artwork.sizes.map(sp => ({
+        // INV-SIZE-01: carry the size's id so the server updates this size in place (inventory,
+        // shipments and orders reference it) instead of treating the row as a new size.
+        id: sp.id,
         size: sp.size_label || '',
         price: sp.price || ''
       }));
-    } else if (artwork.dimensions) {
-      sizes = [{ size: artwork.dimensions, price: artwork.price || '' }];
-    } else {
-      sizes = [{ size: '', price: '' }];
     }
+    // INV-SIZE-01: an artwork WITHOUT size variants stays unsized when it is edited and saved.
+    // The free-text "dimensions" field is descriptive only — it is never turned into a size record
+    // (that used to silently make the artwork "sized" and orphan its size-less inventory). Sizes are
+    // added only when the admin explicitly clicks "+ Add Size/Price".
     setFormData({
       title: artwork.title,
       category: artwork.category,
@@ -672,6 +676,11 @@ const AdminDashboard = () => {
                     )}
                   </div>
                 ))}
+                {editingArtwork && formData.sizes.length === 0 && (
+                  <div className="size-none-hint" style={{ fontSize: '0.85rem', color: '#666', fontStyle: 'italic', marginBottom: '6px' }}>
+                    This artwork has no size variants (it is sold as a single piece). Use &quot;+ Add Size/Price&quot; only if you want to define sizes.
+                  </div>
+                )}
                 <button type="button" className="btn-add-size" onClick={addSize} style={{ marginTop: '8px' }}>
                   + Add Size/Price
                 </button>

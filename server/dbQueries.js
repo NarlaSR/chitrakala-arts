@@ -1,6 +1,7 @@
 const { pool }  = require('./db');
 const { calculateUsdPrice } = require('./priceUtils');
 const { classifyAvailability } = require('./inventoryAvailability');
+const { normalizeSizesArray, labelKey } = require('./artworkSizes');
 
 // User functions
 async function getUsers() {
@@ -82,17 +83,155 @@ async function deleteCategory(id) {
 
 // Artwork functions
 // Artwork sizes functions
+
+// ─── INV-SIZE-01: size definitions keep their ids ────────────────────────────
+// artwork_sizes rows are referenced by physical_inventory, shipment_items and order_request_items
+// (all ON DELETE SET NULL). Deleting and re-creating a size therefore silently detaches inventory,
+// shipments and orders from their size. Sizes are reconciled in place instead: existing rows keep
+// their id (price/label updated), new labels are inserted, and a size is only removed when nothing
+// references it.
+
+// Builds a validation/conflict error the route layer maps to an HTTP response.
+function artworkSizeError(code, message, httpStatus = 400, details = null) {
+  const err = new Error(message);
+  err.code = code;
+  err.httpStatus = httpStatus;
+  err.details = details;
+  err.isArtworkSizeError = true;
+  return err;
+}
+
+// Works out what reconciling `rawSizes` against the artwork's current size rows would do,
+// without changing anything. `executor` is a pool or an open transaction client; with `lock` the
+// artwork's size rows are locked FOR UPDATE (which also blocks concurrent inserts that would
+// reference them) so the plan stays valid until the caller's transaction ends.
+async function _planArtworkSizeChanges(executor, artworkId, rawSizes, lock) {
+  const normalized = normalizeSizesArray(rawSizes);
+  if (!normalized.ok) throw artworkSizeError(normalized.code, normalized.error, 400);
+  const incoming = normalized.sizes;
+
+  const existing = (await executor.query(
+    `SELECT id, size_label, price FROM artwork_sizes WHERE artwork_id = $1 ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
+    [artworkId]
+  )).rows;
+  const byId = new Map(existing.map(s => [s.id, s]));
+  const matched = new Set();
+  const pairs = []; // { row, current|null }
+
+  // Pass 1 — explicit ids must be sizes of THIS artwork.
+  for (const row of incoming) {
+    if (row.id === null) continue;
+    const current = byId.get(row.id);
+    if (!current) {
+      throw artworkSizeError('SIZE_ID_NOT_FOR_ARTWORK', `Size id ${row.id} does not belong to this artwork`, 400);
+    }
+    matched.add(row.id);
+    pairs.push({ row, current });
+  }
+
+  // Pass 2 — rows without an id match an existing, not-yet-matched size by label.
+  for (const row of incoming) {
+    if (row.id !== null) continue;
+    const key = labelKey(row.size_label);
+    const candidates = existing.filter(s => !matched.has(s.id) && labelKey(s.size_label) === key);
+    if (candidates.length > 1) {
+      throw artworkSizeError(
+        'AMBIGUOUS_SIZE_LABEL',
+        `More than one existing size is labelled "${row.size_label}". Send the size id to say which one is meant.`,
+        400
+      );
+    }
+    if (candidates.length === 1) {
+      matched.add(candidates[0].id);
+      pairs.push({ row, current: candidates[0] });
+    } else {
+      pairs.push({ row, current: null });
+    }
+  }
+
+  const updates = pairs
+    .filter(p => p.current && (p.current.size_label !== p.row.size_label || Number(p.current.price) !== p.row.price))
+    .map(p => ({ id: p.current.id, size_label: p.row.size_label, price: p.row.price }));
+  const inserts = pairs.filter(p => !p.current).map(p => ({ size_label: p.row.size_label, price: p.row.price }));
+  const removals = existing.filter(s => !matched.has(s.id));
+
+  if (removals.length > 0) {
+    const refs = (await executor.query(
+      `SELECT s.id,
+              (SELECT COUNT(*) FROM physical_inventory pi WHERE pi.artwork_size_id = s.id)::int AS inventory_units,
+              (SELECT COUNT(*) FROM shipment_items si WHERE si.artwork_size_id = s.id)::int AS shipment_items,
+              (SELECT COUNT(*) FROM order_request_items oi WHERE oi.artwork_size_id = s.id)::int AS order_items
+       FROM artwork_sizes s WHERE s.id = ANY($1)`,
+      [removals.map(s => s.id)]
+    )).rows;
+    const inUse = refs
+      .filter(r => r.inventory_units > 0 || r.shipment_items > 0 || r.order_items > 0)
+      .map(r => ({ size_id: r.id, size_label: byId.get(r.id).size_label, ...r }));
+    if (inUse.length > 0) {
+      const describe = (r) => {
+        const parts = [];
+        if (r.inventory_units) parts.push(`${r.inventory_units} inventory unit(s)`);
+        if (r.shipment_items) parts.push(`${r.shipment_items} shipment item(s)`);
+        if (r.order_items) parts.push(`${r.order_items} order item(s)`);
+        return `"${r.size_label}" (${parts.join(', ')})`;
+      };
+      throw artworkSizeError(
+        'SIZE_IN_USE',
+        `Cannot remove ${inUse.map(describe).join('; ')}: still referenced by inventory, shipments or orders. ` +
+        'Keep the size, or resolve those records first.',
+        409,
+        inUse
+      );
+    }
+  }
+
+  return { updates, inserts, removals: removals.map(s => s.id) };
+}
+
+// Applies a plan inside the caller's open transaction (parameterized SQL only).
+async function _applyArtworkSizeChanges(client, artworkId, plan) {
+  for (const u of plan.updates) {
+    await client.query(
+      'UPDATE artwork_sizes SET size_label = $1, price = $2 WHERE id = $3 AND artwork_id = $4',
+      [u.size_label, u.price, u.id, artworkId]
+    );
+  }
+  if (plan.removals.length > 0) {
+    await client.query('DELETE FROM artwork_sizes WHERE id = ANY($1) AND artwork_id = $2', [plan.removals, artworkId]);
+  }
+  if (plan.inserts.length > 0) {
+    await client.query(
+      `INSERT INTO artwork_sizes (artwork_id, size_label, price)
+       SELECT $1, t.label, t.price FROM unnest($2::text[], $3::numeric[]) AS t(label, price)`,
+      [artworkId, plan.inserts.map(i => i.size_label), plan.inserts.map(i => i.price)]
+    );
+  }
+}
+
+// Reconciles an artwork's sizes inside the caller's transaction.
+async function reconcileArtworkSizes(client, artworkId, rawSizes) {
+  const plan = await _planArtworkSizeChanges(client, artworkId, rawSizes, true);
+  await _applyArtworkSizeChanges(client, artworkId, plan);
+  return plan;
+}
+
+// Dry run for routes: throws the same validation/409 errors the real update would, writes nothing.
+// Lets the route reject a bad sizes payload before it does other work (e.g. storing an image).
+async function validateArtworkSizesChange(artworkId, rawSizes) {
+  await _planArtworkSizeChanges(pool, artworkId, rawSizes, false);
+}
+
+// Used when a NEW artwork is created (no existing sizes to preserve). Parameterized.
 async function addArtworkSizes(artworkId, sizesArray) {
   if (!sizesArray || !Array.isArray(sizesArray) || sizesArray.length === 0) return;
-  // Map sizes to correct format: {size_label, price}
-  const mapped = sizesArray.map(s => ({
-    size_label: s.size_label || s.size || '',
-    price: s.price
-  })).filter(s => s.size_label && s.price !== undefined && s.price !== null && s.price !== '');
-  if (mapped.length === 0) return;
-  const values = mapped.map(s => `('${artworkId}', '${s.size_label.replace(/'/g, "''")}', ${s.price})`).join(',');
-  const query = `INSERT INTO artwork_sizes (artwork_id, size_label, price) VALUES ${values}`;
-  await pool.query(query);
+  const normalized = normalizeSizesArray(sizesArray);
+  if (!normalized.ok) throw artworkSizeError(normalized.code, normalized.error, 400);
+  if (normalized.sizes.length === 0) return;
+  await pool.query(
+    `INSERT INTO artwork_sizes (artwork_id, size_label, price)
+     SELECT $1, t.label, t.price FROM unnest($2::text[], $3::numeric[]) AS t(label, price)`,
+    [artworkId, normalized.sizes.map(s => s.size_label), normalized.sizes.map(s => s.price)]
+  );
 }
 
 // `id` is included (not just size_label/price) so callers — including the
@@ -103,14 +242,8 @@ async function getArtworkSizes(artworkId) {
   return result.rows;
 }
 
-async function deleteArtworkSizes(artworkId) {
-  await pool.query('DELETE FROM artwork_sizes WHERE artwork_id = $1', [artworkId]);
-}
-
-async function updateArtworkSizes(artworkId, sizesArray) {
-  await deleteArtworkSizes(artworkId);
-  await addArtworkSizes(artworkId, sizesArray);
-}
+// (The former deleteArtworkSizes/updateArtworkSizes — delete everything, then re-insert — were removed
+// by INV-SIZE-01: they detached inventory, shipments and orders from their sizes on every save.)
 // Shared enrichment: fetch sizes, calculate USD prices, normalise image URL.
 async function enrichArtworkRows(rows) {
   const pricingSettings = await getPricingSettings();
@@ -194,8 +327,14 @@ async function createArtwork(artwork) {
   return result.rows[0];
 }
 
+// Updates an artwork. Atomic: the artwork columns and (when `artwork.sizes` is an array) its size
+// reconciliation commit together or not at all — a rejected size change (e.g. SIZE_IN_USE) leaves the
+// artwork row untouched too. `artwork.sizes` undefined/null means "leave sizes alone".
 async function updateArtwork(id, artwork) {
-  const result = await pool.query(
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
     `UPDATE artworks
      SET title = $2, category = $3, price = $4, price_inr = $5, price_usd = $6,
          fx_rate_used = $7, multiplier_used = $8, description = $9,
@@ -218,12 +357,27 @@ async function updateArtwork(id, artwork) {
      artwork.image_filename ?? null,
      artwork.notes          ?? null,
      artwork.show_on_website != null ? Boolean(artwork.show_on_website) : null]
-  );
-  if (artwork.sizes && Array.isArray(artwork.sizes)) {
-    await updateArtworkSizes(id, artwork.sizes);
+    );
+    if (result.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    if (Array.isArray(artwork.sizes)) {
+      await reconcileArtworkSizes(client, id, artwork.sizes);
+    }
+    const sizes = await client.query(
+      'SELECT id, size_label, price FROM artwork_sizes WHERE artwork_id = $1 ORDER BY price ASC',
+      [id]
+    );
+    await client.query('COMMIT');
+    result.rows[0].sizes = sizes.rows;
+    return result.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
   }
-  result.rows[0].sizes = await getArtworkSizes(id);
-  return result.rows[0];
 }
 
 // Update only the status field — used by the admin review queue publish/archive actions.
@@ -703,6 +857,46 @@ async function updateArtworkPriceUsd(id, priceUsd, fxRateUsed = null, multiplier
   return result.rows[0];
 }
 
+// Bulk USD price recalculation (admin "Recalculate prices"). INV-SIZE-01:
+// updates ONLY the pricing snapshot columns — price_usd, fx_rate_used, multiplier_used — plus updated_at.
+// It never rewrites any other artwork column (image, status, show_on_website, sku, notes, …) and never
+// touches artwork_sizes, so size ids and the inventory/shipment/order relationships that point at them
+// are untouched. All-or-nothing: one transaction.
+//
+// Per-size USD prices are not stored (they are derived from each size's INR price at read time using
+// the artwork's stored fx_rate_used/multiplier_used), so no size rows need to change.
+//
+// `artworkIds` (optional) restricts the run to specific artworks — used by tests so they never touch
+// the rest of a development catalog. The route passes nothing (all artworks with an INR price).
+// Returns the number of artworks updated.
+async function recalculateUsdPrices({ fxRate, multiplier, artworkIds = null }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const rows = (await client.query(
+      `SELECT id, price_inr FROM artworks
+       WHERE price_inr IS NOT NULL${artworkIds ? ' AND id = ANY($1)' : ''}
+       ORDER BY id FOR UPDATE`,
+      artworkIds ? [artworkIds] : []
+    )).rows;
+    for (const row of rows) {
+      await client.query(
+        `UPDATE artworks
+         SET price_usd = $2, fx_rate_used = $3, multiplier_used = $4, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [row.id, calculateUsdPrice(row.price_inr, fxRate, multiplier), fxRate, multiplier]
+      );
+    }
+    await client.query('COMMIT');
+    return rows.length;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 // ── Order Requests (ORD-01) ─────────────────────────────────────────────────
 
 // Confirms a given artwork_size_id actually belongs to the given artwork_id.
@@ -802,6 +996,15 @@ async function getOrderRequestById(id) {
 
 // ─── ARCH-INV-09: Order fulfillment — RESERVED → SOLD lifecycle ─────────────────
 
+// INV-SIZE-01: true when the artwork currently defines at least one size variant.
+async function _artworkHasDefinedSizes(executor, artworkId) {
+  const r = await executor.query(
+    'SELECT EXISTS (SELECT 1 FROM artwork_sizes WHERE artwork_id = $1) AS has',
+    [artworkId]
+  );
+  return r.rows[0].has;
+}
+
 async function fulfillOrderRequest(orderId, username) {
   const client = await pool.connect();
   try {
@@ -894,6 +1097,16 @@ async function fulfillOrderRequest(orderId, username) {
           `item #${item.id} size (${item.artwork_size_id})`
         );
         err.code = 'FULFILLMENT_INTEGRITY_ERROR';
+        throw err;
+      }
+      // INV-SIZE-01: a size-less item matched to a size-less unit is only valid for an artwork without
+      // size variants. Otherwise we cannot tell which size is being sold — refuse (whole order rolls back).
+      if (item.artwork_size_id === null && await _artworkHasDefinedSizes(client, item.artwork_id)) {
+        const err = new Error(
+          `Item #${item.id} and physical inventory unit #${piId} have no size recorded, but the artwork has ` +
+          'defined sizes, so the size being sold cannot be confirmed. Resolve the size before fulfilling.'
+        );
+        err.code = 'FULFILLMENT_SIZE_AMBIGUOUS';
         throw err;
       }
 
@@ -1122,6 +1335,17 @@ async function reservePhysicalInventoryForOrderItem(orderId, itemId, physicalInv
       err.code = 'SIZE_MISMATCH';
       throw err;
     }
+    // INV-SIZE-01: NULL === NULL is only a genuine match for an artwork WITHOUT size variants. For an
+    // artwork that defines sizes, a size-less order line and a size-less unit say nothing about which
+    // size is being reserved, so refuse rather than guess.
+    if (item.artwork_size_id === null && await _artworkHasDefinedSizes(client, item.artwork_id)) {
+      const err = new Error(
+        'This artwork has defined sizes, but the order item (and this unit) have no size recorded, so the ' +
+        'correct size cannot be confirmed. Resolve the size on the order item and unit before reserving.'
+      );
+      err.code = 'SIZE_AMBIGUOUS';
+      throw err;
+    }
 
     await client.query(
       'UPDATE physical_inventory SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
@@ -1249,6 +1473,11 @@ async function getReservationCandidatesForItem(orderId, itemId) {
     throw err;
   }
   const item = itemRes.rows[0];
+
+  // INV-SIZE-01: no candidates for a size-less line on an artwork that defines sizes (ambiguous).
+  if (item.artwork_size_id === null && await _artworkHasDefinedSizes(pool, item.artwork_id)) {
+    return [];
+  }
 
   const result = await pool.query(
     `SELECT pi.id, pi.artwork_id, pi.artwork_size_id, pi.status,
@@ -1886,6 +2115,9 @@ module.exports = {
   updateShipmentAdmin,
   addShipmentItemAdmin,
   validateShipmentItemTarget,
+  validateArtworkSizesChange,
+  reconcileArtworkSizes,
+  recalculateUsdPrices,
   getShipmentArtworkOptionsAdmin,
   removeShipmentItemAdmin,
   PI_TRANSITION_MAP,

@@ -13,6 +13,8 @@ const { initializeDatabase, isDatabaseConfigured, pool } = require('./db');
 const db = require('./dbQueries');
 const { parseShipmentItemInput } = require('./shipmentItemInput');
 const { parseMovementFilters } = require('./inventoryMovementFilters');
+const { parseSizesPayload } = require('./artworkSizes');
+const { resolveOrderItemSize } = require('./orderRequestItems');
 const { calculateUsdPrice, getPriceForCountry } = require('./priceUtils');
 const { maybeGenerateSku } = require('./skuUtils');
 
@@ -685,17 +687,13 @@ app.post('/api/artworks', authenticateToken, upload.single('image'), async (req,
     const fxRate = parseFloat(pricingSettings.fx_rate || 83);
     const multiplier = parseFloat(pricingSettings.usd_multiplier || 1.75);
     
-    // Parse sizes array from request
-    let sizes = [];
-    if (req.body.sizes) {
-      try {
-        sizes = typeof req.body.sizes === 'string' ? JSON.parse(req.body.sizes) : req.body.sizes;
-      } catch (e) {
-        console.error('Failed to parse sizes:', req.body.sizes);
-        sizes = [];
-      }
+    // Parse sizes array from request (INV-SIZE-01: malformed input is rejected, never treated as "no sizes")
+    const parsedSizes = parseSizesPayload(req.body.sizes);
+    if (!parsedSizes.ok) {
+      return res.status(400).json({ error: parsedSizes.error, code: parsedSizes.code });
     }
-    
+    const sizes = parsedSizes.provided ? parsedSizes.sizes : [];
+
     // Calculate INR and USD prices (null when price not provided = "Price on request")
     const priceInr = req.body.price ? parseFloat(req.body.price) : null;
     const priceUsd = priceInr !== null ? calculateUsdPrice(priceInr, fxRate, multiplier) : null;
@@ -743,6 +741,9 @@ app.post('/api/artworks', authenticateToken, upload.single('image'), async (req,
     }
     res.status(201).json(artwork);
   } catch (error) {
+    if (error.isArtworkSizeError) {
+      return res.status(error.httpStatus).json({ error: error.message, code: error.code });
+    }
     console.error('Error creating artwork:', error);
     console.error('Request body at error:', req.body);
     res.status(500).json({ error: 'Failed to create artwork' });
@@ -783,16 +784,21 @@ app.put('/api/artworks/:id', authenticateToken, upload.single('image'), async (r
     const fxRate = parseFloat(pricingSettings.fx_rate || 83);
     const multiplier = parseFloat(pricingSettings.usd_multiplier || 1.75);
 
-    // Parse sizes array from request
-    let sizes = [];
-    if (req.body.sizes) {
-      try {
-        sizes = typeof req.body.sizes === 'string' ? JSON.parse(req.body.sizes) : req.body.sizes;
-      } catch (e) {
-        sizes = [];
-      }
+    // Parse sizes array from request (INV-SIZE-01).
+    //   - sizes omitted  => leave the artwork's existing sizes completely alone (NOT "delete all sizes")
+    //   - malformed JSON => 400 (never silently an empty list)
+    // Size rows keep their ids (inventory, shipments and orders reference them); see
+    // dbQueries.reconcileArtworkSizes. A change that would remove a referenced size is rejected (409)
+    // here, before an uploaded image is stored or anything else is written.
+    const parsedSizes = parseSizesPayload(req.body.sizes);
+    if (!parsedSizes.ok) {
+      return res.status(400).json({ error: parsedSizes.error, code: parsedSizes.code });
     }
-    
+    const sizes = parsedSizes.provided ? parsedSizes.sizes : undefined;
+    if (sizes !== undefined) {
+      await db.validateArtworkSizesChange(req.params.id, sizes);
+    }
+
     // Calculate INR and USD prices if price is being updated
     let priceInr = existingArtwork.price_inr ?? existingArtwork.price ?? null;
     let priceUsd = existingArtwork.price_usd ?? null;
@@ -925,6 +931,9 @@ app.put('/api/artworks/:id', authenticateToken, upload.single('image'), async (r
     }
     res.json(artwork);
   } catch (error) {
+    if (error.isArtworkSizeError) {
+      return res.status(error.httpStatus).json({ error: error.message, code: error.code, details: error.details });
+    }
     console.error('Error updating artwork:', error);
     res.status(500).json({ error: 'Failed to update artwork' });
   }
@@ -1376,24 +1385,11 @@ app.post('/api/artworks/recalculate-prices', authenticateToken, async (req, res)
       return res.status(400).json({ error: 'Pricing settings not configured' });
     }
     
-    const artworks = await db.getArtworksAdmin();
-    let updatedCount = 0;
-    
-    for (const artwork of artworks) {
-      if (artwork.price_inr) {
-        const priceUsd = calculateUsdPrice(artwork.price_inr, fxRate, multiplier);
-        
-        await db.updateArtwork(artwork.id, {
-          ...artwork,
-          price_usd: priceUsd,
-          fx_rate_used: fxRate,
-          multiplier_used: multiplier
-        });
-        
-        updatedCount++;
-      }
-    }
-    
+    // INV-SIZE-01: a targeted, transactional update of ONLY price_usd / fx_rate_used / multiplier_used.
+    // It no longer round-trips whole artwork rows through updateArtwork (which rewrote unrelated
+    // columns such as image from an enriched query result, and used to rebuild size rows).
+    const updatedCount = await db.recalculateUsdPrices({ fxRate, multiplier });
+
     res.json({ 
       message: `Successfully recalculated prices for ${updatedCount} artworks`,
       count: updatedCount,
@@ -2111,22 +2107,16 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
         });
       }
 
-      let sizeMatch = null;
-      if (rawItem.artwork_size_id !== undefined && rawItem.artwork_size_id !== null && rawItem.artwork_size_id !== '') {
-        const sizeId = Number(rawItem.artwork_size_id);
-        if (!Number.isInteger(sizeId)) {
-          return res.status(400).json({ error: `Item ${i + 1}: artwork_size_id must be an integer` });
-        }
-        sizeMatch = await db.getArtworkSizeForArtwork(sizeId, artworkId);
-        if (!sizeMatch) {
-          return res.status(400).json({ error: `Item ${i + 1}: artwork_size_id does not belong to artwork "${artworkId}"` });
-        }
+      // INV-SIZE-01: a sized artwork needs a valid selected size of THAT artwork; an unsized artwork
+      // takes none. Validated here (before anything is written) against the artwork's current size
+      // rows — never trusted from the browser.
+      const sizeResult = resolveOrderItemSize(artwork, rawItem.artwork_size_id, i + 1);
+      if (!sizeResult.ok) {
+        return res.status(sizeResult.status).json({ error: sizeResult.error, code: sizeResult.code });
       }
-
-      // artwork.sizes (enriched) already carries price_usd per size when a size is selected.
-      const enrichedSize = sizeMatch
-        ? artwork.sizes?.find(s => s.size_label === sizeMatch.size_label)
-        : null;
+      // artwork.sizes (enriched) already carries price_usd per size.
+      const sizeMatch = sizeResult.size;
+      const enrichedSize = sizeMatch;
 
       resolvedItems.push({
         artwork_id: artwork.id,
@@ -2218,8 +2208,8 @@ app.patch('/api/admin/order-requests/:id/status', authenticateToken, async (req,
     if (!orderRequest) return res.status(404).json({ error: 'Order request not found' });
     res.json(orderRequest);
   } catch (error) {
-    if (error.code === 'ORDER_ALREADY_TERMINAL') {
-      return res.status(409).json({ error: error.message });
+    if (error.code === 'ORDER_ALREADY_TERMINAL' || error.code === 'FULFILLMENT_SIZE_AMBIGUOUS') {
+      return res.status(409).json({ error: error.message, ...(error.code === 'FULFILLMENT_SIZE_AMBIGUOUS' ? { code: error.code } : {}) });
     }
     if (['ORDER_NOT_CONFIRMED_FOR_FULFILLMENT', 'IN_STOCK_ITEM_NOT_RESERVED', 'FULFILLMENT_ITEM_TYPE_UNRESOLVED'].includes(error.code)) {
       return res.status(400).json({ error: error.message });
@@ -2260,8 +2250,8 @@ app.post('/api/admin/order-requests/:id/reserve', authenticateToken, async (req,
     if (['ORDER_NOT_CONFIRMED', 'ITEM_ALREADY_RESERVED', 'ARTWORK_MISMATCH', 'SIZE_MISMATCH'].includes(error.code)) {
       return res.status(400).json({ error: error.message });
     }
-    if (error.code === 'PI_NOT_AVAILABLE') {
-      return res.status(409).json({ error: error.message });
+    if (error.code === 'PI_NOT_AVAILABLE' || error.code === 'SIZE_AMBIGUOUS') {
+      return res.status(409).json({ error: error.message, code: error.code });
     }
     console.error('Error reserving physical inventory:', error);
     res.status(500).json({ error: 'Failed to reserve physical inventory' });
