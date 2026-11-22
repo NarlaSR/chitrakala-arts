@@ -1385,14 +1385,106 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
   }
 }
 
+// ─── ARCH-INV-10 CP1: shipment item artwork/size integrity ───────────────────
+
+// Builds a validation error the route layer maps to an HTTP response.
+function shipmentItemError(code, message, httpStatus = 400) {
+  const err = new Error(message);
+  err.code = code;
+  err.httpStatus = httpStatus;
+  err.isShipmentItemValidation = true;
+  return err;
+}
+
+// Validates an artwork + size pair against authoritative DB records.
+//   - artwork must exist
+//   - artwork WITH size variants → a size belonging to that artwork is required
+//   - artwork WITHOUT size variants → size must be NULL
+// `executor` is a pg Pool or an open transaction client. With `lock` = true the artwork
+// and its size rows are locked FOR SHARE so they cannot be removed/rewritten before the
+// calling transaction commits. `artwork_size_id` must already be null or a positive integer.
+async function _validateShipmentItemTarget(executor, artwork_id, artwork_size_id, lock) {
+  const lockSql = lock ? ' FOR SHARE' : '';
+  const artworkResult = await executor.query(
+    `SELECT id FROM artworks WHERE id = $1${lockSql}`,
+    [artwork_id]
+  );
+  if (!artworkResult.rows[0]) {
+    throw shipmentItemError('ARTWORK_NOT_FOUND', 'Artwork not found', 404);
+  }
+
+  const sizesResult = await executor.query(
+    `SELECT id, size_label FROM artwork_sizes WHERE artwork_id = $1 ORDER BY price ASC, id ASC${lockSql}`,
+    [artwork_id]
+  );
+  const sizes = sizesResult.rows;
+
+  if (sizes.length === 0) {
+    if (artwork_size_id !== null && artwork_size_id !== undefined) {
+      throw shipmentItemError(
+        'SIZE_NOT_APPLICABLE',
+        'This artwork has no size variants; artwork_size_id must be empty.'
+      );
+    }
+    return { sizes };
+  }
+
+  if (artwork_size_id === null || artwork_size_id === undefined) {
+    throw shipmentItemError(
+      'SIZE_REQUIRED',
+      `This artwork has size variants (${sizes.map(s => s.size_label).join(', ')}). A size is required.`
+    );
+  }
+  if (!sizes.some(s => s.id === artwork_size_id)) {
+    throw shipmentItemError(
+      'SIZE_NOT_FOR_ARTWORK',
+      'artwork_size_id does not belong to this artwork'
+    );
+  }
+  return { sizes };
+}
+
+// Non-locking validation used by the route for early, correctly-prioritised errors.
+// addShipmentItemAdmin re-validates inside its transaction (the authoritative check).
+function validateShipmentItemTarget(artwork_id, artwork_size_id) {
+  return _validateShipmentItemTarget(pool, artwork_id, artwork_size_id, false);
+}
+
+// Lightweight artwork list for admin selectors (shipment item entry). Returns only
+// id/title/sku/status plus the artwork's size variants — no pricing, images or other
+// fields. ARCHIVED and SOLD artworks are excluded unless includeAll is true.
+async function getShipmentArtworkOptionsAdmin({ includeAll = false } = {}) {
+  const result = await pool.query(
+    `SELECT a.id, a.title, a.sku, a.status,
+            COALESCE(
+              json_agg(json_build_object('id', s.id, 'size_label', s.size_label)
+                       ORDER BY s.price ASC, s.id ASC)
+                FILTER (WHERE s.id IS NOT NULL),
+              '[]'::json
+            ) AS sizes
+     FROM artworks a
+     LEFT JOIN artwork_sizes s ON s.artwork_id = a.id
+     WHERE ($1::boolean OR a.status IS NULL OR a.status NOT IN ('ARCHIVED', 'SOLD'))
+     GROUP BY a.id
+     ORDER BY LOWER(a.title) ASC, a.id ASC`,
+    [includeAll === true]
+  );
+  return result.rows;
+}
+
 // Adds one artwork (optionally a specific size) to a shipment, creates
 // `quantity` individual physical_inventory rows at PENDING_SHIPMENT, and
 // writes a CREATED inventory_movement per row. All in a single transaction.
+// The artwork/size pair is validated first (ARCH-INV-10 CP1); a failed validation
+// rolls back before any row is written.
 async function addShipmentItemAdmin(shipmentId, { artwork_id, artwork_size_id, quantity, notes }, username) {
   const qty = quantity || 1;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+
+    // Authoritative artwork/size integrity check — throws before any row is written.
+    await _validateShipmentItemTarget(client, artwork_id, artwork_size_id ?? null, true);
 
     const siResult = await client.query(
       `INSERT INTO shipment_items (shipment_id, artwork_id, artwork_size_id, quantity, notes)
@@ -1491,9 +1583,12 @@ async function getShipmentByIdAdmin(id) {
   const shipment = shipmentResult.rows[0];
   if (!shipment) return null;
   const itemsResult = await pool.query(
-    `SELECT si.*, a.title AS artwork_title
+    `SELECT si.*, a.title AS artwork_title, a.sku AS artwork_sku,
+            asz.size_label AS size_label,
+            EXISTS (SELECT 1 FROM artwork_sizes x WHERE x.artwork_id = si.artwork_id) AS artwork_has_sizes
      FROM shipment_items si
      JOIN artworks a ON a.id = si.artwork_id
+     LEFT JOIN artwork_sizes asz ON asz.id = si.artwork_size_id
      WHERE si.shipment_id = $1
      ORDER BY si.id ASC`,
     [id]
@@ -1689,6 +1784,8 @@ module.exports = {
   createShipmentAdmin,
   updateShipmentAdmin,
   addShipmentItemAdmin,
+  validateShipmentItemTarget,
+  getShipmentArtworkOptionsAdmin,
   removeShipmentItemAdmin,
   PI_TRANSITION_MAP,
   updatePhysicalInventoryStatusAdmin,

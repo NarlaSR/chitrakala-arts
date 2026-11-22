@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
+import ArtworkSearchSelect from '../components/ArtworkSearchSelect';
 import '../styles/AdminShipmentDetail.css';
 
 const STATUS_LABELS = {
@@ -107,11 +108,17 @@ const AdminShipmentDetail = () => {
   const [statusSuccess, setStatusSuccess] = useState('');
   const [statusError, setStatusError] = useState('');
 
-  const [itemForm, setItemForm] = useState({
-    artwork_id: '', artwork_size_id: '', quantity: 1, notes: '',
-  });
+  // Add-item form. The internal artwork id is never typed or shown: it comes from
+  // `selectedArtwork` (chosen via the searchable picker) and is only sent to the API.
+  const [itemForm, setItemForm] = useState({ artwork_size_id: '', quantity: 1, notes: '' });
+  const [selectedArtwork, setSelectedArtwork] = useState(null);
   const [itemSubmitting, setItemSubmitting] = useState(false);
   const [itemError, setItemError] = useState('');
+
+  const [artworkOptions, setArtworkOptions] = useState([]);
+  const [optionsLoading, setOptionsLoading] = useState(false);
+  const [optionsError, setOptionsError] = useState('');
+  const [includeArchivedSold, setIncludeArchivedSold] = useState(false);
 
   const [removingId, setRemovingId] = useState(null);
 
@@ -197,22 +204,38 @@ const AdminShipmentDetail = () => {
     }));
   };
 
+  // Choosing (or clearing) an artwork always resets the previous size selection.
+  const handleArtworkSelect = (artwork) => {
+    setSelectedArtwork(artwork);
+    setItemForm(prev => ({ ...prev, artwork_size_id: '' }));
+    setItemError('');
+  };
+
+  const selectedSizes = selectedArtwork?.sizes || [];
+  const artworkHasSizes = selectedSizes.length > 0;
+
   const handleAddItem = async (e) => {
     e.preventDefault();
     setItemError('');
-    if (!itemForm.artwork_id.trim()) {
-      setItemError('Artwork ID is required.');
+    if (!selectedArtwork) {
+      setItemError('Select an artwork.');
+      return;
+    }
+    if (artworkHasSizes && !itemForm.artwork_size_id) {
+      setItemError('This artwork has size variants — select a size.');
       return;
     }
     setItemSubmitting(true);
     try {
       await inventoryAPI.addShipmentItem(id, {
-        artwork_id: itemForm.artwork_id.trim(),
-        artwork_size_id: itemForm.artwork_size_id ? Number(itemForm.artwork_size_id) : null,
+        artwork_id: selectedArtwork.id,
+        // NULL when the artwork has no size variants (the server enforces the same rule).
+        artwork_size_id: artworkHasSizes ? Number(itemForm.artwork_size_id) : null,
         quantity: itemForm.quantity || 1,
         notes: itemForm.notes.trim() || null,
       });
-      setItemForm({ artwork_id: '', artwork_size_id: '', quantity: 1, notes: '' });
+      setItemForm({ artwork_size_id: '', quantity: 1, notes: '' });
+      setSelectedArtwork(null);
       await loadShipment();
     } catch (err) {
       setItemError(err?.response?.data?.error || 'Failed to add item.');
@@ -258,6 +281,32 @@ const AdminShipmentDetail = () => {
 
   const canAddItems = shipment && ['DRAFT', 'READY_TO_SHIP'].includes(shipment.status);
   const isDraft = shipment?.status === 'DRAFT';
+
+  // Load selector options only when the add-item form can actually be shown.
+  const loadArtworkOptions = useCallback(async () => {
+    setOptionsLoading(true);
+    setOptionsError('');
+    try {
+      const data = await inventoryAPI.getArtworkOptions(includeArchivedSold);
+      setArtworkOptions(Array.isArray(data) ? data : []);
+    } catch {
+      setOptionsError('Failed to load artworks.');
+    } finally {
+      setOptionsLoading(false);
+    }
+  }, [includeArchivedSold]);
+
+  useEffect(() => {
+    if (canAddItems) loadArtworkOptions();
+  }, [canAddItems, loadArtworkOptions]);
+
+  // Drop a selection that is no longer in the option list (e.g. "include archived/sold" turned off).
+  useEffect(() => {
+    if (selectedArtwork && !artworkOptions.some(a => a.id === selectedArtwork.id)) {
+      setSelectedArtwork(null);
+      setItemForm(prev => ({ ...prev, artwork_size_id: '' }));
+    }
+  }, [artworkOptions, selectedArtwork]);
 
   const header = (
     <div className="admin-header">
@@ -405,7 +454,8 @@ const AdminShipmentDetail = () => {
                   <tr>
                     <th>Item ID</th>
                     <th>Artwork</th>
-                    <th>Size ID</th>
+                    <th>SKU</th>
+                    <th>Size</th>
                     <th>Qty</th>
                     <th>Notes</th>
                     {isDraft && <th>Action</th>}
@@ -415,11 +465,15 @@ const AdminShipmentDetail = () => {
                   {shipment.items.map(item => (
                     <tr key={item.id}>
                       <td>#{item.id}</td>
-                      <td>
-                        {item.artwork_title}{' '}
-                        <span className="asd-artwork-id">({item.artwork_id})</span>
+                      <td>{item.artwork_title}</td>
+                      <td className="asd-td-sku">{item.artwork_sku || '—'}</td>
+                      <td className="asd-td-center">
+                        {item.size_label
+                          ? item.size_label
+                          : item.artwork_has_sizes
+                            ? <span className="asd-size-unspecified" title="Recorded before sizes were required">Not specified</span>
+                            : <span className="asd-size-na">Not applicable</span>}
                       </td>
-                      <td className="asd-td-center">{item.artwork_size_id ?? '—'}</td>
                       <td className="asd-td-center">{item.quantity}</td>
                       <td>{item.notes || '—'}</td>
                       {isDraft && (
@@ -451,30 +505,53 @@ const AdminShipmentDetail = () => {
                 <div className="asd-add-row">
                   <div className="asd-add-field asd-add-field--wide">
                     <label className="asd-label">
-                      Artwork ID <span className="asd-required">*</span>
+                      Artwork <span className="asd-required">*</span>
                     </label>
-                    <input
-                      className="asd-input"
-                      name="artwork_id"
-                      type="text"
-                      placeholder="art-..."
-                      value={itemForm.artwork_id}
-                      onChange={handleItemFormChange}
+                    <ArtworkSearchSelect
+                      options={artworkOptions}
+                      selected={selectedArtwork}
+                      onSelect={handleArtworkSelect}
+                      loading={optionsLoading}
+                      error={optionsError}
+                      onRetry={loadArtworkOptions}
                       disabled={itemSubmitting}
                     />
+                    <label className="asd-picker-toggle">
+                      <input
+                        type="checkbox"
+                        checked={includeArchivedSold}
+                        onChange={(e) => setIncludeArchivedSold(e.target.checked)}
+                        disabled={itemSubmitting}
+                      />
+                      Include archived and sold artworks
+                    </label>
                   </div>
-                  <div className="asd-add-field asd-add-field--small">
-                    <label className="asd-label">Size ID</label>
-                    <input
-                      className="asd-input"
-                      name="artwork_size_id"
-                      type="number"
-                      placeholder="—"
-                      value={itemForm.artwork_size_id}
-                      onChange={handleItemFormChange}
-                      disabled={itemSubmitting}
-                      min="1"
-                    />
+                  <div className="asd-add-field">
+                    <label className="asd-label">
+                      Size {artworkHasSizes && <span className="asd-required">*</span>}
+                    </label>
+                    {!selectedArtwork ? (
+                      <select className="asd-select" disabled>
+                        <option>Select an artwork first</option>
+                      </select>
+                    ) : artworkHasSizes ? (
+                      <select
+                        className="asd-select"
+                        name="artwork_size_id"
+                        value={itemForm.artwork_size_id}
+                        onChange={handleItemFormChange}
+                        disabled={itemSubmitting}
+                      >
+                        <option value="">Select size…</option>
+                        {selectedSizes.map(s => (
+                          <option key={s.id} value={s.id}>{s.size_label}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="asd-size-hint">
+                        This artwork has no size variants — size selection is not required.
+                      </span>
+                    )}
                   </div>
                   <div className="asd-add-field asd-add-field--small">
                     <label className="asd-label">Qty</label>

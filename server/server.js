@@ -11,6 +11,7 @@ const { rateLimit } = require('express-rate-limit');
 const sharp = require('sharp');
 const { initializeDatabase, isDatabaseConfigured, pool } = require('./db');
 const db = require('./dbQueries');
+const { parseShipmentItemInput } = require('./shipmentItemInput');
 const { calculateUsdPrice, getPriceForCountry } = require('./priceUtils');
 const { maybeGenerateSku } = require('./skuUtils');
 
@@ -2318,6 +2319,20 @@ app.get('/api/admin/order-requests/:orderId/items/:itemId/reservation-candidates
 
 // ─── ARCH-INV-04: Admin Inventory Read-Only Views ────────────────────────────
 
+// GET /api/admin/artwork-options — admin only. Lightweight artwork list for selectors
+// (ARCH-INV-10 CP1). Returns id, title, sku, status and size variants only.
+// ARCHIVED/SOLD are excluded unless ?include_all=true.
+app.get('/api/admin/artwork-options', authenticateToken, async (req, res) => {
+  try {
+    const includeAll = req.query.include_all === 'true';
+    const options = await db.getShipmentArtworkOptionsAdmin({ includeAll });
+    res.json(options);
+  } catch (error) {
+    console.error('Error fetching artwork options:', error);
+    res.status(500).json({ error: 'Failed to fetch artwork options' });
+  }
+});
+
 // GET /api/admin/shipments — admin only. List all shipments with item counts.
 app.get('/api/admin/shipments', authenticateToken, async (req, res) => {
   try {
@@ -2520,14 +2535,16 @@ app.post('/api/admin/shipments/:id/items', authenticateToken, async (req, res) =
     if (!Number.isInteger(shipmentId)) {
       return res.status(400).json({ error: 'Invalid shipment id' });
     }
-    const { artwork_id, artwork_size_id, quantity, notes } = req.body;
-    if (!artwork_id || !String(artwork_id).trim()) {
-      return res.status(400).json({ error: 'artwork_id is required' });
+    // Shape/format validation (artwork_id present, quantity 1–100, size id a positive
+    // integer or blank). Size requirement/ownership is decided from the DB below.
+    const parsed = parseShipmentItemInput(req.body);
+    if (!parsed.ok) {
+      return res.status(parsed.status).json(
+        parsed.code ? { error: parsed.error, code: parsed.code } : { error: parsed.error }
+      );
     }
-    const qty = quantity ? Number(quantity) : 1;
-    if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
-      return res.status(400).json({ error: 'quantity must be an integer between 1 and 100' });
-    }
+    const { artworkId, sizeId, qty } = parsed;
+    const { notes } = req.body;
 
     // Validate shipment exists and is in an addable state
     const shipment = await db.getShipmentByIdAdmin(shipmentId);
@@ -2538,22 +2555,15 @@ app.post('/api/admin/shipments/:id/items', authenticateToken, async (req, res) =
       });
     }
 
-    // Validate artwork exists
-    const artwork = await db.getArtworkById(artwork_id);
-    if (!artwork) return res.status(404).json({ error: 'Artwork not found' });
-
-    // Validate artwork_size_id belongs to this artwork (if provided)
-    if (artwork_size_id) {
-      const size = await db.getArtworkSizeForArtwork(Number(artwork_size_id), artwork_id);
-      if (!size) {
-        return res.status(400).json({ error: 'artwork_size_id does not belong to this artwork' });
-      }
-    }
+    // ARCH-INV-10 CP1: validate artwork + size against authoritative DB records
+    // (artwork exists; sized artwork requires a valid size of that artwork; unsized
+    // artwork requires NULL). addShipmentItemAdmin re-checks inside its transaction.
+    await db.validateShipmentItemTarget(artworkId, sizeId);
 
     // Prevent duplicate artwork+size in same shipment
     const existing = shipment.items?.find(i =>
-      i.artwork_id === artwork_id &&
-      (artwork_size_id ? i.artwork_size_id === Number(artwork_size_id) : !i.artwork_size_id)
+      i.artwork_id === artworkId &&
+      (sizeId !== null ? i.artwork_size_id === sizeId : !i.artwork_size_id)
     );
     if (existing) {
       return res.status(409).json({ error: 'This artwork (and size) is already in the shipment' });
@@ -2562,11 +2572,14 @@ app.post('/api/admin/shipments/:id/items', authenticateToken, async (req, res) =
     const username = req.user?.username || null;
     const result = await db.addShipmentItemAdmin(
       shipmentId,
-      { artwork_id, artwork_size_id: artwork_size_id ? Number(artwork_size_id) : null, quantity: qty, notes },
+      { artwork_id: artworkId, artwork_size_id: sizeId, quantity: qty, notes },
       username
     );
     res.status(201).json(result);
   } catch (error) {
+    if (error.isShipmentItemValidation) {
+      return res.status(error.httpStatus).json({ error: error.message, code: error.code });
+    }
     console.error('Error adding shipment item:', error);
     res.status(500).json({ error: 'Failed to add shipment item' });
   }

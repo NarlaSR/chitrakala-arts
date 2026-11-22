@@ -237,6 +237,15 @@ export const inventoryAPI = {
     return response.data;
   },
 
+  // ARCH-INV-10 CP1: lightweight artwork list (id, title, sku, status, sizes) for selectors.
+  // ARCHIVED/SOLD are excluded unless includeAll is true.
+  getArtworkOptions: async (includeAll = false) => {
+    const response = await api.get('/admin/artwork-options', {
+      params: includeAll ? { include_all: 'true' } : {},
+    });
+    return response.data;
+  },
+
   getInventoryMovements: async (physicalInventoryId = null) => {
     const response = await api.get('/admin/inventory-movements', {
       params: physicalInventoryId ? { physical_inventory_id: physicalInventoryId } : {},
