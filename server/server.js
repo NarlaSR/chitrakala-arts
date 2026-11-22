@@ -15,6 +15,7 @@ const { parseShipmentItemInput } = require('./shipmentItemInput');
 const { parseMovementFilters } = require('./inventoryMovementFilters');
 const { parseSizesPayload } = require('./artworkSizes');
 const { resolveOrderItemSize } = require('./orderRequestItems');
+const { parsePublicationFlag, resolveShowOnWebsite } = require('./publicationFlag');
 const { calculateUsdPrice, getPriceForCountry } = require('./priceUtils');
 const { maybeGenerateSku } = require('./skuUtils');
 
@@ -703,7 +704,12 @@ app.post('/api/artworks', authenticateToken, upload.single('image'), async (req,
       ? req.body.status
       : 'IN_STOCK';
 
-    const initialShowOnWebsite = req.body.show_on_website === 'true';
+    // New artworks are hidden unless the admin explicitly asks otherwise (omitted = hidden).
+    const createFlag = parsePublicationFlag(req.body.show_on_website);
+    if (!createFlag.ok) {
+      return res.status(400).json({ error: createFlag.error, code: 'INVALID_SHOW_ON_WEBSITE' });
+    }
+    const initialShowOnWebsite = resolveShowOnWebsite(createFlag, false);
     const autoSku = await maybeGenerateSku(pool, {
       category: req.body.category.trim(),
       status: initialStatus,
@@ -826,9 +832,13 @@ app.put('/api/artworks/:id', authenticateToken, upload.single('image'), async (r
 
     // Resolve final status and visibility once — used by both the inventory check and SKU logic.
     const finalStatus = req.body.status || existingArtwork.status;
-    const finalShowOnWebsite = req.body.show_on_website !== undefined
-      ? req.body.show_on_website === 'true'
-      : (existingArtwork.show_on_website ?? false);
+    // CP2.6: an omitted publication flag keeps the artwork's current state (never read as false);
+    // 'true'/'false'/booleans are honoured; anything else is rejected rather than guessed.
+    const showFlag = parsePublicationFlag(req.body.show_on_website);
+    if (!showFlag.ok) {
+      return res.status(400).json({ error: showFlag.error, code: 'INVALID_SHOW_ON_WEBSITE' });
+    }
+    const finalShowOnWebsite = resolveShowOnWebsite(showFlag, existingArtwork.show_on_website);
 
     // Inventory readiness warning (ARCH-INV-07): fires only when transitioning from
     // non-publicly-orderable to IN_STOCK + show_on_website=true. Not triggered for
@@ -905,9 +915,7 @@ app.put('/api/artworks/:id', authenticateToken, upload.single('image'), async (r
       notes:          req.body.notes !== undefined
                         ? (req.body.notes?.trim() || null)
                         : (existingArtwork.notes ?? null),
-      show_on_website: req.body.show_on_website !== undefined
-                        ? req.body.show_on_website === 'true'
-                        : (existingArtwork.show_on_website ?? false),
+      show_on_website: finalShowOnWebsite,
     };
 
     // Update image if new one is uploaded

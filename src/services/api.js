@@ -40,7 +40,7 @@ export const artworksAPI = {
     const response = await api.get('/artworks');
     return response.data;
   },
-  
+
   getById: async (id) => {
     const response = await api.get(`/artworks/${id}`);
     return response.data;
@@ -65,7 +65,9 @@ export const artworksAPI = {
     return response.data;
   },
 
-  // Admin-only: returns all artworks regardless of status
+  // Admin-only: returns all artworks regardless of status, with COMPLETE admin fields (show_on_website,
+  // stable size ids, …). Admin edit forms must load from this — the public getAll() deliberately omits
+  // show_on_website and must never populate an edit form (CP2.6).
   getAllAdmin: async () => {
     const response = await api.get('/admin/artworks');
     return response.data;

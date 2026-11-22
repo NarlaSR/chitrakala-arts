@@ -116,8 +116,10 @@ const AdminDashboard = () => {
 
   const loadArtworks = async () => {
     try {
-      // Add timestamp to force fresh fetch
-      const data = await artworksAPI.getAll(`?_ts=${Date.now()}`);
+      // CP2.6: load complete, authenticated admin records (incl. show_on_website and size ids).
+      // The public list omits show_on_website, which made every edit form open with "Show on
+      // website" unchecked and silently hide artworks on save.
+      const data = await artworksAPI.getAllAdmin();
       console.log('Loaded artworks:', data);
       setArtworks(data);
     } catch (error) {
@@ -267,8 +269,14 @@ const AdminDashboard = () => {
       loadArtworks();
     } catch (error) {
       console.error('Failed to save artwork:', error);
-      // INV-SIZE-01: show the server's reason (e.g. a size that is still in use cannot be removed).
-      alert(error.response?.data?.error || 'Failed to save artwork');
+      // INV-SIZE-01 / ARCH-INV-07: show the server's reason (e.g. a size still in use cannot be removed;
+      // publishing without verified inventory is blocked). The Dashboard has no inventory-override
+      // control — publishing with an override is done from the Review Queue.
+      const data = error.response?.data;
+      alert(
+        (data?.error || data?.message || 'Failed to save artwork') +
+        (data?.requires_override ? '\n\nTo publish anyway, use the Review Queue (it offers an inventory override).' : '')
+      );
     }
   };
 
@@ -779,7 +787,18 @@ const AdminDashboard = () => {
                         <span className="artwork-thumbnail-placeholder">No image</span>
                       )}
                     </td>
-                    <td>{artwork.title}</td>
+                    <td>
+                      {artwork.title}
+                      {artwork.show_on_website === false && (
+                        <span
+                          className="artwork-hidden-badge"
+                          title="Not shown on the public website"
+                          style={{ marginLeft: '8px', padding: '1px 6px', borderRadius: '8px', background: '#eee', color: '#666', fontSize: '0.75rem' }}
+                        >
+                          Hidden
+                        </span>
+                      )}
+                    </td>
                     <td>{artwork.category}</td>
                     <td>₹{(artwork.price_inr || artwork.price || 0).toLocaleString()}</td>
                     <td>${artwork.price_usd ? Number(artwork.price_usd).toFixed(2) : '—'}</td>
