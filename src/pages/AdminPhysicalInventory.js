@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
+import InventoryAlertsPanel from '../components/InventoryAlertsPanel';
 import '../styles/AdminPhysicalInventory.css';
 
 const PI_STATUSES = [
@@ -39,6 +40,10 @@ const STATUS_COLORS = {
 const AdminPhysicalInventory = () => {
   const { logout, isAdmin, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Optional deep link from availability warnings: ?artwork_id=<id> narrows the list to one artwork.
+  const artworkFilterId = searchParams.get('artwork_id') || '';
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('ALL');
@@ -65,12 +70,26 @@ const AdminPhysicalInventory = () => {
     if (!authLoading && isAdmin()) loadItems();
   }, [authLoading, isAdmin, loadItems]);
 
-  const counts = PI_STATUSES.reduce((acc, s) => {
-    acc[s] = items.filter(r => r.status === s).length;
-    return acc;
-  }, { ALL: items.length });
+  // Jump to the warnings section when arriving via the dashboard link (#inventory-alerts).
+  useEffect(() => {
+    if (!loading && location.hash === '#inventory-alerts') {
+      document.getElementById('inventory-alerts')?.scrollIntoView();
+    }
+  }, [loading, location.hash]);
 
-  const filtered = filter === 'ALL' ? items : items.filter(i => i.status === filter);
+  const scopedItems = artworkFilterId
+    ? items.filter(r => r.artwork_id === artworkFilterId)
+    : items;
+  const artworkFilterTitle = artworkFilterId
+    ? (scopedItems[0]?.artwork_title || 'selected artwork')
+    : '';
+
+  const counts = PI_STATUSES.reduce((acc, s) => {
+    acc[s] = scopedItems.filter(r => r.status === s).length;
+    return acc;
+  }, { ALL: scopedItems.length });
+
+  const filtered = filter === 'ALL' ? scopedItems : scopedItems.filter(i => i.status === filter);
 
   const handleLogout = () => { logout(); navigate('/ckk-secure-admin'); };
 
@@ -94,6 +113,9 @@ const AdminPhysicalInventory = () => {
       <div className="admin-header">
         <h1>Physical Inventory</h1>
         <div className="admin-actions">
+          <button onClick={() => navigate('/ckk-secure-admin/inventory-movements')} className="btn-secondary">
+            Movements
+          </button>
           <button onClick={() => navigate('/ckk-secure-admin/shipments')} className="btn-secondary">
             Shipments
           </button>
@@ -107,6 +129,17 @@ const AdminPhysicalInventory = () => {
 
       <div className="pi-content">
         {errorMsg && <div className="pi-error">{errorMsg}</div>}
+
+        <InventoryAlertsPanel variant="full" />
+
+        {artworkFilterId && (
+          <div className="pi-scope-banner">
+            Showing inventory for <strong>{artworkFilterTitle}</strong>.{' '}
+            <button type="button" className="pi-link-btn" onClick={() => setSearchParams({})}>
+              Show all artworks
+            </button>
+          </div>
+        )}
 
         <div className="pi-filter-row">
           {[['ALL', counts.ALL], ...PI_STATUSES.map(s => [s, counts[s]])].map(([key, n]) => (
@@ -132,12 +165,14 @@ const AdminPhysicalInventory = () => {
                   <th>ID</th>
                   <th>Artwork</th>
                   <th>SKU</th>
+                  <th>Size</th>
                   <th>Status</th>
                   <th>Shipment</th>
                   <th>Received</th>
                   <th>Inspected</th>
                   <th>Source</th>
                   <th>Notes</th>
+                  <th>Links</th>
                 </tr>
               </thead>
               <tbody>
@@ -149,6 +184,7 @@ const AdminPhysicalInventory = () => {
                       <span className="pi-artwork-id"> ({item.artwork_id})</span>
                     </td>
                     <td className="pi-td-sku">{item.artwork_sku || '—'}</td>
+                    <td>{item.size_label || '—'}</td>
                     <td>
                       <span className={`pi-status-badge ${STATUS_COLORS[item.status] || ''}`}>
                         {STATUS_LABELS[item.status] || item.status}
@@ -168,6 +204,19 @@ const AdminPhysicalInventory = () => {
                     <td>{item.source || '—'}</td>
                     <td className="pi-td-notes">
                       {item.condition_notes || item.notes || '—'}
+                    </td>
+                    <td className="pi-td-links">
+                      {/* Only link when the unit actually has a shipment relationship. */}
+                      {item.shipment_id && item.shipment_reference ? (
+                        <Link to={`/ckk-secure-admin/shipments/${item.shipment_id}`}>
+                          View/Manage Shipment
+                        </Link>
+                      ) : (
+                        <span className="pi-no-shipment">No shipment</span>
+                      )}
+                      <Link to={`/ckk-secure-admin/inventory-movements?physical_inventory_id=${item.id}`}>
+                        History
+                      </Link>
                     </td>
                   </tr>
                 ))}

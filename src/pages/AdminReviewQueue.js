@@ -141,7 +141,8 @@ const AdminReviewQueue = () => {
     if (editForm.description) fd.append('description', editForm.description.trim());
     if (editForm.dimensions)  fd.append('size',        editForm.dimensions.trim());
     if (editForm.materials)   fd.append('materials',   editForm.materials.trim());
-    if (editForm.quantity)    fd.append('quantity',    editForm.quantity);
+    // Legacy `quantity` is read-only here and intentionally NOT sent: the server preserves the
+    // existing value when the field is omitted, so the column and inventory-sync data are untouched.
     if (editForm.price)       fd.append('price',       editForm.price);
     if (editForm.notes)       fd.append('notes',       editForm.notes.trim());
     if (editForm.status && editForm.status !== artwork.status)
@@ -276,7 +277,9 @@ const AdminReviewQueue = () => {
                   <th>Status</th>
                   <th>On Site</th>
                   <th>Category</th>
-                  <th>Qty</th>
+                  <th title="Legacy field, not authoritative. Physical inventory records are the source of truth for stock.">
+                    Legacy Qty
+                  </th>
                   <th>Price (INR)</th>
                   <th>Price (USD)</th>
                   <th>Dimensions</th>
@@ -304,7 +307,9 @@ const AdminReviewQueue = () => {
                         </span>
                       </td>
                       <td>{artwork.category || '—'}</td>
-                      <td className="rq-td-center">{artwork.quantity ?? '—'}</td>
+                      <td className="rq-td-center rq-td-legacy" title="Legacy value — not used for stock. See Physical Inventory.">
+                        {artwork.quantity ?? '—'}
+                      </td>
                       <td className="rq-td-right">
                         {artwork.price_inr != null ? `₹${Number(artwork.price_inr).toLocaleString('en-IN')}` : '—'}
                       </td>
@@ -404,10 +409,14 @@ const AdminReviewQueue = () => {
                                   Artwork appears publicly only when status is In Stock or Made to Order AND this is checked.
                                 </span>
                               </label>
-                              <label>
-                                Quantity
-                                <input type="number" min="0" value={editForm.quantity}
-                                  onChange={e => setEditForm(f => ({ ...f, quantity: e.target.value }))} />
+                              <label className="rq-legacy-field">
+                                Legacy quantity (read-only)
+                                <input type="number" value={editForm.quantity} readOnly tabIndex={-1}
+                                  placeholder="—" />
+                                <span className="rq-legacy-hint">
+                                  Not authoritative and not used for stock. Physical inventory
+                                  records (Shipments and Physical Inventory) are the source of truth.
+                                </span>
                               </label>
                               <label>
                                 Price (INR)

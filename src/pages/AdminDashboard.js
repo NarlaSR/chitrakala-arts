@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { artworksAPI, categoriesAPI } from '../services/api';
+import InventoryAlertsPanel from '../components/InventoryAlertsPanel';
 import '../styles/AdminDashboard.css';
 
 // MULTISIZE TEST: This is a trivial change to force a redeploy and confirm the latest code is deployed.
@@ -381,6 +382,9 @@ const AdminDashboard = () => {
           <button onClick={() => navigate('/ckk-secure-admin/physical-inventory')} className="btn-secondary">
             Physical Inventory
           </button>
+          <button onClick={() => navigate('/ckk-secure-admin/inventory-movements')} className="btn-secondary">
+            Inventory Movements
+          </button>
           <button onClick={() => navigate('/ckk-secure-admin/categories')} className="btn-secondary">
             Manage Categories
           </button>
@@ -401,6 +405,9 @@ const AdminDashboard = () => {
           </button>
         </div>
       </div>
+
+      {/* ARCH-INV-10 CP2: persistent, read-only inventory availability warnings */}
+      <InventoryAlertsPanel variant="dashboard" />
 
       {/* Bulk Art Lookup Section */}
       <div className="bulk-art-lookup" style={{ marginBottom: '2rem', background: '#f9f9f9', padding: '1rem', borderRadius: '8px', position: 'relative' }}>

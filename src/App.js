@@ -22,6 +22,7 @@ import AdminShipments from './pages/AdminShipments';
 import AdminCreateShipment from './pages/AdminCreateShipment';
 import AdminShipmentDetail from './pages/AdminShipmentDetail';
 import AdminPhysicalInventory from './pages/AdminPhysicalInventory';
+import AdminInventoryMovements from './pages/AdminInventoryMovements';
 import DebugEnv from './pages/DebugEnv';
 import Maintenance from './pages/Maintenance';
 import useMaintenanceMode from './hooks/useMaintenanceMode';
@@ -74,6 +75,7 @@ function App() {
             <Route path="/ckk-secure-admin/shipments/create" element={<AdminCreateShipment />} />
             <Route path="/ckk-secure-admin/shipments/:id" element={<AdminShipmentDetail />} />
             <Route path="/ckk-secure-admin/physical-inventory" element={<AdminPhysicalInventory />} />
+            <Route path="/ckk-secure-admin/inventory-movements" element={<AdminInventoryMovements />} />
             <Route path="/debug-env" element={<DebugEnv />} />
 
             {/* Public Routes - gated by maintenance mode */}

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import '../styles/ArtworkSearchSelect.css';
 
 const STATUS_LABELS = {
   NEEDS_REVIEW: 'Needs review',

@@ -246,10 +246,25 @@ export const inventoryAPI = {
     return response.data;
   },
 
-  getInventoryMovements: async (physicalInventoryId = null) => {
-    const response = await api.get('/admin/inventory-movements', {
-      params: physicalInventoryId ? { physical_inventory_id: physicalInventoryId } : {},
-    });
+  // Accepts the original numeric physical-inventory id, or (ARCH-INV-10 CP2) a filter object:
+  // { physical_inventory_id, artwork_id, movement_type, date_from, date_to, limit, offset }.
+  // Blank filter values are omitted.
+  getInventoryMovements: async (filtersOrPiId = null) => {
+    let params = {};
+    if (filtersOrPiId && typeof filtersOrPiId === 'object') {
+      params = Object.fromEntries(
+        Object.entries(filtersOrPiId).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+      );
+    } else if (filtersOrPiId) {
+      params = { physical_inventory_id: filtersOrPiId };
+    }
+    const response = await api.get('/admin/inventory-movements', { params });
+    return response.data;
+  },
+
+  // ARCH-INV-10 CP2: read-only availability warnings (DEPLETED / UNTRACKED) for public IN_STOCK artworks.
+  getInventoryAlerts: async () => {
+    const response = await api.get('/admin/inventory-alerts');
     return response.data;
   },
 

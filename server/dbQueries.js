@@ -1,5 +1,6 @@
 const { pool }  = require('./db');
 const { calculateUsdPrice } = require('./priceUtils');
+const { classifyAvailability } = require('./inventoryAvailability');
 
 // User functions
 async function getUsers() {
@@ -1603,9 +1604,11 @@ async function getPhysicalInventoryAdmin(shipmentId = null) {
   const result = await pool.query(`
     SELECT pi.*,
            a.title AS artwork_title, a.sku AS artwork_sku,
+           asz.size_label AS size_label,
            s.reference_number AS shipment_reference
     FROM physical_inventory pi
     JOIN artworks a ON a.id = pi.artwork_id
+    LEFT JOIN artwork_sizes asz ON asz.id = pi.artwork_size_id
     LEFT JOIN shipments s ON s.id = pi.shipment_id
     ${whereClause}
     ORDER BY pi.created_at DESC
@@ -1711,21 +1714,118 @@ async function getPhysicalInventorySummaryForArtwork(artworkId) {
   return result.rows;
 }
 
-async function getInventoryMovementsAdmin(physicalInventoryId = null) {
-  const query = physicalInventoryId
-    ? `SELECT im.*, a.title AS artwork_title
-       FROM inventory_movements im
-       LEFT JOIN artworks a ON a.id = im.artwork_id
-       WHERE im.physical_inventory_id = $1
-       ORDER BY im.created_at DESC
-       LIMIT 500`
-    : `SELECT im.*, a.title AS artwork_title
-       FROM inventory_movements im
-       LEFT JOIN artworks a ON a.id = im.artwork_id
-       ORDER BY im.created_at DESC
-       LIMIT 500`;
-  const result = await pool.query(query, physicalInventoryId ? [physicalInventoryId] : []);
+// ARCH-INV-10 CP2: filterable, human-readable movement history (read-only).
+//
+// `filters` is the object from inventoryMovementFilters.parseMovementFilters:
+//   { physicalInventoryId, artworkId, movementType, dateFrom, dateTo, limit, offset }
+// For backward compatibility a bare number (the old physical_inventory_id argument) or
+// null/undefined is also accepted; with no filters the result is the newest 500 movements,
+// exactly as before.
+//
+// All filters are applied in SQL BEFORE LIMIT/OFFSET, so a narrow filter can never lose
+// matching historical rows to newer unrelated ones. Rows are ordered newest first
+// (created_at, then id as a stable tie-break).
+//
+// Movements are append-only history. A NULL physical_inventory_id means the physical
+// inventory record the event referred to no longer exists (its link was cleared when the record
+// was removed, e.g. a draft shipment item was deleted). Such rows are returned unchanged with
+// physical_inventory_linked = false; no inventory identity is invented for them.
+async function getInventoryMovementsAdmin(filtersOrPiId = null) {
+  const f = (filtersOrPiId !== null && typeof filtersOrPiId === 'object')
+    ? filtersOrPiId
+    : { physicalInventoryId: filtersOrPiId || null };
+
+  const where = [];
+  const params = [];
+  const add = (sqlWithPlaceholder, value) => {
+    params.push(value);
+    where.push(sqlWithPlaceholder.replace('$?', `$${params.length}`));
+  };
+
+  if (f.physicalInventoryId) add('im.physical_inventory_id = $?', f.physicalInventoryId);
+  if (f.artworkId)           add('im.artwork_id = $?', f.artworkId);
+  if (f.movementType)        add('im.movement_type = $?', f.movementType);
+  if (f.dateFrom)            add('im.created_at >= $?::date', f.dateFrom);
+  if (f.dateTo)              add("im.created_at < ($?::date + 1)", f.dateTo);
+
+  const limit = f.limit || 500;
+  const offset = f.offset || 0;
+  params.push(limit, offset);
+  const limitIdx = params.length - 1;
+  const offsetIdx = params.length;
+
+  // The CASE guards make the id casts safe: reference_id is free text, so it is only cast
+  // when the reference type says it is a numeric id and the value looks numeric.
+  const sql = `
+    SELECT im.*,
+           a.title AS artwork_title, a.sku AS artwork_sku,
+           (im.physical_inventory_id IS NOT NULL) AS physical_inventory_linked,
+           pi.status AS physical_inventory_status,
+           asz.size_label AS size_label,
+           s.id AS shipment_id, s.reference_number AS shipment_reference,
+           o.id AS order_request_id, o.status AS order_request_status
+    FROM inventory_movements im
+    LEFT JOIN artworks a ON a.id = im.artwork_id
+    LEFT JOIN physical_inventory pi ON pi.id = im.physical_inventory_id
+    LEFT JOIN artwork_sizes asz ON asz.id = pi.artwork_size_id
+    LEFT JOIN shipments s ON s.id = CASE
+      WHEN im.reference_type = 'shipment' AND im.reference_id ~ '^[0-9]{1,9}$'
+      THEN im.reference_id::int END
+    LEFT JOIN order_requests o ON o.id = CASE
+      WHEN im.reference_type = 'order_request' AND im.reference_id ~ '^[0-9]{1,9}$'
+      THEN im.reference_id::int END
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY im.created_at DESC, im.id DESC
+    LIMIT $${limitIdx} OFFSET $${offsetIdx}`;
+
+  const result = await pool.query(sql, params);
   return result.rows;
+}
+
+// ARCH-INV-10 CP2: availability warnings for publicly listed IN_STOCK artworks (read-only).
+//
+// Runs in a single READ ONLY / REPEATABLE READ transaction, so (a) the four queries see one
+// consistent snapshot and (b) the database itself rejects any attempt to write. Classification
+// rules live in inventoryAvailability.js. Nothing here changes inventory, movements, artwork
+// status/visibility or orders.
+async function getInventoryAvailabilityWarningsAdmin() {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+
+    const publicSql =
+      "SELECT id FROM artworks WHERE status = 'IN_STOCK' AND show_on_website = true";
+
+    const artworks = (await client.query(
+      `SELECT id, title, sku, status FROM artworks
+       WHERE status = 'IN_STOCK' AND show_on_website = true`
+    )).rows;
+    const sizes = (await client.query(
+      `SELECT id, artwork_id, size_label FROM artwork_sizes
+       WHERE artwork_id IN (${publicSql})
+       ORDER BY price ASC, id ASC`
+    )).rows;
+    const piCounts = (await client.query(
+      `SELECT artwork_id, artwork_size_id, status, COUNT(*)::int AS n
+       FROM physical_inventory
+       WHERE artwork_id IN (${publicSql})
+       GROUP BY artwork_id, artwork_size_id, status`
+    )).rows;
+    const movementCounts = (await client.query(
+      `SELECT artwork_id, COUNT(*)::int AS n
+       FROM inventory_movements
+       WHERE artwork_id IN (${publicSql})
+       GROUP BY artwork_id`
+    )).rows;
+
+    await client.query('COMMIT');
+    return classifyAvailability({ artworks, sizes, piCounts, movementCounts });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 module.exports = {
@@ -1779,6 +1879,7 @@ module.exports = {
   getPhysicalInventoryAdmin,
   getPhysicalInventorySummaryForArtwork,
   getInventoryMovementsAdmin,
+  getInventoryAvailabilityWarningsAdmin,
   ALLOWED_SHIPMENT_STATUSES_CREATE,
   ALLOWED_SHIPMENT_STATUSES_UPDATE,
   createShipmentAdmin,

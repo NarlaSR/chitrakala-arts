@@ -12,6 +12,7 @@ const sharp = require('sharp');
 const { initializeDatabase, isDatabaseConfigured, pool } = require('./db');
 const db = require('./dbQueries');
 const { parseShipmentItemInput } = require('./shipmentItemInput');
+const { parseMovementFilters } = require('./inventoryMovementFilters');
 const { calculateUsdPrice, getPriceForCountry } = require('./priceUtils');
 const { maybeGenerateSku } = require('./skuUtils');
 
@@ -2419,20 +2420,35 @@ app.patch('/api/admin/physical-inventory/:id/status', authenticateToken, async (
   }
 });
 
-// GET /api/admin/inventory-movements — admin only. Optional ?physical_inventory_id= filter.
+// GET /api/admin/inventory-movements — admin only. Read-only movement history.
+// Optional filters (all applied before the limit): physical_inventory_id, artwork_id,
+// movement_type, date_from / date_to (YYYY-MM-DD, inclusive), limit (1–500, default 500), offset.
+// With no query parameters the response is the newest 500 movements, as before ARCH-INV-10 CP2.
 app.get('/api/admin/inventory-movements', authenticateToken, async (req, res) => {
   try {
-    const physicalInventoryId = req.query.physical_inventory_id
-      ? Number(req.query.physical_inventory_id)
-      : null;
-    if (physicalInventoryId !== null && !Number.isInteger(physicalInventoryId)) {
-      return res.status(400).json({ error: 'Invalid physical_inventory_id' });
+    const parsed = parseMovementFilters(req.query);
+    if (!parsed.ok) {
+      return res.status(400).json({ error: parsed.error });
     }
-    const movements = await db.getInventoryMovementsAdmin(physicalInventoryId || null);
+    const movements = await db.getInventoryMovementsAdmin(parsed.filters);
     res.json(movements);
   } catch (error) {
     console.error('Error fetching inventory movements:', error);
     res.status(500).json({ error: 'Failed to fetch inventory movements' });
+  }
+});
+
+// GET /api/admin/inventory-alerts — admin only. Read-only availability warnings for publicly
+// listed IN_STOCK artworks: DEPLETED (tracked before, zero AVAILABLE units) and UNTRACKED
+// (no physical inventory history; informational). Per-size for artworks with size variants.
+// Never changes inventory, movements, artwork status/visibility or orders.
+app.get('/api/admin/inventory-alerts', authenticateToken, async (req, res) => {
+  try {
+    const alerts = await db.getInventoryAvailabilityWarningsAdmin();
+    res.json({ generated_at: new Date().toISOString(), ...alerts });
+  } catch (error) {
+    console.error('Error fetching inventory alerts:', error);
+    res.status(500).json({ error: 'Failed to fetch inventory alerts' });
   }
 });
 

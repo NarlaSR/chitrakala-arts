@@ -1,0 +1,200 @@
+/* ─── AdminInventoryMovements.css ──────────────────────────────── */
+
+.admin-inventory-movements {
+  min-height: 100vh;
+  background-color: var(--bg-light);
+}
+
+.aim-content {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 2rem;
+}
+
+.aim-intro {
+  color: var(--text-light, #666);
+  font-size: 0.9rem;
+  margin: 0 0 1rem;
+}
+
+.aim-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  align-items: flex-end;
+  background: var(--white, #fff);
+  border: 1.5px solid var(--border-color, #e5e5e5);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.aim-field {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.aim-field--wide {
+  flex: 2 1 280px;
+}
+
+.aim-field--small {
+  flex: 0 0 100px;
+}
+
+.aim-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-dark, #2c2c2c);
+  margin-bottom: 0.3rem;
+}
+
+.aim-input {
+  padding: 0.5rem 0.75rem;
+  border: 1.5px solid var(--border-color, #e5e5e5);
+  border-radius: 6px;
+  font-size: 0.9rem;
+  color: var(--text-dark, #2c2c2c);
+  background: var(--white, #fff);
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.aim-input:focus {
+  outline: none;
+  border-color: var(--primary-color, #8b4513);
+}
+
+.aim-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.aim-error {
+  background: #fee2e2;
+  border-left: 4px solid #ef4444;
+  color: #991b1b;
+  padding: 0.75rem 1.25rem;
+  border-radius: 0 6px 6px 0;
+  margin-bottom: 1.25rem;
+  font-weight: 500;
+}
+
+.aim-loading,
+.aim-empty {
+  padding: 3rem;
+  text-align: center;
+  color: var(--text-light, #666);
+  font-size: 1.05rem;
+}
+
+.aim-count {
+  font-size: 0.85rem;
+  color: var(--text-light, #666);
+  margin-bottom: 0.5rem;
+}
+
+.aim-table-wrap {
+  overflow-x: auto;
+  background: var(--white, #fff);
+  border: 1.5px solid var(--border-color, #e5e5e5);
+  border-radius: 10px;
+}
+
+.aim-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.aim-table th {
+  text-align: left;
+  padding: 0.6rem 0.75rem;
+  background: #f8f5f1;
+  color: var(--text-dark, #2c2c2c);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.aim-table td {
+  padding: 0.55rem 0.75rem;
+  border-top: 1px solid var(--border-color, #e5e5e5);
+  vertical-align: top;
+}
+
+.aim-row-historical {
+  background: #fafafa;
+}
+
+.aim-td-date {
+  white-space: nowrap;
+}
+
+.aim-td-center {
+  text-align: center;
+}
+
+.aim-td-notes {
+  max-width: 280px;
+  overflow-wrap: anywhere;
+}
+
+.aim-sku {
+  display: block;
+  font-family: monospace;
+  font-size: 0.75rem;
+  color: var(--text-light, #666);
+}
+
+.aim-muted {
+  color: var(--text-light, #666);
+}
+
+.aim-removed {
+  display: inline-flex;
+  flex-direction: column;
+  color: var(--text-light, #666);
+  font-style: italic;
+  cursor: help;
+}
+
+.aim-removed-note {
+  font-size: 0.72rem;
+}
+
+.aim-type {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.aim-type-created { background: #e0f2fe; color: #0369a1; }
+.aim-type-shipped,
+.aim-type-received,
+.aim-type-inspected { background: #fef9c3; color: #854d0e; }
+.aim-type-reserved { background: #ede9fe; color: #5b21b6; }
+.aim-type-reservation_released { background: #f3e8ff; color: #6b21a8; }
+.aim-type-sold { background: #dcfce7; color: #166534; }
+.aim-type-damaged { background: #fee2e2; color: #991b1b; }
+
+.aim-more {
+  text-align: center;
+  margin-top: 1rem;
+}
+
+.aim-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary-color, #8b4513);
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: 0.9rem;
+}

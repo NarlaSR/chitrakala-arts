@@ -458,3 +458,25 @@
 .rq-btn-warn-proceed:hover {
   background: #92400e;
 }
+
+/* ── ARCH-INV-10 CP2: legacy quantity is de-emphasized (not authoritative) ── */
+
+.rq-td-legacy {
+  color: var(--text-light, #666);
+  opacity: 0.7;
+  font-style: italic;
+}
+
+.rq-legacy-field input[readonly] {
+  background: #f3f4f6;
+  color: #6b7280;
+  cursor: not-allowed;
+}
+
+.rq-legacy-hint {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-light, #666);
+}

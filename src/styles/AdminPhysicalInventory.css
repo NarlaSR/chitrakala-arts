@@ -161,3 +161,42 @@
 .pi-status-sold       { background: #d1fae5; color: #065f46; }
 .pi-status-damaged    { background: #fee2e2; color: #991b1b; }
 .pi-status-archived   { background: #e5e7eb; color: #374151; }
+
+/* ── ARCH-INV-10 CP2: scope banner and row links ─────────────────────────── */
+
+.pi-scope-banner {
+  background: #eff6ff;
+  border-left: 4px solid #3b82f6;
+  color: #1e3a8a;
+  padding: 0.6rem 1rem;
+  border-radius: 0 6px 6px 0;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
+.pi-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary-color, #8b4513);
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.pi-td-links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.pi-td-links a {
+  color: var(--primary-color, #8b4513);
+}
+
+.pi-no-shipment {
+  color: var(--text-light, #666);
+  font-style: italic;
+}
