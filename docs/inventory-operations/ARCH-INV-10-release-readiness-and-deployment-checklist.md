@@ -90,6 +90,30 @@ Starting the backend runs `initializeDatabase()` in `server/db.js`, then default
 - **A default Admin may be created in an empty database** (only when the users table is empty and `DEFAULT_ADMIN_PASSWORD` is set).
 - **Starting the backend against shared staging is therefore not read-only.** Do not use it to "just look". Use direct PostgreSQL read-only inspection instead: see the [staging schema verification procedure](ARCH-INV-10-staging-schema-verification-procedure.md).
 
+### 2.7 Staging Gate 2 — read-only schema verification (recorded; **PASS WITH EXCEPTIONS**)
+
+Catalog-only comparison of the Railway **staging** schema (PostgreSQL 18.6, SSL required, read-only session, rejected-write probe confirmed with SQLSTATE 25006) against local `chitrakala_dev` (18.4). No application was started and no business table was read.
+
+- **Result:** columns, primary/foreign keys and delete rules, status and movement-type checks (8 shipment states, 13 movement types), indexes, and the absence of triggers/functions were **identical**, apart from one object.
+- **`uq_ori_physical_inventory_id`** (`UNIQUE (physical_inventory_id)` on `order_request_items`, ARCH-INV-08) **is present on staging** and matches `server/dbMigration/migrate_arch_inv08_reservation_constraint.sql`. **Local `chitrakala_dev` does not have it** (the migration was never applied locally).
+- **Exceptions:** (1) staging identity rests on the owner's confirmation at run time (the database name `railway` alone does not distinguish environments); (2) the local development database lacks the ARCH-INV-08 constraint; (3) the committed verification procedure's query B uses `order by 1::text`, which sorts by a constant (the Gate 2 pack used a deterministic sort instead).
+
+### 2.8 Staging Gate 2.1 — reservation constraint validation (recorded; **CLOSED**)
+
+Run on a **disposable local scratch database** (`chitrakala_scratch_g21_*`, loopback only): schema-only copy of `chitrakala_dev`, the ARCH-INV-08 migration applied to the scratch database only, definition and index verified identical to the staging capture, then dropped. `chitrakala_dev` was fingerprinted (row counts and hashes, constraint and index hashes) before and after and was **unchanged**. No staging or production system was touched.
+
+| Group | Where the tests live | Result |
+|---|---|---|
+| Existing regression suites (eight files, serial `--test-concurrency=1`) | Committed in the repository | **219 / 0 / 0** |
+| Reservation-conflict tests, `server/tests/arch_inv10_reservation_conflict.test.js` (5 wiring + 4 HTTP) | **Committed in the repository** | **9 / 0 / 0** |
+| Gate 2.1 constraint tests (8) | **Scratchpad only, not committed** (owner-run harness outside the repository) | **8 / 0 / 0** |
+| **Total** | | **236 / 0 / 0** |
+
+- **Finding and fix:** a database unique violation (`23505`, constraint `uq_ori_physical_inventory_id`) reaching the reserve route was returned as **HTTP 500**. The route now maps **only that exact constraint** to **HTTP 409** `{"code":"PI_ALREADY_RESERVED"}` with a non-sensitive message; any other `23505` and every other error is unchanged. Transaction rollback is unchanged, and the database constraint remains the final integrity guard.
+- **Verified behaviour:** the corrupted-state reservation (unit AVAILABLE but still linked) returns 409 `PI_ALREADY_RESERVED` with every inventory and order table byte-identical afterwards; a normal duplicate still returns 409 `PI_NOT_AVAILABLE`; two concurrent reservations of one unit give exactly one winner and one `PI_NOT_AVAILABLE`; release and re-reserve work; direct SQL still fails with `23505`; multiple NULL `physical_inventory_id` values remain permitted.
+- **Isolation note:** the HTTP part of the committed test file runs only against a loopback `chitrakala_scratch_*` database that already has the ARCH-INV-08 constraint; otherwise it is skipped. The earlier Gate 1 scratch copy came from a database without the constraint, so its reservation tests exercised application logic only; Gate 2.1 closes that gap.
+- **Remaining:** **staging application validation (Gate 3, B-3)** is still open; local `chitrakala_dev` still lacks the migration (a separately approved step); B-1, B-2, P-1 and R-3 are unchanged.
+
 ## 3. Release-readiness matrix
 
 *Status key:* **V-L** verified locally (recorded evidence) · **P** partially verified · **NV** not verified in any shared environment. "Staging" and "Production" are **not yet exercised for this release** in every row.

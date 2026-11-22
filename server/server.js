@@ -2261,6 +2261,14 @@ app.post('/api/admin/order-requests/:id/reserve', authenticateToken, async (req,
     if (error.code === 'PI_NOT_AVAILABLE' || error.code === 'SIZE_AMBIGUOUS') {
       return res.status(409).json({ error: error.message, code: error.code });
     }
+    // Database backstop (ARCH-INV-08): the unit is already linked to another order item. The transaction
+    // has already been rolled back. Only this exact constraint is mapped; any other 23505 stays a 500.
+    if (error.code === '23505' && error.constraint === 'uq_ori_physical_inventory_id') {
+      return res.status(409).json({
+        error: 'This physical inventory unit is already linked to another order request item.',
+        code: 'PI_ALREADY_RESERVED',
+      });
+    }
     console.error('Error reserving physical inventory:', error);
     res.status(500).json({ error: 'Failed to reserve physical inventory' });
   }
