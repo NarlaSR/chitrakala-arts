@@ -276,13 +276,14 @@ These are not hidden defects; plan around them.
 3. **Shipment statuses go step by step**, and **Closed** cannot be chosen in the screen.
 4. **Tracking number and ship date have no input field, and shipment notes cannot be edited after creation.**
 5. **A unit's size and an order line's size cannot be edited** in the screens. Correcting one needs removing and re-adding a draft item, cancelling/re-submitting a request, or an approved data repair.
-6. **Cancelling a shipment does not touch its units.**
+6. **Cancelling a shipment does not touch its units.** *Caution:* the units created for a cancelled shipment stay **Pending Shipment** (they do not disappear and are not archived). Do not cancel a shipment expecting its stock records to be cleaned up; check Physical Inventory afterwards and ask before cancelling.
 7. **One unit is reserved per order line** (the public site always requests 1).
 8. **Artwork creation is not one atomic step.** A database failure at exactly the wrong moment could leave a new artwork without its sizes (it would be hidden).
 9. **Direct reload of the Dashboard** returns you to the sign-in page even though you are still signed in; open pages through the menu or sign in again.
 10. **Admin header buttons do not wrap** on narrow screens.
 11. Sold-out artworks **stay In Stock** until you change them.
-12. **Production data from before the size fix may have missing size links**; see the [audit plan](ARCH-INV-10-production-size-integrity-audit-plan.md). The four artworks in SHIP-2026-001 had no sizes when last checked.
+12. **Removing an item from a Draft shipment deletes its pieces, but the history stays.** The permanent Inventory Movements log keeps the "created" entries, shown as not linked to a piece. This is expected and nothing is lost; do not be alarmed by unlinked "created" rows after you remove a Draft item. Removal is not possible after Ready to Ship.
+13. **Production data from before the size fix may have missing size links**; see the [audit plan](ARCH-INV-10-production-size-integrity-audit-plan.md). The four artworks in SHIP-2026-001 had no sizes when last checked.
 
 ## 12. Data-integrity safeguards (what protects you)
 

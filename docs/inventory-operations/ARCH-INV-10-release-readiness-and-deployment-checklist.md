@@ -41,7 +41,8 @@ Everything below is **recorded evidence from the development sessions**. **It wa
 | **Total** | | **195 / 0 / 0** | |
 
 How to read the evidence:
-- The 195/195 figure is the **previously recorded** full result. Per-suite results were also recorded individually at each checkpoint.
+- **All database integration suites must run serially: `node --test --test-concurrency=1 <files>`.** Several suites fingerprint rows they do not own, so concurrent runs against one database collide (a concurrent run in Gate 1 failed 4 suites; the serial run passed everything).
+- The 195/195 figure is the **previously recorded** full result (seven suites, above). Per-suite results were also recorded individually at each checkpoint.
 - Each new suite fingerprints every pre-existing row of the tables it uses before and after, and fails if anything changed; recorded fixture-leftover counts were all zero.
 - **Mutation checks** were recorded for INV-SIZE-01 (6 of 7 key tests fail against the pre-fix code) and CP2.6 (4 static/wiring tests fail against the pre-fix code).
 - **Limits:** the tests are data-layer and static source checks. There are **no automated HTTP-level or front-end tests**; the front end is checked by linting plus the manual validations below. The development database also holds pre-existing local records, which is why the isolation fingerprint exists.
@@ -62,6 +63,32 @@ Against a **disposable local scratch database** (schema-only copy, synthetic dat
 ### 2.4 Earlier phases (already in `main`)
 
 ARCH-INV-03 to -09, WEB-VIS, WEB-PUB-01, ORD-01 to -04: each has a results document recording local and, for several, staging validation and production read-only smoke (for example ARCH-INV-06 and ARCH-INV-07 results). They are the evidence base for the shipment, receiving, publishing-safeguard and order behavior that CP1–CP2.6 build on.
+
+### 2.5 Staging Gate 1 — local full-lifecycle rehearsal (recorded; **not** staging validation)
+
+A **local, isolated rehearsal** on a disposable scratch database (schema-only copy of the local development database, loopback only, dropped afterwards). The real backend was started against it and driven over HTTP. **No staging or production system was touched.**
+
+| Suite | File | Pass / fail / skipped |
+|---|---|---|
+| Previously recorded suites (section 2.1) | seven files | 195 / 0 / 0 |
+| Shipment lifecycle (new) | `arch_inv10_shipment_lifecycle.test.js` | 24 / 0 / 0 |
+| **Final serial run (`--test-concurrency=1`)** | eight files | **219 / 0 / 0** |
+
+- **Covered:** synthetic sized and unsized artworks; Draft shipment and item add (units + CREATED movements); Ready to Ship (one-way); Shipped, In Transit, Customs, Delivered with unit cascades; inspection, Damaged, Available; publication safeguard; public order request; reserve, release, re-reserve; fulfil and Sold; movement history; Depleted / Untracked warnings; size-edit history preservation; shipment and order cancellation.
+- **Negative tests** assert that every rejected request leaves all eight inventory/order tables byte-identical (before/after hash): skipped or backwards statuses, repeated transitions, item changes outside Draft, wrong artwork/size pairs, duplicates, double or mismatched reservations, fulfilling an unreserved or non-confirmed order, terminal-order changes, removing an in-use size, NULL-size ambiguity.
+- **Result:** no newly identified application integrity defects. Two first-run failures were mistakes in the new tests and were corrected.
+- **Isolation:** the suite refuses to run (it skips) unless `DATABASE_URL` is a loopback host and the database name starts with `chitrakala_scratch_`. The development database fingerprint was unchanged afterwards.
+- **Still pending:** **staging application validation** and the **production size-integrity audit** (B-1, B-3 stay open).
+
+### 2.6 Backend startup is not read-only (applies to any staging or production start)
+
+Starting the backend runs `initializeDatabase()` in `server/db.js`, then default-admin setup, with no way to skip it:
+
+- It executes schema initialization **and writes**: `CREATE TABLE IF NOT EXISTS` for the base tables and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` on artworks, about and settings.
+- **Default settings may be inserted** (pricing and app settings rows).
+- **Category upserts may update existing rows**: `INSERT INTO categories ... ON CONFLICT (id) DO UPDATE` can overwrite the name, description, order or image of existing categories.
+- **A default Admin may be created in an empty database** (only when the users table is empty and `DEFAULT_ADMIN_PASSWORD` is set).
+- **Starting the backend against shared staging is therefore not read-only.** Do not use it to "just look". Use direct PostgreSQL read-only inspection instead: see the [staging schema verification procedure](ARCH-INV-10-staging-schema-verification-procedure.md).
 
 ## 3. Release-readiness matrix
 
@@ -92,7 +119,7 @@ ARCH-INV-03 to -09, WEB-VIS, WEB-PUB-01, ORD-01 to -04: each has a results docum
 |---|---|---|---|
 | **B-1** | **Production size-integrity audit not yet run.** Historical saves may have nulled size links; the four SHIP-2026-001 artworks had no sizes when last checked | Sized stock must not enter SHIP-2026-001 on top of unknown damage | Audit plan executed with authorization; results filed |
 | **B-2** | **ARCH-INV-10 is not deployed.** Production still runs code in which saves can detach sizes and the Dashboard can hide artworks | The protections only exist after release | Deployment sequence steps 1–7 |
-| **B-3** | **No staging validation of this release** (local evidence only) | Earlier phases were staged before production | Deployment step 3, or an owner-signed waiver |
+| **B-3** | **No staging validation of this release** (local evidence only; Gate 1 was a local rehearsal, not staging) | Earlier phases were staged before production | Deployment step 3, or an owner-signed waiver |
 
 ### 4.1a Pending items — **not** blockers to committing documentation or beginning staging
 
@@ -196,7 +223,7 @@ Invoice generation and shipment export (ARCH-INV-11 candidate), a legacy-stock b
 
 ## 8. Further validation proposed (each needs separate approval)
 
-1. **End-to-end lifecycle rehearsal on a disposable scratch database** — one synthetic shipment taken through every status, receipt, inspection, publication, order, reserve, fulfill and the warnings, through the real screens (closes the gap that no single run covers the full chain).
+1. **End-to-end lifecycle rehearsal on a disposable scratch database** — **DONE locally in Staging Gate 1 (section 2.5, API-level, 24 tests).** Original proposal: one synthetic shipment taken through every status, receipt, inspection, publication, order, reserve, fulfill and the warnings, through the real screens (closes the gap that no single run covers the full chain).
 2. **Staging rehearsal** of reconciliation steps 3–8 with synthetic items.
 3. A **shipment/unit transition-map automated test** and basic **HTTP-level smoke tests** (small, no server in tests beyond an in-process app) — improves future regression safety.
 4. The **production read-only audit** and **read-only smoke tests** when the owner authorizes them.
