@@ -10,6 +10,7 @@ const { Resend } = require('resend');
 const { rateLimit } = require('express-rate-limit');
 const sharp = require('sharp');
 const { initializeDatabase, isDatabaseConfigured, pool } = require('./db');
+const { evaluateSkipDbInit } = require('./startupOptions');
 const db = require('./dbQueries');
 const { parseShipmentItemInput } = require('./shipmentItemInput');
 const { parseMovementFilters } = require('./inventoryMovementFilters');
@@ -2638,11 +2639,20 @@ app.use((req, res) => {
 // Initialize database and start server
 const startServer = async () => {
   try {
-    console.log('Initializing database...');
-    await initializeDatabase();
-    console.log('Running data migration...');
-    // Migration will be run separately
-    await initializeDefaultAdmin();
+    // Opt-in only (SKIP_DB_INIT=true): controlled validation runs against an already-initialized database.
+    // Unset/empty/"false" keep the normal startup below exactly as before; any other value aborts startup.
+    // This does NOT make the connection read-only.
+    // An invalid non-empty value throws here, before any database work or listening (caught below -> exit 1).
+    const dbInit = evaluateSkipDbInit(process.env);
+    if (dbInit.skip) {
+      console.warn('⚠️  SKIP_DB_INIT=true: database initialization and default admin setup are INTENTIONALLY SKIPPED. The existing database connection is used as-is (this does not make it read-only).');
+    } else {
+      console.log('Initializing database...');
+      await initializeDatabase();
+      console.log('Running data migration...');
+      // Migration will be run separately
+      await initializeDefaultAdmin();
+    }
 
     app.listen(PORT, () => {
       console.log(`✅ Server running on port ${PORT}`);

@@ -114,6 +114,21 @@ Run on a **disposable local scratch database** (`chitrakala_scratch_g21_*`, loop
 - **Isolation note:** the HTTP part of the committed test file runs only against a loopback `chitrakala_scratch_*` database that already has the ARCH-INV-08 constraint; otherwise it is skipped. The earlier Gate 1 scratch copy came from a database without the constraint, so its reservation tests exercised application logic only; Gate 2.1 closes that gap.
 - **Remaining:** **staging application validation (Gate 3, B-3)** is still open; local `chitrakala_dev` still lacks the migration (a separately approved step); B-1, B-2, P-1 and R-3 are unchanged.
 
+### 2.9 Gate 3A — safe startup option validation (recorded; **local only, does NOT close B-3**)
+
+Adds an opt-in, fail-closed `SKIP_DB_INIT` switch (`server/startupOptions.js`, wired in `server/server.js`). Unset, empty or `false` keeps the previous startup exactly (database initialization, then default-admin setup). `true` skips both. Any other non-empty value aborts startup (exit 1) before any database work or listening, and the error never echoes the value. The switch does **not** make the connection read-only; read-only is enforced separately by the database session (`PGOPTIONS=-c default_transaction_read_only=on`).
+
+Validated by an owner-run harness against a **disposable local scratch database** (`chitrakala_scratch_g3_*`, loopback only, dropped afterwards; the harness lives in the scratchpad, outside the repository). **16 / 16 checks passed:**
+
+- **Fail closed (2):** invalid values (`tru`, `1`) exit 1 with no init, no listening and an identical database.
+- **Skip (3):** startup works, nothing seeded, health 200, categories 200, unauthenticated admin 401, whole-database fingerprint unchanged.
+- **Normal (3):** init runs and seeds the scratch database, admin login 200, `" False "` behaves as normal and a repeat start is idempotent.
+- **Read-only (8):** the application's own pool (`server/db.js`) honours `PGOPTIONS` (`transaction_read_only=on`; `CREATE TEMP` and `UPDATE` fail with SQLSTATE `25006`), the control without it is writable, the backend starts with skip + read-only, login and read endpoints return 200 (`/api/settings` 404 on the empty schema), no hidden writers during reads, a write attempt returns HTTP 500 with `25006` in the log, and the fingerprint is unchanged.
+
+`chitrakala_dev` fingerprint was unchanged and the scratch database was removed (0 remaining). The DB-free unit/wiring tests are `server/tests/arch_inv10_startup_options.test.js` (16 tests).
+
+- **Scope:** this is **local validation on a synthetic schema only**. It does **not** close **B-3**; staging application validation (Gate 3B) remains open and needs separate approval. Default production startup is unchanged when `SKIP_DB_INIT` is unset.
+
 ## 3. Release-readiness matrix
 
 *Status key:* **V-L** verified locally (recorded evidence) · **P** partially verified · **NV** not verified in any shared environment. "Staging" and "Production" are **not yet exercised for this release** in every row.
