@@ -604,12 +604,20 @@ describe('ARCH-INV-10 CP2 — movement history and availability warnings', () =>
       assert.equal(art.show_on_website, true);
     });
 
-    it('D4: last unit damaged => DEPLETED (DAMAGED); recovery DAMAGED -> AVAILABLE clears it', async () => {
+    it('D4: last unit damaged => DEPLETED (DAMAGED); recovery (Gate 3A D4: re-inspection, documented inspection, then AVAILABLE) clears it', async () => {
       await db.updatePhysicalInventoryStatusAdmin(ids.piDamaged, 'DAMAGED', 'cp2-admin', 'cracked frame');
       let res = await db.getInventoryAvailabilityWarningsAdmin();
       assert.equal(tierOf(res, ids.damaged), 'DEPLETED');
       assert.equal(findAlert(res, ids.damaged).likely_cause, 'DAMAGED');
 
+      // Approved D4: no direct DAMAGED -> AVAILABLE; the unit stays unavailable until recovery completes.
+      await assert.rejects(
+        db.updatePhysicalInventoryStatusAdmin(ids.piDamaged, 'AVAILABLE', 'cp2-admin', null),
+        (e) => e.code === 'INVALID_PI_TRANSITION');
+      assert.equal(tierOf(await db.getInventoryAvailabilityWarningsAdmin(), ids.damaged), 'DEPLETED');
+
+      await db.updatePhysicalInventoryStatusAdmin(ids.piDamaged, 'INSPECTION_REQUIRED', 'cp2-admin', null);
+      await db.updatePhysicalInventoryStatusAdmin(ids.piDamaged, 'INSPECTED', 'cp2-admin', 'frame repaired, re-inspected OK');
       await db.updatePhysicalInventoryStatusAdmin(ids.piDamaged, 'AVAILABLE', 'cp2-admin', null);
       res = await db.getInventoryAvailabilityWarningsAdmin();
       assert.equal(findAlert(res, ids.damaged), undefined);

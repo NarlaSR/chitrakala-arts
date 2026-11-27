@@ -13,11 +13,12 @@ const { initializeDatabase, isDatabaseConfigured, pool } = require('./db');
 const { evaluateSkipDbInit } = require('./startupOptions');
 const db = require('./dbQueries');
 const { parseShipmentItemInput } = require('./shipmentItemInput');
+const { SHIPMENT_TRANSITION_MAP, TERMINAL_SHIPMENT_STATUSES, allowedNextShipmentStatuses } = require('./shipmentTransitions');
 const { parseMovementFilters } = require('./inventoryMovementFilters');
 const { parseSizesPayload } = require('./artworkSizes');
 const { resolveOrderItemSize } = require('./orderRequestItems');
 const { parsePublicationFlag, resolveShowOnWebsite } = require('./publicationFlag');
-const { calculateUsdPrice, getPriceForCountry } = require('./priceUtils');
+const { calculateUsdPrice, getPriceForCountry, isInrPriceUnchanged } = require('./priceUtils');
 const { maybeGenerateSku } = require('./skuUtils');
 
 const app = express();
@@ -817,10 +818,20 @@ app.put('/api/artworks/:id', authenticateToken, upload.single('image'), async (r
         // Explicit clear → "Price on request"
         priceInr = null; priceUsd = null; fxRateUsed = null; multiplierUsed = null;
       } else {
-        priceInr = parseFloat(req.body.price);
-        priceUsd = calculateUsdPrice(priceInr, fxRate, multiplier);
-        fxRateUsed = fxRate;
-        multiplierUsed = multiplier;
+        const incomingInr = parseFloat(req.body.price);
+        // Gate 3A (W4.9): the admin form re-sends `price` on every save. If the INR price is numerically
+        // unchanged and a USD price already exists, the stored USD / FX / multiplier snapshot is kept
+        // exactly as it is — a save must never silently reprice USD at today's pricing settings.
+        // USD is recomputed only when the INR price really changes (or USD was never stored).
+        // Bulk recalculation and "Adjust USD" remain the deliberate ways to reprice.
+        if (isInrPriceUnchanged(existingArtwork, incomingInr)) {
+          priceInr = incomingInr;
+        } else {
+          priceInr = incomingInr;
+          priceUsd = calculateUsdPrice(priceInr, fxRate, multiplier);
+          fxRateUsed = fxRate;
+          multiplierUsed = multiplier;
+        }
       }
     }
     
@@ -2361,7 +2372,7 @@ app.get('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
     }
     const shipment = await db.getShipmentByIdAdmin(id);
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
-    res.json(shipment);
+    res.json({ ...shipment, allowed_next_statuses: allowedNextShipmentStatuses(shipment.status) });
   } catch (error) {
     console.error('Error fetching shipment:', error);
     res.status(500).json({ error: 'Failed to fetch shipment' });
@@ -2419,8 +2430,10 @@ app.patch('/api/admin/physical-inventory/:id/status', authenticateToken, async (
     if (!updated) return res.status(404).json({ error: 'Physical inventory item not found' });
     res.json(updated);
   } catch (error) {
-    if (error.code === 'INVALID_PI_TRANSITION') {
-      return res.status(400).json({ error: error.message });
+    if (error.code === 'INVALID_PI_TRANSITION' ||
+        error.code === 'RECOVERY_NOTES_REQUIRED' ||
+        error.code === 'RECOVERY_INSPECTION_REQUIRED') {
+      return res.status(400).json({ error: error.message, code: error.code });
     }
     console.error('Error updating physical inventory status:', error);
     res.status(500).json({ error: 'Failed to update physical inventory status' });
@@ -2461,18 +2474,9 @@ app.get('/api/admin/inventory-alerts', authenticateToken, async (req, res) => {
 
 // ─── ARCH-INV-05: Admin shipment creation and item assignment ────────────────
 
-// Forward-only transition map. Terminal states (DELIVERED, CLOSED, CANCELLED) are
-// represented by empty sets — no transitions are allowed out of them within this scope.
-const SHIPMENT_TRANSITION_MAP = {
-  DRAFT:          new Set(['READY_TO_SHIP', 'SHIPPED', 'CANCELLED']),
-  READY_TO_SHIP:  new Set(['SHIPPED', 'CANCELLED']),
-  SHIPPED:        new Set(['IN_TRANSIT']),
-  IN_TRANSIT:     new Set(['CUSTOMS']),
-  CUSTOMS:        new Set(['DELIVERED']),
-  DELIVERED:      new Set(['CLOSED']),
-  CLOSED:         new Set([]),
-  CANCELLED:      new Set([]),
-};
+// Forward-only transition map lives in ./shipmentTransitions (shared with the responses below, which
+// expose `allowed_next_statuses` so the admin UI never has to mirror the rules). CLOSED and CANCELLED
+// are terminal and read-only; DELIVERED -> CLOSED is the only way out of DELIVERED.
 
 // POST /api/admin/shipments — create a new shipment record.
 app.post('/api/admin/shipments', authenticateToken, async (req, res) => {
@@ -2518,6 +2522,14 @@ app.patch('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
     const current = await db.getShipmentByIdAdmin(id);
     if (!current) return res.status(404).json({ error: 'Shipment not found' });
 
+    // CLOSED and CANCELLED shipments are final and read-only: no status change and no field edits.
+    if (TERMINAL_SHIPMENT_STATUSES.has(current.status)) {
+      return res.status(400).json({
+        error: `This shipment is ${current.status} and is read-only; it cannot be changed.`,
+        code: 'SHIPMENT_READ_ONLY',
+      });
+    }
+
     if (status !== undefined) {
       const allowed = SHIPMENT_TRANSITION_MAP[current.status];
       if (allowed === undefined) {
@@ -2540,7 +2552,7 @@ app.patch('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
       id, { status, carrier, ...rest }, username, current.status
     );
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
-    res.json(shipment);
+    res.json({ ...shipment, allowed_next_statuses: allowedNextShipmentStatuses(shipment.status) });
   } catch (error) {
     if (error.code === '23505') {
       return res.status(409).json({ error: 'A shipment with that reference number already exists' });

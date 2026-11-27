@@ -1834,7 +1834,15 @@ async function getPhysicalInventoryAdmin(shipmentId = null) {
     SELECT pi.*,
            a.title AS artwork_title, a.sku AS artwork_sku,
            asz.size_label AS size_label,
-           s.reference_number AS shipment_reference
+           s.reference_number AS shipment_reference,
+           -- D4: the latest damage event has not yet been answered by a NEW inspection movement.
+           EXISTS (
+             SELECT 1 FROM inventory_movements d
+              WHERE d.physical_inventory_id = pi.id AND d.movement_type = 'DAMAGED'
+                AND NOT EXISTS (
+                  SELECT 1 FROM inventory_movements i
+                   WHERE i.physical_inventory_id = pi.id AND i.movement_type = 'INSPECTED' AND i.id > d.id)
+           ) AS needs_recovery_inspection
     FROM physical_inventory pi
     JOIN artworks a ON a.id = pi.artwork_id
     LEFT JOIN artwork_sizes asz ON asz.id = pi.artwork_size_id
@@ -1853,7 +1861,10 @@ const PI_TRANSITION_MAP = {
   INSPECTION_REQUIRED:  new Set(['INSPECTED', 'DAMAGED', 'ARCHIVED']),
   INSPECTED:            new Set(['AVAILABLE', 'DAMAGED', 'ARCHIVED']),
   AVAILABLE:            new Set(['DAMAGED', 'ARCHIVED']),
-  DAMAGED:              new Set(['AVAILABLE', 'ARCHIVED']),
+  // D4 (approved 2026-11-27): a damaged unit can NEVER go straight back to AVAILABLE. It must be
+  // sent for re-inspection (INSPECTION_REQUIRED), receive a NEW documented inspection (INSPECTED,
+  // notes required) and only then become AVAILABLE. An earlier inspection never satisfies this.
+  DAMAGED:              new Set(['INSPECTION_REQUIRED', 'ARCHIVED']),
   PENDING_SHIPMENT:     new Set([]),
   RESERVED:             new Set([]),
   SOLD:                 new Set([]),
@@ -1872,6 +1883,33 @@ function _piMovementNotes(fromStatus, toStatus) {
   if (toStatus === 'INSPECTION_REQUIRED') return `Status changed from ${fromStatus} to INSPECTION_REQUIRED`;
   if (toStatus === 'AVAILABLE') return `Status changed from ${fromStatus} to AVAILABLE`;
   return null;
+}
+
+// D4: true when the unit has a DAMAGED movement that no later INSPECTED movement has followed —
+// i.e. the latest damage event has not yet been answered by a NEW inspection. Movements are
+// append-only and ordered by id, so "later" is id order. Evaluated on the caller's transaction
+// client (the unit row is already locked FOR UPDATE there).
+async function _damageRecoveryState(executor, piId) {
+  const r = await executor.query(
+    `SELECT EXISTS (
+              SELECT 1 FROM inventory_movements
+               WHERE physical_inventory_id = $1 AND movement_type = 'DAMAGED') AS had_damage,
+            EXISTS (
+              SELECT 1 FROM inventory_movements d
+               WHERE d.physical_inventory_id = $1 AND d.movement_type = 'DAMAGED'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM inventory_movements i
+                    WHERE i.physical_inventory_id = $1 AND i.movement_type = 'INSPECTED' AND i.id > d.id)
+            ) AS pending`,
+    [piId]
+  );
+  return { hadDamage: r.rows[0].had_damage === true, pending: r.rows[0].pending === true };
+}
+
+function _piError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
 }
 
 async function updatePhysicalInventoryStatusAdmin(piId, newStatus, username, conditionNotes) {
@@ -1894,6 +1932,22 @@ async function updatePhysicalInventoryStatusAdmin(piId, newStatus, username, con
       throw err;
     }
 
+    // D4 damage-recovery safeguards (backend-enforced, in addition to the transition map).
+    let recovery = { hadDamage: false, pending: false };
+    if (newStatus === 'INSPECTED' || newStatus === 'AVAILABLE') {
+      recovery = await _damageRecoveryState(client, piId);
+    }
+    if (newStatus === 'INSPECTED' && recovery.pending && !conditionNotes) {
+      await client.query('ROLLBACK');
+      throw _piError('RECOVERY_NOTES_REQUIRED',
+        'This unit was damaged. A new inspection must be documented: condition_notes is required to record the recovery inspection.');
+    }
+    if (newStatus === 'AVAILABLE' && recovery.pending) {
+      await client.query('ROLLBACK');
+      throw _piError('RECOVERY_INSPECTION_REQUIRED',
+        'This unit was damaged after its last inspection. It needs a new documented inspection before it can be made available.');
+    }
+
     const dateFields = [];
     if (newStatus === 'RECEIVED') dateFields.push('received_date = CURRENT_TIMESTAMP');
     if (newStatus === 'INSPECTED') dateFields.push('inspected_date = CURRENT_TIMESTAMP');
@@ -1911,7 +1965,15 @@ async function updatePhysicalInventoryStatusAdmin(piId, newStatus, username, con
     );
 
     const movType = _piMovementType(newStatus);
-    const movNotes = _piMovementNotes(pi.status, newStatus) || conditionNotes || null;
+    let movNotes = _piMovementNotes(pi.status, newStatus) || conditionNotes || null;
+    // D4: make the recovery path self-describing in the append-only history.
+    if (pi.status === 'DAMAGED' && newStatus === 'INSPECTION_REQUIRED') {
+      movNotes = `Re-inspection required after damage (status changed from DAMAGED to INSPECTION_REQUIRED)${conditionNotes ? `: ${conditionNotes}` : ''}`;
+    } else if (newStatus === 'INSPECTED' && recovery.pending) {
+      movNotes = `Recovery inspection after damage: ${conditionNotes}`;
+    } else if (newStatus === 'AVAILABLE' && recovery.hadDamage) {
+      movNotes = `Status changed from ${pi.status} to AVAILABLE (recovered after damage; new inspection recorded)`;
+    }
 
     await client.query(
       `INSERT INTO inventory_movements

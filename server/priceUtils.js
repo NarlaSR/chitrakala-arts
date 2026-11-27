@@ -16,7 +16,25 @@
  * @returns {number} - The psychologically rounded price
  */
 function psychologicalRound(price) {
+  // NOTE (Gate 3A, decision D2 pending): despite the name and the examples above, the persisted
+  // behaviour is — and has always been — plain rounding to the nearest whole dollar. The admin
+  // preview now mirrors this exact behaviour. Any change of rounding POLICY (e.g. 9/49/99 endings)
+  // is a business decision and must not be made here silently.
   return Math.round(price);
+}
+
+/**
+ * True when `incomingInr` equals the artwork's stored INR price and a USD price is already stored.
+ * Used by the artwork update route so that re-saving an artwork without changing its INR price keeps
+ * the stored USD / fx_rate_used / multiplier_used snapshot instead of repricing at current settings.
+ */
+function isInrPriceUnchanged(existingArtwork, incomingInr) {
+  if (!existingArtwork || !Number.isFinite(incomingInr)) return false;
+  const storedInr = existingArtwork.price_inr ?? existingArtwork.price;
+  if (storedInr === null || storedInr === undefined || storedInr === '') return false;
+  const storedUsd = existingArtwork.price_usd;
+  if (storedUsd === null || storedUsd === undefined || Number(storedUsd) <= 0) return false;
+  return Math.abs(Number(storedInr) - incomingInr) < 0.005;
 }
 
 /**
@@ -89,6 +107,7 @@ function formatPrice(price, symbol) {
 
 module.exports = {
   psychologicalRound,
+  isInrPriceUnchanged,
   calculateUsdPrice,
   getPriceForCountry,
   formatPrice
