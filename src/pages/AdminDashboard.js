@@ -583,9 +583,11 @@ const AdminDashboard = () => {
                           Formula: (₹{Number(formData.price).toLocaleString('en-IN')} ÷ {pricingSettings.fx_rate}) × {pricingSettings.usd_multiplier} = ${calculatedUsd.toFixed(2)} (rounded to the nearest whole dollar)
                         </small>
                       )}
-                      <small className="usd-note">
-                        Using FX Rate: {pricingSettings.fx_rate} INR/USD | Multiplier: {pricingSettings.usd_multiplier}x
-                      </small>
+                      {usdSource !== 'stored' && (
+                        <small className="usd-note">
+                          Using FX Rate: {pricingSettings.fx_rate} INR/USD | Multiplier: {pricingSettings.usd_multiplier}x
+                        </small>
+                      )}
                     </div>
                   </div>
                 </div>

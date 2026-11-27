@@ -12,7 +12,7 @@ import { isTerminalOrderStatus, getEditableOrderStatusOptions, terminalOrderMess
 import { getNoCandidatesMessage, isMadeToOrderItem } from '../utils/reservationMessages';
 import { aboutLoadErrorKind, ABOUT_MESSAGES, hasContactDetails } from '../utils/publicContent';
 import {
-  isSessionExpiredError, markSessionExpired, consumeSessionExpired, SESSION_EXPIRED_MESSAGE,
+  isSessionExpiredError, markSessionExpired, consumeSessionExpired, peekSessionExpired, SESSION_EXPIRED_MESSAGE,
 } from '../utils/sessionExpiry';
 import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
 
@@ -215,10 +215,12 @@ describe('expired admin session messaging', () => {
     expect(isSessionExpiredError(err(409, 'Cannot change the status of a FULFILLED order'))).toBe(false);
     expect(isSessionExpiredError({})).toBe(false);
   });
-  test('the notice is shown exactly once', () => {
+  test('the notice survives repeated page mounts (peek) and is cleared once consumed on sign-in', () => {
     window.sessionStorage.clear();
     expect(consumeSessionExpired()).toBe(false);
     markSessionExpired();
+    expect(peekSessionExpired()).toBe(true);
+    expect(peekSessionExpired()).toBe(true);
     expect(consumeSessionExpired()).toBe(true);
     expect(consumeSessionExpired()).toBe(false);
     expect(SESSION_EXPIRED_MESSAGE).toMatch(/sign in again/i);

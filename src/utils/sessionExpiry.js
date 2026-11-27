@@ -18,6 +18,11 @@ export const markSessionExpired = (storage = window.sessionStorage) => {
   try { storage.setItem(SESSION_EXPIRED_KEY, '1'); } catch { /* storage unavailable */ }
 };
 
+/** Reads the flag without clearing it (safe to call from a render/initializer, which React may run twice). */
+export const peekSessionExpired = (storage = window.sessionStorage) => {
+  try { return storage.getItem(SESSION_EXPIRED_KEY) === '1'; } catch { return false; }
+};
+
 /** Reads and clears the flag so the login page shows the notice exactly once. */
 export const consumeSessionExpired = (storage = window.sessionStorage) => {
   try {
