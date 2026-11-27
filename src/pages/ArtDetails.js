@@ -3,7 +3,8 @@ import { useRequestCart } from '../context/RequestCartContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useParams, Link } from 'react-router-dom';
 import { artworksAPI, categoriesAPI } from '../services/api';
-import { getPriceForCountry, formatPrice } from '../utils/priceUtils';
+import { getPriceForCountry, formatPrice, getLinePriceLabel } from '../utils/priceUtils';
+import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
 import '../styles/ArtDetails.css';
 
 const ArtDetails = () => {
@@ -78,7 +79,7 @@ const ArtDetails = () => {
   // Add cache-busting query string to image URL
   const imageUrl = artwork.image
     ? `${artwork.image}?t=${artwork.updatedAt || Date.now()}`
-    : '/assets/images/placeholder.jpg';
+    : PLACEHOLDER_IMAGE;
 
   // Multi-size artworks require the customer to pick which size they're
   // requesting so the correct artwork_size_id (and its own price) is sent.
@@ -116,6 +117,7 @@ const ArtDetails = () => {
               src={imageUrl}
               alt={artwork.title}
               className="art-details-image"
+              onError={handleImageError}
               onContextMenu={e => e.preventDefault()}
               draggable={false}
               style={{ userSelect: 'none', pointerEvents: 'none' }}
@@ -157,15 +159,8 @@ const ArtDetails = () => {
                 {Array.isArray(artwork.sizes) && artwork.sizes.length > 0 ? (
                   <>
                     {artwork.sizes.map((sp, idx) => {
-                      let sizePrice;
-                      if (countryCode === 'IN') {
-                        sizePrice = sp.price != null ? formatPrice(sp.price, 'INR') : 'Price on request';
-                      } else if (countryCode === 'US') {
-                        sizePrice = sp.price_usd != null ? formatPrice(sp.price_usd, 'USD') : 'Price on request';
-                      } else {
-                        sizePrice = sp.price_usd != null ? formatPrice(sp.price_usd * 1.15, 'USD') : 'Price on request';
-                      }
-                      
+                      const sizePrice = getLinePriceLabel({ inr: sp.price, usd: sp.price_usd, sized: true }, countryCode);
+
                       return (
                         <li key={idx}>
                           <strong>Size:</strong> {sp.size_label} | <strong>Price:</strong> {sizePrice}
@@ -216,9 +211,8 @@ const ArtDetails = () => {
                   onChange={(e) => setSelectedSizeIdx(Number(e.target.value))}
                 >
                   {artwork.sizes.map((sp, idx) => {
-                    const optionPrice = countryCode === 'IN'
-                      ? (sp.price != null ? formatPrice(sp.price, 'INR') : 'Price on request')
-                      : (sp.price_usd != null ? formatPrice(sp.price_usd, 'USD') : 'Price on request');
+                    // Same label as the size list above (includes the international markup — Gate 3A P2).
+                    const optionPrice = getLinePriceLabel({ inr: sp.price, usd: sp.price_usd, sized: true }, countryCode);
                     return (
                       <option key={idx} value={idx}>
                         {sp.size_label} — {optionPrice}

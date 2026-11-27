@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useCurrency } from '../context/CurrencyContext';
 import { getStartingPriceForCountry, getPriceForCountry, formatPrice } from '../utils/priceUtils';
+import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
 import '../styles/ArtCard.css';
 
 // Fixed: Use full URLs from backend directly
@@ -11,7 +12,7 @@ const ArtCard = ({ artwork }) => {
   // Add cache-busting query string to image URL
   const imageUrl = artwork.image
     ? `${artwork.image}?t=${artwork.updatedAt || Date.now()}`
-    : '/assets/images/placeholder.jpg';
+    : PLACEHOLDER_IMAGE;
   
   // For multi-size artworks show "Prices from X", otherwise show single price or "Price on request"
   const startingPrice = getStartingPriceForCountry(artwork, countryCode);
@@ -32,7 +33,8 @@ const ArtCard = ({ artwork }) => {
           <img
             src={imageUrl}
             alt={artwork.title}
-            onContextMenu={e => e.preventDefault()}
+            onError={handleImageError}
+              onContextMenu={e => e.preventDefault()}
             draggable={false}
             style={{ userSelect: 'none', pointerEvents: 'none' }}
           />

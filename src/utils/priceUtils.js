@@ -132,3 +132,88 @@ export const getPriceRange = (sizes, currency = 'INR') => {
   
   return `${formatPrice(minPrice, currency)} - ${formatPrice(maxPrice, currency)}`;
 };
+
+// ─── Gate 3A remediation helpers ─────────────────────────────────────────────
+
+/** International (non-IN, non-US) display markup applied to USD prices. Existing policy; unchanged. */
+export const INTERNATIONAL_MARKUP = 1.15;
+
+/**
+ * Price label for ONE priced line (a size variant, or an artwork without sizes) for a given country.
+ * Single source of truth shared by the artwork page (size list and size selector), the request cart
+ * modal and the request confirmation page, so a customer sees the same amount and currency everywhere.
+ *
+ *   IN        -> INR price
+ *   US        -> USD price
+ *   otherwise -> USD price x INTERNATIONAL_MARKUP
+ * A sized line never falls back to the other currency (a missing price reads "Price on request").
+ * An unsized line keeps the long-standing behaviour of getPriceForCountry (including its fallbacks).
+ *
+ * Display only: it never changes any stored/snapshotted price.
+ *
+ * @param {{inr: number|string|null, usd: number|string|null, sized: boolean}} line
+ * @param {string} countryCode
+ * @returns {string}
+ */
+export const getLinePriceLabel = ({ inr, usd, sized }, countryCode) => {
+  const toNum = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+  const inrN = toNum(inr);
+  const usdN = toNum(usd);
+  if (sized) {
+    if (countryCode === 'IN') return inrN != null ? formatPrice(inrN, 'INR') : 'Price on request';
+    if (usdN == null) return 'Price on request';
+    return formatPrice(countryCode === 'US' ? usdN : usdN * INTERNATIONAL_MARKUP, 'USD');
+  }
+  const { price, currency } = getPriceForCountry({ price_inr: inrN, price_usd: usdN }, countryCode);
+  return price != null && price !== 0 ? formatPrice(price, currency) : 'Price on request';
+};
+
+/** Label for an item in the request cart (display copy of the public price). */
+export const getCartItemPriceLabel = (item, countryCode) =>
+  getLinePriceLabel(
+    { inr: item.price_inr, usd: item.price_usd, sized: item.artwork_size_id != null },
+    countryCode
+  );
+
+/** Label for a confirmation line, from the order's stored price snapshot (never recalculated). */
+export const getSnapshotPriceLabel = (item, countryCode) =>
+  getLinePriceLabel(
+    { inr: item.snapshot_price_inr, usd: item.snapshot_price_usd, sized: item.artwork_size_id != null },
+    countryCode
+  );
+
+// ─── Admin USD preview (must equal what the server persists) ─────────────────
+
+/**
+ * USD price exactly as the server computes it (server/priceUtils.js calculateUsdPrice:
+ * (INR / FX) x multiplier, rounded to the nearest whole dollar). Rounding POLICY is unchanged
+ * (decision D2 pending); this only makes the admin preview equal to the persisted value.
+ */
+export const calculateUsdPrice = (inrPrice, fxRate, multiplier) => {
+  if (!inrPrice || !fxRate || !multiplier) return 0;
+  return Math.round((Number(inrPrice) / Number(fxRate)) * Number(multiplier));
+};
+
+/** Mirror of the server rule: re-saving an artwork with an unchanged INR price keeps its stored USD. */
+export const isInrPriceUnchanged = (existingArtwork, incomingInr) => {
+  if (!existingArtwork || !Number.isFinite(Number(incomingInr)) || incomingInr === '' || incomingInr === null) return false;
+  const storedInr = existingArtwork.price_inr ?? existingArtwork.price;
+  if (storedInr === null || storedInr === undefined || storedInr === '') return false;
+  const storedUsd = existingArtwork.price_usd;
+  if (storedUsd === null || storedUsd === undefined || Number(storedUsd) <= 0) return false;
+  return Math.abs(Number(storedInr) - Number(incomingInr)) < 0.005;
+};
+
+/**
+ * What the admin form should show for the artwork's USD price if saved now.
+ * @returns {{usd: number, source: 'stored'|'calculated'|'none'}}
+ */
+export const previewUsdForSave = ({ existingArtwork, priceInr, fxRate, multiplier }) => {
+  if (priceInr === '' || priceInr === null || priceInr === undefined || !Number(priceInr)) {
+    return { usd: 0, source: 'none' };
+  }
+  if (isInrPriceUnchanged(existingArtwork, priceInr)) {
+    return { usd: Number(existingArtwork.price_usd), source: 'stored' };
+  }
+  return { usd: calculateUsdPrice(priceInr, fxRate, multiplier), source: 'calculated' };
+};

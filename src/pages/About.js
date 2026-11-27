@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { aboutAPI } from '../services/api';
 import { useCurrency } from '../context/CurrencyContext';
+import { Link } from 'react-router-dom';
+import { aboutLoadErrorKind, ABOUT_MESSAGES } from '../utils/publicContent';
 import '../styles/About.css';
 
 const About = () => {
   const [aboutData, setAboutData] = useState(null);
+  const [loadError, setLoadError] = useState('UNAVAILABLE');
   const [loading, setLoading] = useState(true);
   const { countryCode } = useCurrency();
 
@@ -25,6 +28,7 @@ const About = () => {
         setAboutData(data);
       } catch (error) {
         console.error('Failed to load about page:', error);
+        setLoadError(aboutLoadErrorKind(error));
       } finally {
         setLoading(false);
       }
@@ -46,7 +50,8 @@ const About = () => {
     return (
       <div className="about-page">
         <div className="container">
-          <p>Unable to load about page content.</p>
+          <p data-testid="about-unavailable">{ABOUT_MESSAGES[loadError]}</p>
+          <p><Link to="/contact">Contact us</Link></p>
         </div>
       </div>
     );

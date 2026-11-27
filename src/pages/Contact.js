@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { hasContactDetails } from '../utils/publicContent';
 import '../styles/Contact.css';
 
 const Contact = () => {
@@ -106,6 +107,11 @@ const Contact = () => {
             </p>
 
             <div className="contact-details">
+              {!hasContactDetails(contactInfo) && (
+                <p data-testid="contact-details-empty">
+                  Our contact details are being updated. Please use the form to send us a message.
+                </p>
+              )}
               {contactInfo?.emails && contactInfo.emails.length > 0 && (
                 <div className="contact-item">
                   <h3>Email</h3>

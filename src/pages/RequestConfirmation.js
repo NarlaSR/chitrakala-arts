@@ -1,17 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import '../styles/RequestConfirmation.css';
+import { useCurrency } from '../context/CurrencyContext';
+import { getSnapshotPriceLabel } from '../utils/priceUtils';
 
 const STORAGE_KEY = 'orderRequestConfirmation';
 
 const availabilityLabel = (availability) =>
   availability === 'MADE_TO_ORDER' ? 'Made to Order' : 'Available';
-
-const formatItemPrice = (item) => {
-  if (item.snapshot_price_inr != null) return `₹${Number(item.snapshot_price_inr).toLocaleString('en-IN')}`;
-  if (item.snapshot_price_usd != null) return `$${Number(item.snapshot_price_usd).toLocaleString()}`;
-  return 'Price on request';
-};
 
 // Reads the confirmation snapshot for the artwork request the customer just
 // submitted. Route state (freshest, set at navigation time) is preferred;
@@ -41,6 +37,7 @@ function readConfirmation(locationState) {
 
 const RequestConfirmation = () => {
   const location = useLocation();
+  const { countryCode } = useCurrency();
   const [{ data: confirmation, fresh }] = useState(() => readConfirmation(location.state));
 
   useEffect(() => {
@@ -130,7 +127,7 @@ const RequestConfirmation = () => {
                       {availabilityLabel(item.snapshot_availability)}
                     </span>
                   </div>
-                  <div className="request-confirmation-item-price">{formatItemPrice(item)}</div>
+                  <div className="request-confirmation-item-price">{getSnapshotPriceLabel(item, countryCode)}</div>
                 </li>
               ))}
             </ul>

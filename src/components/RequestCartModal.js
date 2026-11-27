@@ -4,14 +4,11 @@ import '../styles/RequestCartModal.css';
 import { useRequestCart } from '../context/RequestCartContext';
 import RequestDetailsForm from './RequestDetailsForm';
 import { orderRequestsAPI } from '../services/api';
+import { useCurrency } from '../context/CurrencyContext';
+import { getCartItemPriceLabel } from '../utils/priceUtils';
+import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
 
 const CONFIRMATION_STORAGE_KEY = 'orderRequestConfirmation';
-
-const formatItemPrice = (item) => {
-  if (item.price_inr != null) return `₹${Number(item.price_inr).toLocaleString('en-IN')}`;
-  if (item.price_usd != null) return `$${Number(item.price_usd).toLocaleString()}`;
-  return 'Price on request';
-};
 
 const availabilityLabel = (availability) =>
   availability === 'MADE_TO_ORDER' ? 'Made to Order' : 'Available';
@@ -19,6 +16,7 @@ const availabilityLabel = (availability) =>
 const RequestCartModal = ({ open, onClose }) => {
   const { items, removeFromRequest, clearRequestCart } = useRequestCart();
   const navigate = useNavigate();
+  const { countryCode } = useCurrency();
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
@@ -103,9 +101,10 @@ const RequestCartModal = ({ open, onClose }) => {
               {items.map((item) => (
                 <li key={`${item.artwork_id}-${item.artwork_size_id || 'none'}`} className="request-cart-item">
                   <img
-                    src={item.image || '/assets/images/placeholder.jpg'}
+                    src={item.image || PLACEHOLDER_IMAGE}
                     alt={item.title}
                     className="request-cart-item-image"
+                    onError={handleImageError}
                   />
                   <div className="request-cart-item-info">
                     <span className="request-cart-item-title">{item.title}</span>
@@ -120,7 +119,7 @@ const RequestCartModal = ({ open, onClose }) => {
                     >
                       {availabilityLabel(item.availability)}
                     </span>
-                    <span className="request-cart-item-price">{formatItemPrice(item)}</span>
+                    <span className="request-cart-item-price">{getCartItemPriceLabel(item, countryCode)}</span>
                   </div>
                   <button
                     className="request-cart-remove"
