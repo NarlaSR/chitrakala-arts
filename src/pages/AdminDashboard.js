@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { artworksAPI, categoriesAPI } from '../services/api';
 import InventoryAlertsPanel from '../components/InventoryAlertsPanel';
+import { previewUsdForSave } from '../utils/priceUtils';
 import '../styles/AdminDashboard.css';
 
 // MULTISIZE TEST: This is a trivial change to force a redeploy and confirm the latest code is deployed.
@@ -87,6 +88,7 @@ const AdminDashboard = () => {
     usd_multiplier: 1.75
   });
   const [calculatedUsd, setCalculatedUsd] = useState(0);
+  const [usdSource, setUsdSource] = useState('none'); // 'stored' | 'calculated' | 'none'
 
   useEffect(() => {
     if (!isAdmin()) {
@@ -106,13 +108,17 @@ const AdminDashboard = () => {
   
   // Recalculate USD price whenever INR price or pricing settings change
   useEffect(() => {
-    if (formData.price && pricingSettings.fx_rate && pricingSettings.usd_multiplier) {
-      const usd = calculateUsdPrice(Number(formData.price), pricingSettings.fx_rate, pricingSettings.usd_multiplier);
-      setCalculatedUsd(usd);
-    } else {
-      setCalculatedUsd(0);
-    }
-  }, [formData.price, pricingSettings]);
+    // Gate 3A: the preview equals what the server persists — the stored USD when the INR price of an
+    // existing artwork is unchanged, otherwise (INR / FX) x multiplier rounded to whole dollars.
+    const { usd, source } = previewUsdForSave({
+      existingArtwork: editingArtwork,
+      priceInr: formData.price,
+      fxRate: pricingSettings.fx_rate,
+      multiplier: pricingSettings.usd_multiplier,
+    });
+    setCalculatedUsd(usd);
+    setUsdSource(source);
+  }, [formData.price, pricingSettings, editingArtwork]);
 
   const loadArtworks = async () => {
     try {
@@ -150,30 +156,8 @@ const AdminDashboard = () => {
     }
   };
 
-  // Helper function to calculate USD price with psychological rounding
-  const calculateUsdPrice = (inrPrice, fxRate, multiplier) => {
-    if (!inrPrice || !fxRate || !multiplier) return 0;
-    
-    const baseUsd = (inrPrice / fxRate) * multiplier;
-    
-    // Psychological rounding logic (match backend)
-    if (baseUsd < 10) {
-      // Round to .99 (e.g., 7.99)
-      return Math.ceil(baseUsd) - 0.01;
-    } else if (baseUsd < 100) {
-      // Round to .49 or .99 (e.g., 49.99, 59.49)
-      const tens = Math.floor(baseUsd / 10) * 10;
-      const remainder = baseUsd - tens;
-      if (remainder <= 5) {
-        return tens + 4.99;
-      } else {
-        return tens + 9.99;
-      }
-    } else {
-      // Round to .99 (e.g., 149.99, 249.99)
-      return Math.ceil(baseUsd / 10) * 10 - 0.01;
-    }
-  };
+  // (The former local "psychological rounding" preview formula was removed in Gate 3A: it never matched
+  // the server, which rounds to the nearest whole dollar. The preview now uses utils/priceUtils.)
 
   const handleInputChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -587,12 +571,18 @@ const AdminDashboard = () => {
               {formData.price && (
                 <div className="form-row">
                   <div className="form-group calculated-usd-display">
-                    <label>Calculated USD Price (Read-only)</label>
+                    <label>{usdSource === 'stored' ? 'Stored USD Price (unchanged, read-only)' : 'Calculated USD Price (Read-only)'}</label>
                     <div className="usd-price-box">
                       <span className="usd-amount">${calculatedUsd.toFixed(2)}</span>
-                      <small className="usd-formula">
-                        Formula: (₹{Number(formData.price).toLocaleString('en-IN')} ÷ {pricingSettings.fx_rate}) × {pricingSettings.usd_multiplier} = ${calculatedUsd.toFixed(2)}
-                      </small>
+                      {usdSource === 'stored' ? (
+                        <small className="usd-formula">
+                          The INR price is unchanged, so the saved USD price is kept as it is. Use &quot;Adjust USD&quot; or the pricing settings recalculation to change it deliberately.
+                        </small>
+                      ) : (
+                        <small className="usd-formula">
+                          Formula: (₹{Number(formData.price).toLocaleString('en-IN')} ÷ {pricingSettings.fx_rate}) × {pricingSettings.usd_multiplier} = ${calculatedUsd.toFixed(2)} (rounded to the nearest whole dollar)
+                        </small>
+                      )}
                       <small className="usd-note">
                         Using FX Rate: {pricingSettings.fx_rate} INR/USD | Multiplier: {pricingSettings.usd_multiplier}x
                       </small>

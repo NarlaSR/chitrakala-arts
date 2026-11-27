@@ -630,3 +630,15 @@
   .or-inv-picker-confirm { flex-direction: column; align-items: flex-start; }
   .or-fulfill-confirm { flex-direction: column; align-items: flex-start; }
 }
+
+/* Gate 3A (W8.14): final (FULFILLED / CANCELLED) orders show a read-only status; rejections stay visible. */
+.or-status-final { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.or-status-final-note { margin: 0; font-size: 0.85rem; color: #555; }
+.or-status-error {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: #fdecea;
+  color: #8a1c13;
+  font-size: 0.85rem;
+}

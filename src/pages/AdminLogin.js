@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { consumeSessionExpired, SESSION_EXPIRED_MESSAGE } from '../utils/sessionExpiry';
 import '../styles/AdminLogin.css';
 
 const AdminLogin = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  // Shown once when an expired/invalid session sent the admin back here (see utils/sessionExpiry).
+  const [error, setError] = useState(() => (consumeSessionExpired() ? SESSION_EXPIRED_MESSAGE : ''));
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();

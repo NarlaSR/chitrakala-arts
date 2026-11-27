@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { orderRequestsAPI } from '../services/api';
+import { isTerminalOrderStatus, getEditableOrderStatusOptions, terminalOrderMessage } from '../utils/orderStatus';
+import { getNoCandidatesMessage, isMadeToOrderItem, MADE_TO_ORDER_NOTE } from '../utils/reservationMessages';
 import '../styles/AdminOrderRequests.css';
 
 const STATUS_OPTIONS = ['NEW', 'REVIEWING', 'QUOTE_SENT', 'CONFIRMED', 'CANCELLED', 'FULFILLED'];
@@ -49,6 +51,7 @@ const AdminOrderRequests = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [statusDrafts, setStatusDrafts] = useState({});
   const [statusSaving, setStatusSaving] = useState(false);
+  const [statusErrors, setStatusErrors] = useState({}); // requestId -> persistent inline rejection message
   const [actionMsg, setActionMsg] = useState('');
 
   // Reservation state
@@ -127,6 +130,7 @@ const AdminOrderRequests = () => {
     const newStatus = statusDrafts[requestId];
     if (!newStatus || newStatus === currentStatus) return;
     setStatusSaving(true);
+    setStatusErrors(prev => ({ ...prev, [requestId]: '' }));
     try {
       const updated = await orderRequestsAPI.updateStatus(requestId, newStatus);
       flash(`Request #${requestId} → ${FILTER_LABELS[newStatus] || newStatus}`);
@@ -149,7 +153,15 @@ const AdminOrderRequests = () => {
       }
       loadRequests();
     } catch (err) {
-      flash(`Error: ${err.response?.data?.error || 'Status update failed'}`);
+      const message = err.response?.data?.error || 'Status update failed';
+      // Gate 3A (W8.14): a rejection must stay visible next to the control, not only as a 4-second flash.
+      setStatusErrors(prev => ({ ...prev, [requestId]: message }));
+      flash(`Error: ${message}`);
+      // A 409 means the order is already final on the server: reload so the screen shows the real status.
+      if (err.response?.status === 409) {
+        refreshDetail(requestId);
+        loadRequests();
+      }
     } finally {
       setStatusSaving(false);
     }
@@ -368,12 +380,23 @@ const AdminOrderRequests = () => {
                                     </div>
                                     <div>
                                       <h4>Status</h4>
+                                      {isTerminalOrderStatus(detail.status) ? (
+                                        <div className="or-status-final" data-testid="order-status-final">
+                                          <span className={`or-status-badge ${STATUS_COLORS[detail.status] || ''}`}>
+                                            {FILTER_LABELS[detail.status] || detail.status}
+                                          </span>
+                                          <p className="or-status-final-note">{terminalOrderMessage(detail.status)}</p>
+                                        </div>
+                                      ) : (
                                       <div className="or-status-edit">
                                         <select
                                           value={statusDrafts[request.id] ?? detail.status}
-                                          onChange={e => setStatusDrafts(prev => ({ ...prev, [request.id]: e.target.value }))}
+                                          onChange={e => {
+                                            setStatusErrors(prev => ({ ...prev, [request.id]: '' }));
+                                            setStatusDrafts(prev => ({ ...prev, [request.id]: e.target.value }));
+                                          }}
                                         >
-                                          {STATUS_OPTIONS.filter(s => s !== 'FULFILLED').map(s => (
+                                          {getEditableOrderStatusOptions(detail.status).map(s => (
                                             <option key={s} value={s}>{FILTER_LABELS[s]}</option>
                                           ))}
                                         </select>
@@ -385,6 +408,10 @@ const AdminOrderRequests = () => {
                                           {statusSaving ? 'Saving…' : 'Save Status'}
                                         </button>
                                       </div>
+                                      )}
+                                      {statusErrors[request.id] && (
+                                        <div className="or-status-error" role="alert">{statusErrors[request.id]}</div>
+                                      )}
                                     </div>
                                   </div>
 
@@ -485,8 +512,11 @@ const AdminOrderRequests = () => {
                                                 disabled={actionBusy}
                                                 onClick={() => openPicker(detail.id, item.id)}
                                               >
-                                                Reserve Inventory
+                                                {isMadeToOrderItem(item) ? 'Reserve a unit (optional)' : 'Reserve Inventory'}
                                               </button>
+                                            )}
+                                            {!isReserved && isMadeToOrderItem(item) && !isTerminal && (
+                                              <span className="or-inv-status-note">{MADE_TO_ORDER_NOTE}</span>
                                             )}
                                             {!isReserved && !isConfirmed && !isTerminal && (
                                               <span className="or-inv-status-note">
@@ -505,7 +535,7 @@ const AdminOrderRequests = () => {
                                                 <div className="or-inv-picker-loading">Loading candidates…</div>
                                               ) : candidates.length === 0 ? (
                                                 <div className="or-inv-empty-state">
-                                                  No inventory is currently available for reservation. Inventory must be received, inspected, and made Available first.
+                                                  {getNoCandidatesMessage(item)}
                                                 </div>
                                               ) : (
                                                 <ul className="or-inv-candidate-list">

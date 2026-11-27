@@ -290,7 +290,15 @@ const AdminInventoryMovements = () => {
             <div className="aim-count">
               Showing {rows.length} movement{rows.length === 1 ? '' : 's'}, newest first
               {activeFilterCount > 0 ? ' (filtered)' : ''}
-              {hasMore ? ' — more available' : ''}
+              {hasMore && (
+                <>
+                  {' — more available: '}
+                  {/* Gate 3A (W7.2): load the next page from the top, no need to scroll to the bottom. */}
+                  <button type="button" className="aim-link-btn" onClick={loadMore} disabled={loadingMore}>
+                    {loadingMore ? 'Loading…' : 'Load next page'}
+                  </button>
+                </>
+              )}
             </div>
             <div className="aim-table-wrap">
               <table className="aim-table">

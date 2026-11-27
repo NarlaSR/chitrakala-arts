@@ -3,6 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
 import ArtworkSearchSelect from '../components/ArtworkSearchSelect';
+import { isTerminalShipment, getShipmentStatusOptions } from '../utils/shipmentStatus';
+import { getPiTransitions } from '../utils/physicalInventoryTransitions';
 import '../styles/AdminShipmentDetail.css';
 
 const STATUS_LABELS = {
@@ -26,10 +28,6 @@ const STATUS_COLORS = {
   CLOSED: 'asd-status-closed',
   CANCELLED: 'asd-status-cancelled',
 };
-
-const UPDATABLE_STATUSES = [
-  'DRAFT', 'READY_TO_SHIP', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS', 'DELIVERED', 'CANCELLED',
-];
 
 const PI_STATUS_LABELS = {
   PENDING_SHIPMENT: 'Pending',
@@ -55,37 +53,6 @@ const PI_STATUS_COLORS = {
   SOLD: 'pi-status-sold',
   DAMAGED: 'pi-status-damaged',
   ARCHIVED: 'pi-status-archived',
-};
-
-// Allowed transitions per PI status — mirrors server PI_TRANSITION_MAP.
-const PI_TRANSITIONS = {
-  IN_TRANSIT: [
-    { status: 'RECEIVED', label: 'Mark Received', btnClass: 'asd-btn-pi-received' },
-  ],
-  RECEIVED: [
-    { status: 'INSPECTION_REQUIRED', label: 'Needs Inspection', btnClass: 'asd-btn-pi-inspection' },
-    { status: 'INSPECTED', label: 'Mark Inspected', btnClass: 'asd-btn-pi-inspected' },
-    { status: 'DAMAGED', label: 'Mark Damaged', btnClass: 'asd-btn-pi-damaged', requiresNotes: true },
-    { status: 'ARCHIVED', label: 'Archive', btnClass: 'asd-btn-pi-archive' },
-  ],
-  INSPECTION_REQUIRED: [
-    { status: 'INSPECTED', label: 'Mark Inspected', btnClass: 'asd-btn-pi-inspected' },
-    { status: 'DAMAGED', label: 'Mark Damaged', btnClass: 'asd-btn-pi-damaged', requiresNotes: true },
-    { status: 'ARCHIVED', label: 'Archive', btnClass: 'asd-btn-pi-archive' },
-  ],
-  INSPECTED: [
-    { status: 'AVAILABLE', label: 'Mark Available', btnClass: 'asd-btn-pi-available' },
-    { status: 'DAMAGED', label: 'Mark Damaged', btnClass: 'asd-btn-pi-damaged', requiresNotes: true },
-    { status: 'ARCHIVED', label: 'Archive', btnClass: 'asd-btn-pi-archive' },
-  ],
-  AVAILABLE: [
-    { status: 'DAMAGED', label: 'Mark Damaged', btnClass: 'asd-btn-pi-damaged', requiresNotes: true },
-    { status: 'ARCHIVED', label: 'Archive', btnClass: 'asd-btn-pi-archive' },
-  ],
-  DAMAGED: [
-    { status: 'AVAILABLE', label: 'Mark Available', btnClass: 'asd-btn-pi-available' },
-    { status: 'ARCHIVED', label: 'Archive', btnClass: 'asd-btn-pi-archive' },
-  ],
 };
 
 const fmtDate = (val) =>
@@ -245,6 +212,10 @@ const AdminShipmentDetail = () => {
   };
 
   const handleRemoveItem = async (itemId) => {
+    // Gate 3A (W5.7): removing a manifest item also deletes its pending units — confirm first.
+    if (!window.confirm('Remove this item from the draft shipment? Its pending physical inventory units will also be deleted. This cannot be undone.')) {
+      return;
+    }
     setRemovingId(itemId);
     try {
       await inventoryAPI.removeShipmentItem(id, itemId);
@@ -402,6 +373,11 @@ const AdminShipmentDetail = () => {
           <h3 className="asd-section-title">Update Status</h3>
           {statusSuccess && <div className="asd-success">{statusSuccess}</div>}
           {statusError && <div className="asd-error">{statusError}</div>}
+          {isTerminalShipment(shipment) ? (
+            <p className="asd-empty" data-testid="shipment-read-only">
+              This shipment is <strong>{STATUS_LABELS[shipment.status] || shipment.status}</strong> and is read-only. No further changes can be made.
+            </p>
+          ) : (
           <form className="asd-status-form" onSubmit={handleStatusSubmit}>
             <div className="asd-inline-row">
               <select
@@ -410,8 +386,10 @@ const AdminShipmentDetail = () => {
                 onChange={(e) => setStatusForm(prev => ({ ...prev, status: e.target.value }))}
                 disabled={statusSubmitting}
               >
-                {UPDATABLE_STATUSES.map(s => (
-                  <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+                {getShipmentStatusOptions(shipment).map(s => (
+                  <option key={s} value={s}>
+                    {STATUS_LABELS[s]}{s === shipment.status ? ' (current)' : ''}
+                  </option>
                 ))}
               </select>
               {statusForm.status === 'SHIPPED' && (
@@ -439,6 +417,7 @@ const AdminShipmentDetail = () => {
               </button>
             </div>
           </form>
+          )}
         </div>
 
         {/* Manifest items */}
@@ -614,7 +593,7 @@ const AdminShipmentDetail = () => {
                 </thead>
                 <tbody>
                   {physicalItems.map(pi => {
-                    const transitions = PI_TRANSITIONS[pi.status] || [];
+                    const transitions = getPiTransitions(pi);
                     const actionState = piActions[pi.id] || {};
                     return (
                       <tr key={pi.id}>
@@ -630,7 +609,14 @@ const AdminShipmentDetail = () => {
                         </td>
                         <td className="asd-td-date">{fmtDate(pi.received_date)}</td>
                         <td className="asd-td-date">{fmtDate(pi.inspected_date)}</td>
-                        <td className="asd-td-notes">{pi.condition_notes || '—'}</td>
+                        <td className="asd-td-notes">
+                          {pi.condition_notes || '—'}
+                          {(pi.status === 'DAMAGED' || pi.needs_recovery_inspection) && (
+                            <div className="asd-pi-hint" data-testid="recovery-hint">
+                              Damaged: needs a new documented inspection before it can be made available.
+                            </div>
+                          )}
+                        </td>
                         <td className="asd-pi-action-cell">
                           {actionState.error && (
                             <div className="asd-pi-row-error">{actionState.error}</div>
@@ -641,12 +627,12 @@ const AdminShipmentDetail = () => {
                             <div className="asd-pi-actions">
                               {transitions.map(t =>
                                 t.requiresNotes ? (
-                                  actionState.damagedInput ? (
+                                  actionState.notesFor === t.status ? (
                                     <div key={t.status} className="asd-pi-notes-inline">
                                       <input
                                         className="asd-input asd-pi-notes-input"
                                         type="text"
-                                        placeholder="Condition notes (required)"
+                                        placeholder={t.notesPlaceholder || 'Condition notes (required)'}
                                         value={actionState.conditionNotes || ''}
                                         onChange={e => setPiActions(prev => ({
                                           ...prev,
@@ -666,7 +652,7 @@ const AdminShipmentDetail = () => {
                                           className="asd-btn-pi-action asd-btn-pi-cancel"
                                           onClick={() => setPiActions(prev => ({
                                             ...prev,
-                                            [pi.id]: { ...prev[pi.id], damagedInput: false, conditionNotes: '' },
+                                            [pi.id]: { ...prev[pi.id], notesFor: null, conditionNotes: '' },
                                           }))}
                                           disabled={actionState.submitting}
                                         >
@@ -680,7 +666,7 @@ const AdminShipmentDetail = () => {
                                       className={`asd-btn-pi-action ${t.btnClass}`}
                                       onClick={() => setPiActions(prev => ({
                                         ...prev,
-                                        [pi.id]: { ...prev[pi.id], damagedInput: true },
+                                        [pi.id]: { ...prev[pi.id], notesFor: t.status },
                                       }))}
                                       disabled={actionState.submitting}
                                     >

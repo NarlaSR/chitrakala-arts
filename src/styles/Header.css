@@ -233,3 +233,14 @@
     display: none;
   }
 }
+
+/* Gate 3A (W10 nav overflow): on desktop widths let the links wrap onto a second line instead of showing
+   a horizontal scrollbar inside the header. Mobile (<= 768px) keeps its existing dropdown menu. */
+@media (min-width: 769px) {
+  .nav {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    overflow-x: visible;
+    row-gap: 0.25rem;
+  }
+}

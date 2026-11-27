@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { isSessionExpiredError, markSessionExpired } from '../utils/sessionExpiry';
 
 const API_BASE_URL = `${process.env.REACT_APP_API_URL || 'http://localhost:5000'}/api`;
 
@@ -15,6 +16,24 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// Gate 3A: an expired/invalid admin token clears the stale session and sends the admin back to the login
+// page with a clear notice, instead of leaving every admin screen failing with an unexplained error.
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (isSessionExpiredError(error) && localStorage.getItem('authToken')) {
+      localStorage.removeItem('authToken');
+      localStorage.removeItem('user');
+      markSessionExpired();
+      const path = window.location.pathname;
+      if (path.startsWith('/ckk-secure-admin') && path !== '/ckk-secure-admin') {
+        window.location.assign('/ckk-secure-admin');
+      }
+    }
+    return Promise.reject(error);
+  }
+);
 
 // Authentication
 export const authAPI = {
