@@ -1,6 +1,6 @@
 # ARCH-INV-10 Gate 3A — Revised acceptance criteria and targeted retest
 
-**Date:** 2026-11-27 · **Branch:** `feature/ARCH-INV-10-inventory-ops-hardening` (local commits only; nothing pushed)
+**Date:** 2026-11-27, updated 2026-11-28 (section 7) · **Branch:** `feature/ARCH-INV-10-inventory-ops-hardening` (local commits only; nothing pushed)
 
 `UI-WALKTHROUGH.md` stays the historical source of truth and is **not edited** (original W-IDs unchanged). This document records only the places where acceptance criteria change, the supplemental checks, and the targeted retest. Automated tests are **not** a manual Gate 3A acceptance.
 
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | **W6.7** | A DAMAGED unit (G3R-02): *Mark Available* → allowed; G3R-02 has 3 AVAILABLE | A DAMAGED unit offers **no** *Mark Available*. It offers *Request Re-inspection* → status Needs Inspection → *Record Recovery Inspection* (notes required) → Inspected → *Mark Available*. Direct DAMAGED → AVAILABLE is refused by the server (HTTP 400). The unit is not a reservation candidate until it is AVAILABLE. Movement history shows DAMAGED, ADJUSTED, INSPECTED, ADJUSTED with admin name and time. | Approved decision D4 (2026-11-27) |
 | **W7.3** | Filter ADJUSTED = exactly **230** rows | 230 plus one ADJUSTED row for every *Mark Available* and *Needs Inspection* action performed earlier in the walkthrough (W6.3, W6.7). The walkthrough's own order makes "exactly 230" impossible. | W7.3 investigation: both transitions write ADJUSTED (`_piMovementType`) |
-| **W5.14** | "record actual" | Unchanged. Still record actual: units of a cancelled shipment stay PENDING_SHIPMENT until decision D3. | D3 pending |
+| **W5.14** | "record actual" | Superseded by approved decision D3 (2026-11-28): cancelling the DRAFT shipment archives its units with an audit trail (section 7). |
 | **W2.5 / W10.4** | Opens normally | Unchanged (availability wording is decision D6). | D6 pending |
 
 ## 2. Supplemental checks (not original W-IDs — keep separate)
@@ -74,7 +74,7 @@ $env:DATABASE_URL = 'postgresql://postgres:<local postgres password>@localhost:5
 node --test --test-concurrency=1 (Get-ChildItem tests -Filter *.test.js | ForEach-Object { "tests/$($_.Name)" })
 ```
 
-Expected at the time of writing: `# tests 265`, `# pass 265`, `# fail 0`. Clear the variable afterwards: `Remove-Item Env:DATABASE_URL, Env:PGPASSWORD`.
+Expected at the time of writing: `# tests 304`, `# pass 304`, `# fail 0`. Clear the variable afterwards: `Remove-Item Env:DATABASE_URL, Env:PGPASSWORD`.
 
 ### 4.3 Frontend tests and production build
 
@@ -86,7 +86,7 @@ Remove-Item Env:CI
 npm run build
 ```
 
-Expected: `Test Suites: 2 passed`, `Tests: 33 passed`; then `Compiled successfully.`
+Expected: `Test Suites: 3 passed`, `Tests: 55 passed`; then `Compiled successfully.`
 
 ### 4.4 Manual retest environment
 
@@ -94,7 +94,7 @@ Do not point the backend at `chitrakala_dev` for the retest. Start the backend a
 
 ```powershell
 $env:DATABASE_URL = 'postgresql://postgres:<local postgres password>@localhost:5433/chitrakala_scratch_fixes'
-$env:PORT = '5000'; $env:JWT_SECRET = [guid]::NewGuid().ToString('N'); $env:DEFAULT_ADMIN_PASSWORD = [guid]::NewGuid().ToString('N').Substring(0,16)
+$env:PORT = '5000'; $env:CONTACT_FORM_DRY_RUN = 'true'; $env:JWT_SECRET = [guid]::NewGuid().ToString('N'); $env:DEFAULT_ADMIN_PASSWORD = [guid]::NewGuid().ToString('N').Substring(0,16)
 "Throwaway admin password: $env:DEFAULT_ADMIN_PASSWORD"
 node server.js
 ```
@@ -132,3 +132,74 @@ GROUP BY s.id, s.reference_number;
 - Another **local validation by a person** (section 3) is recommended before Gate 3B: the automated results and one scripted browser pass do not replace it.
 - Blockers before Gate 3B: owner review of decisions D1, D2, D3, D5, D6; manual retest of section 3 passing; explicit authorization for Gate 3B and a backup plan.
 - No production or staging change is required by these fixes other than deploying code; no schema migration was added.
+
+## 7. Customer-readiness retest (added 2026-11-28 for decisions D1–D6)
+
+Original W identifiers are unchanged. **SUP-** items are supplemental (not in `UI-WALKTHROUGH.md`). Use the same disposable scratch environment as section 4.4, and start the backend with `$env:CONTACT_FORM_DRY_RUN = 'true'` so the contact form can be tested without sending e-mail. `FIXTURE-PLAN.md` is unavailable: fixture ids below are the `G3R-xx` ids named in the walkthrough, and their categories are whatever was seeded. Times are estimates for one person.
+
+### 7.1 What needs special fixtures or database setup
+
+| Item | Needs |
+|---|---|
+| SUP-AVL-1..4 | G3R-01 with one **Available** unit for a size and **none** for another (the original fixtures provide Small ×2 Available and Large with no Available unit); G3R-03 (sold out); G3R-10 (made to order); G3R-18 (sized, units without a size) |
+| SUP-D3 | A DRAFT shipment with at least two manifest units (create `G3R-WALK-002` and add G3R-05) |
+| W6.7 revised | A unit that can be damaged then recovered (G3R-02 or a G3R-20 unit) |
+| W10.6 / SUP-CON | Optional: contact details saved in admin Contact (synthetic values such as `info@example.invalid`); About row absent or present |
+| SUP-PRC | Settings page FX rate and multiplier visible; an artwork whose INR you may change |
+
+### 7.2 Original checklist items
+
+| ID | URL / where | Actions | Expected | Evidence | Time |
+|---|---|---|---|---|---|
+| **W3.2** | Admin → artwork list → G3R-01 → Edit | Change the Medium size price (2000 → 2100) and save. Do not touch anything else. | Saved. The artwork's USD price in the list is unchanged (the INR price of the artwork itself did not change). The Medium size shows the same rounding style as before (whole dollars). | list + public page screenshots | 4 min |
+| **W4.9** | Admin → G3R-13 → Edit | First change the FX rate in Settings (note old and new). Save G3R-13 **without** changing any price. | Edit form says "Stored USD Price (unchanged, read-only)"; after saving, the USD price is **unchanged**. Then change the INR price: the new USD follows the tiers (under $100 ends in .99, $100–$499 ends in 9, $500+ multiple of $50). | before/after screenshots | 6 min |
+| **W5.12** | Admin → Shipments → `G3R-WALK-001` | Advance to DELIVERED, open Update Status. | Options: Delivered (current), Closed. Save Closed → CLOSED. | screenshot | 3 min |
+| **W5.13** | CLOSED and seeded CANCELLED shipments | Open each. | Read-only note, no dropdown, no add/remove item. | screenshots | 2 min |
+| **W5.14** | Seeded `G3R-SHIP-DRAFT` (DRAFT with G3R-19 units) | Choose Cancelled; try Save with no reason; then enter a reason and confirm the dialog. | "A cancellation reason is required." first. Then status CANCELLED, read-only; Physical Inventory lists the units as **Archived**; Inventory Movements shows one **Archived** event per unit with "Draft shipment cancelled: …" and your admin name; the artwork's availability alert no longer shows incoming stock. (This replaces "record actual".) | shipment, inventory and movements screenshots | 6 min |
+| **W6.7 (revised)** | Shipment detail → Physical Inventory (G3R-02 unit) | Mark Damaged with notes. Look for Mark Available. Request Re-inspection → Record Recovery Inspection with notes → Mark Available. | No Mark Available while damaged. Recovery needs notes. History: Damaged, Adjusted, Inspected, Adjusted with admin and time. While damaged or recovering the artwork page shows that size as Currently Unavailable. | screenshots incl. movements | 8 min |
+| **W7.3** | Inventory Movements | Filter type ADJUSTED after W6. | Total = 230 + one per Mark Available / Needs Inspection action you performed (W6.3, W6.7); list the newest rows and read their notes. | screenshot | 3 min |
+| **W8.14** | Order Requests → O6 (FULFILLED), O7 (CANCELLED), a CONFIRMED order | Open each. | O6/O7: read-only status, "A final status cannot be changed", no dropdown or Save. CONFIRMED: dropdown without Fulfilled. | screenshots | 3 min |
+| **W9.1** | `/art/G3R-01?geo=US` | Select Small → Add to Request → open the cart (🛒) → submit (fake name, `…@example.invalid`). | Cart shows the Small price in USD with **In Stock**; confirmation shows the same USD amount and "In stock when requested". No ₹. | cart + confirmation screenshots | 5 min |
+| **W9.2** | Admin → Order Requests | Open the new order. | NEW; line shows Small, base INR and base USD snapshot. | screenshot | 2 min |
+| **W9.3** | `/art/G3R-10?geo=US` | Add (made to order) and submit. | Cart and confirmation say **Made to Order**; USD price; snapshot availability MADE_TO_ORDER in admin. | screenshots | 4 min |
+| **W10.1** | `/art/G3R-01?geo=US` | Open the page; change the selector. | Sizes with USD prices; the availability label and the button follow the selected size. | screenshots | 3 min |
+| **W10.2** | `/art/G3R-14` | Open. | Single price and free-text dimensions; availability reflects its stock. | screenshot | 1 min |
+| **W10.3** | `/art/G3R-10`, `/art/G3R-11` | Open. | **Made to Order**, orderable. | screenshots | 2 min |
+| **W10.4** | `/art/G3R-18` | Open; select Small. | **Currently Unavailable** for Small (units carry no size), button disabled, note with a Contact link. (Replaces "opens normally".) | screenshot | 2 min |
+| **W10.6** | `/about`, `/contact` | Open both. | About: story content, or "Our story page is being prepared…" if no content row exists (never "Unable to load…"). Contact: the saved details (or "being updated" if none). | screenshots | 3 min |
+
+### 7.3 Supplemental checks
+
+| ID | URL / where | Actions | Expected | Time |
+|---|---|---|---|---|
+| **SUP-CUR-1..3** | `/art/G3R-01?geo=US`, `?geo=IN`, `?geo=GB` | Same size on page, selector, cart modal, confirmation. | US: `$` amount; IN: `₹`; GB: US amount x 1.15 (for example `$84.00` → `$96.60`), **identical on all four screens**, markup applied once. | 8 min |
+| **SUP-CUR-4** | Admin → Order Requests | Open an order made from GB. | Admin shows the base INR and USD snapshots only (documented gap: the quoted international amount is not stored). | 2 min |
+| **SUP-AVL-1** | `/category/<G3R-01's category>?geo=US` | Look at the cards. | Cards show **In Stock**, **Made to Order** or **Currently Unavailable** consistently with the artwork pages (G3R-03 → Currently Unavailable). | 4 min |
+| **SUP-AVL-2** | `/art/G3R-01` | Compare sizes. | A size with an Available unit is In Stock; a size with none (sold, reserved, damaged, in transit, archived) is Currently Unavailable; units without a size never make a sized size In Stock. | 4 min |
+| **SUP-AVL-3** | Admin order: reserve then release a unit of G3R-01 Small | Reload `/art/G3R-01` after each step. | Reserved → that size drops to Currently Unavailable if it was the last unit; released → back In Stock. | 6 min |
+| **SUP-AVL-4** | `/art/G3R-03` | Open. | Currently Unavailable, button disabled, Contact link; no price promise implied. | 1 min |
+| **SUP-PRC** | Admin → add a new artwork priced so the USD falls near $99.99 / $100 / $499 / $500 (set the FX rate to 100 and the multiplier to 1: INR 9999 / 10000 / 49900 / 50001) | Save and read the USD price in the list and on the public page. | 99.99 / 109 / 499 / 550; preview in the form equals the saved value. **Restore the FX settings afterwards.** | 8 min |
+| **SUP-CON-1** | `/contact` | Wait 4 seconds, fill the form with synthetic data, submit (dry-run backend). | "Thank you for your message…". The backend log says the message was validated and NOT emailed. | 3 min |
+| **SUP-CON-2** | `/contact` | Submit with a 5-character message; with a bad e-mail. | A plain-language validation message, no technical text. | 2 min |
+| **SUP-CON-3** | Admin → Contact | Open the Contact admin page. | It loads the saved details (it could not before) and can save. | 3 min |
+
+**Total estimated time:** about 1 hour 50 minutes including setup of the fixtures that already exist.
+
+### 7.4 Not testable locally (Gate 3B, read-only or controlled)
+
+- Real e-mail delivery of the contact form and of order notifications (Resend key, domain, inbox).
+- Production About and Contact content (placeholders, approval).
+- Whether production has cancelled draft shipments with PENDING_SHIPMENT units (read-only query in section 9 of the plan).
+
+## 8. Release preparation: prerequisites before Gate 3B (staging)
+
+The branch is ready for **targeted local manual retesting** (section 7). It is not ready for customers. Gate 3B must not start until all of these hold:
+
+1. **Manual retest passed** (section 7) on a disposable local database, with evidence saved outside the scratch directory.
+2. **Owner decisions recorded:** D2-M (store tiered USD for size variants: needs a schema change), D1-Q (store the quoted amount on order lines: needs a schema change), D3b (READY_TO_SHIP cancellations), D6-R ("Request availability" action), rounding of the marked-up international USD, confirmation that the $50 premium increment is acceptable. If a schema change is approved it needs its own migration review, a staging run and a backup. **The current code needs no migration.**
+3. **Customer content approved by the owner** (checklist in section 9 of the plan): About story, art forms, artist biography, process, commitment; Contact e-mail, phone, address, hours, social links, inbox for form messages. No placeholder values may remain.
+4. **E-mail delivery verified** in a controlled way on staging: `RESEND_API_KEY`, verified sending domain (`info@chitrakala-arts.com`), `INQUIRY_EMAIL`; one deliberate test message to an inbox you control; the order-notification e-mail as well. `CONTACT_FORM_DRY_RUN` must **not** be set on staging or production (it is also ignored when `NODE_ENV=production`).
+5. **First shipment reconciled in the inventory:** every received piece has a physical unit that was received, inspected and made Available **with its size recorded**, linked to its SKU/artwork. Until then every public in-stock artwork shows "Currently Unavailable" (decision D6). No synthetic G3R data may be migrated or published.
+6. **Backup before any staging or production change:** a verified database backup (use the project's backup procedure; never pass `DATABASE_URL` to `pg_dump -d`), plus a rollback plan for the code.
+7. **Read-only staging checks** (no writes): `GET /api/about`, `GET /api/contact` (no placeholders), the D3 identification query (section 9 of the plan), the exact HTTP codes for W11.1/W11.3 (401) and W11.2 (200), and the public availability of a sample of artworks.
+8. **Approval gates:** your explicit written authorization for Gate 3B; a separate authorization for any production change; no deployment or merge to `main` before then.

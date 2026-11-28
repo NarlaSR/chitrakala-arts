@@ -1,7 +1,7 @@
 # ARCH-INV-10 Gate 3A — Audit and Prioritized Fix Plan
 
 **Date:** 2026-11-27 · **Branch:** `feature/ARCH-INV-10-inventory-ops-hardening` (8 commits ahead of `origin/main`, unmerged)
-**Status (updated at the remediation checkpoint, 2026-11-27):** remediation implemented and committed locally in 4 commits (`7090b18`, `a6a3a97`, `1d5de37`, `02292e3`). Nothing pushed, merged or deployed. See §8 for what was done, what is deferred and the decisions still open. Sections 0–7 below are the original audit and are kept for history.
+**Status (updated 2026-11-28; see §8 and §9):** remediation implemented and committed locally in 4 commits (`7090b18`, `a6a3a97`, `1d5de37`, `02292e3`). Nothing pushed, merged or deployed. See §8 for what was done, what is deferred and the decisions still open. Sections 0–7 below are the original audit and are kept for history.
 **Source of findings:** Gate 3A closeout (PARTIAL verdict). Root causes below come from reading the code; none has been reproduced yet. Reproduction is part of each fix's first step, against a disposable `chitrakala_scratch_*` database only.
 
 ## 0. Gaps in the inputs
@@ -209,3 +209,48 @@ Automated results are from a local scratch database (`chitrakala_scratch_fixes`,
 | D5 | **Pending** | No production About data touched. Recommend not seeding defaults in `initializeDatabase`; verify the production About page read-only at Gate 3B. |
 | D6 | **Pending** | No change to availability semantics. Recommend copy-only wording now; per-size public stock flag after launch. |
 | D7 | Open | `FIXTURE-PLAN.md` still unavailable; fixture facts (for example whether G3R-02's damaged unit had an inspection date) remain unverified. |
+
+## 9. Customer-readiness decisions D1–D6 (implementation checkpoint, 2026-11-28)
+
+All results are from a local scratch database (`chitrakala_scratch_fixes`, schema-only copy of `chitrakala_dev`) and are **not** a manual Gate 3A acceptance. Commits: `0d4753f` (backend and backend tests), `09d44e4` (customer-facing UI), `4013bfc` (admin UI and frontend tests), on top of the five Gate 3A commits.
+
+| Decision | Status | What was implemented | Limitations |
+|---|---|---|---|
+| **D1** geographic display | **Implemented** | One helper (`getLinePriceLabel` and its wrappers, one `INTERNATIONAL_MARKUP` constant) drives the artwork page, size list, size selector, cart modal and confirmation: India INR, US USD, other countries USD x 1.15, applied once. Snapshots are not recalculated. | **Gap (item 6):** an order request stores only the BASE INR and USD snapshot prices. It does **not** store the customer's country, the currency shown or the quoted (marked-up) amount, and there is no request total. Administrators can recompute the international amount (USD x 1.15) but cannot see what the customer was actually shown. Fixing it needs new columns (for example `quoted_currency`, `quoted_amount` on `order_request_items`): **unapproved schema change, not made.** A test marks this gap. |
+| **D2** tiered USD pricing (revised) | **Implemented for stored artwork-level USD** | `tieredUsdPrice` in `server/priceUtils.js` (mirrored in `src/utils/priceUtils.js`, parity-tested for every cent from $0.01 to $3,000): below $100 → next `.99`; $100–$499 → next whole dollar ending in 9; $500+ → next multiple of **$50** (convention for your review). It always rounds **up** (never below the calculated USD value), is monotonic, and hands over between tiers without decreases (99.99 → 99.99, 100 → 109, 499 → 499, 499.01 → 500, 500.01 → 550). Used for new artworks, explicitly changed INR prices, the admin preview and the explicit bulk "Recalculate" action. An unchanged INR price keeps the stored USD (W4.9). No bulk repricing. | **Size-variant USD prices are not stored** (`artwork_sizes` has no USD column); they are derived at read time. To avoid repricing the existing catalog they keep the legacy whole-dollar rule, so customers still see for example `$49.00` for a size while the artwork-level price would be `$48.99`. Applying the tiers to sizes needs a schema change (D2-M below). **There is no minimum-selling-price field**; none was invented. Largest step at a boundary: $99.99 → $109 (+9%) and $500 → $550 (+10%), inherent in the approved tiers. |
+| **D3** cancelled DRAFT shipment | **Implemented** | Cancelling a DRAFT shipment archives its PENDING_SHIPMENT units in the same transaction (units and shipment link kept; one append-only `ARCHIVED` movement per unit with admin, reason, time; audit line appended to the shipment's notes; shipment row locked and its status re-checked). A reason is mandatory for every cancellation. Rollback is tested with a forced database failure. Archived units are not inbound or available stock, cannot be reserved, moved or re-attached. | **READY_TO_SHIP cancellation was not generalized** (approved rule is DRAFT only): its units stay PENDING_SHIPMENT. Recommendation D3b: apply the same rule to READY_TO_SHIP. No existing production data was touched (see the read-only identification query and proposal below). |
+| **D4** damaged recovery | **Verified, unchanged** | Re-run under the full suite; extended with the D6 interaction (a damaged or recovering unit is `UNAVAILABLE` publicly until the new inspection and Available). | – |
+| **D5** About and Contact | **Code defect fixed; content NOT launch-ready** | See "D5 findings" below. | Business content must be approved by the owner (launch blocker). |
+| **D6** inventory-aware availability | **Implemented** | Public API returns `availability` per artwork and per exact size from AVAILABLE units only (never RESERVED, SOLD, DAMAGED, ARCHIVED, IN_TRANSIT, PENDING_SHIPMENT, RECEIVED, INSPECTION_REQUIRED, INSPECTED; NULL-size units never count for a sized artwork; no counts or unit ids exposed). The artwork page, cards, request modal and confirmation display it; the label and the Add-to-Request button follow the selected size; an unavailable piece cannot be added and points to Contact. Reservation is still re-validated by the backend (tested). | Display only: no status or inventory change. The backend still **accepts** an inquiry for an item that became unavailable after the customer saw it (non-binding). Recommendation: a separate "Request availability" inquiry for unavailable pieces (not built; no new order lifecycle was invented). The confirmation says "in stock when requested". |
+
+### D5 findings (data flow investigation)
+
+1. **Launch-blocking code defect (fixed):** `Contact.js` and `AdminContactPage.js` called `/contact` and `/contact/send-message`, but the API serves `/api/contact` and `/api/contact/send-message`. The public page could therefore never load the contact details, **the contact form could never reach the server**, and the admin could not load or save contact details. This is the real cause of the Gate 3A observation "Contact page shows no contact methods". It is the same on `main`. Verified in a browser on the scratch database: the details now appear, the form posts to `/api/contact/send-message`, and the admin Contact page loads the saved values.
+2. **About:** `GET /api/about` returns 404 when the `about` row does not exist; the row is created only by `server/migrate.js`. The page shows a friendly message for a missing row (done in Gate 3A). Production content could not be inspected (no production access).
+3. **Template content in the repository is not approved business content:** `server/data/contact.template.json` contains a placeholder phone `+1 (555) 123-4567`, address `123 Art Street / Your City / State / 12345` and two personal e-mail addresses; `server/data/about.template.json` contains generic marketing text and **no artist biography at all**. If production was seeded from these templates, the live Contact page shows fake details. Nothing was copied into any database.
+4. **Contact form delivery:** the form sends mail through Resend (`RESEND_API_KEY`, sender `info@chitrakala-arts.com`; recipient `INQUIRY_EMAIL` or the first contact e-mail). Real delivery was **not** tested (no real e-mail may be sent). A `CONTACT_FORM_DRY_RUN=true` switch (ignored when `NODE_ENV=production`) lets the whole path be exercised safely. In production the form is rate limited to 3 messages per hour per IP.
+5. **Content checklist for the owner (launch blocker until approved):**
+   - About: story title and paragraphs; each art form (title, description); artist name(s) and biography (none exists yet); process text; commitment text; story image.
+   - Contact: public e-mail address(es); phone (or none); postal address and hours (or hide them); social links; confirm the inbox that receives form messages.
+   - Verify at Gate 3B, read-only: `GET /api/about` and `GET /api/contact` on staging; confirm no placeholder values (the 555 number, "Your City", "123 Art Street").
+
+### Open decisions and proposals (not applied)
+
+- **D2-M (migration proposal, needs approval):** to give size variants stored, tiered USD prices without repricing today's catalog:
+  ```sql
+  ALTER TABLE artwork_sizes ADD COLUMN price_usd NUMERIC(10,2);  -- NULL = keep the legacy derived price
+  ```
+  The application would then store a tiered USD when a size is created or its INR price changes, and keep deriving the legacy USD while the column is NULL. A backfill is deliberately NOT proposed. Staging first, with a backup.
+- **D1-Q (schema proposal):** record the quoted currency and amount on each order line (for example `quoted_currency VARCHAR(3)`, `quoted_amount NUMERIC(10,2)`) so administrators see what the customer saw.
+- **D3 historical data (read-only identification; run only when authorized):**
+  ```sql
+  SELECT s.id, s.reference_number, s.status, count(pi.id) AS pending_units
+  FROM shipments s JOIN physical_inventory pi ON pi.shipment_id = s.id
+  WHERE s.status = 'CANCELLED' AND pi.status = 'PENDING_SHIPMENT'
+  GROUP BY s.id, s.reference_number, s.status;
+  ```
+  Separately reviewable remediation proposal (do NOT run without approval and a backup): for each shipment returned, archive its units and write the matching `ARCHIVED` movements in one transaction with the reason "Historical cancelled draft shipment cleanup (owner-approved)". The original cancellation date and actor of old rows are unknown, so the movement notes must say so.
+- **D3b:** extend the archive rule to READY_TO_SHIP cancellations (recommended).
+- **D6-R:** a "Request availability" action for unavailable pieces (recommended, not built).
+- **D1 international rounding:** the marked-up USD (for example `$112.69`) is shown unrounded, as before. Whether to apply the tiers to the marked-up amount is an unmade business decision.
+- **Launch implication of D6:** every public IN_STOCK artwork without AVAILABLE physical units now shows "Currently Unavailable". The first received shipment must be reconciled (units received, inspected, made Available, with sizes) before customers see correct stock.
