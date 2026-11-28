@@ -62,11 +62,11 @@ describe('currency consistency across the customer journey (supplemental W9/W10 
 });
 
 describe('admin USD preview equals the persisted value (W4.9)', () => {
-  test('calculateUsdPrice is the server function (whole-dollar rounding; policy D2 unchanged)', () => {
+  test('calculateUsdPrice is the server function (tiered psychological rounding, decision D2 revised 2026-11-28)', () => {
     for (const [inr, fx, m] of [[10000, 83, 1.75], [2100, 83, 1.75], [999, 90, 2], [4000, 83.4, 1.7], [0, 83, 1.75]]) {
       expect(calculateUsdPrice(inr, fx, m)).toBe(serverPrice.calculateUsdPrice(inr, fx, m));
     }
-    expect(Number.isInteger(calculateUsdPrice(2100, 83, 1.75))).toBe(true); // no ".99" endings
+    expect(calculateUsdPrice(2100, 83, 1.75)).toBe(44.99); // 44.30 -> .99 tier
   });
 
   test('same INR price on an existing artwork previews the STORED USD price', () => {
@@ -78,7 +78,7 @@ describe('admin USD preview equals the persisted value (W4.9)', () => {
   test('a changed INR price (or a new artwork) previews the calculated value', () => {
     const existing = { price_inr: '10000.00', price_usd: '211.00' };
     expect(previewUsdForSave({ existingArtwork: existing, priceInr: '12000', fxRate: 90, multiplier: 2 }))
-      .toEqual({ usd: 267, source: 'calculated' });
+      .toEqual({ usd: 269, source: 'calculated' });
     expect(previewUsdForSave({ existingArtwork: null, priceInr: '12000', fxRate: 90, multiplier: 2 }).source).toBe('calculated');
     expect(previewUsdForSave({ existingArtwork: null, priceInr: '', fxRate: 90, multiplier: 2 }).source).toBe('none');
   });

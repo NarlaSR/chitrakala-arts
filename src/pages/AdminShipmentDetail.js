@@ -144,9 +144,18 @@ const AdminShipmentDetail = () => {
       setStatusError('Carrier is required when marking as Shipped.');
       return;
     }
+    if (statusForm.status === 'CANCELLED' && !(statusForm.cancellation_reason || '').trim()) {
+      setStatusError('A cancellation reason is required.');
+      return;
+    }
+    if (statusForm.status === 'CANCELLED' && shipment?.status === 'DRAFT' &&
+        !window.confirm('Cancel this draft shipment? Its pending physical inventory units will be archived and cannot be reused. This cannot be undone.')) {
+      return;
+    }
     setStatusSubmitting(true);
     try {
       const fields = { status: statusForm.status };
+      if (statusForm.status === 'CANCELLED') fields.cancellation_reason = statusForm.cancellation_reason.trim();
       if (statusForm.carrier.trim()) fields.carrier = statusForm.carrier.trim();
       if (statusForm.status === 'DELIVERED' && statusForm.delivered_date) {
         fields.delivered_date = statusForm.delivered_date;
@@ -399,6 +408,17 @@ const AdminShipmentDetail = () => {
                   placeholder="Carrier (required)"
                   value={statusForm.carrier}
                   onChange={(e) => setStatusForm(prev => ({ ...prev, carrier: e.target.value }))}
+                  disabled={statusSubmitting}
+                />
+              )}
+              {statusForm.status === 'CANCELLED' && (
+                <input
+                  className="asd-input"
+                  type="text"
+                  placeholder="Cancellation reason (required)"
+                  maxLength={500}
+                  value={statusForm.cancellation_reason || ''}
+                  onChange={(e) => setStatusForm(prev => ({ ...prev, cancellation_reason: e.target.value }))}
                   disabled={statusSubmitting}
                 />
               )}

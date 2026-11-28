@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { calculateUsdPrice } from '../utils/priceUtils';
 import '../styles/AdminSettings.css';
 
 const AdminSettingsPage = () => {
@@ -602,8 +603,8 @@ const AdminSettingsPage = () => {
             <p>
               If an artwork is ₹{(8300).toLocaleString('en-IN')} INR:<br/>
               USD = (₹8,300 ÷ {pricingSettings.fx_rate}) × {pricingSettings.usd_multiplier} 
-              = ${Math.round((8300 / pricingSettings.fx_rate) * pricingSettings.usd_multiplier)}
-              (after psychological rounding to 9/49/99 endings)
+              = ${calculateUsdPrice(8300, pricingSettings.fx_rate, pricingSettings.usd_multiplier)}
+              (after tiered rounding: under $100 ends in .99, $100–$499 ends in 9, $500+ in steps of $50)
             </p>
           </div>
 

@@ -580,7 +580,7 @@ const AdminDashboard = () => {
                         </small>
                       ) : (
                         <small className="usd-formula">
-                          Formula: (₹{Number(formData.price).toLocaleString('en-IN')} ÷ {pricingSettings.fx_rate}) × {pricingSettings.usd_multiplier} = ${calculatedUsd.toFixed(2)} (rounded to the nearest whole dollar)
+                          Formula: (₹{Number(formData.price).toLocaleString('en-IN')} ÷ {pricingSettings.fx_rate}) × {pricingSettings.usd_multiplier} = ${calculatedUsd.toFixed(2)} (tiered rounding: under $100 ends in .99, $100–$499 ends in 9, $500+ in steps of $50)
                         </small>
                       )}
                       {usdSource !== 'stored' && (
