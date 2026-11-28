@@ -1,0 +1,77 @@
+# Chitrakala Arts — Business Decisions Register
+
+**Authoritative business policy.** Read this file before recommending or changing pricing, inventory, shipment, order-request, availability, About or Contact behaviour. Do not replace a decision here with older documentation; supersede it by adding a new dated entry and keeping the history.
+
+Scope: the ARCH-INV-10 inventory-operations hardening and the customer-readiness work for the first physical shipment (received in the USA). The site is **inquiry-based**: there is no checkout or payment workflow, and a customer inquiry is never a confirmed reservation.
+
+Maintained by the owner (Sanjay Narla). Decisions recorded 2026-11-27 and 2026-11-28 were given in writing in the ARCH-INV-10 working sessions. If a separately prepared copy of this register is supplied, reconcile it with this file and keep this history.
+
+## 1. Current policy at a glance
+
+| ID | Topic | Current rule | Status |
+|---|---|---|---|
+| D1 | Geographic price display | India: INR. United States: USD. Every other country: USD with a 15% markup, applied once, rounded to the nearest cent (no further psychological rounding). The same price must appear on the artwork page, size selector, request modal, request total and confirmation. | Approved, implemented |
+| D1-Q | Exact customer quotes | Every new order-request line preserves the displayed currency, displayed unit price, quantity, quoted line total and the pricing country/basis; the request keeps a total. The server computes the authoritative amounts. Historical rows are unchanged. | Approved, implemented |
+| D2 | USD price tiers (supersedes "whole-dollar only") | Base USD below $100: `.99` endings. $100–$499: whole dollars ending in 9. $500 and above: rounded **up** to $50 increments. Always rounded up (never below the calculated USD value), monotonic. Applied only to newly calculated prices and explicitly edited INR prices. | Approved (revised 2026-11-28), implemented |
+| D2-M | Artwork-size pricing | Sizes follow the same tiers as artwork-level prices. INR is the source price; size USD is persisted; existing persisted USD is kept unless the INR price is explicitly changed; no silent bulk repricing; legacy sizes keep their published USD until a separately approved reconciliation. | Approved 2026-11-28, implemented (migration pending approval for staging/production) |
+| D3 | Cancelled DRAFT shipment | Pending units are archived in the same transaction as the cancellation, with an append-only movement per unit (administrator, reason, time); reason mandatory. | Approved, implemented |
+| D3b | Cancelled READY_TO_SHIP shipment | Same rule as D3. If any unit has progressed beyond PENDING_SHIPMENT the automatic cancellation is blocked for explicit review. | Approved 2026-11-28, implemented |
+| D4 | Damaged artwork recovery | DAMAGED never returns directly to AVAILABLE. A new documented inspection after the latest damage is required (notes, administrator, time). Unavailable for reservation until recovery completes. Replaces the original W6.7 expectation. | Approved 2026-11-27, implemented |
+| D5 | About and Contact | Customer-facing launch requirement: complete, approved About content and real, approved Contact details with a working inquiry form. No placeholder or invented content; no raw technical errors. | Approved; **code done, content open (launch blocker)** |
+| D6 | Inventory-aware availability | Public availability reflects eligible physical inventory for the selected artwork and exact size: In Stock (an AVAILABLE unit exists), Made to Order, or Currently Unavailable. | Approved, implemented |
+| D6-R | Request Availability | For a currently unavailable artwork or size the customer can submit a clearly labelled availability inquiry. It is not a reservation, changes no inventory, does not imply stock or delivery, and is distinguishable by administrators. | Approved 2026-11-28, implemented |
+
+## 2. Decision history
+
+- **2026-11-27 — D4 approved** (damaged recovery requires a new documented inspection).
+- **2026-11-27 — D2 first position:** keep the existing whole-dollar rounding and do not change rounding policy (interim, pending business review).
+- **2026-11-28 — D1, D2 (revised), D3, D5, D6 approved.** D2 revised to the tiered psychological policy above, **superseding** the whole-dollar-only position.
+- **2026-11-28 — D2-M, D1-Q, D3b, D6-R approved.**
+
+## 3. Details and conventions
+
+### D1 / D1-Q
+- The country is the customer's pricing country (detected by the site, `?geo=` only for local testing). The server accepts a two-letter country code, computes the quote from the stored base prices and rejects a request whose displayed price disagrees with the server price (HTTP 409 `QUOTE_MISMATCH`).
+- International quote = base USD × 1.15, rounded to the nearest cent exactly once. Quoted amounts are stored per line (`quoted_currency`, `quoted_unit_price`, `quoted_line_total`, `quote_country_code`, `quote_basis`) and per request (`quote_country_code`, `quote_currency`, `quote_total`). Base INR/USD snapshots remain.
+- A request with lines in different currencies has no request total.
+
+### D2 / D2-M
+- Premium increment of $50 is the chosen convention; it is open to final business review but is the current policy.
+- There is **no minimum-selling-price** field in the data model. None was invented; the tier function never rounds below the calculated USD value.
+- Legacy size prices (rows whose USD is not stored) continue to be derived with the previous whole-dollar rule until a reconciliation is approved. See the migration and reconciliation plan in `docs/inventory-operations/ARCH-INV-10-gate3a-audit-and-fix-plan.md`.
+
+### D3 / D3b
+- Applies to DRAFT and READY_TO_SHIP cancellations. It is **not** applied to shipped or delivered shipments.
+- No retrospective production-data cleanup is authorized. Historical orphaned units are identified with a read-only query and any repair needs its own approval and backup.
+
+### D5 content still required from the owner (launch blocker)
+- About: story, each art form, artist name(s) and biography, process, commitment, story image.
+- Contact: public e-mail address(es), phone (or none), postal address and hours (or hidden), social links, the inbox that receives form messages.
+- Real e-mail delivery of the contact form and order notifications must be verified in a controlled way at Gate 3B.
+
+### D6 / D6-R
+- Public availability is display information only. It never changes an artwork's status or any inventory record. Reservation re-validates stock on the backend.
+- An availability inquiry is stored on the normal order-request flow, marked `AVAILABILITY` per line, so no new order lifecycle exists.
+
+## 4. Launch gates (not yet satisfied)
+
+1. Approved About and Contact content.
+2. Verified e-mail delivery (contact form and order notifications).
+3. Real artwork images and descriptions for every public artwork.
+4. First-shipment inventory reconciled (units received, inspected, Available, with sizes) — otherwise public in-stock artworks correctly show "Currently Unavailable".
+5. Migration approval and a verified backup before any staging or production schema change.
+6. Gate 3B (staging) authorization.
+
+## 5. Implementation and deployment status (2026-11-28)
+
+| Item | State |
+|---|---|
+| Code | Implemented and committed **locally** on `feature/ARCH-INV-10-inventory-ops-hardening`. Not pushed, not merged, not deployed. |
+| Migration | `server/dbMigration/migrate_arch_inv10_customer_pricing.sql` (rollback: `rollback_arch_inv10_customer_pricing.sql`) covers D2-M, D1-Q and D6-R. Tested on a scratch database only. **Not applied to staging or production.** The application works with or without it. |
+| Automated tests | Backend 333/333 (serial, scratch DB, with and without the migration), frontend 69/69, production build successful. Automated tests are not a manual acceptance. |
+| Manual retest | Not yet performed. Guide: `docs/inventory-operations/ARCH-INV-10-gate3a-revised-acceptance-and-retest.md` (sections 7 to 9). |
+| Open business items | About and Contact content, e-mail delivery, real artwork images and descriptions, first-shipment stock reconciliation, approval of the legacy size-price reconciliation (plan section 10.4). |
+
+## 6. How to change this register
+
+Add a new dated decision (or a dated revision that names the decision it supersedes) in section 2 and update the table in section 1. Do not delete history. Reference the implementing commit or document.

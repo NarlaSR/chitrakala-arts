@@ -4,6 +4,10 @@ A beautiful and responsive React web application with admin capabilities to mana
 
 **Live Site:** https://chitrakala-arts.vercel.app
 
+## Business decisions
+
+Pricing, quoting, availability, inventory and content policy is recorded in [`docs/BUSINESS_DECISIONS.md`](docs/BUSINESS_DECISIONS.md). Check it before changing those areas (`CLAUDE.md` points future sessions to it).
+
 ## Features
 
 - **Responsive Design**: Works seamlessly on desktop, tablet, and mobile devices
