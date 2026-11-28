@@ -6,7 +6,7 @@ import { artworksAPI, categoriesAPI } from '../services/api';
 import { getPriceForCountry, formatPrice, getLinePriceLabel } from '../utils/priceUtils';
 import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
 import {
-  AVAILABILITY, availabilityLabel, getSelectedAvailability, getSizeAvailability, isRequestable, UNAVAILABLE_NOTE,
+  AVAILABILITY, availabilityLabel, getSelectedAvailability, getSizeAvailability, isRequestable, UNAVAILABLE_NOTE, requestButtonLabel,
 } from '../utils/availability';
 import '../styles/ArtDetails.css';
 
@@ -92,10 +92,9 @@ const ArtDetails = () => {
   const alreadyInRequest = isInRequest(artwork.id, cartArtworkSizeId);
   // D6: availability follows the CURRENT size selection (exact-size stock), not just the catalog status.
   const selectedAvailability = getSelectedAvailability(artwork, selectedSize);
-  const requestable = isRequestable(selectedAvailability);
+  const requestable = isRequestable(selectedAvailability); // false = currently unavailable -> an availability request
 
   const handleAddToRequest = () => {
-    if (!requestable) return;
     addToRequest({
       artwork_id: artwork.id,
       artwork_size_id: cartArtworkSizeId,
@@ -240,14 +239,15 @@ const ArtDetails = () => {
               <button
                 className="btn-secondary"
                 onClick={handleAddToRequest}
-                disabled={alreadyInRequest || !requestable}
+                disabled={alreadyInRequest}
+                data-testid="request-button"
               >
-                {!requestable ? 'Currently Unavailable' : alreadyInRequest ? 'Added to Request' : 'Add to Request'}
+                {requestButtonLabel(selectedAvailability, alreadyInRequest)}
               </button>
             </div>
             {!requestable && (
               <div className="art-unavailable-note" data-testid="artwork-unavailable-note">
-                {UNAVAILABLE_NOTE} <Link to="/contact">Contact us</Link>
+                {UNAVAILABLE_NOTE}
               </div>
             )}
             {showToast && (

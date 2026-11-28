@@ -35,5 +35,16 @@ export const availabilityLabel = (availability) => LABELS[availability] || LABEL
 /** An unavailable piece must not be presented as immediately requestable. */
 export const isRequestable = (availability) => availability !== AVAILABILITY.UNAVAILABLE;
 
+/** Shown with an unavailable piece (D6-R): an availability request is possible, but it is not a reservation. */
 export const UNAVAILABLE_NOTE =
-  'This piece is currently unavailable. Please contact us to ask about future availability.';
+  'This piece is currently unavailable. You can send an availability request: it is not a reservation, availability is not guaranteed, and we will get in touch if it becomes available.';
+
+/** Shown in the request modal and on the confirmation when the request contains an availability inquiry. */
+export const AVAILABILITY_REQUEST_NOTICE =
+  'This is an inquiry only. It does not reserve the piece, availability is not guaranteed, and it does not mean the piece is in stock or ready for delivery.';
+
+/** Label of the main button on the artwork page. */
+export const requestButtonLabel = (availability, alreadyInRequest) => {
+  if (alreadyInRequest) return 'Added to Request';
+  return availability === AVAILABILITY.UNAVAILABLE ? 'Request Availability' : 'Add to Request';
+};

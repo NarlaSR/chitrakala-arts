@@ -4,7 +4,11 @@ import { useAuth } from '../context/AuthContext';
 import { orderRequestsAPI } from '../services/api';
 import { isTerminalOrderStatus, getEditableOrderStatusOptions, terminalOrderMessage } from '../utils/orderStatus';
 import { getNoCandidatesMessage, isMadeToOrderItem, MADE_TO_ORDER_NOTE } from '../utils/reservationMessages';
+import { formatPrice } from '../utils/priceUtils';
+
 import '../styles/AdminOrderRequests.css';
+
+const QUOTE_BASIS_LABELS = { INR_BASE: 'India (INR)', USD_BASE: 'USA (USD)', USD_INTL_15: 'International (USD + 15%)' };
 
 const STATUS_OPTIONS = ['NEW', 'REVIEWING', 'QUOTE_SENT', 'CONFIRMED', 'CANCELLED', 'FULFILLED'];
 const FILTER_LABELS = {
@@ -348,6 +352,16 @@ const AdminOrderRequests = () => {
                           <span className={`or-status-badge ${STATUS_COLORS[request.status] || ''}`}>
                             {FILTER_LABELS[request.status] || request.status}
                           </span>
+                          {request.has_availability_request && (
+                            <span className="or-avail-request-badge" data-testid="list-availability-request" title="Contains an availability request: a piece that was unavailable when the customer asked. Not a reservation.">
+                              Availability request
+                            </span>
+                          )}
+                          {request.quote_total != null && (
+                            <span className="or-quote-total" title="Total quoted to the customer">
+                              {formatPrice(Number(request.quote_total), request.quote_currency)}
+                            </span>
+                          )}
                         </td>
                         <td className="or-td-center">{request.item_count}</td>
                         <td className="or-td-date">
@@ -429,6 +443,7 @@ const AdminOrderRequests = () => {
                                           <th>Price (INR)</th>
                                           <th>Price (USD)</th>
                                           <th>Availability</th>
+                                          <th>Quoted to customer</th>
                                         </tr>
                                       </thead>
                                       <tbody>
@@ -456,6 +471,22 @@ const AdminOrderRequests = () => {
                                               <span className={`or-avail-badge${item.snapshot_availability === 'MADE_TO_ORDER' ? ' or-avail-mto' : ' or-avail-instock'}`}>
                                                 {item.snapshot_availability?.replace(/_/g, ' ') || '—'}
                                               </span>
+                                              {item.inquiry_type === 'AVAILABILITY' && (
+                                                <span className="or-avail-request-badge" data-testid="line-availability-request">
+                                                  Availability request (not in stock when asked)
+                                                </span>
+                                              )}
+                                            </td>
+                                            <td className="or-td-quote" data-testid="line-quote">
+                                              {item.quoted_unit_price != null ? (
+                                                <>
+                                                  {formatPrice(Number(item.quoted_unit_price), item.quoted_currency)}
+                                                  {Number(item.quantity) > 1 ? ` × ${item.quantity} = ${formatPrice(Number(item.quoted_line_total), item.quoted_currency)}` : ''}
+                                                  <div className="or-quote-meta">{item.quote_country_code || '—'} · {QUOTE_BASIS_LABELS[item.quote_basis] || item.quote_basis}</div>
+                                                </>
+                                              ) : (
+                                                <span className="or-quote-none">No quote recorded</span>
+                                              )}
                                             </td>
                                           </tr>
                                         ))}

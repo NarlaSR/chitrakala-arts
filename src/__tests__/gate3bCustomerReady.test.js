@@ -94,7 +94,7 @@ describe('D6 rendered artwork page', () => {
     const { container, unmount } = await page('US');
     await settle();
     const label = () => container.querySelector('[data-testid=artwork-availability]').textContent;
-    const button = () => [...container.querySelectorAll('button')].find((b) => /Add to Request|Currently Unavailable|Added/.test(b.textContent));
+    const button = () => [...container.querySelectorAll('button')].find((b) => /Add to Request|Request Availability|Added/.test(b.textContent));
 
     // Small: in stock -> requestable
     expect(label()).toMatch(/In Stock/);
@@ -112,10 +112,13 @@ describe('D6 rendered artwork page', () => {
     });
     expect(label()).toMatch(/Currently Unavailable/);
     expect(label()).toMatch(/XL/);
-    expect(button().textContent).toBe('Currently Unavailable');
-    expect(button().disabled).toBe(true);
-    expect(container.querySelector('[data-testid=artwork-unavailable-note]').textContent).toMatch(/currently unavailable/i);
-    expect(container.querySelector('[data-testid=artwork-unavailable-note] a').getAttribute('href')).toBe('/contact');
+    // D6-R: an unavailable size offers a clearly labelled availability request, never an ordinary add-to-request
+    expect(button().textContent).toBe('Request Availability');
+    expect(button().disabled).toBe(false);
+    const note = container.querySelector('[data-testid=artwork-unavailable-note]').textContent;
+    expect(note).toMatch(/currently unavailable/i);
+    expect(note).toMatch(/not a reservation/i);
+    expect(note).toMatch(/not guaranteed/i);
 
     // the size list and the selector both mark the unavailable size, and show the same USD price for it
     const text = container.textContent;
@@ -126,7 +129,7 @@ describe('D6 rendered artwork page', () => {
     await unmount();
   });
 
-  test('an unavailable size cannot be added to the request cart', async () => {
+  test('D6-R: an unavailable size is added as an AVAILABILITY request (marked UNAVAILABLE), carrying the exact size and price', async () => {
     const { container, unmount } = await page('US');
     await settle();
     const select = container.querySelector('#request-size-select');
@@ -134,9 +137,12 @@ describe('D6 rendered artwork page', () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, '1');
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    const btn = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Currently Unavailable');
+    const btn = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Request Availability');
     await act(async () => { btn.click(); });
-    expect(JSON.parse(window.sessionStorage.getItem('orderRequestCart') || '[]')).toEqual([]);
+    const cart = JSON.parse(window.sessionStorage.getItem('orderRequestCart') || '[]');
+    expect(cart).toHaveLength(1);
+    expect(cart[0]).toMatchObject({ artwork_id: 'G3R-01', artwork_size_id: 12, availability: 'UNAVAILABLE', price_usd: 84 });
+    expect([...container.querySelectorAll('button')].some((x) => x.textContent === 'Added to Request' && x.disabled)).toBe(true);
     await unmount();
   });
 
@@ -160,7 +166,7 @@ describe('D6 rendered artwork page', () => {
     artworksAPI.getById.mockResolvedValue({ ...SIZED, availability: 'UNAVAILABLE', sizes: [], dimensions: '12 inch' });
     const b = await page('US'); await settle();
     expect(b.container.querySelector('[data-testid=artwork-availability]').textContent).toMatch(/Currently Unavailable/);
-    expect([...b.container.querySelectorAll('button')].some((x) => x.textContent === 'Currently Unavailable' && x.disabled)).toBe(true);
+    expect([...b.container.querySelectorAll('button')].some((x) => x.textContent === 'Request Availability' && !x.disabled)).toBe(true);
     await b.unmount();
   });
 });

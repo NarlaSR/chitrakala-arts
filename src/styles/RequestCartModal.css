@@ -149,3 +149,15 @@
     padding: 1.5rem 1rem 1rem;
   }
 }
+
+/* D6-R / D1-Q */
+.request-cart-notice {
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: 6px;
+  background: #fbf1ef;
+  color: #6b2a22;
+  font-size: 0.85rem;
+}
+.request-cart-total { margin: 0.75rem 0; font-size: 1rem; }
+.request-cart-total-note { color: #666; font-size: 0.8rem; }

@@ -203,3 +203,47 @@ The branch is ready for **targeted local manual retesting** (section 7). It is n
 6. **Backup before any staging or production change:** a verified database backup (use the project's backup procedure; never pass `DATABASE_URL` to `pg_dump -d`), plus a rollback plan for the code.
 7. **Read-only staging checks** (no writes): `GET /api/about`, `GET /api/contact` (no placeholders), the D3 identification query (section 9 of the plan), the exact HTTP codes for W11.1/W11.3 (401) and W11.2 (200), and the public availability of a sample of artworks.
 8. **Approval gates:** your explicit written authorization for Gate 3B; a separate authorization for any production change; no deployment or merge to `main` before then.
+
+## 9. Targeted manual retest for D2-M, D1-Q, D3b and D6-R (added 2026-11-28)
+
+Only the workflows affected by the 2026-11-28 launch decisions. Original W identifiers are kept; SUP- items are supplemental. Use the scratch environment of section 4.4, **with the migration applied** to that scratch database:
+
+```powershell
+# from C:\Development\Projects\chitrakala-arts  (scratch database only; PGPASSWORD set as in 4.1)
+& "$pg\psql.exe" -h localhost -p 5433 -U postgres -d chitrakala_scratch_fixes -q -f server\dbMigration\migrate_arch_inv10_customer_pricing.sql
+```
+
+Expected: no output and no error (running it twice is also fine). To test the legacy path afterwards, set a size back to legacy: `UPDATE artwork_sizes SET price_usd = NULL WHERE id = <id>;`. Rollback for the scratch database: `-f server\dbMigration\rollback_arch_inv10_customer_pricing.sql`.
+
+| ID | URL / where | Actions | Expected | Evidence | Time |
+|---|---|---|---|---|---|
+| **W3.2** | Admin → artwork list → G3R-01 → Edit | Change only the Medium size INR price (2000 → 2100) and save. | The Medium USD preview says "new, tiered" before saving; after saving, Medium's USD follows the tiers (under $100 ends .99, $100–$499 ends 9, $500+ multiples of $50); Small/Large show "published (legacy), unchanged" and keep their USD. | form + public page screenshots | 6 min |
+| **W4.9** | Admin → G3R-13 → Edit | Change the FX rate in Settings, then save G3R-13 changing nothing. | Artwork USD and every size USD are unchanged (previews say "stored/published, unchanged"). | before/after screenshots | 5 min |
+| **SUP-PRC-2** | Admin → new artwork with sizes priced so USD ≈ 99.99 / 109 / 499 / 500 / 550 (set FX 100, multiplier 1; INR 9999 / 10000 / 49900 / 49901 / 50001; restore settings afterwards) | Save; read the USD in the list and on the public page. | 99.99 / 109 / 499 / 500 / 550; preview = saved = public. | screenshots | 8 min |
+| **W9.1 (US)** | `/art/G3R-01?geo=US` | Select Small → Add to Request → open the cart (🛒) → submit (fake name, `…@example.invalid`). | Cart: Small in USD, **In Stock**, "Estimated total". Confirmation: same USD amount and total; "In stock when requested". | cart + confirmation | 5 min |
+| **SUP-CUR-5 (international)** | `/art/G3R-01?geo=GB` | Same flow. | Every price is the US price × 1.15 rounded to the cent once (for example `$48.99` → `$56.34`), identical on page, selector, cart, total and confirmation. | screenshots | 5 min |
+| **SUP-CUR-6 (India)** | `/art/G3R-01?geo=IN` | Same flow. | `₹` everywhere; confirmation shows INR with an INR total. | screenshots | 4 min |
+| **SUP-QUOTE-1** | Admin → Order Requests → the three orders above | Open each. | Each line shows "Quoted to customer" with currency, unit price (× quantity = line total), country and basis ("USA (USD)", "International (USD + 15%)", "India (INR)"); the list shows the quoted total; base INR and USD columns remain. | screenshots | 4 min |
+| **SUP-QUOTE-2** | Admin → Settings / artwork | Change the artwork's INR price after an order was placed. | The earlier order's quote does not change. | screenshots | 3 min |
+| **W9.3** | `/art/G3R-10?geo=US` | Add (made to order) and submit. | **Made to Order**, USD quote and total; no availability request marker. | screenshots | 4 min |
+| **W10.4 / SUP-AVL-5** | `/art/G3R-18?geo=US`, select Small (no eligible Small stock) | Click **Request Availability**, open the cart, submit. | Label "Currently Unavailable"; button "Request Availability"; cart line "Availability request" with the notice "does not reserve … not guaranteed … not in stock"; confirmation tags the line "Availability request". | screenshots | 6 min |
+| **SUP-AVL-6** | Admin → Order Requests | Open that order. | List badge "Availability request"; line tag "Availability request (not in stock when asked)"; no reserved unit; Physical Inventory and `/art/G3R-18` unchanged (still Currently Unavailable). | screenshots | 4 min |
+| **SUP-AVL-7** | Admin → that order → confirm → Reserve Inventory on G3R-18 Small | Try the picker. | No candidates (units carry no size): the message explains the missing size. The request cannot be fulfilled without a reserved unit. | screenshot | 4 min |
+| **W5.14 (D3)** | Shipment `G3R-SHIP-DRAFT` | Cancel with a reason. | Units Archived, movements Archived with reason, admin, time; read-only. | screenshots | 5 min |
+| **SUP-D3b-1** | New shipment `G3R-WALK-003` with 2 units → Ready to Ship | Cancel: first with no reason, then with a reason. | "A cancellation reason is required."; then CANCELLED, both units Archived, one Archived movement each. | screenshots | 6 min |
+| **SUP-D3b-2** | Same, but first mark one unit Received in the database (`UPDATE physical_inventory SET status='RECEIVED' WHERE id=<unit>`) | Cancel. | Refused (409): the message names the unit; nothing changes. | screenshot | 4 min |
+| **W6.7 (revised), W7.3, W8.14, W5.12, W5.13** | as in section 7 | Repeat quickly. | Unchanged results. | screenshots | 10 min |
+| **SUP-CON-1** | `/contact` (backend started with `CONTACT_FORM_DRY_RUN`) | Submit the form with synthetic data. | Thank-you message; log says NOT emailed. | screenshot | 3 min |
+| **SUP-ADM-1** | Admin Dashboard | While logged in, press F5 on `/ckk-secure-admin/dashboard`. | The Dashboard reloads (no redirect to login). | screenshot | 1 min |
+
+**Estimated total:** about 1 hour 45 minutes. Needs the migration applied to the scratch database and, for SUP-AVL-5/6/7, a sized artwork whose chosen size has no AVAILABLE unit with that size (G3R-18 in the original fixtures).
+
+### 9.1 Commands for the automated checks (updated counts)
+
+Backend (from `C:\Development\Projects\chitrakala-arts\server`, scratch database URL as in 4.2): `node --test --test-concurrency=1 (Get-ChildItem tests -Filter *.test.js | ForEach-Object { "tests/$($_.Name)" })` → `# tests 333`, `# pass 333`, `# fail 0` (the suite applies and rolls back the migration itself on that scratch database). Frontend and build as in 4.3 → `Test Suites: 4 passed`, `Tests: 69 passed`; `Compiled successfully.`
+
+### 9.2 Gate 3B additions (read-only unless authorized)
+
+- Before any migration on staging: take a verified backup; record `SELECT count(*) FROM artwork_sizes; SELECT count(*) FROM order_request_items;`.
+- After it: `SELECT count(*) FROM artwork_sizes WHERE price_usd IS NOT NULL;` is 0; the new columns exist; the site still shows the same sized prices as before (compare a sample of 5 sized artworks).
+- Optional, owner-approved only: the legacy reconciliation report (`node scripts/size_usd_reconciliation_report.js` with `DATABASE_URL` pointing at staging by the staging procedure) and the freeze/repricing proposal in section 10.4 of the plan.

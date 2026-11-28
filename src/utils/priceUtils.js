@@ -3,6 +3,17 @@
  * Matches backend pricing logic for consistency
  */
 
+/** International (non-IN, non-US) display markup, in percent over 100 (115 = +15%). Existing policy D1. */
+export const INTERNATIONAL_MARKUP_PERCENT = 115;
+
+/**
+ * Base USD -> the international customer's USD price: +15%, rounded to the nearest cent EXACTLY ONCE, in whole
+ * cents (no floating-point drift, no further psychological rounding). Identical to server/quotePricing.js
+ * internationalUsd (parity-tested), so what the customer sees is what the server quotes.
+ */
+export const internationalUsd = (usd) =>
+  Math.round((Math.round(Number(usd) * 100) * INTERNATIONAL_MARKUP_PERCENT) / 100) / 100;
+
 /**
  * Format price with appropriate currency symbol
  * @param {number} price - The price amount
@@ -31,40 +42,16 @@ export const getPriceForCountry = (artwork, countryCode) => {
   if (!artwork) {
     return { price: 0, currency: 'INR' };
   }
-  
-  // Prioritize price_inr and price_usd from database (post-migration)
+
+  // Policy D1 (approved): India INR, United States USD, every other country USD + 15% (rounded to the cent once).
+  // A price that does not exist in the needed currency is "Price on request" (null) — never another currency.
   const priceInr = artwork.price_inr || artwork.price;
   const priceUsd = artwork.price_usd;
-  
-  // India: Show INR
-  if (countryCode === 'IN') {
-    return {
-      price: priceInr,
-      currency: 'INR'
-    };
-  }
-  
-  // USA: Show USD
-  if (countryCode === 'US') {
-    return {
-      price: priceUsd || priceInr, // Fallback shouldn't be needed now, but keep it safe
-      currency: 'USD'
-    };
-  }
-  
-  // Other countries: Show USD with 15% markup
-  if (priceUsd) {
-    return {
-      price: priceUsd * INTERNATIONAL_MARKUP,
-      currency: 'USD'
-    };
-  }
-  
-  // Fallback to INR if no USD price available
-  return {
-    price: priceInr,
-    currency: 'INR'
-  };
+  const hasUsd = priceUsd !== null && priceUsd !== undefined && Number(priceUsd) > 0;
+
+  if (countryCode === 'IN') return { price: priceInr, currency: 'INR' };
+  if (countryCode === 'US') return { price: hasUsd ? Number(priceUsd) : null, currency: 'USD' };
+  return { price: hasUsd ? internationalUsd(priceUsd) : null, currency: 'USD' };
 };
 
 /**
@@ -95,16 +82,11 @@ export const getStartingPriceForCountry = (artwork, countryCode) => {
     return { price: Math.min(...prices), currency: 'INR' };
   }
 
-  // USD (US) or other countries (15% markup)
+  // USD (US) or other countries (+15%, rounded to the cent once) — no INR fallback for a USD customer
   const usdPrices = sizes.map(s => Number(s.price_usd)).filter(p => !isNaN(p) && p > 0);
-  if (usdPrices.length) {
-    const minUsd = Math.min(...usdPrices);
-    return { price: countryCode === 'US' ? minUsd : minUsd * INTERNATIONAL_MARKUP, currency: 'USD' };
-  }
-
-  // Fallback to INR
-  const prices = sizes.map(s => Number(s.price)).filter(p => !isNaN(p) && p > 0);
-  return prices.length ? { price: Math.min(...prices), currency: 'INR' } : null;
+  if (!usdPrices.length) return null;
+  const minUsd = Math.min(...usdPrices);
+  return { price: countryCode === 'US' ? minUsd : internationalUsd(minUsd), currency: 'USD' };
 };
 
 /**
@@ -135,37 +117,51 @@ export const getPriceRange = (sizes, currency = 'INR') => {
 
 // ─── Gate 3A remediation helpers ─────────────────────────────────────────────
 
-/** International (non-IN, non-US) display markup applied to USD prices. Existing policy; unchanged. */
-export const INTERNATIONAL_MARKUP = 1.15;
+/** Same value as INTERNATIONAL_MARKUP_PERCENT / 100 (kept for readability; the arithmetic uses whole cents). */
+export const INTERNATIONAL_MARKUP = INTERNATIONAL_MARKUP_PERCENT / 100;
+
+const toNum = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
 
 /**
- * Price label for ONE priced line (a size variant, or an artwork without sizes) for a given country.
- * Single source of truth shared by the artwork page (size list and size selector), the request cart
- * modal and the request confirmation page, so a customer sees the same amount and currency everywhere.
+ * The customer's unit price for ONE priced line (a size variant, or an artwork without sizes), as a number
+ * and a currency — the single source of truth (decisions D1 / D1-Q) for the artwork page, size selector, request
+ * modal, request total and confirmation, and it is exactly what the server quotes.
  *
- *   IN        -> INR price
- *   US        -> USD price
- *   otherwise -> USD price x INTERNATIONAL_MARKUP
- * A sized line never falls back to the other currency (a missing price reads "Price on request").
- * An unsized line keeps the long-standing behaviour of getPriceForCountry (including its fallbacks).
+ *   IN -> INR | US -> USD | otherwise -> USD + 15% rounded to the cent once. A missing price is null.
  *
- * Display only: it never changes any stored/snapshotted price.
- *
- * @param {{inr: number|string|null, usd: number|string|null, sized: boolean}} line
- * @param {string} countryCode
- * @returns {string}
+ * @returns {{ amount: number, currency: 'INR'|'USD' } | null}
  */
-export const getLinePriceLabel = ({ inr, usd, sized }, countryCode) => {
-  const toNum = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
-  const inrN = toNum(inr);
-  const usdN = toNum(usd);
-  if (sized) {
-    if (countryCode === 'IN') return inrN != null ? formatPrice(inrN, 'INR') : 'Price on request';
-    if (usdN == null) return 'Price on request';
-    return formatPrice(countryCode === 'US' ? usdN : usdN * INTERNATIONAL_MARKUP, 'USD');
+export const getLinePrice = ({ inr, usd }, countryCode) => {
+  const { price, currency } = getPriceForCountry({ price_inr: toNum(inr), price_usd: toNum(usd) }, countryCode);
+  if (price === null || price === undefined || !(Number(price) > 0)) return null;
+  return { amount: Number(price), currency };
+};
+
+/**
+ * Price label for one line, e.g. "$96.60" or "₹4,000"; "Price on request" when there is no price.
+ * (The `sized` flag is accepted for backwards compatibility; the rule is the same for every line.)
+ * Display only: it never changes any stored/snapshotted price.
+ */
+export const getLinePriceLabel = (line, countryCode) => {
+  const p = getLinePrice(line, countryCode);
+  return p ? formatPrice(p.amount, p.currency) : 'Price on request';
+};
+
+/**
+ * Request total for the cart: sum of unit price x quantity in whole cents; null unless every line has a price in
+ * the same currency (a partly unpriced request has no total).
+ * @returns {{ amount: number, currency: string } | null}
+ */
+export const getCartTotal = (items, countryCode) => {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  let cents = 0; let currency = null;
+  for (const item of items) {
+    const p = getLinePrice({ inr: item.price_inr, usd: item.price_usd }, countryCode);
+    if (!p || (currency && p.currency !== currency)) return null;
+    currency = p.currency;
+    cents += Math.round(p.amount * 100) * (Number(item.quantity) || 1);
   }
-  const { price, currency } = getPriceForCountry({ price_inr: inrN, price_usd: usdN }, countryCode);
-  return price != null && price !== 0 ? formatPrice(price, currency) : 'Price on request';
+  return { amount: cents / 100, currency };
 };
 
 /** Label for an item in the request cart (display copy of the public price). */
@@ -232,6 +228,44 @@ export const previewUsdForSave = ({ existingArtwork, priceInr, fxRate, multiplie
   }
   if (isInrPriceUnchanged(existingArtwork, priceInr)) {
     return { usd: Number(existingArtwork.price_usd), source: 'stored' };
+  }
+  return { usd: calculateUsdPrice(priceInr, fxRate, multiplier), source: 'calculated' };
+};
+
+// ─── D1-Q: the exact quote stored with an order request ──────────────────────
+
+/** The quote the server stored for a confirmation line, or null for a historical line without one. */
+export const getStoredQuote = (item) => {
+  if (!item || item.quoted_unit_price === null || item.quoted_unit_price === undefined) return null;
+  return {
+    currency: item.quoted_currency,
+    unitPrice: Number(item.quoted_unit_price),
+    lineTotal: Number(item.quoted_line_total),
+    quantity: Number(item.quantity) || 1,
+    countryCode: item.quote_country_code || null,
+    basis: item.quote_basis || null,
+  };
+};
+
+/** Label of a stored quote line: "$96.60", or "$96.60 × 2 = $193.20" when the quantity is more than one. */
+export const getStoredQuoteLabel = (item) => {
+  const q = getStoredQuote(item);
+  if (!q) return null;
+  const unit = formatPrice(q.unitPrice, q.currency);
+  return q.quantity > 1 ? `${unit} × ${q.quantity} = ${formatPrice(q.lineTotal, q.currency)}` : unit;
+};
+
+/** The per-line payload the request modal sends so the server can compare the price shown with its own. */
+export const getDisplayedPricePayload = (item, countryCode) => {
+  const p = getLinePrice({ inr: item.price_inr, usd: item.price_usd }, countryCode);
+  return p ? { displayed_unit_price: p.amount, displayed_currency: p.currency } : {};
+};
+
+/** Admin preview of a size's USD price: the stored/published price when its INR is unchanged, otherwise the tiers. */
+export const previewSizeUsd = ({ existingSize, priceInr, fxRate, multiplier }) => {
+  if (priceInr === '' || priceInr === null || priceInr === undefined || !Number(priceInr)) return { usd: 0, source: 'none' };
+  if (existingSize && existingSize.price_usd != null && Math.abs(Number(existingSize.price) - Number(priceInr)) < 0.005) {
+    return { usd: Number(existingSize.price_usd), source: existingSize.price_usd_stored ? 'stored' : 'legacy' };
   }
   return { usd: calculateUsdPrice(priceInr, fxRate, multiplier), source: 'calculated' };
 };

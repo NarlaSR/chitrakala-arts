@@ -5,13 +5,15 @@ import { useRequestCart } from '../context/RequestCartContext';
 import RequestDetailsForm from './RequestDetailsForm';
 import { orderRequestsAPI } from '../services/api';
 import { useCurrency } from '../context/CurrencyContext';
-import { getCartItemPriceLabel } from '../utils/priceUtils';
+import { getCartItemPriceLabel, getCartTotal, getDisplayedPricePayload, formatPrice } from '../utils/priceUtils';
 import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
-import { availabilityLabel as sharedAvailabilityLabel } from '../utils/availability';
+import { availabilityLabel as sharedAvailabilityLabel, AVAILABILITY_REQUEST_NOTICE } from '../utils/availability';
 
 const CONFIRMATION_STORAGE_KEY = 'orderRequestConfirmation';
 
-const availabilityLabel = (availability) => sharedAvailabilityLabel(availability);
+// D6-R: an unavailable piece in the cart is an availability request, never presented as stock.
+const availabilityLabel = (availability) =>
+  availability === 'UNAVAILABLE' ? 'Availability request' : sharedAvailabilityLabel(availability);
 
 const RequestCartModal = ({ open, onClose }) => {
   const { items, removeFromRequest, clearRequestCart } = useRequestCart();
@@ -29,6 +31,9 @@ const RequestCartModal = ({ open, onClose }) => {
 
   if (!open) return null;
 
+  const hasAvailabilityRequest = items.some((item) => item.availability === 'UNAVAILABLE');
+  const total = getCartTotal(items.map((item) => ({ ...item, quantity: 1 })), countryCode);
+
   const handleSubmit = async (formData) => {
     setSubmitting(true);
     setSubmitError('');
@@ -42,10 +47,14 @@ const RequestCartModal = ({ open, onClose }) => {
         // backend is the source of truth for SKU/title/category/size/price/
         // image/availability snapshots. Display-only fields on the cart
         // item (title, image, price, etc.) are never sent.
+        // D1-Q: the customer's pricing country and the price shown for each line are sent only so the server can
+        // check them against its own price; the quote that is stored is always the server's.
+        country_code: countryCode,
         items: items.map((item) => ({
           artwork_id: item.artwork_id,
           artwork_size_id: item.artwork_size_id || undefined,
           quantity: 1,
+          ...getDisplayedPricePayload(item, countryCode),
         })),
       });
 
@@ -69,7 +78,9 @@ const RequestCartModal = ({ open, onClose }) => {
       navigate('/request-confirmation', { state: { confirmation: result.orderRequest } });
     } catch (err) {
       const backendError = err.response?.data?.error;
-      if (backendError && backendError.startsWith('Item ')) {
+      if (err.response?.data?.code === 'QUOTE_MISMATCH') {
+        setSubmitError('The price shown for one of your items has changed. Please remove it and add it again from its artwork page.');
+      } else if (backendError && backendError.startsWith('Item ')) {
         // Backend validation rejected one or more items (no longer public/
         // orderable, bad size reference, etc.) — cart is preserved so the
         // customer can remove/update the offending item and retry.
@@ -132,6 +143,17 @@ const RequestCartModal = ({ open, onClose }) => {
               ))}
             </ul>
 
+            {hasAvailabilityRequest && (
+              <div className="request-cart-notice" data-testid="availability-request-notice">
+                <strong>Availability request:</strong> {AVAILABILITY_REQUEST_NOTICE}
+              </div>
+            )}
+            {total && (
+              <div className="request-cart-total" data-testid="request-total">
+                Estimated total: <strong>{formatPrice(total.amount, total.currency)}</strong>
+                <span className="request-cart-total-note"> (excludes shipping and taxes; not a charge)</span>
+              </div>
+            )}
             <div className="request-cart-actions">
               <button className="btn-secondary" onClick={onClose}>Continue Browsing</button>
             </div>

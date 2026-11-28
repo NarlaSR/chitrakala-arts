@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { artworksAPI, categoriesAPI } from '../services/api';
 import InventoryAlertsPanel from '../components/InventoryAlertsPanel';
-import { previewUsdForSave } from '../utils/priceUtils';
+import { previewUsdForSave, previewSizeUsd } from '../utils/priceUtils';
 import '../styles/AdminDashboard.css';
 
 // MULTISIZE TEST: This is a trivial change to force a redeploy and confirm the latest code is deployed.
@@ -36,7 +36,7 @@ const AdminDashboard = () => {
         setFormErrors(prev => ({ ...prev, [name]: error }));
       };
     const [formErrors, setFormErrors] = useState({});
-  const { logout, isAdmin } = useAuth();
+  const { logout, isAdmin, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [artworks, setArtworks] = useState([]);
   // Bulk Art Lookup state
@@ -91,6 +91,8 @@ const AdminDashboard = () => {
   const [usdSource, setUsdSource] = useState('none'); // 'stored' | 'calculated' | 'none'
 
   useEffect(() => {
+    // Wait for the stored session to be read: reloading this page while logged in must not bounce to the login page.
+    if (authLoading) return;
     if (!isAdmin()) {
       navigate('/ckk-secure-admin');
       return;
@@ -104,7 +106,7 @@ const AdminDashboard = () => {
       })
       .catch(err => console.error('Failed to load categories:', err));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [authLoading]);
   
   // Recalculate USD price whenever INR price or pricing settings change
   useEffect(() => {
@@ -239,7 +241,7 @@ const AdminDashboard = () => {
     data.append('featured', formData.featured);
     data.append('status', formData.status || 'IN_STOCK');
     data.append('show_on_website', String(Boolean(formData.show_on_website)));
-    data.append('sizes', JSON.stringify(formData.sizes));
+    data.append('sizes', JSON.stringify(formData.sizes.map(({ id, size, price }) => ({ id, size, price }))));
     if (imageFile) {
       data.append('image', imageFile);
     }
@@ -274,7 +276,9 @@ const AdminDashboard = () => {
         // shipments and orders reference it) instead of treating the row as a new size.
         id: sp.id,
         size: sp.size_label || '',
-        price: sp.price || ''
+        price: sp.price || '',
+        // D2-M: what is published for this size today (kept only for the USD preview; never sent to the server).
+        existing: { price: sp.price, price_usd: sp.price_usd, price_usd_stored: sp.price_usd_stored },
       }));
     }
     // INV-SIZE-01: an artwork WITHOUT size variants stays unsized when it is edited and saved.
@@ -669,6 +673,17 @@ const AdminDashboard = () => {
                       required
                       style={{ flex: 1 }}
                     />
+                    {(() => {
+                      // D2-M: the USD price this size will have after saving (same rule the server applies).
+                      const pv = previewSizeUsd({ existingSize: sp.existing, priceInr: sp.price, fxRate: pricingSettings.fx_rate, multiplier: pricingSettings.usd_multiplier });
+                      if (pv.source === 'none') return null;
+                      const note = { stored: 'stored, unchanged', legacy: 'published (legacy), unchanged', calculated: 'new, tiered' }[pv.source];
+                      return (
+                        <span className="size-usd-preview" data-testid="size-usd-preview" style={{ flex: 1, alignSelf: 'center', fontSize: '0.8rem', color: '#555' }}>
+                          ${pv.usd.toFixed(2)} <em>({note})</em>
+                        </span>
+                      );
+                    })()}
                     {formData.sizes.length > 1 && (
                       <button type="button" className="btn-remove-size" onClick={() => removeSize(idx)} style={{ flex: 0 }}>
                         Remove

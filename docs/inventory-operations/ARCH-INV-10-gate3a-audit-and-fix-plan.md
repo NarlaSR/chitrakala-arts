@@ -1,7 +1,7 @@
 # ARCH-INV-10 Gate 3A — Audit and Prioritized Fix Plan
 
 **Date:** 2026-11-27 · **Branch:** `feature/ARCH-INV-10-inventory-ops-hardening` (8 commits ahead of `origin/main`, unmerged)
-**Status (updated 2026-11-28; see §8 and §9):** remediation implemented and committed locally in 4 commits (`7090b18`, `a6a3a97`, `1d5de37`, `02292e3`). Nothing pushed, merged or deployed. See §8 for what was done, what is deferred and the decisions still open. Sections 0–7 below are the original audit and are kept for history.
+**Status (updated 2026-11-28; see §8, §9 and §10; policy register: docs/BUSINESS_DECISIONS.md):** remediation implemented and committed locally in 4 commits (`7090b18`, `a6a3a97`, `1d5de37`, `02292e3`). Nothing pushed, merged or deployed. See §8 for what was done, what is deferred and the decisions still open. Sections 0–7 below are the original audit and are kept for history.
 **Source of findings:** Gate 3A closeout (PARTIAL verdict). Root causes below come from reading the code; none has been reproduced yet. Reproduction is part of each fix's first step, against a disposable `chitrakala_scratch_*` database only.
 
 ## 0. Gaps in the inputs
@@ -254,3 +254,65 @@ All results are from a local scratch database (`chitrakala_scratch_fixes`, schem
 - **D6-R:** a "Request availability" action for unavailable pieces (recommended, not built).
 - **D1 international rounding:** the marked-up USD (for example `$112.69`) is shown unrounded, as before. Whether to apply the tiers to the marked-up amount is an unmade business decision.
 - **Launch implication of D6:** every public IN_STOCK artwork without AVAILABLE physical units now shows "Currently Unavailable". The first received shipment must be reconciled (units received, inspected, made Available, with sizes) before customers see correct stock.
+
+## 10. Launch decisions D2-M, D1-Q, D3b, D6-R (implementation checkpoint, 2026-11-28)
+
+The authoritative policy is now `docs/BUSINESS_DECISIONS.md` (decision register); this section records how it was implemented. Section 9's limitations for D1 item 6 and D2 sizes are **superseded** by this section; D3b and D6-R, listed there as open recommendations, are now approved and implemented.
+
+### 10.1 Implementation summary
+
+| Decision | Status | Implementation | Remaining limitation |
+|---|---|---|---|
+| **D2-M** | Implemented; **migration not applied anywhere** | `artwork_sizes.price_usd` (nullable, persisted base USD). New sizes and explicitly changed size INR prices get the approved tiers, using the current pricing settings; a label-only edit or an unchanged INR keeps the stored value; **NULL = legacy row, which keeps the published whole-dollar derived price** until a size's INR is explicitly edited or an owner-approved reconciliation runs. Admin list and form, public page, size selector, request modal and order snapshot all read the same value; the admin form previews each size's USD ("stored, unchanged", "published (legacy), unchanged" or "new, tiered"). The bulk "Recalculate" action never touches size rows. | Legacy sizes are not on the tiers until reconciled (10.4). |
+| **D1-Q** | Implemented; needs the same migration | Each new order line stores `quoted_currency`, `quoted_unit_price`, `quoted_line_total`, `quote_country_code`, `quote_basis` (`INR_BASE`, `USD_BASE`, `USD_INTL_15`); each request stores `quote_country_code`, `quote_currency`, `quote_total`. The **server** computes the quote from the stored base prices and the customer's two-letter country; a displayed price sent by the browser is only compared (HTTP 409 `QUOTE_MISMATCH` on a difference, nothing saved). International = base USD × 1.15 rounded to the cent once (whole-cent integer arithmetic shared by server and browser, parity-tested for every cent to $2,000). The modal shows an estimated total, the confirmation shows the stored quote and total, and administrators see each line's quote, country and basis in the order screen and the owner e-mail. Historical rows keep NULL. No payment or checkout was added. | The pricing country is the one the site detected/declared for the customer (the server validates its format only). Requests from older clients carry no country and therefore no quote. |
+| **D3b** | Implemented (no schema change) | Cancelling a READY_TO_SHIP shipment archives its PENDING_SHIPMENT units exactly like DRAFT (one transaction, reason mandatory, admin/time/append-only movements, shipment row locked). If any unit is not `PENDING_SHIPMENT` the cancellation is refused with HTTP 409 `SHIPMENT_UNITS_PROGRESSED` and nothing changes. Repeats are refused (read-only). | No retrospective production cleanup (identification query in 9, proposal only). |
+| **D6-R** | Implemented; needs the same migration for the admin distinction | An unavailable artwork/size shows **Currently Unavailable** and a **Request Availability** button, with the notice "not a reservation, availability is not guaranteed". It reuses the existing request flow: the server classifies each line from eligible stock at submission and stores `inquiry_type` `AVAILABILITY` (otherwise `ORDER`). No reservation, no inventory or status change (tested), `snapshot_availability` semantics unchanged, reservation still re-validated by the backend, fulfilment still needs a reserved unit. Administrators see a badge in the list, a tag on each line and a marker in the owner e-mail. | Without the migration the request is still accepted but is not marked (the admin cannot tell). |
+| **Extra fix** | Done | Reloading the admin Dashboard while logged in no longer redirects to the login page. `getPriceForCountry` no longer falls back to INR for a USD customer (a missing price reads "Price on request"). | – |
+
+### 10.2 Database plan (new schema changes)
+
+File: `server/dbMigration/migrate_arch_inv10_customer_pricing.sql` (rollback: `rollback_arch_inv10_customer_pricing.sql`). **Written and tested on a scratch database only; not applied to staging or production.**
+
+- **Contents (additive):** `artwork_sizes.price_usd NUMERIC(10,2)`; on `order_request_items`: `quoted_currency`, `quoted_unit_price`, `quoted_line_total`, `quote_country_code`, `quote_basis`, `inquiry_type`; on `order_requests`: `quote_country_code`, `quote_currency`, `quote_total`; four CHECK constraints that accept NULL. No row is updated, deleted or backfilled. It is wrapped in a transaction and idempotent.
+- **Compatibility:** the application feature-detects the columns (cached; a missing column is re-checked every 20 seconds). Tested both ways: code on a database **without** the migration (legacy sizes, no quote, requests accepted) and **with** it; apply, apply again, constraints, historical-row immutability and rollback are tested.
+- **Existing records:** every pre-existing size, order and line gets NULL in all new columns and is read as "legacy / no quote / ORDER". Published prices do not change.
+- **Production prerequisites:** owner approval; a verified backup taken immediately before; staging first (Gate 3B) with the read-only checks below; deploy order is flexible (code first or migration first); run the SQL file as-is (it is transactional).
+- **Rollback:** run the rollback file (drops the new columns and constraints; quote and size-USD data captured after the migration is lost, so back up first). The code returns to legacy behaviour automatically. Code rollback needs no database action.
+- **Read-only post-migration checks:** `SELECT count(*) FROM artwork_sizes WHERE price_usd IS NOT NULL` is 0 right after the migration; `SELECT count(*) FROM order_request_items WHERE quoted_unit_price IS NOT NULL` is 0 until the first new request.
+
+### 10.3 Business behaviour to know before launch
+
+- With the migration, a **newly created** sized artwork shows tiered prices (for example `$48.99`), while an **existing** one still shows its old whole-dollar price (`$49.00`). Mixed catalogs are intentional until 10.4.
+- For other countries a tiered price is multiplied by 1.15 and rounded to the cent (for example `$48.99` → `$56.34`); psychological rounding is not repeated (approved D1-Q).
+
+### 10.4 Legacy size reconciliation and controlled repricing proposal (not applied)
+
+1. **Report (read-only, available now):** `cd server; node scripts/size_usd_reconciliation_report.js` lists every legacy size with the price customers see today, the tiered price at the current settings and the change in dollars and percent.
+2. **Freeze (no customer-visible change; optional first step):** persist today's published legacy value for every legacy size so later settings changes cannot move it:
+   ```sql
+   -- DO NOT RUN without owner approval and a verified backup. Staging first.
+   UPDATE artwork_sizes s
+      SET price_usd = ROUND(( s.price / COALESCE(a.fx_rate_used, <current fx>) ) * COALESCE(a.multiplier_used, <current multiplier>))
+     FROM artworks a
+    WHERE a.id = s.artwork_id AND s.price_usd IS NULL;
+   ```
+   (the application's legacy rule is plain whole-dollar rounding of `INR / FX × multiplier`).
+3. **Controlled repricing (changes published prices):** the owner reviews the report, approves a list of size ids, and each approved size is set to its tiered price in one reviewed transaction with a before/after table kept as evidence. Large moves (for example a price just above a tier boundary) should be reviewed individually. Historical order quotes and snapshots are never changed.
+4. Until step 3 is approved, legacy sizes keep their published prices.
+
+### 10.5 Test evidence (automated, local scratch database; not a manual acceptance)
+
+| Run | Command (working directory) | Result |
+|---|---|---|
+| Backend, from a database **without** the migration | `node --test --test-concurrency=1 <every file in tests>` (`server`) | **333 passed, 0 failed, 0 skipped** |
+| Backend again, migration applied | same | **333 passed, 0 failed, 0 skipped** |
+| Frontend | `$env:CI='true'; npx react-scripts test --watchAll=false` (repo root) | **4 suites, 69 passed, 0 failed** |
+| Production build | `npm run build` (repo root) | Compiled successfully, no warnings |
+
+Baseline before this work: backend 304, frontend 55, build successful. New: 29 launch-decision backend tests (migration, D2-M, D1-Q, D6-R, D3b, report) and 14 frontend tests, plus updated older tests.
+
+Browser checks on the scratch database (migration applied, synthetic data): GB, US and IN prices on a sized artwork (`$56.34` / `$48.99` / `₹2,000`; XL `$228.85` / `$199.00` / `₹8,000`); a legacy size still `$49.00`; per-size availability and the Request Availability button; the modal total (`$285.19`) and notice; the confirmation with stored quotes, total and availability tag; the admin list badge and per-line quote; READY_TO_SHIP cancellation archiving both units; the admin form's per-size USD preview; Dashboard reload staying logged in. Contact form dry-run was verified earlier on the same code.
+
+### 10.6 Remaining items (unchanged launch gates)
+
+About and Contact approved content; real e-mail delivery; real artwork images and descriptions; first-shipment inventory reconciliation; migration approval, backup and Gate 3B authorization (see `docs/BUSINESS_DECISIONS.md`, section 4).

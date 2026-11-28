@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import '../styles/RequestConfirmation.css';
 import { useCurrency } from '../context/CurrencyContext';
-import { getSnapshotPriceLabel } from '../utils/priceUtils';
+import { getSnapshotPriceLabel, getStoredQuoteLabel, formatPrice } from '../utils/priceUtils';
+import { AVAILABILITY_REQUEST_NOTICE } from '../utils/availability';
 
 const STORAGE_KEY = 'orderRequestConfirmation';
 
@@ -121,18 +122,39 @@ const RequestConfirmation = () => {
                   <div className="request-confirmation-item-meta">
                     {item.snapshot_sku && <span>SKU: {item.snapshot_sku}</span>}
                     {item.snapshot_size_label && <span>{item.snapshot_size_label}</span>}
-                    <span
-                      className={`request-confirmation-availability${
-                        item.snapshot_availability === 'MADE_TO_ORDER' ? ' request-confirmation-availability--mto' : ''
-                      }`}
-                    >
-                      {availabilityLabel(item.snapshot_availability)}
-                    </span>
+                    {item.inquiry_type === 'AVAILABILITY' ? (
+                      <span className="request-confirmation-availability request-confirmation-availability--request" data-testid="availability-request-tag">
+                        Availability request
+                      </span>
+                    ) : (
+                      <span
+                        className={`request-confirmation-availability${
+                          item.snapshot_availability === 'MADE_TO_ORDER' ? ' request-confirmation-availability--mto' : ''
+                        }`}
+                      >
+                        {availabilityLabel(item.snapshot_availability)}
+                      </span>
+                    )}
                   </div>
-                  <div className="request-confirmation-item-price">{getSnapshotPriceLabel(item, countryCode)}</div>
+                  {/* D1-Q: the exact amount quoted when the request was submitted (never recomputed). Requests made
+                      before quotes were stored fall back to the snapshot price in the customer's currency. */}
+                  <div className="request-confirmation-item-price">
+                    {getStoredQuoteLabel(item) || getSnapshotPriceLabel(item, countryCode)}
+                  </div>
                 </li>
               ))}
             </ul>
+            {confirmation.quote_total != null && (
+              <p className="request-confirmation-total" data-testid="confirmation-total">
+                Quoted total: <strong>{formatPrice(Number(confirmation.quote_total), confirmation.quote_currency)}</strong>
+                <span> (excludes shipping and taxes; not a charge)</span>
+              </p>
+            )}
+            {confirmation.items.some((i) => i.inquiry_type === 'AVAILABILITY') && (
+              <p className="request-confirmation-notice" data-testid="availability-request-copy">
+                <strong>Availability request:</strong> {AVAILABILITY_REQUEST_NOTICE}
+              </p>
+            )}
           </section>
         )}
 

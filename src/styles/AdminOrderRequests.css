@@ -642,3 +642,20 @@
   color: #8a1c13;
   font-size: 0.85rem;
 }
+
+/* D6-R / D1-Q: availability requests and quoted amounts */
+.or-avail-request-badge {
+  display: inline-block;
+  margin: 0 0 0 6px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: #fbf1ef;
+  color: #8a2a1f;
+  border: 1px solid #e6c3bd;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.or-quote-total { margin-left: 8px; font-weight: 600; color: #333; font-size: 0.85rem; }
+.or-td-quote { white-space: nowrap; }
+.or-quote-meta { font-size: 0.72rem; color: #666; }
+.or-quote-none { color: #888; font-style: italic; font-size: 0.8rem; }
