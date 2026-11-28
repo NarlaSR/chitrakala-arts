@@ -256,3 +256,18 @@
   max-height: 70vh;
   object-fit: contain;
 }
+
+/* D6: inventory-aware availability */
+.art-availability--unavailable {
+  background: #f4e4e1;
+  color: #8a2a1f;
+}
+.art-size-unavailable { color: #8a2a1f; font-weight: 600; }
+.art-unavailable-note {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 6px;
+  background: #fbf1ef;
+  color: #6b2a22;
+  font-size: 0.9rem;
+}

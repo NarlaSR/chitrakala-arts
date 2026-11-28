@@ -7,11 +7,11 @@ import { orderRequestsAPI } from '../services/api';
 import { useCurrency } from '../context/CurrencyContext';
 import { getCartItemPriceLabel } from '../utils/priceUtils';
 import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
+import { availabilityLabel as sharedAvailabilityLabel } from '../utils/availability';
 
 const CONFIRMATION_STORAGE_KEY = 'orderRequestConfirmation';
 
-const availabilityLabel = (availability) =>
-  availability === 'MADE_TO_ORDER' ? 'Made to Order' : 'Available';
+const availabilityLabel = (availability) => sharedAvailabilityLabel(availability);
 
 const RequestCartModal = ({ open, onClose }) => {
   const { items, removeFromRequest, clearRequestCart } = useRequestCart();

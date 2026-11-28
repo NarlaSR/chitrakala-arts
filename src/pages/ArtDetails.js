@@ -5,6 +5,9 @@ import { useParams, Link } from 'react-router-dom';
 import { artworksAPI, categoriesAPI } from '../services/api';
 import { getPriceForCountry, formatPrice, getLinePriceLabel } from '../utils/priceUtils';
 import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
+import {
+  AVAILABILITY, availabilityLabel, getSelectedAvailability, getSizeAvailability, isRequestable, UNAVAILABLE_NOTE,
+} from '../utils/availability';
 import '../styles/ArtDetails.css';
 
 const ArtDetails = () => {
@@ -87,8 +90,12 @@ const ArtDetails = () => {
   const selectedSize = hasSizes ? artwork.sizes[selectedSizeIdx] || artwork.sizes[0] : null;
   const cartArtworkSizeId = selectedSize ? selectedSize.id : null;
   const alreadyInRequest = isInRequest(artwork.id, cartArtworkSizeId);
+  // D6: availability follows the CURRENT size selection (exact-size stock), not just the catalog status.
+  const selectedAvailability = getSelectedAvailability(artwork, selectedSize);
+  const requestable = isRequestable(selectedAvailability);
 
   const handleAddToRequest = () => {
+    if (!requestable) return;
     addToRequest({
       artwork_id: artwork.id,
       artwork_size_id: cartArtworkSizeId,
@@ -96,7 +103,7 @@ const ArtDetails = () => {
       image: artwork.image || null,
       category: categoryLabel,
       size_label: hasSizes ? selectedSize.size_label : (artwork.dimensions || null),
-      availability: artwork.status,
+      availability: selectedAvailability,
       price_inr: hasSizes ? (selectedSize.price ?? null) : (artwork.price_inr ?? artwork.price ?? null),
       price_usd: hasSizes ? (selectedSize.price_usd ?? null) : (artwork.price_usd ?? null),
     });
@@ -127,11 +134,13 @@ const ArtDetails = () => {
           <div className="art-details-info">
             <div className="art-category-badge">{categoryLabel}</div>
             <h1 className="art-title">{artwork.title}</h1>
-            {artwork.status === 'MADE_TO_ORDER' ? (
-              <div className="art-availability-label art-availability--mto">Made to Order</div>
-            ) : (
-              <div className="art-availability-label art-availability--instock">Available</div>
-            )}
+            <div
+              className={`art-availability-label art-availability--${selectedAvailability === AVAILABILITY.MADE_TO_ORDER ? 'mto' : selectedAvailability === AVAILABILITY.IN_STOCK ? 'instock' : 'unavailable'}`}
+              data-testid="artwork-availability"
+            >
+              {availabilityLabel(selectedAvailability)}
+              {hasSizes && artwork.sizes.length > 1 && selectedSize ? ` — ${selectedSize.size_label}` : ''}
+            </div>
 
             {/* Show all sizes/prices */}
             <div className="art-description">
@@ -164,6 +173,9 @@ const ArtDetails = () => {
                       return (
                         <li key={idx}>
                           <strong>Size:</strong> {sp.size_label} | <strong>Price:</strong> {sizePrice}
+                          {getSizeAvailability(artwork, sp) === AVAILABILITY.UNAVAILABLE && (
+                            <span className="art-size-unavailable"> | Currently Unavailable</span>
+                          )}
                         </li>
                       );
                     })}
@@ -216,6 +228,7 @@ const ArtDetails = () => {
                     return (
                       <option key={idx} value={idx}>
                         {sp.size_label} — {optionPrice}
+                        {getSizeAvailability(artwork, sp) === AVAILABILITY.UNAVAILABLE ? ' (currently unavailable)' : ''}
                       </option>
                     );
                   })}
@@ -227,11 +240,16 @@ const ArtDetails = () => {
               <button
                 className="btn-secondary"
                 onClick={handleAddToRequest}
-                disabled={alreadyInRequest}
+                disabled={alreadyInRequest || !requestable}
               >
-                {alreadyInRequest ? 'Added to Request' : 'Add to Request'}
+                {!requestable ? 'Currently Unavailable' : alreadyInRequest ? 'Added to Request' : 'Add to Request'}
               </button>
             </div>
+            {!requestable && (
+              <div className="art-unavailable-note" data-testid="artwork-unavailable-note">
+                {UNAVAILABLE_NOTE} <Link to="/contact">Contact us</Link>
+              </div>
+            )}
             {showToast && (
               <div className="request-toast">Added to your artwork request!</div>
             )}

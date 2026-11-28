@@ -6,8 +6,10 @@ import { getSnapshotPriceLabel } from '../utils/priceUtils';
 
 const STORAGE_KEY = 'orderRequestConfirmation';
 
+// The snapshot records the catalog status at the time of the request (IN_STOCK / MADE_TO_ORDER). It is not a
+// reservation: an in-stock request is confirmed (and a unit reserved) by us afterwards.
 const availabilityLabel = (availability) =>
-  availability === 'MADE_TO_ORDER' ? 'Made to Order' : 'Available';
+  availability === 'MADE_TO_ORDER' ? 'Made to Order' : 'In stock when requested';
 
 // Reads the confirmation snapshot for the artwork request the customer just
 // submitted. Route state (freshest, set at navigation time) is preferred;

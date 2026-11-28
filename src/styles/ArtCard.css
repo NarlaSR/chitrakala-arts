@@ -140,3 +140,16 @@
     gap: 0.5rem;
   }
 }
+
+/* D6: inventory-aware availability badges */
+.art-card-badge--instock {
+  background-color: #dcfce7;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.art-card-badge--unavailable {
+  background-color: #f4e4e1;
+  color: #8a2a1f;
+  border: 1px solid #e6c3bd;
+}

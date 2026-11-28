@@ -55,7 +55,7 @@ export const getPriceForCountry = (artwork, countryCode) => {
   // Other countries: Show USD with 15% markup
   if (priceUsd) {
     return {
-      price: priceUsd * 1.15,
+      price: priceUsd * INTERNATIONAL_MARKUP,
       currency: 'USD'
     };
   }
@@ -99,7 +99,7 @@ export const getStartingPriceForCountry = (artwork, countryCode) => {
   const usdPrices = sizes.map(s => Number(s.price_usd)).filter(p => !isNaN(p) && p > 0);
   if (usdPrices.length) {
     const minUsd = Math.min(...usdPrices);
-    return { price: countryCode === 'US' ? minUsd : minUsd * 1.15, currency: 'USD' };
+    return { price: countryCode === 'US' ? minUsd : minUsd * INTERNATIONAL_MARKUP, currency: 'USD' };
   }
 
   // Fallback to INR
@@ -185,13 +185,31 @@ export const getSnapshotPriceLabel = (item, countryCode) =>
 // ─── Admin USD preview (must equal what the server persists) ─────────────────
 
 /**
- * USD price exactly as the server computes it (server/priceUtils.js calculateUsdPrice:
- * (INR / FX) x multiplier, rounded to the nearest whole dollar). Rounding POLICY is unchanged
- * (decision D2 pending); this only makes the admin preview equal to the persisted value.
+ * Tiered psychological USD price — a line-for-line mirror of server/priceUtils.js tieredUsdPrice
+ * (approved decision D2, revised 2026-11-28; a jest parity test compares the two over every cent).
+ *   raw < $100 -> next .99 | $100-$499 -> next whole dollar ending in 9 | >= $500 -> next multiple of $50
+ * Always rounds up (never below the calculated value) and is monotonic.
  */
+export const tieredUsdPrice = (raw) => {
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  const cents = Math.round(raw * 100);
+  if (cents < 10000) {
+    const k = Math.max(0, Math.ceil((cents - 99) / 100));
+    const candidate = k * 100 + 99;
+    if (candidate < 10000) return candidate / 100;
+  }
+  const dollars = Math.ceil(cents / 100);
+  if (cents < 50000) {
+    const nine = dollars + ((9 - (dollars % 10)) + 10) % 10;
+    if (nine < 500) return nine;
+  }
+  return Math.ceil(dollars / 50) * 50;
+};
+
+/** USD selling price for a new or explicitly edited INR price — equals server calculateUsdPrice. */
 export const calculateUsdPrice = (inrPrice, fxRate, multiplier) => {
   if (!inrPrice || !fxRate || !multiplier) return 0;
-  return Math.round((Number(inrPrice) / Number(fxRate)) * Number(multiplier));
+  return tieredUsdPrice((Number(inrPrice) / Number(fxRate)) * Number(multiplier));
 };
 
 /** Mirror of the server rule: re-saving an artwork with an unchanged INR price keeps its stored USD. */

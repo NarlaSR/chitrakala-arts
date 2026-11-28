@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useCurrency } from '../context/CurrencyContext';
 import { getStartingPriceForCountry, getPriceForCountry, formatPrice } from '../utils/priceUtils';
 import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
+import { AVAILABILITY, availabilityLabel, getArtworkAvailability } from '../utils/availability';
 import '../styles/ArtCard.css';
 
 // Fixed: Use full URLs from backend directly
@@ -24,7 +25,8 @@ const ArtCard = ({ artwork }) => {
     formattedPrice = rawPrice != null ? formatPrice(rawPrice, rawCurrency) : 'Price on request';
   }
 
-  const isMadeToOrder = artwork.status === 'MADE_TO_ORDER';
+  // D6: the badge reflects eligible stock for the artwork (any size), not just the catalog status.
+  const availability = getArtworkAvailability(artwork);
   
   return (
     <div className="art-card">
@@ -47,9 +49,12 @@ const ArtCard = ({ artwork }) => {
           <p className="art-card-description">{artwork.description}</p>
           {/* Show price based on user's detected country */}
           <div className="art-card-footer">
-            {isMadeToOrder && (
-              <span className="art-card-badge art-card-badge--mto">Made to Order</span>
-            )}
+            <span
+              className={`art-card-badge art-card-badge--${availability === AVAILABILITY.MADE_TO_ORDER ? 'mto' : availability === AVAILABILITY.IN_STOCK ? 'instock' : 'unavailable'}`}
+              data-testid="art-card-availability"
+            >
+              {availabilityLabel(availability)}
+            </span>
             <span className="art-card-price">{formattedPrice}</span>
           </div>
         </div>
