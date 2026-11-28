@@ -326,6 +326,8 @@ describe('Gate 3A remediation — backend regression', { skip: SKIP || false }, 
       await setSetting('fx_rate', '83'); await setSetting('usd_multiplier', '1.75');
       const a = await mkArtwork('Priced', { price: '10000', sizes: [{ size: 'Small', price: '10000' }, { size: 'Large', price: '20000' }] });
       S.P = a.id;
+      // Force LEGACY size rows (NULL persisted USD): these tests describe how pre-existing sizes behave, in either schema state.
+      await q(`DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='artwork_sizes' AND column_name='price_usd') THEN UPDATE artwork_sizes SET price_usd = NULL WHERE artwork_id = '${S.P}'; END IF; END $$`);
       const created = await art(S.P);
       assert.equal(Number(created.price_usd), calculateUsdPrice(10000, 83, 1.75));
       assert.equal(Number(created.fx_rate_used), 83);

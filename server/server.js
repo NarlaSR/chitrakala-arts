@@ -21,6 +21,7 @@ const { parsePublicationFlag, resolveShowOnWebsite } = require('./publicationFla
 const { calculateUsdPrice, getPriceForCountry, isInrPriceUnchanged } = require('./priceUtils');
 const { maybeGenerateSku } = require('./skuUtils');
 const { classifyPublicAvailability } = require('./publicAvailability');
+const { normalizeCountryCode, computeUnitQuote, lineTotal, requestQuote } = require('./quotePricing');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -2056,7 +2057,16 @@ async function sendOrderRequestNotificationEmail(orderRequest) {
         — ${item.snapshot_sku ? sanitizeHTML(item.snapshot_sku) : 'no SKU yet'} —
         ${item.snapshot_price_inr != null ? `₹${item.snapshot_price_inr}` : 'Price on request'}
         [${sanitizeHTML(item.snapshot_availability || '')}]
+        ${item.quoted_unit_price != null
+          ? `<br/><strong>Quoted to customer:</strong> ${sanitizeHTML(item.quoted_currency)} ${sanitizeHTML(item.quoted_unit_price)} × ${item.quantity} = ${sanitizeHTML(item.quoted_line_total)} (${sanitizeHTML(item.quote_country_code || '')}, ${sanitizeHTML(item.quote_basis || '')})`
+          : ''}
+        ${item.inquiry_type === 'AVAILABILITY'
+          ? '<br/><strong style="color:#8a2a1f;">AVAILABILITY REQUEST — currently unavailable; not a reservation.</strong>'
+          : ''}
       </li>`).join('');
+    const quoteTotalHtml = orderRequest.quote_total != null
+      ? `<p><strong>Quoted total:</strong> ${sanitizeHTML(orderRequest.quote_currency)} ${sanitizeHTML(orderRequest.quote_total)} (${sanitizeHTML(orderRequest.quote_country_code || '')})</p>`
+      : '';
 
     const html = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
@@ -2071,6 +2081,7 @@ async function sendOrderRequestNotificationEmail(orderRequest) {
         <div style="background-color: #fff; padding: 20px; border: 1px solid #ddd; border-radius: 5px;">
           <p><strong>Requested items:</strong></p>
           <ul>${itemsHtml}</ul>
+          ${quoteTotalHtml}
         </div>
         <div style="margin-top: 20px; padding: 10px; background-color: #f9f9f9; border-radius: 5px; font-size: 12px; color: #666;">
           <p>Review and update this request in the admin Order Requests screen.</p>
@@ -2108,7 +2119,7 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
       });
     }
 
-    const { name, email, phone, message, items } = req.body;
+    const { name, email, phone, message, items, country_code } = req.body;
 
     if (!validateString(name, 2, 255)) {
       return res.status(400).json({ error: 'Name must be between 2 and 255 characters' });
@@ -2134,6 +2145,9 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
     // (enforced by db.getArtworkById(id, publicOnly=true)) is the only
     // definition of "public/orderable" used anywhere in this endpoint.
     const resolvedItems = [];
+    // D1-Q: the customer's pricing country (two letters). Without it (an older client) no quote is recorded.
+    const quoteCountry = normalizeCountryCode(country_code);
+    const availabilityByArtwork = new Map();
     for (let i = 0; i < items.length; i++) {
       const rawItem = items[i] || {};
       const artworkId = rawItem.artwork_id;
@@ -2164,7 +2178,38 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
       const sizeMatch = sizeResult.size;
       const enrichedSize = sizeMatch;
 
+      // D1-Q: the exact quote for this line, computed here from the stored base prices and the customer's
+      // pricing country. A client-displayed amount is only COMPARED with the server's (never trusted): if the
+      // price the customer saw no longer matches, the request is refused so nothing wrong is ever recorded.
+      const priceInr = sizeMatch ? sizeMatch.price : artwork.price_inr;
+      const priceUsd = sizeMatch ? (enrichedSize?.price_usd ?? null) : artwork.price_usd;
+      const unitQuote = computeUnitQuote(quoteCountry, { priceInr, priceUsd });
+      if (unitQuote && rawItem.displayed_unit_price !== undefined && rawItem.displayed_unit_price !== null) {
+        const shown = Number(rawItem.displayed_unit_price);
+        if (!Number.isFinite(shown) || Math.abs(shown - unitQuote.unit_price) >= 0.005 ||
+            (rawItem.displayed_currency && rawItem.displayed_currency !== unitQuote.currency)) {
+          return res.status(409).json({
+            error: `Item ${i + 1}: the price shown is out of date. Please refresh the artwork page and try again.`,
+            code: 'QUOTE_MISMATCH',
+          });
+        }
+      }
+
+      // D6-R: classify the line from the stock that is eligible RIGHT NOW. A currently unavailable artwork or
+      // size is recorded as an availability inquiry (not a reservation, no inventory change); everything else
+      // is an ordinary request. Server-determined, so an administrator always sees the truth.
+      if (!availabilityByArtwork.has(artwork.id)) {
+        availabilityByArtwork.set(artwork.id, classifyPublicAvailability(
+          artwork, await db.getPublicAvailableUnitCounts([artwork.id])));
+      }
+      const classification = availabilityByArtwork.get(artwork.id);
+      const lineAvailability = sizeMatch
+        ? (classification.sizes.find((s) => s.id === sizeMatch.id)?.availability || classification.availability)
+        : classification.availability;
+
       resolvedItems.push({
+        quote: unitQuote ? { ...unitQuote, line_total: lineTotal(unitQuote.unit_price, quantity) } : null,
+        inquiry_type: lineAvailability === 'UNAVAILABLE' ? 'AVAILABILITY' : 'ORDER',
         artwork_id: artwork.id,
         artwork_size_id: sizeMatch ? sizeMatch.id : null,
         quantity,
@@ -2185,6 +2230,8 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
       customer_phone: phone?.trim() || null,
       customer_message: message?.trim() || null,
       items: resolvedItems,
+      // D1-Q: request total (null when a line has no price or the currencies differ).
+      quote: requestQuote(resolvedItems.map((it) => it.quote)),
     });
 
     // Best-effort only — errors are caught/logged inside this function and
@@ -2592,7 +2639,7 @@ app.patch('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
     res.json({ ...shipment, allowed_next_statuses: allowedNextShipmentStatuses(shipment.status) });
   } catch (error) {
-    if (error.code === 'SHIPMENT_STATE_CHANGED') {
+    if (error.code === 'SHIPMENT_STATE_CHANGED' || error.code === 'SHIPMENT_UNITS_PROGRESSED') {
       return res.status(409).json({ error: error.message, code: error.code });
     }
     if (error.code === '23505') {

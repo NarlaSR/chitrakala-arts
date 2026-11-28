@@ -246,13 +246,13 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
       assert.deepEqual((await q('SELECT status FROM physical_inventory WHERE id = ANY($1)', [sh.units])).map(x => x.status), ['ARCHIVED', 'ARCHIVED', 'ARCHIVED']);
     });
 
-    it('not generalised: READY_TO_SHIP cancellation still needs a reason but leaves its units untouched (open question D3b)', async () => {
+    it('D3b (approved 2026-11-28): READY_TO_SHIP cancellation needs a reason and archives its units too (full coverage in gate3c)', async () => {
       const A = await mkArtwork('D3 ready');
       const sh = await newDraft('READY', [{ artwork_id: A.id, quantity: 1 }]);
       assert.equal((await api('PATCH', `/api/admin/shipments/${sh.id}`, { status: 'READY_TO_SHIP' })).status, 200);
       await rejected(400, 'PATCH', `/api/admin/shipments/${sh.id}`, { status: 'CANCELLED' }, 'CANCELLATION_REASON_REQUIRED');
       assert.equal((await cancel(sh.id, 'ready-to-ship cancel')).status, 200);
-      assert.equal((await q('SELECT status FROM physical_inventory WHERE id=$1', [sh.units[0]]))[0].status, 'PENDING_SHIPMENT');
+      assert.equal((await q('SELECT status FROM physical_inventory WHERE id=$1', [sh.units[0]]))[0].status, 'ARCHIVED');
     });
 
     it('shipped shipments cannot be cancelled and their units are never archived by this rule', async () => {
@@ -429,6 +429,8 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
       await setSetting('fx_rate', '92.4'); await setSetting('usd_multiplier', '2.25');
       const a = await mkArtwork('D2 legacy', { price: '2000', sizes: [{ size: 'Small', price: '2000' }] });
       await q(`UPDATE artworks SET price_usd = 49, fx_rate_used = 92.4, multiplier_used = 2.25 WHERE id=$1`, [a.id]); // a pre-D2 stored price
+      // Force LEGACY size rows (NULL persisted USD): these tests describe how pre-existing sizes behave, in either schema state.
+      await q(`DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='artwork_sizes' AND column_name='price_usd') THEN UPDATE artwork_sizes SET price_usd = NULL WHERE artwork_id = '${a.id}'; END IF; END $$`);
       assert.equal((await api('PUT', `/api/artworks/${a.id}`, { price: '2000', title: `${TAG} D2 legacy renamed` })).status, 200);
       assert.equal(await usdOf(a.id), 49, 'stored USD preserved (not recomputed to 48.99)');
       await publish(a.id);
@@ -449,7 +451,7 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
 
   // ── D1: what an order request records about price ──────────────────────────
   describe('D1 order snapshots: what administrators can see', () => {
-    it('stores the BASE INR and USD prices (never the marked-up amount) and no customer country or quoted currency', async () => {
+    it('stores the BASE INR and USD prices (never the marked-up amount); client-supplied quote fields are ignored (full D1-Q coverage in gate3c)', async () => {
       await q(`INSERT INTO pricing_settings (key, value, updated_at) VALUES ('fx_rate','100',now()),('usd_multiplier','1',now())
                ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`);
       const A = await mkArtwork('D1 snapshot', { sizes: [{ size: 'Small', price: '10000' }] });
@@ -460,10 +462,8 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
       assert.equal(created.status, 201, JSON.stringify(created.body));
       const item = created.body.orderRequest.items[0];
       assert.equal(Number(item.snapshot_price_inr), 10000);
-      assert.equal(Number(item.snapshot_price_usd), calculateLegacyUsdPrice(10000, 100, 1), 'base USD, not x1.15');
-      const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_name IN ('order_requests','order_request_items')`)).map(r => r.column_name);
-      assert.ok(!cols.some(c => /country|currency|quoted|markup/i.test(c)),
-        'DOCUMENTED GAP: the schema has no customer country / quoted currency / quoted amount (see docs: launch implication of D1 item 6)');
+      const published = (await pub(A.id)).sizes[0].price_usd;
+      assert.equal(Number(item.snapshot_price_usd), Number(published), 'the base USD of the exact size as published, not x1.15');
       assert.ok(!JSON.stringify(item).includes('999'), 'client-supplied quote fields are ignored');
     });
   });

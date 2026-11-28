@@ -3,6 +3,35 @@ const { calculateUsdPrice, calculateLegacyUsdPrice } = require('./priceUtils');
 const { classifyAvailability } = require('./inventoryAvailability');
 const { normalizeSizesArray, labelKey } = require('./artworkSizes');
 
+// ─── Schema capability detection (migrate_arch_inv10_customer_pricing.sql) ───────────────────────
+// The customer-pricing migration is additive and may be applied before or after the code is deployed, so the
+// application feature-detects its columns instead of assuming them. Present columns are cached for good; a
+// missing column is re-checked after 20 seconds so applying the migration needs no restart to be noticed.
+const _columnCache = new Map(); // "table.column" -> { present: boolean, at: ms }
+async function _hasColumn(table, column) {
+  const key = `${table}.${column}`;
+  const hit = _columnCache.get(key);
+  if (hit && (hit.present || Date.now() - hit.at < 20000)) return hit.present;
+  const r = await pool.query(
+    `SELECT 1 FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2`,
+    [table, column]
+  );
+  const present = r.rows.length > 0;
+  _columnCache.set(key, { present, at: Date.now() });
+  return present;
+}
+async function getSchemaCaps() {
+  const [sizeUsd, itemQuote, itemInquiry, orderQuote] = await Promise.all([
+    _hasColumn('artwork_sizes', 'price_usd'),
+    _hasColumn('order_request_items', 'quoted_unit_price'),
+    _hasColumn('order_request_items', 'inquiry_type'),
+    _hasColumn('order_requests', 'quote_total'),
+  ]);
+  return { sizeUsd, orderQuote: itemQuote && itemInquiry && orderQuote };
+}
+function _resetSchemaCaps() { _columnCache.clear(); }
+
 // User functions
 async function getUsers() {
   const result = await pool.query('SELECT * FROM users');
@@ -151,7 +180,11 @@ async function _planArtworkSizeChanges(executor, artworkId, rawSizes, lock) {
 
   const updates = pairs
     .filter(p => p.current && (p.current.size_label !== p.row.size_label || Number(p.current.price) !== p.row.price))
-    .map(p => ({ id: p.current.id, size_label: p.row.size_label, price: p.row.price }));
+    .map(p => ({
+      id: p.current.id, size_label: p.row.size_label, price: p.row.price,
+      // D2-M: only an EXPLICITLY changed INR price gets a new persisted USD price (a label-only edit keeps it).
+      price_changed: Number(p.current.price) !== p.row.price,
+    }));
   const inserts = pairs.filter(p => !p.current).map(p => ({ size_label: p.row.size_label, price: p.row.price }));
   const removals = existing.filter(s => !matched.has(s.id));
 
@@ -189,21 +222,54 @@ async function _planArtworkSizeChanges(executor, artworkId, rawSizes, lock) {
 }
 
 // Applies a plan inside the caller's open transaction (parameterized SQL only).
+// D2-M: the tiered base USD price for a size's INR price, using the CURRENT pricing settings (same defaults as the
+// artwork routes). Only called when the persisted-size-USD column exists.
+async function _tieredSizeUsd(executor, priceInr) {
+  const rows = (await executor.query('SELECT key, value FROM pricing_settings')).rows;
+  const s = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  const fx = parseFloat(s.fx_rate || 83);
+  const multiplier = parseFloat(s.usd_multiplier || 1.75);
+  return calculateUsdPrice(priceInr, fx, multiplier);
+}
+
 async function _applyArtworkSizeChanges(client, artworkId, plan) {
+  const persistUsd = (await getSchemaCaps()).sizeUsd;
   for (const u of plan.updates) {
-    await client.query(
-      'UPDATE artwork_sizes SET size_label = $1, price = $2 WHERE id = $3 AND artwork_id = $4',
-      [u.size_label, u.price, u.id, artworkId]
-    );
+    if (persistUsd && u.price_changed) {
+      await client.query(
+        'UPDATE artwork_sizes SET size_label = $1, price = $2, price_usd = $5 WHERE id = $3 AND artwork_id = $4',
+        [u.size_label, u.price, u.id, artworkId, await _tieredSizeUsd(client, u.price)]
+      );
+    } else {
+      await client.query(
+        'UPDATE artwork_sizes SET size_label = $1, price = $2 WHERE id = $3 AND artwork_id = $4',
+        [u.size_label, u.price, u.id, artworkId]
+      );
+    }
   }
   if (plan.removals.length > 0) {
     await client.query('DELETE FROM artwork_sizes WHERE id = ANY($1) AND artwork_id = $2', [plan.removals, artworkId]);
   }
   if (plan.inserts.length > 0) {
-    await client.query(
+    await _insertSizes(client, artworkId, plan.inserts, persistUsd);
+  }
+}
+
+// Inserts new size rows; with the persisted-USD column present each new row gets its tiered USD price.
+async function _insertSizes(executor, artworkId, sizes, persistUsd) {
+  if (persistUsd) {
+    const usd = [];
+    for (const s of sizes) usd.push(await _tieredSizeUsd(executor, s.price));
+    await executor.query(
+      `INSERT INTO artwork_sizes (artwork_id, size_label, price, price_usd)
+       SELECT $1, t.label, t.price, t.usd FROM unnest($2::text[], $3::numeric[], $4::numeric[]) AS t(label, price, usd)`,
+      [artworkId, sizes.map(i => i.size_label), sizes.map(i => i.price), usd]
+    );
+  } else {
+    await executor.query(
       `INSERT INTO artwork_sizes (artwork_id, size_label, price)
        SELECT $1, t.label, t.price FROM unnest($2::text[], $3::numeric[]) AS t(label, price)`,
-      [artworkId, plan.inserts.map(i => i.size_label), plan.inserts.map(i => i.price)]
+      [artworkId, sizes.map(i => i.size_label), sizes.map(i => i.price)]
     );
   }
 }
@@ -227,11 +293,7 @@ async function addArtworkSizes(artworkId, sizesArray) {
   const normalized = normalizeSizesArray(sizesArray);
   if (!normalized.ok) throw artworkSizeError(normalized.code, normalized.error, 400);
   if (normalized.sizes.length === 0) return;
-  await pool.query(
-    `INSERT INTO artwork_sizes (artwork_id, size_label, price)
-     SELECT $1, t.label, t.price FROM unnest($2::text[], $3::numeric[]) AS t(label, price)`,
-    [artworkId, normalized.sizes.map(s => s.size_label), normalized.sizes.map(s => s.price)]
-  );
+  await _insertSizes(pool, artworkId, normalized.sizes, (await getSchemaCaps()).sizeUsd);
 }
 
 // D6: eligible stock for PUBLIC availability. Only units in status AVAILABLE count (never RESERVED, SOLD,
@@ -255,7 +317,11 @@ async function getPublicAvailableUnitCounts(artworkIds) {
 // public artwork API — can reference a specific size row as
 // order_request_items.artwork_size_id (ORD-02).
 async function getArtworkSizes(artworkId) {
-  const result = await pool.query('SELECT id, size_label, price FROM artwork_sizes WHERE artwork_id = $1 ORDER BY price ASC', [artworkId]);
+  // D2-M: when the persisted-size-USD column exists, `stored_price_usd` carries it (NULL = legacy row).
+  const sql = (await getSchemaCaps()).sizeUsd
+    ? 'SELECT id, size_label, price, price_usd AS stored_price_usd FROM artwork_sizes WHERE artwork_id = $1 ORDER BY price ASC'
+    : 'SELECT id, size_label, price FROM artwork_sizes WHERE artwork_id = $1 ORDER BY price ASC';
+  const result = await pool.query(sql, [artworkId]);
   return result.rows;
 }
 
@@ -270,10 +336,16 @@ async function enrichArtworkRows(rows) {
     const artFxRate     = artwork.fx_rate_used    ? parseFloat(artwork.fx_rate_used)    : fxRate;
     const artMultiplier = artwork.multiplier_used ? parseFloat(artwork.multiplier_used) : multiplier;
     artwork.sizes = await getArtworkSizes(artwork.id);
-    artwork.sizes = artwork.sizes.map(size => ({
-      ...size,
-      price_usd: calculateLegacyUsdPrice(size.price, artFxRate, artMultiplier),
-    }));
+    // D2-M: a persisted size USD price is the published price. A size with none (legacy row, or the migration
+    // not applied yet) keeps the previous derived whole-dollar price, so nothing is repriced silently.
+    artwork.sizes = artwork.sizes.map(({ stored_price_usd, ...size }) => {
+      const stored = stored_price_usd !== null && stored_price_usd !== undefined;
+      return {
+        ...size,
+        price_usd: stored ? Number(stored_price_usd) : calculateLegacyUsdPrice(size.price, artFxRate, artMultiplier),
+        price_usd_stored: stored,
+      };
+    });
     if (artwork.image && /^https?:\/\//.test(artwork.image)) {
       // already an absolute URL — leave as-is
     } else if (artwork.image_data) {
@@ -928,43 +1000,71 @@ async function getArtworkSizeForArtwork(sizeId, artworkId) {
 // Creates an order request and its line items in a single transaction.
 // `items` must already contain validated artwork/size references and
 // resolved snapshot_* fields — this function only persists them.
-async function createOrderRequest({ customer_name, customer_email, customer_phone, customer_message, items }) {
+// D1-Q / D6-R: with the customer-pricing migration applied, each line also stores the exact quote shown to the
+// customer (`item.quote`: currency, unit_price, line_total, basis, country_code), the request stores its total
+// (`quote`), and each line records its inquiry type (ORDER / AVAILABILITY). Without the migration only the
+// original snapshot columns are written, exactly as before.
+async function createOrderRequest({ customer_name, customer_email, customer_phone, customer_message, items, quote }) {
+  const caps = await getSchemaCaps();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
 
-    const orderResult = await client.query(
-      `INSERT INTO order_requests (customer_name, customer_email, customer_phone, customer_message)
-       VALUES ($1, $2, $3, $4)
-       RETURNING *`,
-      [customer_name, customer_email, customer_phone || null, customer_message || null]
-    );
+    const orderResult = caps.orderQuote
+      ? await client.query(
+          `INSERT INTO order_requests (customer_name, customer_email, customer_phone, customer_message,
+                                       quote_country_code, quote_currency, quote_total)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING *`,
+          [customer_name, customer_email, customer_phone || null, customer_message || null,
+           quote?.country_code || null, quote?.currency || null, quote ? quote.total : null]
+        )
+      : await client.query(
+          `INSERT INTO order_requests (customer_name, customer_email, customer_phone, customer_message)
+           VALUES ($1, $2, $3, $4)
+           RETURNING *`,
+          [customer_name, customer_email, customer_phone || null, customer_message || null]
+        );
     const orderRequest = orderResult.rows[0];
 
     const insertedItems = [];
     for (const item of items) {
-      const itemResult = await client.query(
-        `INSERT INTO order_request_items (
-           order_request_id, artwork_id, artwork_size_id, quantity,
-           snapshot_sku, snapshot_title, snapshot_category, snapshot_size_label,
-           snapshot_price_inr, snapshot_price_usd, snapshot_image, snapshot_availability
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-         RETURNING *`,
-        [
-          orderRequest.id,
-          item.artwork_id,
-          item.artwork_size_id || null,
-          item.quantity,
-          item.snapshot_sku || null,
-          item.snapshot_title,
-          item.snapshot_category || null,
-          item.snapshot_size_label || null,
-          item.snapshot_price_inr,
-          item.snapshot_price_usd,
-          item.snapshot_image || null,
-          item.snapshot_availability || null,
-        ]
-      );
+      const base = [
+        orderRequest.id,
+        item.artwork_id,
+        item.artwork_size_id || null,
+        item.quantity,
+        item.snapshot_sku || null,
+        item.snapshot_title,
+        item.snapshot_category || null,
+        item.snapshot_size_label || null,
+        item.snapshot_price_inr,
+        item.snapshot_price_usd,
+        item.snapshot_image || null,
+        item.snapshot_availability || null,
+      ];
+      const itemResult = caps.orderQuote
+        ? await client.query(
+            `INSERT INTO order_request_items (
+               order_request_id, artwork_id, artwork_size_id, quantity,
+               snapshot_sku, snapshot_title, snapshot_category, snapshot_size_label,
+               snapshot_price_inr, snapshot_price_usd, snapshot_image, snapshot_availability,
+               quoted_currency, quoted_unit_price, quoted_line_total, quote_country_code, quote_basis, inquiry_type
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+             RETURNING *`,
+            [...base,
+             item.quote?.currency || null, item.quote ? item.quote.unit_price : null, item.quote ? item.quote.line_total : null,
+             item.quote?.country_code || null, item.quote?.basis || null, item.inquiry_type || 'ORDER']
+          )
+        : await client.query(
+            `INSERT INTO order_request_items (
+               order_request_id, artwork_id, artwork_size_id, quantity,
+               snapshot_sku, snapshot_title, snapshot_category, snapshot_size_label,
+               snapshot_price_inr, snapshot_price_usd, snapshot_image, snapshot_availability
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             RETURNING *`,
+            base
+          );
       insertedItems.push(itemResult.rows[0]);
     }
 
@@ -981,14 +1081,18 @@ async function createOrderRequest({ customer_name, customer_email, customer_phon
 
 // Admin-facing: list requests with item counts, optionally filtered by status.
 async function getOrderRequestsAdmin(status = null) {
+  // D6-R: flag requests that contain an availability inquiry (needs the customer-pricing migration).
+  const extra = (await getSchemaCaps()).orderQuote
+    ? ", COALESCE(BOOL_OR(i.inquiry_type = 'AVAILABILITY'), false) AS has_availability_request"
+    : ', false AS has_availability_request';
   const query = status
-    ? `SELECT o.*, COUNT(i.id)::int AS item_count
+    ? `SELECT o.*, COUNT(i.id)::int AS item_count${extra}
        FROM order_requests o
        LEFT JOIN order_request_items i ON i.order_request_id = o.id
        WHERE o.status = $1
        GROUP BY o.id
        ORDER BY o.created_at DESC`
-    : `SELECT o.*, COUNT(i.id)::int AS item_count
+    : `SELECT o.*, COUNT(i.id)::int AS item_count${extra}
        FROM order_requests o
        LEFT JOIN order_request_items i ON i.order_request_id = o.id
        GROUP BY o.id
@@ -1601,11 +1705,29 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
     const shipment = result.rows[0];
     if (!shipment) { await client.query('ROLLBACK'); return null; }
 
-    // D3 (approved 2026-11-28): cancelling a DRAFT shipment archives its PENDING_SHIPMENT units in this same
-    // transaction. Units and their shipment link are kept; one append-only ARCHIVED movement per unit records
-    // the administrator, the reason and the time. Any failure rolls back the cancellation too. This is
-    // deliberately limited to DRAFT: READY_TO_SHIP cancellations are not part of the approved rule.
-    if (isCancelling && currentStatus === 'DRAFT') {
+    // D3 / D3b (approved 2026-11-28): cancelling a DRAFT or READY_TO_SHIP shipment archives its PENDING_SHIPMENT
+    // units in this same transaction. Units and their shipment link are kept; one append-only ARCHIVED movement per
+    // unit records the administrator, the reason and the time. Any failure rolls back the cancellation too.
+    // Shipments that have been shipped or delivered are never cancellable (see SHIPMENT_TRANSITION_MAP).
+    if (isCancelling && (currentStatus === 'DRAFT' || currentStatus === 'READY_TO_SHIP')) {
+      // D3b: the same rule applies to READY_TO_SHIP. If ANY unit of the shipment has moved beyond PENDING_SHIPMENT
+      // (or is otherwise not pending) the automatic cancellation is refused for explicit review — such a unit is
+      // never changed here, and nothing else is changed either.
+      const progressed = await client.query(
+        `SELECT id, status FROM physical_inventory
+          WHERE shipment_id = $1 AND status <> 'PENDING_SHIPMENT'
+          ORDER BY id FOR UPDATE`,
+        [id]
+      );
+      if (progressed.rows.length > 0) {
+        await client.query('ROLLBACK');
+        const err = new Error(
+          `This shipment cannot be cancelled automatically: ${progressed.rows.length} unit(s) are no longer pending ` +
+          `(${progressed.rows.map(r => `#${r.id} ${r.status}`).join(', ')}). Review those units first.`
+        );
+        err.code = 'SHIPMENT_UNITS_PROGRESSED';
+        throw err;
+      }
       const units = await client.query(
         `SELECT id, artwork_id FROM physical_inventory
           WHERE shipment_id = $1 AND status = 'PENDING_SHIPMENT'
@@ -2199,6 +2321,8 @@ module.exports = {
   deleteArtwork,
   getAbout,
   getPublicAvailableUnitCounts,
+  getSchemaCaps,
+  _resetSchemaCaps,
   updateAbout,
   getContact,
   updateContact,
