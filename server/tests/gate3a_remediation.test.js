@@ -19,6 +19,7 @@ const { spawn } = require('node:child_process');
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const { Pool } = require('pg');
+const { calculateUsdPrice, calculateLegacyUsdPrice } = require('../priceUtils');
 
 function gate() {
   try {
@@ -262,7 +263,7 @@ describe('Gate 3A remediation — backend regression', { skip: SKIP || false }, 
     it('a CANCELLED shipment is also read-only (cancellation semantics for its units are unchanged: decision D3 pending)', async () => {
       const r = await api('POST', '/api/admin/shipments', { reference_number: `${TAG}-CX` });
       const id = r.body.id;
-      const cancelled = await api('PATCH', `/api/admin/shipments/${id}`, { status: 'CANCELLED' });
+      const cancelled = await api('PATCH', `/api/admin/shipments/${id}`, { status: 'CANCELLED', cancellation_reason: 'gate-3a regression' });
       assert.equal(cancelled.status, 200);
       assert.deepEqual(cancelled.body.allowed_next_statuses, []);
       await rejected(400, 'PATCH', `/api/admin/shipments/${id}`, { notes: 'x' }, 'SHIPMENT_READ_ONLY');
@@ -326,7 +327,7 @@ describe('Gate 3A remediation — backend regression', { skip: SKIP || false }, 
       const a = await mkArtwork('Priced', { price: '10000', sizes: [{ size: 'Small', price: '10000' }, { size: 'Large', price: '20000' }] });
       S.P = a.id;
       const created = await art(S.P);
-      assert.equal(Number(created.price_usd), Math.round(10000 / 83 * 1.75));
+      assert.equal(Number(created.price_usd), calculateUsdPrice(10000, 83, 1.75));
       assert.equal(Number(created.fx_rate_used), 83);
       const sizesBefore = (await adminArt(S.P)).sizes.map(s => [s.size_label, Number(s.price_usd)]);
       assert.deepEqual(sizesBefore, [['Small', 211], ['Large', 422]]);
@@ -355,7 +356,7 @@ describe('Gate 3A remediation — backend regression', { skip: SKIP || false }, 
       assert.equal(r.status, 200);
       const a = await art(S.P);
       assert.equal(Number(a.price_inr), 12000);
-      assert.equal(Number(a.price_usd), Math.round(12000 / 90 * 2));
+      assert.equal(Number(a.price_usd), calculateUsdPrice(12000, 90, 2));
       assert.equal(Number(a.fx_rate_used), 90);
       assert.equal(Number(a.multiplier_used), 2);
     });
@@ -369,7 +370,9 @@ describe('Gate 3A remediation — backend regression', { skip: SKIP || false }, 
       const L = await mkArtwork('Legacy no USD', { price: '5000' });
       await q('UPDATE artworks SET price_usd = NULL, fx_rate_used = NULL, multiplier_used = NULL WHERE id=$1', [L.id]);
       assert.equal((await api('PUT', `/api/artworks/${L.id}`, { price: '5000' })).status, 200);
-      assert.equal(Number((await art(L.id)).price_usd), Math.round(5000 / 90 * 2));
+      // The edit path reads the artwork with its read-time derived USD (what customers were already shown, legacy
+      // whole-dollar rounding) and keeps it: an unchanged INR price never reprices (D2 item 7), even a derived one.
+      assert.equal(Number((await art(L.id)).price_usd), calculateLegacyUsdPrice(5000, 90, 2));
     });
 
     it('order price snapshots are never rewritten by an artwork save', async () => {

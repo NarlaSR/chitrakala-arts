@@ -20,6 +20,7 @@ const { resolveOrderItemSize } = require('./orderRequestItems');
 const { parsePublicationFlag, resolveShowOnWebsite } = require('./publicationFlag');
 const { calculateUsdPrice, getPriceForCountry, isInrPriceUnchanged } = require('./priceUtils');
 const { maybeGenerateSku } = require('./skuUtils');
+const { classifyPublicAvailability } = require('./publicAvailability');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -565,12 +566,14 @@ app.get('/api/images/logo', async (req, res) => {
 // Public-safe artwork size shape (WEB-PUB-01) — only fields the public UI
 // needs/displays. No admin-only fields (artwork_id, created_at) exist on
 // this nested object today, but shaping it explicitly keeps that true.
-function shapePublicArtworkSize(size) {
+function shapePublicArtworkSize(size, availability) {
   return {
     id: size.id,
     size_label: size.size_label,
     price: size.price,
     price_usd: size.price_usd,
+    // D6: IN_STOCK | MADE_TO_ORDER | UNAVAILABLE — classification only, never counts or unit ids.
+    availability: availability || undefined,
   };
 }
 
@@ -586,7 +589,8 @@ function shapePublicArtworkSize(size) {
 // (unshaped) object (e.g. artwork.sku) to build its order_request_items
 // snapshot. Shaping the shared DB functions instead of the HTTP response
 // here would have silently broken that snapshot capture.
-function shapePublicArtwork(artwork) {
+function shapePublicArtwork(artwork, classification) {
+  const sizeStates = new Map(((classification && classification.sizes) || []).map((s) => [s.id, s.availability]));
   return {
     id: artwork.id,
     title: artwork.title,
@@ -600,9 +604,23 @@ function shapePublicArtwork(artwork) {
     price_inr: artwork.price_inr,
     price_usd: artwork.price_usd,
     status: artwork.status,
-    sizes: Array.isArray(artwork.sizes) ? artwork.sizes.map(shapePublicArtworkSize) : [],
+    // D6: inventory-aware public availability (see publicAvailability.js); `status` above stays the catalog status.
+    availability: classification ? classification.availability : undefined,
+    sizes: Array.isArray(artwork.sizes) ? artwork.sizes.map((s) => shapePublicArtworkSize(s, sizeStates.get(s.id))) : [],
     updatedAt: artwork.updated_at || artwork.updatedAt || null,
   };
+}
+
+// Shapes public artworks WITH inventory-aware availability: one grouped query for all of them, then a pure
+// classification per artwork. Read-only — it never changes a status or an inventory record.
+async function shapePublicArtworksWithAvailability(artworks) {
+  const units = await db.getPublicAvailableUnitCounts(artworks.map((a) => a.id));
+  const byArtwork = new Map();
+  for (const u of units) {
+    if (!byArtwork.has(u.artwork_id)) byArtwork.set(u.artwork_id, []);
+    byArtwork.get(u.artwork_id).push(u);
+  }
+  return artworks.map((a) => shapePublicArtwork(a, classifyPublicAvailability(a, byArtwork.get(a.id) || [])));
 }
 
 // Get all artworks (public). Optional ?category=<slug> filters server-side
@@ -614,7 +632,7 @@ app.get('/api/artworks', async (req, res) => {
       ? req.query.category.trim()
       : null;
     const artworks = await db.getArtworks(categorySlug);
-    res.json(artworks.map(shapePublicArtwork));
+    res.json(await shapePublicArtworksWithAvailability(artworks));
   } catch (error) {
     console.error('Error reading artworks:', error);
     res.status(500).json({ error: 'Failed to fetch artworks' });
@@ -628,7 +646,7 @@ app.get('/api/artworks/:id', async (req, res) => {
     if (!artwork) {
       return res.status(404).json({ error: 'Artwork not found' });
     }
-    res.json(shapePublicArtwork(artwork));
+    res.json((await shapePublicArtworksWithAvailability([artwork]))[0]);
   } catch (error) {
     console.error('Error reading artwork:', error);
     res.status(500).json({ error: 'Failed to fetch artwork' });
@@ -1198,6 +1216,14 @@ app.post('/api/contact/send-message', contactLimiter, async (req, res) => {
     // Profanity check
     if (profanityFilter.isProfane(name) || profanityFilter.isProfane(subject) || profanityFilter.isProfane(message)) {
       return res.status(400).json({ error: 'Inappropriate language is not allowed.' });
+    }
+
+    // Test/staging safeguard: with CONTACT_FORM_DRY_RUN=true the fully validated message is acknowledged but NOT
+    // emailed, so the form can be exercised end to end without sending real mail. It is ignored when
+    // NODE_ENV=production, so it can never silently swallow real customer inquiries.
+    if (process.env.CONTACT_FORM_DRY_RUN === 'true' && process.env.NODE_ENV !== 'production') {
+      console.warn('CONTACT_FORM_DRY_RUN is on: the validated contact message was NOT emailed.');
+      return res.json({ message: 'Message sent successfully!' });
     }
 
     // Get admin emails from database
@@ -2542,6 +2568,18 @@ app.patch('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
       }
     }
 
+    // D3: every cancellation records why. For a DRAFT shipment the reason also goes onto each archived unit's movement.
+    let cancellationReason = null;
+    if (status === 'CANCELLED' && current.status !== 'CANCELLED') {
+      cancellationReason = typeof req.body.cancellation_reason === 'string' ? req.body.cancellation_reason.trim() : '';
+      if (!cancellationReason) {
+        return res.status(400).json({ error: 'cancellation_reason is required when cancelling a shipment', code: 'CANCELLATION_REASON_REQUIRED' });
+      }
+      if (cancellationReason.length > 500) {
+        return res.status(400).json({ error: 'cancellation_reason must be 500 characters or fewer', code: 'CANCELLATION_REASON_TOO_LONG' });
+      }
+    }
+
     // Carrier required only on the actual transition into SHIPPED, not on same-status re-saves.
     if (status === 'SHIPPED' && current.status !== 'SHIPPED' && !carrier && !rest.carrier) {
       return res.status(400).json({ error: 'carrier is required when marking shipment SHIPPED' });
@@ -2549,11 +2587,14 @@ app.patch('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
 
     const username = req.user?.username || null;
     const shipment = await db.updateShipmentAdmin(
-      id, { status, carrier, ...rest }, username, current.status
+      id, { status, carrier, ...rest, cancellation_reason: cancellationReason }, username, current.status
     );
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
     res.json({ ...shipment, allowed_next_statuses: allowedNextShipmentStatuses(shipment.status) });
   } catch (error) {
+    if (error.code === 'SHIPMENT_STATE_CHANGED') {
+      return res.status(409).json({ error: error.message, code: error.code });
+    }
     if (error.code === '23505') {
       return res.status(409).json({ error: 'A shipment with that reference number already exists' });
     }

@@ -1,5 +1,5 @@
 const { pool }  = require('./db');
-const { calculateUsdPrice } = require('./priceUtils');
+const { calculateUsdPrice, calculateLegacyUsdPrice } = require('./priceUtils');
 const { classifyAvailability } = require('./inventoryAvailability');
 const { normalizeSizesArray, labelKey } = require('./artworkSizes');
 
@@ -234,6 +234,23 @@ async function addArtworkSizes(artworkId, sizesArray) {
   );
 }
 
+// D6: eligible stock for PUBLIC availability. Only units in status AVAILABLE count (never RESERVED, SOLD,
+// DAMAGED, ARCHIVED, IN_TRANSIT, PENDING_SHIPMENT, RECEIVED, ...), and a unit that is somehow still linked to an
+// order item is excluded as well. Returns per artwork + size group counts; callers expose only a classification.
+async function getPublicAvailableUnitCounts(artworkIds) {
+  if (!Array.isArray(artworkIds) || artworkIds.length === 0) return [];
+  const result = await pool.query(
+    `SELECT pi.artwork_id, pi.artwork_size_id, COUNT(*)::int AS n
+       FROM physical_inventory pi
+      WHERE pi.status = 'AVAILABLE'
+        AND pi.artwork_id = ANY($1::varchar[])
+        AND NOT EXISTS (SELECT 1 FROM order_request_items i WHERE i.physical_inventory_id = pi.id)
+      GROUP BY pi.artwork_id, pi.artwork_size_id`,
+    [artworkIds]
+  );
+  return result.rows;
+}
+
 // `id` is included (not just size_label/price) so callers — including the
 // public artwork API — can reference a specific size row as
 // order_request_items.artwork_size_id (ORD-02).
@@ -255,7 +272,7 @@ async function enrichArtworkRows(rows) {
     artwork.sizes = await getArtworkSizes(artwork.id);
     artwork.sizes = artwork.sizes.map(size => ({
       ...size,
-      price_usd: calculateUsdPrice(size.price, artFxRate, artMultiplier),
+      price_usd: calculateLegacyUsdPrice(size.price, artFxRate, artMultiplier),
     }));
     if (artwork.image && /^https?:\/\//.test(artwork.image)) {
       // already an absolute URL — leave as-is
@@ -267,7 +284,7 @@ async function enrichArtworkRows(rows) {
       artwork.image = null;
     }
     if (!artwork.price_usd && artwork.price_inr) {
-      artwork.price_usd = calculateUsdPrice(artwork.price_inr, artFxRate, artMultiplier);
+      artwork.price_usd = calculateLegacyUsdPrice(artwork.price_inr, artFxRate, artMultiplier);
     }
     return artwork;
   }));
@@ -1539,7 +1556,26 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
 
     const { status, reference_number, source_location, destination_location,
             carrier, tracking_number, expected_ship_date, shipped_date,
-            delivered_date, notes } = fields;
+            delivered_date, cancellation_reason } = fields;
+    let notes = fields.notes;
+
+    // Lock the shipment row and re-check its status inside the transaction: the route validated the
+    // transition against an earlier read, and a concurrent change must never be overwritten.
+    const locked = await client.query('SELECT status, notes FROM shipments WHERE id = $1 FOR UPDATE', [id]);
+    if (!locked.rows[0]) { await client.query('ROLLBACK'); return null; }
+    if (currentStatus !== undefined && locked.rows[0].status !== currentStatus) {
+      await client.query('ROLLBACK');
+      const err = new Error(`Shipment status changed to ${locked.rows[0].status} while this request was being processed; reload and try again.`);
+      err.code = 'SHIPMENT_STATE_CHANGED';
+      throw err;
+    }
+
+    const isCancelling = status === 'CANCELLED' && currentStatus !== 'CANCELLED';
+    if (isCancelling) {
+      // Audit line on the shipment itself (who / when / why), appended to any existing notes.
+      const line = `Cancelled by ${username || 'unknown'} at ${new Date().toISOString()}: ${cancellation_reason}`;
+      notes = locked.rows[0].notes ? `${locked.rows[0].notes}\n${line}` : line;
+    }
 
     const result = await client.query(
       `UPDATE shipments SET
@@ -1564,6 +1600,32 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
     );
     const shipment = result.rows[0];
     if (!shipment) { await client.query('ROLLBACK'); return null; }
+
+    // D3 (approved 2026-11-28): cancelling a DRAFT shipment archives its PENDING_SHIPMENT units in this same
+    // transaction. Units and their shipment link are kept; one append-only ARCHIVED movement per unit records
+    // the administrator, the reason and the time. Any failure rolls back the cancellation too. This is
+    // deliberately limited to DRAFT: READY_TO_SHIP cancellations are not part of the approved rule.
+    if (isCancelling && currentStatus === 'DRAFT') {
+      const units = await client.query(
+        `SELECT id, artwork_id FROM physical_inventory
+          WHERE shipment_id = $1 AND status = 'PENDING_SHIPMENT'
+          ORDER BY id FOR UPDATE`,
+        [id]
+      );
+      for (const unit of units.rows) {
+        await client.query(
+          `UPDATE physical_inventory SET status = 'ARCHIVED', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+          [unit.id]
+        );
+        await client.query(
+          `INSERT INTO inventory_movements
+             (physical_inventory_id, artwork_id, movement_type, quantity_change,
+              reference_type, reference_id, notes, created_by)
+           VALUES ($1, $2, 'ARCHIVED', 0, 'shipment', $3, $4, $5)`,
+          [unit.id, unit.artwork_id, String(id), `Draft shipment cancelled: ${cancellation_reason}`, username || null]
+        );
+      }
+    }
 
     // Cascade only on the actual transition into SHIPPED, never on a same-status re-save.
     if (status === 'SHIPPED' && currentStatus !== 'SHIPPED') {
@@ -2136,6 +2198,7 @@ module.exports = {
   updateArtwork,
   deleteArtwork,
   getAbout,
+  getPublicAvailableUnitCounts,
   updateAbout,
   getContact,
   updateContact,

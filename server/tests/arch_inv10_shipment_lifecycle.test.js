@@ -410,14 +410,15 @@ describe('ARCH-INV-10 Staging Gate 1 — lifecycle rehearsal', { skip: SKIP || f
     assert.ok(sizesNow.length === 2);
   });
 
-  it('18. shipment cancellation: allowed from DRAFT only, leaves units untouched, then terminal', async () => {
+  it('18. shipment cancellation (D3, approved 2026-11-28): DRAFT cancel needs a reason, archives its units, then terminal', async () => {
     const r = await api('POST', '/api/admin/shipments', { reference_number: `${TAG}-SHIP2` });
     const id = r.body.id;
     const add = await api('POST', `/api/admin/shipments/${id}/items`, { artwork_id: S.U3.id, quantity: 2 });
     const unitIds = add.body.physicalInventoryRows.map(p => p.id);
-    assert.equal((await api('PATCH', `/api/admin/shipments/${id}`, { status: 'CANCELLED' })).status, 200);
-    S.cancelledUnits = (await q('SELECT status FROM physical_inventory WHERE id = ANY($1)', [unitIds])).map(x => x.status);
-    assert.deepEqual(S.cancelledUnits, ['PENDING_SHIPMENT', 'PENDING_SHIPMENT']); // documented behaviour: cancel does not touch units
+    await rejected(400, 'PATCH', `/api/admin/shipments/${id}`, { status: 'CANCELLED' }, 'CANCELLATION_REASON_REQUIRED');
+    assert.equal((await api('PATCH', `/api/admin/shipments/${id}`, { status: 'CANCELLED', cancellation_reason: 'gate-1 rehearsal' })).status, 200);
+    S.cancelledUnits = (await q('SELECT status FROM physical_inventory WHERE id = ANY($1) ORDER BY id', [unitIds])).map(x => x.status);
+    assert.deepEqual(S.cancelledUnits, ['ARCHIVED', 'ARCHIVED']); // units kept, no longer PENDING_SHIPMENT (full D3 coverage: gate3b_customer_ready.test.js)
     for (const st of ['DRAFT', 'READY_TO_SHIP', 'SHIPPED']) await rejected(400, 'PATCH', `/api/admin/shipments/${id}`, { status: st, carrier: 'X' });
     await rejected(400, 'POST', `/api/admin/shipments/${id}/items`, { artwork_id: S.U3.id, quantity: 1 });
     await rejected(400, 'DELETE', `/api/admin/shipments/${id}/items/${add.body.shipmentItem.id}`);
