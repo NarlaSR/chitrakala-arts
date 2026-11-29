@@ -166,7 +166,7 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
         assert.ok(a.created_at);
         assert.equal(a.reference_type, 'shipment');
         assert.equal(a.reference_id, String(sh.id));
-        assert.match(a.notes, /Draft shipment cancelled: order withdrawn by the studio/);
+        assert.match(a.notes, /Shipment cancelled from DRAFT: order withdrawn by the studio/);
       }
       const ship = (await q('SELECT status, notes FROM shipments WHERE id=$1', [sh.id]))[0];
       assert.equal(ship.status, 'CANCELLED');

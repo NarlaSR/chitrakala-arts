@@ -1744,7 +1744,7 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
              (physical_inventory_id, artwork_id, movement_type, quantity_change,
               reference_type, reference_id, notes, created_by)
            VALUES ($1, $2, 'ARCHIVED', 0, 'shipment', $3, $4, $5)`,
-          [unit.id, unit.artwork_id, String(id), `Draft shipment cancelled: ${cancellation_reason}`, username || null]
+          [unit.id, unit.artwork_id, String(id), `Shipment cancelled from ${currentStatus}: ${cancellation_reason}`, username || null]
         );
       }
     }

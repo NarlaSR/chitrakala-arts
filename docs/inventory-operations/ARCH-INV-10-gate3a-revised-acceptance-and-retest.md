@@ -155,7 +155,7 @@ Original W identifiers are unchanged. **SUP-** items are supplemental (not in `U
 | **W4.9** | Admin → G3R-13 → Edit | First change the FX rate in Settings (note old and new). Save G3R-13 **without** changing any price. | Edit form says "Stored USD Price (unchanged, read-only)"; after saving, the USD price is **unchanged**. Then change the INR price: the new USD follows the tiers (under $100 ends in .99, $100–$499 ends in 9, $500+ multiple of $50). | before/after screenshots | 6 min |
 | **W5.12** | Admin → Shipments → `G3R-WALK-001` | Advance to DELIVERED, open Update Status. | Options: Delivered (current), Closed. Save Closed → CLOSED. | screenshot | 3 min |
 | **W5.13** | CLOSED and seeded CANCELLED shipments | Open each. | Read-only note, no dropdown, no add/remove item. | screenshots | 2 min |
-| **W5.14** | Seeded `G3R-SHIP-DRAFT` (DRAFT with G3R-19 units) | Choose Cancelled; try Save with no reason; then enter a reason and confirm the dialog. | "A cancellation reason is required." first. Then status CANCELLED, read-only; Physical Inventory lists the units as **Archived**; Inventory Movements shows one **Archived** event per unit with "Draft shipment cancelled: …" and your admin name; the artwork's availability alert no longer shows incoming stock. (This replaces "record actual".) | shipment, inventory and movements screenshots | 6 min |
+| **W5.14** | Seeded `G3R-SHIP-DRAFT` (DRAFT with G3R-19 units) | Choose Cancelled; try Save with no reason; then enter a reason and confirm the dialog. | "A cancellation reason is required." first. Then status CANCELLED, read-only; Physical Inventory lists the units as **Archived**; Inventory Movements shows one **Archived** event per unit with "Shipment cancelled from DRAFT / READY_TO_SHIP: …" and your admin name; the artwork's availability alert no longer shows incoming stock. (This replaces "record actual".) | shipment, inventory and movements screenshots | 6 min |
 | **W6.7 (revised)** | Shipment detail → Physical Inventory (G3R-02 unit) | Mark Damaged with notes. Look for Mark Available. Request Re-inspection → Record Recovery Inspection with notes → Mark Available. | No Mark Available while damaged. Recovery needs notes. History: Damaged, Adjusted, Inspected, Adjusted with admin and time. While damaged or recovering the artwork page shows that size as Currently Unavailable. | screenshots incl. movements | 8 min |
 | **W7.3** | Inventory Movements | Filter type ADJUSTED after W6. | Total = 230 + one per Mark Available / Needs Inspection action you performed (W6.3, W6.7); list the newest rows and read their notes. | screenshot | 3 min |
 | **W8.14** | Order Requests → O6 (FULFILLED), O7 (CANCELLED), a CONFIRMED order | Open each. | O6/O7: read-only status, "A final status cannot be changed", no dropdown or Save. CONFIRMED: dropdown without Fulfilled. | screenshots | 3 min |
@@ -247,3 +247,64 @@ Backend (from `C:\Development\Projects\chitrakala-arts\server`, scratch database
 - Before any migration on staging: take a verified backup; record `SELECT count(*) FROM artwork_sizes; SELECT count(*) FROM order_request_items;`.
 - After it: `SELECT count(*) FROM artwork_sizes WHERE price_usd IS NOT NULL;` is 0; the new columns exist; the site still shows the same sized prices as before (compare a sample of 5 sized artworks).
 - Optional, owner-approved only: the legacy reconciliation report (`node scripts/size_usd_reconciliation_report.js` with `DATABASE_URL` pointing at staging by the staging procedure) and the freeze/repricing proposal in section 10.4 of the plan.
+
+## 10. Gate 3A targeted manual acceptance session (prepared 2026-11-29)
+
+An isolated retest environment is **running now** for manual review: a scratch database `chitrakala_scratch_retest` (schema copied read-only from `chitrakala_dev`, then both migrations applied, then synthetic fixtures), a local backend on port 5000 and the frontend on port 3000. The backend is started only against that scratch database, with the contact form in dry-run mode and no e-mail key. Nothing connects to `chitrakala_dev`, staging or production.
+
+### 10.1 Commands (Windows PowerShell)
+
+Run from `C:\Development\Projects\chitrakala-arts\server`:
+
+| Purpose | Command | Expected |
+|---|---|---|
+| Is it running? | `node scripts/retest/retest-env.js status` | Scratch database present; backend and frontend RUNNING; fixture ids listed |
+| Show the admin login | `Get-Content "$env:LOCALAPPDATA\chitrakala-gate3a-retest\admin-credentials.txt"` | URL, username `admin`, a throwaway password (scratch only). The password is never written to any log |
+| Start (if stopped) | `node scripts/retest/retest-env.js up` | Creates anything missing, seeds fixtures once, starts both servers (first frontend compile about a minute) |
+| Fresh fixtures (after you changed data) | `node scripts/retest/retest-env.js reset` | Stops, drops and recreates the scratch database with the original fixtures and restarts |
+| Stop only | `node scripts/retest/retest-env.js stop` | Both servers stopped; database kept |
+| **Cleanup when the review is finished** | `node scripts/retest/retest-env.js cleanup` | Stops everything, drops `chitrakala_scratch_retest`, deletes `%LOCALAPPDATA%\chitrakala-gate3a-retest` (credentials, logs, state). Verify with `node scripts/retest/retest-env.js status` (database absent) |
+| Logs (no secrets) | `Get-Content "$env:LOCALAPPDATA\chitrakala-gate3a-retest\backend.log" -Tail 40` | Backend log |
+
+URLs: customer site `http://localhost:3000` (force a country with `?geo=US`, `?geo=GB`, `?geo=IN`); admin `http://localhost:3000/ckk-secure-admin`; API `http://localhost:5000/api`. If a port is busy, run `stop` first. Do not run the backend test suites against this database (they alter users and the migration); they use their own throwaway database.
+
+### 10.2 Synthetic fixtures (all titles end "(synthetic fixture)"; e-mails use `@example.invalid`)
+
+| Artwork (URL `/art/<id>?geo=US`) | Category | What it is | Public state with the fixtures |
+|---|---|---|---|
+| `G3R-01` Lotus Mandala | Dot Mandala | Sizes Small/Medium/Large (legacy: no persisted USD) and XL (persisted, tiered); real generated image | Small and Medium **In Stock**; Large and XL **Currently Unavailable** (Large has only a damaged unit) |
+| `G3R-02` Peacock Lippan | Lippan | Delivered shipment 1: 2 available units and 1 damaged unit (recovery test); real generated image | In Stock |
+| `G3R-03` Sold-out Sun Mandala | Dot Mandala | Only a sold unit | **Currently Unavailable** |
+| `G3R-04` Block-print Panel | Textile | One available unit | In Stock |
+| `G3R-10` / `G3R-11` | Dot Mandala / Lippan | Made to order (G3R-11 is sized) | **Made to Order** |
+| `G3R-13` | Textile | Public, no SKU yet (W4.9 save test) | In Stock |
+| `G3R-14` | Lippan | Single price, free-text dimensions | In Stock |
+| `G3R-18` | Dot Mandala | Sized Small/Large (legacy USD) with only **size-less** units | **Currently Unavailable** for both sizes |
+| `G3R-05`, `G3R-19`, `G3R-20`, `G3R-21` | – | Hidden artworks used by shipments | not public |
+
+Shipments (`/ckk-secure-admin/shipments/<id>`): 1 `G3R-SHIP-DELIVERED` (DELIVERED: G3R-02 ×3 incl. one damaged unit, G3R-20 ×2); 2 `G3R-SHIP-CLOSED`; 3 `G3R-SHIP-DRAFT` (G3R-19 ×2); 4 `G3R-SHIP-READY` (READY_TO_SHIP, G3R-21 ×2); 5 `G3R-SHIP-CANCELLED`. For SUP-D3b-2 create your own `G3R-SHIP-MIXED` or follow section 9. Order requests (`/ckk-secure-admin/order-requests`): #1 NEW (US), #2 CONFIRMED (GB, G3R-01 Small, for reservation), #3 FULFILLED (IN), #4 CANCELLED (US), #5 NEW with two **availability requests** (US), #6 NEW with no quote (older-client style). Contact: a synthetic `contact-placeholder@example.invalid` only; **no real business contact content exists in this environment**.
+
+### 10.3 Automated checks completed (not a manual acceptance)
+
+| Area | Result |
+|---|---|
+| Backend suite | `node --test --test-concurrency=1` over every file in `server\tests`, run twice on a throwaway database (once starting **without** the migration, once migrated): **333 passed, 0 failed, 0 skipped** both times |
+| Frontend suite / build | 69 passed (4 suites); production build compiled successfully (last run before this session's wording-only change; no frontend code changed) |
+| Customer journey in the browser (scratch data) | Category page: badges In Stock / Made to Order / Currently Unavailable, prices "Prices from", real image on G3R-01 and placeholders elsewhere, all images loaded. G3R-01 page for GB, US and IN: Small/Medium/Large/XL prices GB `$27.60 / $56.35 / $83.95 / $112.69`, US `$24.00 / $49.00 / $73.00 / $97.99`, IN `₹1,000 / ₹2,000 / ₹3,000 / ₹4,000`, availability per selected size and the matching button (Add to Request vs Request Availability); G3R-10 made to order `$112.69` with the 15% note; G3R-18 and G3R-14 pages; hidden G3R-06 shows "Artwork Not Found" |
+| Inquiry journey | GB customer: Small added, XL added as an availability request, cart showed the notice and "Estimated total $140.29", submit, confirmation showed the same amounts, "In stock when requested", the "Availability request" tag, the notice and "Quoted total $140.29" |
+| Admin order visibility | List badge "Availability request" and quoted totals; per-line "Quoted to customer" with country and basis; availability lines flagged; FULFILLED and CANCELLED orders read-only with no dropdown; an order without a quote shows "No quote recorded"; database check: availability lines have no reserved unit and unit statuses were unchanged |
+| Shipments | DRAFT and READY_TO_SHIP cancellation each demanded a reason, then archived both units and became read-only; a READY_TO_SHIP shipment with a non-pending unit was refused with a message naming the unit; DELIVERED → CLOSED saved and became read-only; archive and recovery movements carry admin, time and reason |
+| Damaged recovery (W6.7 revised) | The damaged unit offered only Request Re-inspection and Archive; after re-inspection Confirm stayed disabled without notes; with notes → Inspected → Mark Available; history DAMAGED, ADJUSTED, INSPECTED, ADJUSTED |
+| Pricing (W3.2, W4.9) | Editing only Medium's INR in the artwork form: preview "new, tiered", saved `$51.99`, other sizes unchanged. After changing the FX setting, saving G3R-13 and G3R-01 with no price change left every stored value unchanged |
+| Contact form | Dry-run submission acknowledged without sending anything; browser validation blocks a too-short message |
+
+### 10.4 Manual checks still required
+
+Everything in sections 7 and 9 that needs human judgement: visual layout and responsive behaviour (including the header at about 900 px), the look of real images, the wording on the site, the reservation walkthrough on order #2, the W5.13 read-only shipments and W8.14 pages by eye, W7.2 "Load next page", W7.3 ADJUSTED count, SUP-D3b-2 as a person would do it, and the contact page with real, approved content. **Actual About and Contact business content and real e-mail delivery are pending verification**: nothing in this environment represents them, and the repository templates must not be assumed to match production.
+
+### 10.5 Findings from this session
+
+1. **Fixed:** the archive movement note said "Draft shipment cancelled" even for READY_TO_SHIP; it now says "Shipment cancelled from DRAFT/READY_TO_SHIP: reason" (tests updated).
+2. **New business risk (legacy size prices):** see section 10.6 of the plan. About 79 of 81 legacy sizes in the local development copy would rise 22–44% if re-priced at today's FX/multiplier, because 34 artworks were priced at multiplier 1.75 and the pricing settings now say 2.25. The tier rounding alone changes them by only −$0.01 to +$10 (up to 11%). The existing "Recalculate USD prices" button would apply the same site-wide increase to artwork prices **and** to legacy size prices: do not use it before the freeze step is approved.
+3. A legacy size whose artwork has no stored FX/multiplier follows the current pricing settings (it moved when the FX setting changed). In the local development copy this affects 2 sizes, both hidden.
+4. The contact page relies on browser validation for the minimum message length.

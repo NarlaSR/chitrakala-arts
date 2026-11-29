@@ -316,3 +316,30 @@ Browser checks on the scratch database (migration applied, synthetic data): GB, 
 ### 10.6 Remaining items (unchanged launch gates)
 
 About and Contact approved content; real e-mail delivery; real artwork images and descriptions; first-shipment inventory reconciliation; migration approval, backup and Gate 3B authorization (see `docs/BUSINESS_DECISIONS.md`, section 4).
+
+### 10.6 Legacy size-price reconciliation: report results and a new risk (2026-11-29)
+
+Read-only report (`cd server; node scripts/size_usd_reconciliation_report.js`, one READ ONLY transaction), run on the **local development copy** `chitrakala_dev` (no application server connected; the copy lacks the new column, so every size counts as legacy) and on the synthetic scratch database.
+
+| Database | Sizes | Legacy (affected) | Public / hidden |
+|---|---|---|---|
+| Local dev copy | 81 | **81** | 79 public, 2 hidden |
+| Scratch (synthetic) | 8 | 6 | 6 public |
+
+Dev copy, proposed change **if each legacy size were re-priced with the tiers at today's settings** (FX 92.4, multiplier 2.25): 79 would increase, 0 decrease, 2 unchanged; change +$0.00 to +$177.00 (average +$34.97), **+22.1% to +44.3% (average +31.3%)**; resulting bands: 51 under $100, 24 at $100–$499, 6 at $500+.
+
+**Why so large:** 34 of the artworks with sizes were priced when the multiplier was **1.75** (FX 92.4), while the pricing settings now hold **2.25**. Published legacy size prices still reflect 1.75. Separating the two effects:
+
+| Effect | Result on the 81 sizes |
+|---|---|
+| **Tier rounding alone** (each artwork's own FX/multiplier) | 56 up, 22 down, 3 unchanged; −$0.01 to +$10.00; −0.1% to +11.0% |
+| Re-basing to today's FX/multiplier | the remaining ~+28.6% (2.25 ÷ 1.75) |
+
+**Revised proposal (replaces step 3 of 10.4 as the default):** if legacy sizes are ever moved onto the tiers, use the **rounding-only** price (tiered at the settings the artwork was priced with). Re-basing published prices to the current multiplier is a separate, much larger business decision (a site-wide ~29% increase) that has not been made and is **not** covered by D2-M. The report now prints both columns and both summaries.
+
+**Risks to note (existing behaviour, not changed):**
+- The existing "Recalculate USD prices" action updates every artwork's FX/multiplier to the current settings; legacy sizes derive their price from those stored values, so one click would raise published prices by about 29% (artwork prices **and** legacy size prices). Run the freeze step (10.4 step 2) first, or do not use it, until the owner decides.
+- When an admin explicitly edits one size's INR price on an older artwork, that size is priced with the **current** settings (approved D2-M), so its USD can jump about 29% relative to its unedited siblings. Consider editing all sizes of an artwork together, or deciding the multiplier policy first.
+- A legacy size whose artwork has no stored FX/multiplier follows the current settings (2 hidden sizes in the dev copy).
+
+No repricing was applied anywhere; no schema change was applied to the development database.

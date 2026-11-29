@@ -516,7 +516,7 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
         assert.deepEqual(m.map(x => x.movement_type), ['CREATED', 'ARCHIVED']);
         assert.equal(m[1].created_by, 'admin'); assert.ok(m[1].created_at);
         assert.equal(m[1].reference_id, String(sh.id));
-        assert.match(m[1].notes, /Draft shipment cancelled: buyer withdrew before dispatch/);
+        assert.match(m[1].notes, /Shipment cancelled from READY_TO_SHIP: buyer withdrew before dispatch/);
       }
       assert.match((await q('SELECT notes FROM shipments WHERE id=$1', [sh.id]))[0].notes, /Cancelled by admin at .*buyer withdrew before dispatch/);
       const counts = await q(`SELECT status, count(*)::int n FROM physical_inventory WHERE shipment_id=$1 GROUP BY status`, [sh.id]);
@@ -604,7 +604,8 @@ describe('Launch decisions — D2-M legacy reconciliation report (read-only)', {
     assert.match(r.stdout, /Column artwork_sizes\.price_usd present: true/);
     const line = r.stdout.split('\n').find(l => l.includes(`${TAG} report`));
     assert.ok(line, r.stdout);
-    assert.match(line, /\| 2000 \| 49 \| 48\.99 \| -0\.01/);
+    assert.match(line, /\| 2000 \| 49 \| 48\.99 \| 48\.99 \| -0\.01/);
+    assert.match(r.stdout, /=== SUMMARY/); assert.match(r.stdout, /Effect of the TIER ROUNDING alone/);
     assert.deepEqual(await snap(), before, 'the report is read-only');
   });
 });

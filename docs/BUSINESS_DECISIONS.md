@@ -70,7 +70,8 @@ Maintained by the owner (Sanjay Narla). Decisions recorded 2026-11-27 and 2026-1
 | Migration | `server/dbMigration/migrate_arch_inv10_customer_pricing.sql` (rollback: `rollback_arch_inv10_customer_pricing.sql`) covers D2-M, D1-Q and D6-R. Tested on a scratch database only. **Not applied to staging or production.** The application works with or without it. |
 | Automated tests | Backend 333/333 (serial, scratch DB, with and without the migration), frontend 69/69, production build successful. Automated tests are not a manual acceptance. |
 | Manual retest | Not yet performed. Guide: `docs/inventory-operations/ARCH-INV-10-gate3a-revised-acceptance-and-retest.md` (sections 7 to 9). |
-| Open business items | About and Contact content, e-mail delivery, real artwork images and descriptions, first-shipment stock reconciliation, approval of the legacy size-price reconciliation (plan section 10.4). |
+| Open business items | About and Contact content, e-mail delivery, real artwork images and descriptions, first-shipment stock reconciliation, approval of the legacy size-price reconciliation (plan sections 10.4 and 10.6). |
+| New risk found 2026-11-29 (decision needed before any repricing or "Recalculate") | Existing artworks were priced with multiplier 1.75 but the pricing settings now hold 2.25. Moving legacy sizes onto the tiers at today's settings would raise 79 of 81 sizes by 22–44%; the tier rounding alone changes them by at most about 11%. Proposed default: rounding-only. The "Recalculate USD prices" action would apply the ~29% increase site-wide; do not use it until the owner decides the multiplier policy (plan section 10.6). |
 
 ## 6. How to change this register
 
