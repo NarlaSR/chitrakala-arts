@@ -181,8 +181,26 @@ async function seed() {
     const FX = 92.4; const MULT = 2.25;
     await pool.query(`INSERT INTO pricing_settings (key, value, updated_at) VALUES ('fx_rate',$1,now()),('usd_multiplier',$2,now())
                       ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, [String(FX), String(MULT)]);
-    const png = (hex) => sharp({ create: { width: 800, height: 800, channels: 3, background: hex } }).png().toBuffer();
-    const imgA = await png('#c9a66b'); const imgB = await png('#7a9e9f');
+    // Clearly SYNTHETIC test images with different aspect ratios (a real photograph is never substituted): a perfect
+    // circle, a frame and corner markers make any cropping or distortion obvious on sight.
+    const testImage = (w, h, label, hex) => {
+      const m = 40; const cx = w / 2; const cy = h / 2; const r = Math.min(w, h) * 0.3;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+        <rect width="${w}" height="${h}" fill="${hex}"/>
+        <rect x="${m}" y="${m}" width="${w - 2 * m}" height="${h - 2 * m}" fill="none" stroke="#1f2a37" stroke-width="10"/>
+        <line x1="${m}" y1="${m}" x2="${w - m}" y2="${h - m}" stroke="#1f2a37" stroke-width="3" opacity="0.35"/>
+        <line x1="${w - m}" y1="${m}" x2="${m}" y2="${h - m}" stroke="#1f2a37" stroke-width="3" opacity="0.35"/>
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="#ffffff" stroke="#b42318" stroke-width="14"/>
+        <text x="${cx}" y="${cy - 10}" font-family="Arial, Helvetica, sans-serif" font-size="${Math.round(r * 0.26)}" font-weight="700" text-anchor="middle" fill="#1f2a37">SYNTHETIC</text>
+        <text x="${cx}" y="${cy + r * 0.28}" font-family="Arial, Helvetica, sans-serif" font-size="${Math.round(r * 0.26)}" font-weight="700" text-anchor="middle" fill="#1f2a37">TEST IMAGE</text>
+        <text x="${cx}" y="${h - m - 40}" font-family="Arial, Helvetica, sans-serif" font-size="30" text-anchor="middle" fill="#1f2a37">${label} · not a product photograph</text>
+        <text x="${m + 24}" y="${m + 50}" font-family="Arial, Helvetica, sans-serif" font-size="30" fill="#1f2a37">TOP-LEFT</text>
+        <text x="${w - m - 24}" y="${h - m - 100}" font-family="Arial, Helvetica, sans-serif" font-size="30" text-anchor="end" fill="#1f2a37">BOTTOM-RIGHT</text>
+      </svg>`;
+      return sharp(Buffer.from(svg)).png().toBuffer();
+    };
+    const imgA = await testImage(900, 1200, 'G3R-01 · 3:4 portrait', '#e8eef5');   // portrait
+    const imgB = await testImage(1200, 900, 'G3R-02 · 4:3 landscape', '#f1ead9');  // landscape
 
     // artworks: [id, title, category, status, public, inrPrice|null, sku|null, image, dimensions]
     const A = [

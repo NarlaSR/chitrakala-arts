@@ -308,3 +308,58 @@ Everything in sections 7 and 9 that needs human judgement: visual layout and res
 2. **New business risk (legacy size prices):** see section 10.6 of the plan. About 79 of 81 legacy sizes in the local development copy would rise 22–44% if re-priced at today's FX/multiplier, because 34 artworks were priced at multiplier 1.75 and the pricing settings now say 2.25. The tier rounding alone changes them by only −$0.01 to +$10 (up to 11%). The existing "Recalculate USD prices" button would apply the same site-wide increase to artwork prices **and** to legacy size prices: do not use it before the freeze step is approved.
 3. A legacy size whose artwork has no stored FX/multiplier follows the current pricing settings (it moved when the FX setting changed). In the local development copy this affects 2 sizes, both hidden.
 4. The contact page relies on browser validation for the minimum message length.
+
+## 11. Manual Test 1 failure: W2.3 image presentation and SUP-CUR-5 UK pricing (fixed 2026-11-29)
+
+Manual Test 1 (`/art/G3R-01?geo=GB`) failed on two points. Both are corrected and re-verified in the scratch environment (the scratch database was reset so the new fixture images are loaded).
+
+### 11.1 W2.3 — blank area and tan rectangle
+
+| Question | Finding |
+|---|---|
+| Fixture or component? | **Both.** (1) The page layout was wrong: the picture frame (`.art-details-image`) stretched to the full height of the text column beside it (about 1,086 px for a 448 px picture), leaving a large white block under the image; the `<img>` also wore the frame's class and inherited the frame's white background and shadow. (2) The fixture picture itself was a flat tan square, which looked like a broken placeholder. |
+| Fix | The frame now hugs the picture (`align-self: start`, centred, soft neutral background); the picture scales to fit (`width: auto; max-width: 100%; height: auto; max-height: min(75vh, 720px); object-fit: contain`), so it is **never cropped or distorted**; the duplicate class was removed. Category cards use `object-fit: contain` on the same neutral background (they used `cover`, which cropped non-square pictures). |
+| Placeholder | A finished graphic replaces the bare box: a quiet mandala line motif with "Photograph coming soon / Handcrafted artwork" (`public/assets/images/placeholder.svg`). It is used when an artwork has no image or its image fails to load. |
+| Fixture images | G3R-01 (3:4 portrait) and G3R-02 (4:3 landscape) are now **clearly synthetic test targets** ("SYNTHETIC TEST IMAGE… not a product photograph") with a true circle, frame and corner labels so any cropping or distortion is obvious. No generated artwork stands in for a real photograph. |
+| Measured | G3R-01: picture 432 × 576, ratio 0.750 = natural 900 × 1200 (0.750); frame height = picture height (no blank area). G3R-02: 544 × 408, ratio 1.333 = natural 1200 × 900. Placeholder frame 544 × 544. All images loaded. |
+
+### 11.2 SUP-CUR-5 — UK prices shown as US prices
+
+I could **not** reproduce wrong prices from the URL itself: with the original code, `/art/G3R-01?geo=GB` rendered `$27.60 / $56.35 / $83.95 / $112.69` in the scratch browser even with `userCountry=US` remembered. The screenshot showed exactly the US prices, so the page was in US mode. Contributing weaknesses found in the code (all fixed):
+
+1. The override was only read **after** the first render, in an effect, and only once when the provider started; a first paint was always US, and a `?geo=` that arrived through in-app navigation (a link, or a URL pasted into an already-open app tab) was never read at all.
+2. Links inside the site drop `?geo=`, and a later full reload then reverted to automatic detection (a local address resolves to the US fallback), so a tester could silently end up in US mode.
+3. There was no visible sign of which pricing country was active, so a mismatch could not be spotted.
+
+Corrections: the override is resolved before the first render; a new `GeoSync` component applies `?geo=` on every in-app address change; the override is remembered for the browser session (links without `?geo=` keep it; `?geo=auto` clears it); a dark "Test mode · pricing country GB (International: USD + 15%)" pill shows the active country whenever an override is on; and `?resetTestState=1` clears the synthetic browser state. **The override and the reset exist only in development builds**: a production build ignores both (a customer must not choose their own pricing country from the address bar, because the country decides the currency and quote).
+
+### 11.3 Reproducible test configuration
+
+Use the development frontend started by `node scripts/retest/retest-env.js up`:
+
+| Purpose | URL |
+|---|---|
+| Clear the synthetic cart, last confirmation and remembered country, and pretend to be a UK customer | `http://localhost:3000/art/G3R-01?resetTestState=1&geo=GB` |
+| UK customer (after the reset the address becomes `/art/G3R-01?geo=GB`) | `http://localhost:3000/art/G3R-01?geo=GB` |
+| US / India customer | `…?geo=US` / `…?geo=IN` |
+| Automatic detection again | `…?geo=auto` |
+
+Expect the pill to show the pricing country on every page; UK prices are `$27.60 / $56.35 / $83.95 / $112.69` (Small, Medium, Large, XL), US `$24.00 / $49.00 / $73.00 / $97.99`, India `₹1,000 / ₹2,000 / ₹3,000 / ₹4,000`. The cart badge must be empty after the reset.
+
+### 11.4 Evidence
+
+Screenshots (new folder, existing evidence untouched): `C:\Development\Testing\Chitrakala Arts\Chitrakala_Gate3A_Manual_Retest_Evidence_2026-11-29\`
+- `W2.3_SUP-CUR-5_G3R-01_geo-GB_portrait-image_UK-prices.jpg`: corrected G3R-01 page, picture without blank area, UK prices, test-mode pill
+- `W2.3_G3R-02_geo-US_landscape-image_detail.jpg`: landscape picture uncropped
+- `W2.3_G3R-10_geo-GB_missing-image-placeholder_detail.jpg`: the new placeholder
+- `W2.3_category-dot-mandala_cards_placeholders.jpg`, `W2.3_category-lippan-art_cards_landscape-image.jpg`, `W2.3_category-dot-mandala_card_portrait-image_UK-price.jpg`: category cards
+
+Automated: frontend 81 passed (12 new tests: override parsing, production gating, session persistence, reset, first-render GB, in-app navigation, UK prices at first paint, frame/object-fit/placeholder rules); build compiled; browser measurements above. **A person must still confirm this by eye (section 11.5).**
+
+### 11.5 Next manual verification (W2.3 and SUP-CUR-5)
+
+1. Open `http://localhost:3000/art/G3R-01?resetTestState=1&geo=GB` (30 seconds).
+2. Expect: no blank white block under the picture (a portrait test image with a round red circle that is truly round); the pill "Test mode · pricing country GB"; sizes `$27.60 / $56.35 / $83.95 (Currently Unavailable) / $112.69 (Currently Unavailable)` and the note "* Prices include 15% international markup"; empty cart.
+3. Open `http://localhost:3000/art/G3R-10?geo=GB` (missing image): the "Photograph coming soon" graphic, no tan rectangle.
+4. Open `http://localhost:3000/category/dot-mandala` and `/category/lippan-art` (the pill stays): cards show whole pictures (no cropping) and the placeholder graphic.
+5. Evidence: three screenshots (steps 2, 3, 4). Then continue Manual Test 1 from the cart step.

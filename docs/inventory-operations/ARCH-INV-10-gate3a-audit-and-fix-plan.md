@@ -343,3 +343,7 @@ Dev copy, proposed change **if each legacy size were re-priced with the tiers at
 - A legacy size whose artwork has no stored FX/multiplier follows the current settings (2 hidden sizes in the dev copy).
 
 No repricing was applied anywhere; no schema change was applied to the development database.
+
+### 10.7 New risk found while fixing SUP-CUR-5 (2026-11-29): the pricing country is client-declared
+
+The customer's pricing country decides the currency and the quoted price (India pays INR, which is far lower numerically than the USD price). The address-bar override `?geo=` used to work in production builds, and the order endpoint accepts the country the browser declares (`country_code`), validating only its format. Anyone could therefore obtain India pricing by adding `?geo=IN` (or by sending `country_code: "IN"` directly). **Done:** the `?geo=` override and the test reset are now disabled in production builds. **Not done (needs a business decision):** the server still trusts the declared country. Because this is an inquiry site where administrators review every quote before confirming, exposure is limited, but a production deployment should verify the country server-side (for example from the request's IP address, as the existing location lookup does) or flag requests where the declared country differs from the detected one. Recommendation: flag, do not block, and review before launch. No server behaviour was changed for this.

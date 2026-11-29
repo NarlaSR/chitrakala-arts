@@ -122,7 +122,6 @@ const ArtDetails = () => {
             <img
               src={imageUrl}
               alt={artwork.title}
-              className="art-details-image"
               onError={handleImageError}
               onContextMenu={e => e.preventDefault()}
               draggable={false}

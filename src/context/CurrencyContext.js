@@ -1,32 +1,24 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { resolveGeoOverride, currencyForCountry } from '../utils/geoOverride';
 
 const CurrencyContext = createContext();
 
 export const CurrencyProvider = ({ children }) => {
-  const [countryCode, setCountryCode] = useState('US'); // Default to US
-  const [currency, setCurrency] = useState('USD');
-  const [loading, setLoading] = useState(true);
+  // Local-testing override (development builds only, see utils/geoOverride): resolved BEFORE the first render so a
+  // page opened with ?geo=GB never flashes (or keeps) the default country.
+  const [override, setOverride] = useState(() =>
+    resolveGeoOverride({ search: window.location.search, storage: window.sessionStorage }));
+  const [countryCode, setCountryCode] = useState(override.code || 'US'); // Default to US
+  const [currency, setCurrency] = useState(currencyForCountry(override.code || 'US'));
+  const [loading, setLoading] = useState(!override.code);
 
-  useEffect(() => {
-    detectCountry();
-  }, []);
-
-  const detectCountry = async () => {
+  const detectCountry = useCallback(async () => {
     try {
-      // Dev override: ?geo=IN or ?geo=US in URL skips API detection
-      const geoOverride = new URLSearchParams(window.location.search).get('geo');
-      if (geoOverride) {
-        setCountryCode(geoOverride);
-        setCurrency(geoOverride === 'IN' ? 'INR' : 'USD');
-        setLoading(false);
-        return;
-      }
-
       // Check cache for instant UI update, but always verify with backend
       const cachedCountry = sessionStorage.getItem('userCountry');
       if (cachedCountry) {
         setCountryCode(cachedCountry);
-        setCurrency(cachedCountry === 'IN' ? 'INR' : 'USD');
+        setCurrency(currencyForCountry(cachedCountry));
         setLoading(false);
         // Don't return - continue to verify with backend
       }
@@ -45,12 +37,12 @@ export const CurrencyProvider = ({ children }) => {
         if (detectedCountry !== cachedCountry) {
           console.log(`[Country Detection] Updating from ${cachedCountry} to ${detectedCountry}`);
           setCountryCode(detectedCountry);
-          setCurrency(detectedCountry === 'IN' ? 'INR' : 'USD');
+          setCurrency(currencyForCountry(detectedCountry));
           sessionStorage.setItem('userCountry', detectedCountry);
         } else if (!cachedCountry) {
           // First time detection
           setCountryCode(detectedCountry);
-          setCurrency(detectedCountry === 'IN' ? 'INR' : 'USD');
+          setCurrency(currencyForCountry(detectedCountry));
           sessionStorage.setItem('userCountry', detectedCountry);
         }
       } else {
@@ -71,15 +63,37 @@ export const CurrencyProvider = ({ children }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!override.code) detectCountry();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Called when the address changes inside the app (see GeoSync): a new ?geo= takes effect immediately, and
+  // ?geo=auto returns to automatic detection.
+  const applyGeoSearch = useCallback((search) => {
+    const next = resolveGeoOverride({ search, storage: window.sessionStorage });
+    if (!next.changed) return;
+    setOverride(next);
+    if (next.code) {
+      setCountryCode(next.code);
+      setCurrency(currencyForCountry(next.code));
+      setLoading(false);
+    } else {
+      detectCountry();
+    }
+  }, [detectCountry]);
 
   const value = {
     countryCode,
     currency,
     loading,
+    geoOverride: override.code, // null unless a local-testing override is active
+    applyGeoSearch,
     setCountryCode: (code) => {
       setCountryCode(code);
-      setCurrency(code === 'IN' ? 'INR' : 'USD');
+      setCurrency(currencyForCountry(code));
       sessionStorage.setItem('userCountry', code);
     }
   };

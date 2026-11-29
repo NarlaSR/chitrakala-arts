@@ -22,17 +22,26 @@
   margin-top: 2rem;
 }
 
+/* The picture frame hugs the picture (W2.3): it must never stretch to the height of the text column next to it,
+   which is what left a large blank area under a short image. */
 .art-details-image {
-  background-color: var(--white);
+  align-self: start;
+  display: flex;
+  justify-content: center;
+  background-color: #f7f3ee;
   border-radius: 8px;
   overflow: hidden;
   box-shadow: var(--shadow);
 }
 
+/* Show the WHOLE picture, never cropped or distorted: scale to fit the frame, keep the aspect ratio. */
 .art-details-image img {
-  width: 100%;
-  height: auto;
   display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: min(75vh, 720px);
+  object-fit: contain;
 }
 
 .art-details-info {
@@ -249,12 +258,6 @@
     padding: 0.8rem 1rem;
     font-size: 0.95rem;
   }
-}
-
-/* Gate 3A: keep a missing/placeholder image from taking over the page. */
-.art-details-image img {
-  max-height: 70vh;
-  object-fit: contain;
 }
 
 /* D6: inventory-aware availability */

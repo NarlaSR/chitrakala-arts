@@ -72,6 +72,7 @@ Maintained by the owner (Sanjay Narla). Decisions recorded 2026-11-27 and 2026-1
 | Manual retest | Not yet performed. Guide: `docs/inventory-operations/ARCH-INV-10-gate3a-revised-acceptance-and-retest.md` (sections 7 to 9). |
 | Open business items | About and Contact content, e-mail delivery, real artwork images and descriptions, first-shipment stock reconciliation, approval of the legacy size-price reconciliation (plan sections 10.4 and 10.6). |
 | New risk found 2026-11-29 (decision needed before any repricing or "Recalculate") | Existing artworks were priced with multiplier 1.75 but the pricing settings now hold 2.25. Moving legacy sizes onto the tiers at today's settings would raise 79 of 81 sizes by 22–44%; the tier rounding alone changes them by at most about 11%. Proposed default: rounding-only. The "Recalculate USD prices" action would apply the ~29% increase site-wide; do not use it until the owner decides the multiplier policy (plan section 10.6). |
+| New risk found 2026-11-29 (client-declared pricing country) | The pricing country decides currency and quote and is declared by the browser; the address-bar override is now disabled in production builds, but the server still trusts the declared country. Decision needed: verify it server-side (for example from the IP address) or flag mismatches for review before launch (plan section 10.7). |
 
 ## 6. How to change this register
 

@@ -26,6 +26,7 @@ import AdminInventoryMovements from './pages/AdminInventoryMovements';
 import DebugEnv from './pages/DebugEnv';
 import Maintenance from './pages/Maintenance';
 import useMaintenanceMode from './hooks/useMaintenanceMode';
+import GeoSync from './components/GeoSync';
 import './styles/App.css';
 
 function PublicSite() {
@@ -59,6 +60,7 @@ function App() {
   return (
     <AuthProvider>
       <Router>
+        <GeoSync />
         <div className="App">
           <Routes>
             {/* Admin Routes - Hidden paths for security. Never gated by maintenance mode. */}
