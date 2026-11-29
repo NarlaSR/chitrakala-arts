@@ -31,7 +31,9 @@ const { Pool } = require(path.join(SERVER_DIR, 'node_modules', 'pg'));
 const DB_NAME = 'chitrakala_scratch_retest';
 const BACKEND_PORT = 5000;
 const FRONTEND_PORT = 3000;
-const STATE_DIR = path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'chitrakala-gate3a-retest');
+// A plain folder in the user profile (NOT under AppData: the Claude desktop app's processes see a virtualized copy of AppData,
+// so a file written there would be invisible to your own PowerShell window).
+const STATE_DIR = path.join(os.homedir(), '.chitrakala-gate3a-retest');
 const F = {
   creds: path.join(STATE_DIR, 'admin-credentials.txt'),
   state: path.join(STATE_DIR, 'state.json'),

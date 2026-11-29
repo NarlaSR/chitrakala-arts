@@ -259,12 +259,12 @@ Run from `C:\Development\Projects\chitrakala-arts\server`:
 | Purpose | Command | Expected |
 |---|---|---|
 | Is it running? | `node scripts/retest/retest-env.js status` | Scratch database present; backend and frontend RUNNING; fixture ids listed |
-| Show the admin login | `Get-Content "$env:LOCALAPPDATA\chitrakala-gate3a-retest\admin-credentials.txt"` | URL, username `admin`, a throwaway password (scratch only). The password is never written to any log |
+| Show the admin login | `Get-Content "$env:USERPROFILE\.chitrakala-gate3a-retest\admin-credentials.txt"` | URL, username `admin`, a throwaway password (scratch only). The password is never written to any log |
 | Start (if stopped) | `node scripts/retest/retest-env.js up` | Creates anything missing, seeds fixtures once, starts both servers (first frontend compile about a minute) |
 | Fresh fixtures (after you changed data) | `node scripts/retest/retest-env.js reset` | Stops, drops and recreates the scratch database with the original fixtures and restarts |
 | Stop only | `node scripts/retest/retest-env.js stop` | Both servers stopped; database kept |
-| **Cleanup when the review is finished** | `node scripts/retest/retest-env.js cleanup` | Stops everything, drops `chitrakala_scratch_retest`, deletes `%LOCALAPPDATA%\chitrakala-gate3a-retest` (credentials, logs, state). Verify with `node scripts/retest/retest-env.js status` (database absent) |
-| Logs (no secrets) | `Get-Content "$env:LOCALAPPDATA\chitrakala-gate3a-retest\backend.log" -Tail 40` | Backend log |
+| **Cleanup when the review is finished** | `node scripts/retest/retest-env.js cleanup` | Stops everything, drops `chitrakala_scratch_retest`, deletes `%USERPROFILE%\.chitrakala-gate3a-retest` (credentials, logs, state). Verify with `node scripts/retest/retest-env.js status` (database absent) |
+| Logs (no secrets) | `Get-Content "$env:USERPROFILE\.chitrakala-gate3a-retest\backend.log" -Tail 40` | Backend log |
 
 URLs: customer site `http://localhost:3000` (force a country with `?geo=US`, `?geo=GB`, `?geo=IN`); admin `http://localhost:3000/ckk-secure-admin`; API `http://localhost:5000/api`. If a port is busy, run `stop` first. Do not run the backend test suites against this database (they alter users and the migration); they use their own throwaway database.
 
