@@ -371,3 +371,48 @@ Automated: frontend 81 passed (12 new tests: override parsing, production gating
 **Fix (admin display only; no inventory, reservation, quote or business rule changed):** the "Availability when requested" column now uses the server's request-time classification of that size (`inquiry_type`): green "In stock when requested" only for an ordinary line with stock, amber "Made to order", red "Not in stock when requested" plus "Availability request: not a reservation" for an availability request, and neutral grey "Not recorded (older request)" for lines made before the classification existed. The catalog status is kept separately as small grey text, "Catalog: in stock". Nothing is stored differently.
 
 **Verified:** order #7 and a fresh order #8 in the scratch environment (Small green, XL red, catalog text grey). Screenshots: `MT5_admin_order-7_availability-request_corrected-row.jpg` and `MT5_admin_order-8_availability-request_corrected-row.jpg` in the evidence folder. Frontend 86 tests pass (5 new in `gate3eAdminAvailability.test.js`, including the XL line having no green badge); build compiled.
+
+## 13. Mandatory whole-screen acceptance review (adopted 2026-11-29)
+
+**Rule.** Every remaining Gate 3A test that touches a screen must include a **whole-screen review** of that screen in the browser, in addition to the functional assertion. A test is not "passed" while any visible section of its screen is wrong, misleading or inconsistent with the approved business rules (`docs/BUSINESS_DECISIONS.md`) and the underlying data, even if the specific assertion succeeded. Automated tests are not a substitute: they are listed separately from manual and browser checks.
+
+**Whole-screen checklist (record each line as pass / fail / not verifiable, with the evidence):**
+
+1. **Every visible section**: headings, help text, summary lines, empty states, error states. Read the text against the approved rule, not only against the expected value.
+2. **Status badges and colours**: each badge states what is actually known (for example a green badge only for something verified, not for a catalog label).
+3. **Totals and counters**: every count is reconciled with the rows or the database (chip counts add up to the total; a counter says exactly what it counts and notes what it includes or excludes).
+4. **Warnings and call-outs**: the claim is true for every item listed, at the right level (artwork vs size vs unit), and says what the customer sees.
+5. **Controls and navigation**: every button and link on the screen goes where its label says, and the scoped views (for example `?artwork_id=`) agree with the unscoped view.
+6. **Customer-facing implication**: compare with what the public site shows for the same artwork and size (the public API/page), so an admin statement can never contradict the customer's view.
+7. **Consistency after change**: after reserve, release, cancel, fulfil, damage and recovery the dashboard summary, the warnings panel and the individual rows still agree (use fixtures that can be reset; do not alter legitimate inventory data to make a screen match).
+8. **Evidence**: a full-screen screenshot per screen in the evidence folder, plus the finding in the table of this section.
+
+**Reporting.** Confirmed defects are recorded separately from items that could not be verified. A not-verifiable item stays open; it is not counted as passed.
+
+### 13.1 Physical Inventory screen — audit result (scratch database `chitrakala_scratch_retest`, 2026-11-29)
+
+Compared with: direct database state, `GET /api/admin/inventory-alerts`, `GET /api/admin/physical-inventory` and the public artwork API for G3R-01, G3R-03, G3R-10, G3R-11 and G3R-18.
+
+**Confirmed defects (all fixed; legitimate inventory data was not changed):**
+
+| # | Where | Defect | Fix |
+|---|---|---|---|
+| WS-1 | Inventory Availability panel, section title and help | Listed Lotus Mandala (G3R-01) under "N artworks with no available units" although Small ×1 and Medium ×1 are Available. The help text said the artworks are "still listed on the website as In Stock", which contradicts D6 (the site decides per size: Small and Medium In Stock, Large and XL Currently Unavailable). | Artwork-level wording is now size-aware: "Partly available — 2 of 4 sizes can be offered", per-size lines say "shown as In Stock" / "shown as Currently Unavailable", the title says "sizes or units that cannot be offered", a summary line splits "nothing available" from "partly available", and the help text states the D6 behaviour. API adds `public_state`, `issue`, `eligible_available_total`, `sizes_summary`. |
+| WS-2 | Panel, "Not yet tracked" | G3R-18 (sized, two Available units recorded **without a size**) was listed as "no physical inventory records". It has records; no size can be offered (public site: Currently Unavailable for every size). | Moved to action required with issue `UNSIZED_STOCK_ONLY` ("No size can be offered: every recorded unit has no size"). The informational section now states that untracked sizes show Currently Unavailable on the public site. |
+| WS-3 | Physical Inventory chips | "Available 10" counted every unit with that status, including 2 size-less units on a sized artwork and 1 unit on a made-to-order artwork, which cannot be offered. Nothing explained it. | A summary line under the chips: "10 units with status Available: 7 can be offered to customers, 3 cannot (…)", and a per-row tag (Offerable / Not offerable — no size recorded / Made-to-order artwork — stock not used / Artwork not shown on the website). The Size column says "Not recorded" for a size-less unit on a sized artwork. The chip itself still counts the status, as labelled. |
+| WS-4 | Panel, eligibility rule for an unsized artwork | A unit carrying a size was counted as available for an artwork with no sizes, contrary to D6. | The panel uses the same rule as the public classifier (`SIZED_UNITS_ONLY` cause). |
+| WS-5 | Panel, made-to-order | Made-to-order artworks were silently absent, with no explanation. | One line: "N made-to-order artworks are not listed here: they show Made to Order on the website whether or not any unit exists." |
+| WS-6 | Empty state | "No physical inventory rows with status All." | "No physical inventory records." |
+
+**Checked and correct (no change):** chip totals reconcile with the table (22 = 4+3+10+3+2) and with the database; G3R-01 rows (#1 Small SOLD, #2 Small AVAILABLE, #3 Medium AVAILABLE, #4 Large DAMAGED) match the panel; G3R-03 sold out; hidden artworks, G3R-02 (two Available units, one damaged) and G3R-04/13/14 are correctly not flagged; the panel's per-size states equal the public API (G3R-01 Small/Medium IN_STOCK, Large/XL UNAVAILABLE; G3R-18 all UNAVAILABLE; G3R-03 UNAVAILABLE; G3R-10/11 MADE_TO_ORDER); header buttons present; the `?artwork_id=G3R-01` scope banner and the chips in that scope (All 4, Available 2, Sold 1, Damaged 1) agree with the table; the Dashboard panel shows the same classification as the full panel.
+
+**Not verifiable / open (not counted as passed):**
+
+* After-change consistency in the **browser** (reserve → cancel → fulfil) was **not** re-run on the live scratch data, to keep the fixtures intact. It is covered by an automated database test (`D10b` in `arch_inv10_cp2_history_and_alerts.test.js`: Small ×1 reserved → ALL_RESERVED, cancel restores AVAILABLE, fulfil → SOLD_OUT, the other size and the partly-available state unchanged). It must be done manually on a scratch database that is then reset (use Manual Test 4 data).
+* The panel reflects the database on load or **Refresh**; it does not update live while another administrator works. This is by design and stated on the screen ("Refresh"), but it is not a live view.
+* The panel on a scoped page (`?artwork_id=`) remains site-wide, by design; the scope banner applies to the table only.
+* The "Test mode · pricing country" pill appears on admin pages in this development build; it is a test-only overlay, not production behaviour (the override is disabled in production builds).
+
+**Evidence:** `WSR1_physical-inventory_full-screen_after-fix_top.jpg` in the evidence folder.
+
+**Automated checks (not a manual acceptance):** backend 337/337 serially on a throwaway scratch database `chitrakala_scratch_audit` (removed afterwards); frontend 100/100 (14 new in `gate3fPhysicalInventoryScreen.test.js`).

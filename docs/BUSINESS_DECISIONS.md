@@ -27,6 +27,7 @@ Maintained by the owner (Sanjay Narla). Decisions recorded 2026-11-27 and 2026-1
 - **2026-11-27 — D2 first position:** keep the existing whole-dollar rounding and do not change rounding policy (interim, pending business review).
 - **2026-11-28 — D1, D2 (revised), D3, D5, D6 approved.** D2 revised to the tiered psychological policy above, **superseding** the whole-dollar-only position.
 - **2026-11-28 — D2-M, D1-Q, D3b, D6-R approved.**
+- **2026-11-29 — D6 clarification for the admin screens (no policy change).** The Inventory Availability warnings and the Physical Inventory screen must describe availability **per size**, exactly as the public site does: an artwork with at least one size that has an Available unit is "partly available", never "no available units". Available units that cannot be offered (no size on a sized artwork, a size on an unsized artwork, a made-to-order artwork, an artwork not shown on the website) are labelled as such and are not counted as available for any size. An artwork whose only units have no size is action required, not "never tracked". Made-to-order artworks are not classified. Implemented in `docs/inventory-operations/ARCH-INV-10-gate3a-revised-acceptance-and-retest.md` section 13.
 
 ## 3. Details and conventions
 

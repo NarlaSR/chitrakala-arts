@@ -3,6 +3,7 @@ import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-do
 import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
 import InventoryAlertsPanel from '../components/InventoryAlertsPanel';
+import { getUnitOfferability, summariseAvailable, OFFERABILITY_LABELS, OFFERABILITY_HELP } from '../utils/unitEligibility';
 import '../styles/AdminPhysicalInventory.css';
 
 const PI_STATUSES = [
@@ -90,6 +91,8 @@ const AdminPhysicalInventory = () => {
   }, { ALL: scopedItems.length });
 
   const filtered = filter === 'ALL' ? scopedItems : scopedItems.filter(i => i.status === filter);
+  // The "Available" count is every unit with that status. Only some of them can be offered to customers (D6).
+  const availableSummary = summariseAvailable(scopedItems);
 
   const handleLogout = () => { logout(); navigate('/ckk-secure-admin'); };
 
@@ -153,9 +156,32 @@ const AdminPhysicalInventory = () => {
           ))}
         </div>
 
+        {availableSummary.available > 0 && (
+          <div className="pi-available-summary" data-testid="pi-available-summary">
+            <strong>{availableSummary.available}</strong> unit{availableSummary.available === 1 ? '' : 's'} with status Available:{' '}
+            <strong>{availableSummary.offerable}</strong> can be offered to customers
+            {availableSummary.notOfferable > 0 && (
+              <>
+                , <strong>{availableSummary.notOfferable}</strong> cannot
+                {' ('}
+                {[
+                  availableSummary.noSize > 0 && `${availableSummary.noSize} recorded without a size on an artwork that is sold in sizes`,
+                  availableSummary.sizeOnUnsized > 0 && `${availableSummary.sizeOnUnsized} carry a size but the artwork has no sizes`,
+                  availableSummary.madeToOrder > 0 && `${availableSummary.madeToOrder} on made-to-order artworks, which do not use stock for availability`,
+                  availableSummary.notPublic > 0 && `${availableSummary.notPublic} on artworks not shown on the website`,
+                ].filter(Boolean).join('; ')}
+                {')'}
+              </>
+            )}
+            . A size is shown as In Stock only when a unit is Available for that exact size.
+          </div>
+        )}
+
         {filtered.length === 0 ? (
           <div className="pi-empty">
-            No physical inventory rows with status <strong>{STATUS_LABELS[filter]}</strong>.
+            {filter === 'ALL'
+              ? 'No physical inventory records.'
+              : <>No physical inventory rows with status <strong>{STATUS_LABELS[filter]}</strong>.</>}
           </div>
         ) : (
           <div className="pi-table-wrap">
@@ -184,11 +210,22 @@ const AdminPhysicalInventory = () => {
                       <span className="pi-artwork-id"> ({item.artwork_id})</span>
                     </td>
                     <td className="pi-td-sku">{item.artwork_sku || '—'}</td>
-                    <td>{item.size_label || '—'}</td>
+                    <td>
+                      {item.size_label || (item.artwork_has_sizes
+                        ? <span className="pi-size-missing" title="This artwork is sold in sizes but this unit has no size recorded">Not recorded</span>
+                        : '—')}
+                    </td>
                     <td>
                       <span className={`pi-status-badge ${STATUS_COLORS[item.status] || ''}`}>
                         {STATUS_LABELS[item.status] || item.status}
                       </span>
+                      {(() => {
+                        const { offerable, reason } = getUnitOfferability(item);
+                        if (item.status !== 'AVAILABLE') return null;
+                        return offerable
+                          ? <span className="pi-offer-tag pi-offer-ok" title="Counts as available for this artwork or size on the website">Offerable</span>
+                          : <span className="pi-offer-tag pi-offer-no" title={OFFERABILITY_HELP[reason]}>{OFFERABILITY_LABELS[reason]}</span>;
+                      })()}
                     </td>
                     <td>{item.shipment_reference || '—'}</td>
                     <td className="pi-td-date">

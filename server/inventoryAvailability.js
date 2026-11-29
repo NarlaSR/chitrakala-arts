@@ -32,6 +32,7 @@ const total = (counts) => ALL_PI_STATUSES.reduce((sum, s) => sum + (counts[s] ||
 function likelyCause(counts, hasHistory) {
   if (!hasHistory) return 'NO_TRACKING';
   if (total(counts) === 0) return 'HISTORY_ONLY';
+  if (counts.AVAILABLE > 0) return 'SIZED_UNITS_ONLY'; // AVAILABLE units exist but none is eligible (D6)
   if (INBOUND_STATUSES.some(s => counts[s] > 0)) return 'INBOUND_ONLY';
   if (counts.RESERVED > 0) return 'ALL_RESERVED';
   if (counts.SOLD > 0) return 'SOLD_OUT';
@@ -106,23 +107,47 @@ function classifyAvailability({ artworks, sizes, piCounts, movementCounts }) {
         };
       });
     } else {
+      // D6: a unit that carries a size is never eligible for an artwork without sizes.
       const hasHistory = piRows > 0 || movementRows > 0;
-      const tier = tierFor(pi.all.AVAILABLE, hasHistory);
+      const eligible = pi.unspecified.AVAILABLE;
+      const tier = tierFor(eligible, hasHistory);
       unitList = [{
         size_id: null,
         size_label: null,
         tier,
-        available: pi.all.AVAILABLE,
+        available: eligible,
         status_counts: pi.all,
         likely_cause: tier === 'OK' ? null : likelyCause(pi.all, hasHistory),
       }];
     }
 
-    const worst = unitList.reduce((w, u) => (TIER_RANK[u.tier] > TIER_RANK[w] ? u.tier : w), 'OK');
+    let worst = unitList.reduce((w, u) => (TIER_RANK[u.tier] > TIER_RANK[w] ? u.tier : w), 'OK');
     if (worst === 'OK') continue;
 
     const hasSizes = artworkSizes.length > 0;
     const unspecifiedTotal = total(pi.unspecified);
+    const eligibleTotal = unitList.reduce((n, u) => n + u.available, 0);
+
+    // What the public site shows (D6) for this artwork, from the same eligibility rule:
+    //   SOME_SIZES  at least one size (or the artwork) is In Stock; the others show Currently Unavailable
+    //   NONE        nothing is In Stock; the artwork shows Currently Unavailable
+    const publicState = eligibleTotal > 0 ? 'SOME_SIZES' : 'NONE';
+
+    // Why the artwork needs attention.
+    //   UNSIZED_STOCK_ONLY  the artwork defines sizes and the only units recorded have no size: nothing can be
+    //                       offered for any size although the artwork DOES have inventory records, so it is
+    //                       not "never tracked" and is promoted to action required.
+    let issue;
+    if (hasSizes && eligibleTotal === 0 && unspecifiedTotal > 0 && worst === 'UNTRACKED') {
+      issue = 'UNSIZED_STOCK_ONLY';
+      worst = 'DEPLETED';
+    } else if (worst === 'UNTRACKED') {
+      issue = 'NOT_TRACKED';
+    } else if (eligibleTotal > 0) {
+      issue = 'SOME_SIZES_UNAVAILABLE';
+    } else {
+      issue = 'NO_AVAILABLE_UNITS';
+    }
     const item = {
       artwork_id: artwork.id,
       title: artwork.title,
@@ -130,7 +155,20 @@ function classifyAvailability({ artworks, sizes, piCounts, movementCounts }) {
       status: artwork.status,
       tier: worst,
       has_sizes: hasSizes,
+      // Every unit with status AVAILABLE, including units no size can use (see eligible_available_total).
       available_total: pi.all.AVAILABLE,
+      // AVAILABLE units that can actually be offered under D6 (exact size; size-less only for an unsized artwork).
+      eligible_available_total: eligibleTotal,
+      public_state: publicState,
+      issue,
+      sizes_summary: hasSizes
+        ? {
+            total: unitList.length,
+            available: unitList.filter(u => u.tier === 'OK').length,
+            unavailable: unitList.filter(u => u.tier === 'DEPLETED').length,
+            untracked: unitList.filter(u => u.tier === 'UNTRACKED').length,
+          }
+        : null,
       // Artwork-level cause: for an unsized artwork this is the unit's cause; for a sized
       // artwork the per-size causes carry the detail.
       likely_cause: hasSizes ? null : unitList[0].likely_cause,
@@ -157,7 +195,13 @@ function classifyAvailability({ artworks, sizes, piCounts, movementCounts }) {
   return {
     depleted,
     untracked,
-    summary: { depleted_count: depleted.length, untracked_count: untracked.length },
+    summary: {
+      depleted_count: depleted.length,
+      untracked_count: untracked.length,
+      // within the action-required list: how many still have something In Stock publicly
+      partly_available_count: depleted.filter(i => i.public_state === 'SOME_SIZES').length,
+      none_available_count: depleted.filter(i => i.public_state === 'NONE').length,
+    },
   };
 }
 

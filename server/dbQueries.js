@@ -2019,6 +2019,9 @@ async function getPhysicalInventoryAdmin(shipmentId = null) {
            a.title AS artwork_title, a.sku AS artwork_sku,
            asz.size_label AS size_label,
            s.reference_number AS shipment_reference,
+           -- D6 eligibility context: a unit is offerable only for an exact size match (sized artwork) or with no size (unsized artwork).
+           EXISTS (SELECT 1 FROM artwork_sizes z WHERE z.artwork_id = pi.artwork_id) AS artwork_has_sizes,
+           a.status AS artwork_status, a.show_on_website AS artwork_show_on_website,
            -- D4: the latest damage event has not yet been answered by a NEW inspection movement.
            EXISTS (
              SELECT 1 FROM inventory_movements d
@@ -2293,8 +2296,17 @@ async function getInventoryAvailabilityWarningsAdmin() {
        GROUP BY artwork_id`
     )).rows;
 
+    // Made-to-order artworks are never classified (D6: their public availability does not depend on
+    // stock), but the screen states how many exist so their absence from the lists is explained.
+    const mtoRow = (await client.query(
+      `SELECT COUNT(*)::int AS n FROM artworks
+       WHERE status = 'MADE_TO_ORDER' AND show_on_website = true`
+    )).rows[0];
+
     await client.query('COMMIT');
-    return classifyAvailability({ artworks, sizes, piCounts, movementCounts });
+    const result = classifyAvailability({ artworks, sizes, piCounts, movementCounts });
+    result.summary.made_to_order_count = mtoRow ? mtoRow.n : 0;
+    return result;
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     throw error;

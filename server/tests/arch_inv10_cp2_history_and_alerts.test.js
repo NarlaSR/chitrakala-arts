@@ -445,7 +445,7 @@ describe('ARCH-INV-10 CP2 — movement history and availability warnings', () =>
 
     it('C1: available stock means no warning', () => {
       const r = c([art('a')], { piCounts: [{ artwork_id: 'a', artwork_size_id: null, status: 'AVAILABLE', n: 1 }] });
-      assert.deepEqual(r.summary, { depleted_count: 0, untracked_count: 0 });
+      assert.deepEqual(r.summary, { depleted_count: 0, untracked_count: 0, partly_available_count: 0, none_available_count: 0 });
     });
 
     it('C2: causes — reserved / sold / damaged / archived / inbound / history only', () => {
@@ -503,9 +503,62 @@ describe('ARCH-INV-10 CP2 — movement history and availability warnings', () =>
     it('C6: units recorded without a size on a sized artwork are surfaced, not counted for any size', () => {
       const sizes = [{ id: 1, artwork_id: 'a', size_label: 'S' }];
       const r = c([art('a')], { sizes, piCounts: [{ artwork_id: 'a', artwork_size_id: null, status: 'AVAILABLE', n: 2 }] });
-      assert.equal(r.untracked.length, 1);
-      assert.deepEqual(r.untracked[0].unspecified_size_units, { total: 2, available: 2 });
-      assert.equal(r.untracked[0].sizes[0].tier, 'UNTRACKED');
+      // The artwork HAS inventory records, so it is not "never tracked": it is action required (nothing can be offered).
+      assert.equal(r.untracked.length, 0);
+      assert.equal(r.depleted.length, 1);
+      assert.deepEqual(r.depleted[0].unspecified_size_units, { total: 2, available: 2 });
+      assert.equal(r.depleted[0].sizes[0].tier, 'UNTRACKED');
+      assert.equal(r.depleted[0].issue, 'UNSIZED_STOCK_ONLY');
+      assert.equal(r.depleted[0].public_state, 'NONE');
+      assert.equal(r.depleted[0].eligible_available_total, 0);
+      assert.equal(r.depleted[0].available_total, 2, 'raw AVAILABLE count stays visible, but it is not eligible');
+    });
+
+    it('C6b: size-aware public state — an artwork with a size in stock is partly available, never "no available units"', () => {
+      const sizes = [
+        { id: 1, artwork_id: 'a', size_label: 'Small' }, { id: 2, artwork_id: 'a', size_label: 'Medium' },
+        { id: 3, artwork_id: 'a', size_label: 'Large' }, { id: 4, artwork_id: 'a', size_label: 'XL' },
+      ];
+      const r = c([art('a')], {
+        sizes,
+        piCounts: [
+          { artwork_id: 'a', artwork_size_id: 1, status: 'AVAILABLE', n: 2 },
+          { artwork_id: 'a', artwork_size_id: 2, status: 'AVAILABLE', n: 1 },
+          { artwork_id: 'a', artwork_size_id: 3, status: 'DAMAGED', n: 1 },
+        ],
+      });
+      const item = r.depleted[0];
+      assert.equal(item.public_state, 'SOME_SIZES');
+      assert.equal(item.issue, 'SOME_SIZES_UNAVAILABLE');
+      assert.equal(item.eligible_available_total, 3);
+      assert.deepEqual(item.sizes_summary, { total: 4, available: 2, unavailable: 1, untracked: 1 });
+      assert.deepEqual(r.summary, { depleted_count: 1, untracked_count: 0, partly_available_count: 1, none_available_count: 0 });
+    });
+
+    it('C6c: an artwork with nothing eligible is NONE; the summary splits partly/none', () => {
+      const sizes = [{ id: 1, artwork_id: 'a', size_label: 'S' }, { id: 2, artwork_id: 'b', size_label: 'S' }];
+      const r = c([art('a'), art('b')], {
+        sizes,
+        piCounts: [
+          { artwork_id: 'a', artwork_size_id: 1, status: 'SOLD', n: 1 },
+          { artwork_id: 'b', artwork_size_id: 2, status: 'AVAILABLE', n: 1 },
+          { artwork_id: 'b', artwork_size_id: null, status: 'SOLD', n: 1 },
+        ],
+      });
+      assert.equal(r.depleted.length, 1);
+      assert.equal(r.depleted[0].artwork_id, 'a');
+      assert.equal(r.depleted[0].public_state, 'NONE');
+      assert.equal(r.depleted[0].issue, 'NO_AVAILABLE_UNITS');
+      assert.equal(r.summary.none_available_count, 1);
+      assert.equal(r.summary.partly_available_count, 0);
+    });
+
+    it('C6d: D6 — a unit with a size is never eligible for an artwork without sizes', () => {
+      const r = c([art('a')], { piCounts: [{ artwork_id: 'a', artwork_size_id: 9, status: 'AVAILABLE', n: 1 }] });
+      assert.equal(r.untracked.length, 0);
+      assert.equal(r.depleted.length, 1);
+      assert.equal(r.depleted[0].eligible_available_total, 0);
+      assert.equal(r.depleted[0].likely_cause, 'SIZED_UNITS_ONLY');
     });
 
     it('C7: unknown PI statuses are ignored and ordering is by title', () => {
@@ -672,8 +725,65 @@ describe('ARCH-INV-10 CP2 — movement history and availability warnings', () =>
     it('D10: units without a size on a sized artwork are reported separately', async () => {
       const res = await db.getInventoryAvailabilityWarningsAdmin();
       const a = findAlert(res, ids.sizedLegacy);
-      assert.equal(a.tier, 'UNTRACKED');
+      assert.equal(a.tier, 'DEPLETED', 'has an inventory record, so it is not "never tracked"');
+      assert.equal(a.issue, 'UNSIZED_STOCK_ONLY');
       assert.deepEqual(a.unspecified_size_units, { total: 1, available: 1 });
+    });
+
+    it('D10b: whole-screen consistency — a sized artwork stays partly available through reserve, cancel and fulfil, and rows agree', async () => {
+      const art = await artwork('AL-PARTIAL', { sku: `${PREFIX}-PART` });
+      const sS = await size(art, `${PREFIX} PS`, 100);
+      const sM = await size(art, `${PREFIX} PM`, 200);
+      const sL = await size(art, `${PREFIX} PL`, 300);
+      const s1 = await pi(art, sS, 'AVAILABLE');
+      await pi(art, sM, 'AVAILABLE');
+      await pi(art, sL, 'DAMAGED');
+      const sizeOf = (res, label) => findAlert(res, art).sizes.find(x => x.size_label === `${PREFIX} ${label}`);
+
+      // Small + Medium are In Stock, Large is not: partly available (NOT "no available units").
+      let res = await db.getInventoryAvailabilityWarningsAdmin();
+      let a = findAlert(res, art);
+      assert.equal(a.public_state, 'SOME_SIZES');
+      assert.equal(a.issue, 'SOME_SIZES_UNAVAILABLE');
+      assert.equal(a.eligible_available_total, 2);
+      assert.equal(sizeOf(res, 'PS').tier, 'OK');
+      assert.equal(sizeOf(res, 'PM').tier, 'OK');
+      assert.equal(sizeOf(res, 'PL').tier, 'DEPLETED');
+
+      // Reserving the only Small unit: Small becomes ALL_RESERVED, Medium still In Stock.
+      const order = await confirmedOrder();
+      const item = await orderItem(order.id, art, sS);
+      await db.reservePhysicalInventoryForOrderItem(order.id, item.id, s1, 'cp2-admin');
+      res = await db.getInventoryAvailabilityWarningsAdmin();
+      assert.equal(sizeOf(res, 'PS').likely_cause, 'ALL_RESERVED');
+      assert.equal(findAlert(res, art).eligible_available_total, 1);
+      assert.equal(findAlert(res, art).public_state, 'SOME_SIZES');
+      const rows = await db.getPhysicalInventoryAdmin();
+      assert.equal(rows.find(r => r.id === s1).status, 'RESERVED');
+      assert.equal(rows.find(r => r.id === s1).artwork_has_sizes, true, 'rows carry the D6 eligibility context');
+      assert.equal(rows.find(r => r.id === s1).artwork_status, 'IN_STOCK');
+      assert.equal(rows.find(r => r.id === s1).artwork_show_on_website, true);
+
+      // Cancelling the request releases the unit: back to partly available with both sizes OK.
+      await db.updateOrderRequestStatus(order.id, 'CANCELLED', 'cp2-admin');
+      res = await db.getInventoryAvailabilityWarningsAdmin();
+      assert.equal(sizeOf(res, 'PS').tier, 'OK');
+      assert.equal(findAlert(res, art).eligible_available_total, 2);
+      assert.equal((await db.getPhysicalInventoryAdmin()).find(r => r.id === s1).status, 'AVAILABLE');
+
+      // Fulfilling a new request sells the Small unit: Small is SOLD_OUT, Medium unaffected.
+      const order2 = await confirmedOrder();
+      const item2 = await orderItem(order2.id, art, sS);
+      await db.reservePhysicalInventoryForOrderItem(order2.id, item2.id, s1, 'cp2-admin');
+      await db.fulfillOrderRequest(order2.id, 'cp2-admin');
+      res = await db.getInventoryAvailabilityWarningsAdmin();
+      assert.equal(sizeOf(res, 'PS').likely_cause, 'SOLD_OUT');
+      assert.equal(sizeOf(res, 'PM').tier, 'OK');
+      assert.equal(findAlert(res, art).public_state, 'SOME_SIZES');
+      a = findAlert(res, art);
+      // The raw per-artwork AVAILABLE count equals the sum of the size counts that are OK (no hidden size-less units here).
+      assert.equal(a.available_total, a.eligible_available_total);
+      assert.equal(findAlert(res, art).sizes.reduce((n, x) => n + x.available, 0), a.eligible_available_total);
     });
 
     it('D11: MADE_TO_ORDER, NEEDS_REVIEW, non-public and OUT_OF_STOCK artworks are never flagged', async () => {
@@ -700,8 +810,11 @@ describe('ARCH-INV-10 CP2 — movement history and availability warnings', () =>
       const res = await db.getInventoryAvailabilityWarningsAdmin();
       assert.equal(res.summary.depleted_count, res.depleted.length);
       assert.equal(res.summary.untracked_count, res.untracked.length);
+      assert.equal(res.summary.partly_available_count + res.summary.none_available_count, res.depleted.length);
+      assert.ok(Number.isInteger(res.summary.made_to_order_count));
+      assert.ok(res.summary.made_to_order_count >= 1, 'the AL-MTO artwork is counted, not classified');
       for (const a of [...res.depleted, ...res.untracked]) {
-        for (const k of ['artwork_id', 'title', 'sku', 'tier', 'has_sizes', 'sizes', 'status_counts', 'evidence']) {
+        for (const k of ['artwork_id', 'title', 'sku', 'tier', 'has_sizes', 'sizes', 'status_counts', 'evidence', 'eligible_available_total', 'public_state', 'issue']) {
           assert.ok(k in a, `missing ${k}`);
         }
       }

@@ -200,3 +200,20 @@
   color: var(--text-light, #666);
   font-style: italic;
 }
+
+.pi-available-summary {
+  margin: 0.5rem 0 0.75rem;
+  font-size: 0.9rem;
+  color: #334155;
+}
+
+.pi-offer-tag {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.pi-offer-ok { color: #047857; }
+.pi-offer-no { color: #b45309; }
+.pi-size-missing { color: #b45309; font-style: italic; }
