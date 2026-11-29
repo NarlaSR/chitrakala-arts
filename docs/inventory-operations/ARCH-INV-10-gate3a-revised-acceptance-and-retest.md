@@ -363,3 +363,11 @@ Automated: frontend 81 passed (12 new tests: override parsing, production gating
 3. Open `http://localhost:3000/art/G3R-10?geo=GB` (missing image): the "Photograph coming soon" graphic, no tan rectangle.
 4. Open `http://localhost:3000/category/dot-mandala` and `/category/lippan-art` (the pill stays): cards show whole pictures (no cropping) and the placeholder graphic.
 5. Evidence: three screenshots (steps 2, 3, 4). Then continue Manual Test 1 from the cart step.
+
+## 12. Manual Test 5: green "IN STOCK" badge on an availability request (fixed 2026-11-29)
+
+**Finding:** in Order Requests the XL line of request #7 showed a green "IN STOCK" badge beside "Availability request". The badge came from `snapshot_availability`, the **catalog** status of the artwork when the request was made (artwork-level, says nothing about the chosen size). The public site was right: it classifies the exact size from eligible physical inventory.
+
+**Fix (admin display only; no inventory, reservation, quote or business rule changed):** the "Availability when requested" column now uses the server's request-time classification of that size (`inquiry_type`): green "In stock when requested" only for an ordinary line with stock, amber "Made to order", red "Not in stock when requested" plus "Availability request: not a reservation" for an availability request, and neutral grey "Not recorded (older request)" for lines made before the classification existed. The catalog status is kept separately as small grey text, "Catalog: in stock". Nothing is stored differently.
+
+**Verified:** order #7 and a fresh order #8 in the scratch environment (Small green, XL red, catalog text grey). Screenshots: `MT5_admin_order-7_availability-request_corrected-row.jpg` and `MT5_admin_order-8_availability-request_corrected-row.jpg` in the evidence folder. Frontend 86 tests pass (5 new in `gate3eAdminAvailability.test.js`, including the XL line having no green badge); build compiled.

@@ -659,3 +659,9 @@
 .or-td-quote { white-space: nowrap; }
 .or-quote-meta { font-size: 0.72rem; color: #666; }
 .or-quote-none { color: #888; font-style: italic; font-size: 0.8rem; }
+
+/* Request-time availability of the chosen size (never the catalog status) */
+.or-avail-ok      { background: #dcfce7; color: #15803d; }
+.or-avail-none    { background: #fbe9e7; color: #8a2a1f; border: 1px solid #e6c3bd; }
+.or-avail-unknown { background: #eef0f2; color: #555; }
+.or-avail-catalog { margin-top: 4px; font-size: 0.72rem; color: #777; }

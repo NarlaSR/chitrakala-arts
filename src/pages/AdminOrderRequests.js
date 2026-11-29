@@ -5,6 +5,7 @@ import { orderRequestsAPI } from '../services/api';
 import { isTerminalOrderStatus, getEditableOrderStatusOptions, terminalOrderMessage } from '../utils/orderStatus';
 import { getNoCandidatesMessage, isMadeToOrderItem, MADE_TO_ORDER_NOTE } from '../utils/reservationMessages';
 import { formatPrice } from '../utils/priceUtils';
+import { getRequestTimeAvailability, getCatalogStatusLabel } from '../utils/orderAvailability';
 
 import '../styles/AdminOrderRequests.css';
 
@@ -442,7 +443,7 @@ const AdminOrderRequests = () => {
                                           <th>Qty</th>
                                           <th>Price (INR)</th>
                                           <th>Price (USD)</th>
-                                          <th>Availability</th>
+                                          <th>Availability when requested</th>
                                           <th>Quoted to customer</th>
                                         </tr>
                                       </thead>
@@ -468,13 +469,25 @@ const AdminOrderRequests = () => {
                                               {item.snapshot_price_usd != null ? `$${Number(item.snapshot_price_usd).toLocaleString()}` : '—'}
                                             </td>
                                             <td>
-                                              <span className={`or-avail-badge${item.snapshot_availability === 'MADE_TO_ORDER' ? ' or-avail-mto' : ' or-avail-instock'}`}>
-                                                {item.snapshot_availability?.replace(/_/g, ' ') || '—'}
-                                              </span>
+                                              {/* Request-time availability of THIS size (server-classified from eligible physical inventory),
+                                                  kept apart from the artwork's catalog status, which says nothing about the chosen size. */}
+                                              {(() => {
+                                                const av = getRequestTimeAvailability(item);
+                                                return (
+                                                  <span className={`or-avail-badge or-avail-${av.tone}`} data-testid="line-availability" data-availability={av.key}>
+                                                    {av.label}
+                                                  </span>
+                                                );
+                                              })()}
                                               {item.inquiry_type === 'AVAILABILITY' && (
                                                 <span className="or-avail-request-badge" data-testid="line-availability-request">
-                                                  Availability request (not in stock when asked)
+                                                  Availability request: not a reservation
                                                 </span>
+                                              )}
+                                              {getCatalogStatusLabel(item) && (
+                                                <div className="or-avail-catalog" data-testid="line-catalog-status" title="The artwork's catalog status when the request was made. It is not stock for the chosen size.">
+                                                  {getCatalogStatusLabel(item)}
+                                                </div>
                                               )}
                                             </td>
                                             <td className="or-td-quote" data-testid="line-quote">
