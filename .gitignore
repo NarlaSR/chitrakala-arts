@@ -75,3 +75,7 @@ preview-response-db.json
 preview-response-prod-snapshot.json
 # Browser acceptance run summary (copied to the evidence folder)
 e2e/last-run.json
+
+# Gate 3B: isolated staging connection file (never committed)
+.env.staging*
+server/.env.staging*

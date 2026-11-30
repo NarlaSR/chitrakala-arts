@@ -14,16 +14,23 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const SERVER = path.join(__dirname, '..', '..');
-require(path.join(SERVER, 'node_modules', 'dotenv')).config({ path: path.join(SERVER, '.env'), quiet: true });
-
 const args = process.argv.slice(2);
 const get = (n, d = null) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d; };
+// --config-file lets the connection live in an isolated, Git-ignored file (server/.env.staging.local) so server/.env is never changed.
+// Only DATABASE_URL is read from it; it must be inside the server folder and must be Git-ignored.
+const envFile = get('config-file') ? path.resolve(SERVER, get('config-file')) : path.join(SERVER, '.env');
+if (get('config-file')) {
+  if (!envFile.startsWith(SERVER + path.sep)) { console.error('STOP: --config-file must be inside the server folder.'); process.exit(3); }
+  const ign = spawnSync('git', ['check-ignore', '-q', envFile], { cwd: SERVER });
+  if (ign.status !== 0) { console.error('STOP: that file is not Git-ignored; refusing to use it.'); process.exit(3); }
+}
+require(path.join(SERVER, 'node_modules', 'dotenv')).config({ path: envFile, quiet: true, override: true });
 const expectHost = get('expect-host'); const expectDb = get('expect-db'); const denyHost = get('deny-host'); const label = get('label', 'target');
 const outDir = get('out-dir', path.join(os.homedir(), 'gate3b'));
 const stop = (m) => { console.error('STOP: ' + m); process.exit(3); };
 
 if (!expectHost) stop('--expect-host is required (the host you intend to inspect).');
-if (!process.env.DATABASE_URL) stop('server/.env has no DATABASE_URL.');
+if (!process.env.DATABASE_URL) stop(`${path.basename(envFile)} has no DATABASE_URL.`);
 const u = new URL(process.env.DATABASE_URL);
 if (u.hostname !== expectHost) stop(`DATABASE_URL points at host "${u.hostname}", not the expected "${expectHost}".`);
 if (denyHost && u.hostname === denyHost) stop(`DATABASE_URL points at the denied host "${denyHost}".`);
