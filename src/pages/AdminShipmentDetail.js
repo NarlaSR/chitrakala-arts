@@ -433,7 +433,7 @@ const AdminShipmentDetail = () => {
                   disabled={statusSubmitting}
                 />
               )}
-              {statusForm.status === 'DELIVERED' && (
+              {statusForm.status === 'DELIVERED' && shipment.status !== 'DELIVERED' && (
                 <input
                   className="asd-input"
                   type="date"

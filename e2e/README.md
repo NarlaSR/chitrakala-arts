@@ -25,6 +25,9 @@ The **manual retest environment** (`chitrakala_scratch_retest`, ports 5000/3000)
 | `tests/f2_currency_journeys.test.js` | F | US / India / international journeys: page, cart, confirmation, stored quote and admin all show one amount; legacy single-price page; dashboard navigation |
 | `tests/h_responsive.test.js` | H | 390 / 768 / 900 / 1440 px for every public and admin screen (layout health, not just a screenshot), the header at 820–1440 px, the request cart modal on a phone |
 | `tests/admin_screens.test.js` | A B D E G | Login / token / logout / session expiry, Review Queue, Physical Inventory (counts, offerability, panel vs public site), Movements (230-row pagination, filters), Shipments (wording, dates, READY_TO_SHIP), artwork editor (no-change save, size refusal, publication warnings) |
+| `tests/p0_shipment_to_sale.test.js` | P0 | A new shipment from the creation form to a completed sale: add sized and unsized artworks, units, invalid transitions and rollback, lifecycle with carrier and dates, receiving, inspection, publishing, customer request, reserve, fulfil, audit trails and counts |
+| `tests/p0_mto_and_compat.test.js` | P0 | Made-to-order inquiry (unsized, sized with and without stock): price, quote, administrator view, no unit touched; legacy orders and orders whose artwork was deleted |
+| `tests/about_real_content.test.js` | F | The owner's real About content on the manual environment (read-only; `E2E_PROFILE=retest`) |
 | `tests/c_orders.test.js` | C | Availability request, exact-size reserve, release, cancel, fulfil, audit movements, no bypass of reservation rules |
 | `tests/z_login_limit.test.js` | G | The login limiter (deliberately exhausts it on the disposable backend) |
 

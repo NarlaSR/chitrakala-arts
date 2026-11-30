@@ -7,4 +7,4 @@
 5. Do not invent business content (About, Contact, artist biographies, phone numbers, addresses). Record what is missing.
 6. Never push, merge or deploy without explicit instruction. Keep the original `UI-WALKTHROUGH.md` unchanged.
 7. Test and plan documents: `docs/inventory-operations/ARCH-INV-10-gate3a-audit-and-fix-plan.md` and `ARCH-INV-10-gate3a-revised-acceptance-and-retest.md`; the consolidated final report is `ARCH-INV-10-gate3a-final-report.md`.
-8. Browser acceptance tests live in `e2e/` (`node e2eun-all.js`; see `e2e/README.md`). They run only against a disposable `chitrakala_scratch_*` environment; the manual retest environment is never reset by them. Every screen test is a whole-screen review (numbers, wording, layout, consistency with the data), not a screenshot.
+8. Browser acceptance tests live in `e2e/` (`node e2e\run-all.js`; see `e2e/README.md`). They run only against a disposable `chitrakala_scratch_*` environment; the manual retest environment is never reset by them. Every screen test is a whole-screen review (numbers, wording, layout, consistency with the data), not a screenshot.

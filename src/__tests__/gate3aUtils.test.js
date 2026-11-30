@@ -10,6 +10,12 @@ import {
 import { PI_TRANSITIONS, getPiTransitions } from '../utils/physicalInventoryTransitions';
 import { isTerminalOrderStatus, getEditableOrderStatusOptions, terminalOrderMessage } from '../utils/orderStatus';
 import { getNoCandidatesMessage, isMadeToOrderItem } from '../utils/reservationMessages';
+
+test('a line whose artwork was deleted says so instead of blaming a missing size', () => {
+  const m = getNoCandidatesMessage({ artwork_id: null, artwork_size_id: null, snapshot_size_label: 'Small' });
+  expect(m).toMatch(/no longer in the catalogue/);
+  expect(m).not.toMatch(/no size recorded/);
+});
 import { aboutLoadErrorKind, ABOUT_MESSAGES, hasContactDetails } from '../utils/publicContent';
 import {
   isSessionExpiredError, markSessionExpired, consumeSessionExpired, peekSessionExpired, SESSION_EXPIRED_MESSAGE,
