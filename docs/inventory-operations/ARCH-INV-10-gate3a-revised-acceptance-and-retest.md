@@ -416,3 +416,29 @@ Compared with: direct database state, `GET /api/admin/inventory-alerts`, `GET /a
 **Evidence:** `WSR1_physical-inventory_full-screen_after-fix_top.jpg` in the evidence folder.
 
 **Automated checks (not a manual acceptance):** backend 337/337 serially on a throwaway scratch database `chitrakala_scratch_audit` (removed afterwards); frontend 100/100 (14 new in `gate3fPhysicalInventoryScreen.test.js`).
+
+
+## 14. Automated acceptance (2026-11-30)
+
+The remaining Gate 3A workflows are now automated; the owner does not need to click through the synthetic scenarios. The mapping of every original W1–W11 and supplemental test to its automated test (or to "not tested / needs staging") is in `ARCH-INV-10-gate3a-final-report.md`, section B.
+
+**Run everything**
+
+```powershell
+# backend: a throwaway scratch database, serial (see section 4.1 / 4.2 for creating and dropping it)
+cd C:\Development\Projects\chitrakala-arts\server
+node --test --test-concurrency=1 (Get-ChildItem tests -Filter *.test.js | ForEach-Object { "tests/$($_.Name)" })
+
+# frontend
+cd C:\Development\Projects\chitrakala-arts
+$env:CI='true'; npx react-scripts test --watchAll=false; npm run build
+
+# browser: resets the independent e2e environment, then runs every browser test (about 8 minutes)
+node e2e\run-all.js
+```
+
+The browser suite never touches the manual retest environment. Its whole-screen rule (section 13) is built in: each screen is checked for layout health, for every number against the API or database, and for consistency with the public site, and a screenshot is saved (`C:\Development\Testing\Chitrakala Arts\Chitrakala_Gate3A_Automated_Evidence_2026-11-30\`).
+
+**New fixtures in the manual environment (existing counts unchanged):** review-queue artworks G3R-06 / 07 / 08 / 09 / 12 / 23 / 24, synthetic Contact and site settings, and the owner's **real About content** copied read-only from the dev database (`node scripts/retest/retest-env.js import-about`). Shipments #1 and #2 were created before the date fix, so they correctly show "Not recorded"; a fresh `reset` gives every shipment dates.
+
+**Still manual / outside this environment:** actual e-mail delivery, real About / Contact approval, real images, first-shipment reconciliation, the legacy pricing decision, and the staging deployment (Gate 3B).

@@ -28,12 +28,17 @@ const REPO_DIR = path.join(SERVER_DIR, '..');
 require('dotenv').config({ path: path.join(SERVER_DIR, '.env'), quiet: true });
 const { Pool } = require(path.join(SERVER_DIR, 'node_modules', 'pg'));
 
-const DB_NAME = 'chitrakala_scratch_retest';
-const BACKEND_PORT = 5000;
-const FRONTEND_PORT = 3000;
+// RETEST_PROFILE selects an independent environment (own database, ports and state folder), so automated destructive
+// checks never touch the manual retest environment. Unset = the manual retest (database chitrakala_scratch_retest,
+// ports 5000/3000). Example: RETEST_PROFILE=e2e -> chitrakala_scratch_e2e, ports 5100/3100.
+const PROFILE = process.env.RETEST_PROFILE || '';
+if (PROFILE && !/^[a-z0-9]{1,12}$/.test(PROFILE)) throw new Error('RETEST_PROFILE must be 1-12 lowercase letters or digits.');
+const DB_NAME = PROFILE ? `chitrakala_scratch_${PROFILE}` : 'chitrakala_scratch_retest';
+const BACKEND_PORT = PROFILE ? 5100 : 5000;
+const FRONTEND_PORT = PROFILE ? 3100 : 3000;
 // A plain folder in the user profile (NOT under AppData: the Claude desktop app's processes see a virtualized copy of AppData,
 // so a file written there would be invisible to your own PowerShell window).
-const STATE_DIR = path.join(os.homedir(), '.chitrakala-gate3a-retest');
+const STATE_DIR = path.join(os.homedir(), PROFILE ? `.chitrakala-gate3a-${PROFILE}` : '.chitrakala-gate3a-retest');
 const F = {
   creds: path.join(STATE_DIR, 'admin-credentials.txt'),
   state: path.join(STATE_DIR, 'state.json'),
@@ -132,6 +137,7 @@ async function startBackend() {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
     DATABASE_URL: dbUrl(DB_NAME), PORT: String(BACKEND_PORT), JWT_SECRET: s.jwt, DEFAULT_ADMIN_PASSWORD: s.adminPassword,
     NODE_ENV: 'test', CONTACT_FORM_DRY_RUN: 'true',
+    FRONTEND_URL: `http://localhost:${FRONTEND_PORT}`, // lets the (non-default) frontend port of an automated profile pass CORS
   };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER_DIR, env, detached: true, stdio: ['ignore', out, out], windowsHide: true });
   child.unref();
@@ -295,13 +301,121 @@ async function seed() {
     const o5 = await order([{ artwork_id: 'G3R-18', artwork_size_id: sid['G3R-18/Small'], quantity: 1 }, { artwork_id: 'G3R-03', quantity: 1 }], 'US'); // availability requests
     const o6 = await order([{ artwork_id: 'G3R-04', quantity: 1 }], null);                                    // legacy-style: no country, no quote
 
-    await api('PUT', '/api/contact', { emails: ['contact-placeholder@example.invalid'], phone: '', address: { street: '', city: '', state: '', zip: '' },
-      hours: { weekdays: '', weekend: '' }, social: {}, showHours: false, showAddress: false, showSocial: false });
+    await seedContent(await adminApi());
+    await seedReviewFixtures(pool);
     const info = { orders: { new: o1.id, confirmed: o2.id, fulfilled: o3.id, cancelled: o4.id, availabilityRequests: o5.id, noQuote: o6.id },
       shipments: { delivered, closed, ready, cancelled } };
     const st = readState(); st.fixtures = info; writeState(st);
     log('Synthetic fixtures created.');
   } finally { await pool.end(); }
+}
+
+// ── synthetic public content (About, Contact) and review-queue fixtures ──────────────────────────────────────────────
+// Never real business content: every text says it is a synthetic fixture. Idempotent and safe on an existing database.
+async function adminApi() {
+  const s = secrets();
+  const base = `http://127.0.0.1:${BACKEND_PORT}`;
+  const login = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: s.adminPassword }) });
+  if (!login.ok) throw new Error('admin login failed (is the backend running?)');
+  const token = (await login.json()).token;
+  const call = async (method, url, body) => {
+    const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body === undefined ? undefined : JSON.stringify(body) });
+    let json = null; try { json = await r.json(); } catch { /* empty */ }
+    if (r.status >= 400) throw new Error(`${method} ${url} -> ${r.status} ${JSON.stringify(json)}`);
+    return json;
+  };
+  // site settings are saved as multipart form data (the route also accepts a developer logo)
+  call.putSettings = async (settings) => {
+    const fd = new FormData(); fd.append('settings', JSON.stringify(settings));
+    const r = await fetch(base + '/api/settings', { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: fd });
+    if (!r.ok) throw new Error(`PUT /api/settings -> ${r.status}`);
+  };
+  return call;
+}
+
+async function seedContent(api) {
+  await api('PUT', '/api/about', {
+    story: { title: 'Our Story (synthetic fixture)', image: '', paragraphs: [
+      'SYNTHETIC FIXTURE: this paragraph exists only so the About page can be tested locally. It is not the real Chitrakala Arts story.',
+      'A second synthetic paragraph checks spacing between paragraphs and that long lines wrap inside the reading column on narrow screens without horizontal scrolling.',
+    ] },
+    artForms: [
+      { id: 'synthetic-form-1', title: 'Synthetic Art Form One', description: 'Synthetic description used to test the art-form cards.' },
+      { id: 'synthetic-form-2', title: 'Synthetic Art Form Two', description: 'Another synthetic description, a little longer, to check the card layout when the text wraps over several lines on a phone screen.' },
+    ],
+    process: { title: 'Our Process (synthetic fixture)', text: 'Synthetic process text.' },
+    commitment: { title: 'Our Commitment (synthetic fixture)', text: 'Synthetic commitment text.' },
+  });
+  await api('PUT', '/api/contact', {
+    emails: ['contact@example.invalid'], phone: '+1 555 010 0100',
+    address: { street: '1 Synthetic Lane', city: 'Testville', state: 'TS', zip: '00000' },
+    hours: { weekdays: 'Synthetic hours: weekdays', weekend: 'Synthetic hours: weekend' },
+    social: { instagram: 'https://example.invalid/synthetic-instagram', facebook: 'https://example.invalid/synthetic-facebook', pinterest: '', twitter: '' },
+    showHours: true, showAddress: true, showSocial: true,
+  });
+  // a settings row, as the real site has one (site name, tagline, footer social links come from it)
+  await api.putSettings({ siteName: 'Chitrakala Sanskriti (synthetic fixture)', tagline: 'Synthetic tagline for local testing', copyright: '© {year} Synthetic fixture. All rights reserved.',
+    social: { facebook: '', instagram: '', pinterest: '', twitter: '', youtube: '' }, developer: { name: '', logo: '', website: '', showCredit: false }, showSocial: true });
+  log('Synthetic About, Contact and site settings saved (scratch database only).');
+}
+
+// Review-queue / publication fixtures (FIX-05). Hidden or review-pending, so the public site and the existing manual
+// fixtures (counts, order numbers) are unaffected. Only added when absent.
+async function seedReviewFixtures(pool) {
+  const FX = 92.4; const MULT = 2.25;
+  const { calculateUsdPrice } = require(path.join(SERVER_DIR, 'priceUtils'));
+  const art = async (id, title, cat, status, isPublic, inr, sku) => {
+    if ((await pool.query('SELECT 1 FROM artworks WHERE id=$1', [id])).rows.length) return false;
+    await pool.query(
+      `INSERT INTO artworks (id, title, category, price, price_inr, price_usd, fx_rate_used, multiplier_used, description, dimensions, materials, featured, status, show_on_website, sku, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$4,$5,$6,$7,'Synthetic artwork created only for the local Gate 3A retest. It is not a real product.','10 x 10 in','Synthetic test materials',false,$8,$9,$10,now(),now())`,
+      [id, title, cat, inr, inr ? calculateUsdPrice(inr, FX, MULT) : null, inr ? FX : null, inr ? MULT : null, status, isPublic, sku]);
+    return true;
+  };
+  const size = async (id, label, inr) => (await pool.query('INSERT INTO artwork_sizes (artwork_id, size_label, price) VALUES ($1,$2,$3) RETURNING id', [id, label, inr])).rows[0].id;
+  const unit = (id, sizeId, status) => pool.query(
+    `INSERT INTO physical_inventory (artwork_id, artwork_size_id, status, source, created_at, updated_at) VALUES ($1,$2,$3,'retest-fixture',now(),now())`, [id, sizeId, status]);
+  let n = 0;
+  if (await art('G3R-06', 'Hidden Piece With Available Unit (synthetic fixture)', 'dot-mandala', 'IN_STOCK', false, 2000, 'CKS-2026-DM-90006')) { await unit('G3R-06', null, 'AVAILABLE'); n++; }
+  if (await art('G3R-07', 'Hidden Sized Piece, Small Received (synthetic fixture)', 'lippan-art', 'IN_STOCK', false, null, 'CKS-2026-LA-90007')) {
+    const s = await size('G3R-07', 'Small', 1500); await size('G3R-07', 'Large', 2500); await unit('G3R-07', s, 'RECEIVED'); n++; }
+  if (await art('G3R-08', 'Review Piece Without SKU or Units (synthetic fixture)', 'textile-design', 'NEEDS_REVIEW', false, 3000, null)) n++;
+  if (await art('G3R-09', 'Review Piece With Sizes (synthetic fixture)', 'dot-mandala', 'NEEDS_REVIEW', false, null, null)) { await size('G3R-09', 'Small', 1200); await size('G3R-09', 'Large', 2400); n++; }
+  if (await art('G3R-12', 'Hidden Made-to-order Piece Without SKU (synthetic fixture)', 'lippan-art', 'MADE_TO_ORDER', false, 2500, null)) n++;
+  if (await art('G3R-23', 'Hidden Piece With Units In Transit (synthetic fixture)', 'textile-design', 'IN_STOCK', false, 2000, 'CKS-2026-TD-90023')) { await unit('G3R-23', null, 'IN_TRANSIT'); await unit('G3R-23', null, 'IN_TRANSIT'); n++; }
+  if (await art('G3R-24', 'Hidden Piece With Inspected Unit (synthetic fixture)', 'dot-mandala', 'IN_STOCK', false, 2000, 'CKS-2026-DM-90024')) { await unit('G3R-24', null, 'INSPECTED'); n++; }
+  log(n ? `Review-queue fixtures added (${n} artworks, from G3R-06/07/08/09/12/23/24 where absent).` : 'Review-queue fixtures already present.');
+}
+
+// Copies the OWNER'S REAL About content (story, art forms, process, commitment, story image) from the local development
+// database into this scratch database so it can be checked on the retest site. The development database is only READ
+// (read-only transaction); the image address is rewritten to this scratch backend so no request goes to production.
+async function importAbout() {
+  assertScratch(DB_NAME);
+  const src = new Pool({ connectionString: dbUrl('chitrakala_dev') });
+  const dst = new Pool({ connectionString: dbUrl(DB_NAME) });
+  try {
+    const c = await src.connect();
+    let about; let forms;
+    try {
+      await c.query('BEGIN READ ONLY');
+      about = (await c.query('SELECT * FROM about WHERE id = 1')).rows[0];
+      forms = (await c.query('SELECT * FROM art_forms ORDER BY display_order')).rows;
+      await c.query('ROLLBACK');
+    } finally { c.release(); }
+    if (!about) { log('chitrakala_dev has no About row: nothing imported.'); return; }
+    const imageUrl = about.story_image_data ? `http://localhost:${BACKEND_PORT}/api/images/about` : '';
+    await dst.query(
+      `INSERT INTO about (id, story_title, story_paragraphs, story_image, process_title, process_text, commitment_title, commitment_text, story_image_data, story_image_mime_type, updated_at)
+       VALUES (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+       ON CONFLICT (id) DO UPDATE SET story_title=$1, story_paragraphs=$2, story_image=$3, process_title=$4, process_text=$5,
+         commitment_title=$6, commitment_text=$7, story_image_data=$8, story_image_mime_type=$9, updated_at=now()`,
+      [about.story_title, about.story_paragraphs, imageUrl, about.process_title, about.process_text, about.commitment_title, about.commitment_text,
+       about.story_image_data, about.story_image_mime_type]);
+    await dst.query('DELETE FROM art_forms');
+    for (const f of forms) await dst.query('INSERT INTO art_forms (id, title, description, display_order) VALUES ($1,$2,$3,$4)', [f.id, f.title, f.description, f.display_order]);
+    log(`Imported the real About content from chitrakala_dev (read-only): ${about.story_paragraphs.length} story paragraphs, ${forms.length} art forms, image ${about.story_image_data ? about.story_image_data.length + ' bytes' : 'none'}.`);
+  } finally { await src.end(); await dst.end(); }
 }
 
 async function status() {
@@ -324,11 +438,14 @@ async function up() {
   if (cmd === 'setup') await setup();
   else if (cmd === 'start') { await startBackend(); await startFrontend(); }
   else if (cmd === 'seed') await seed();
+  else if (cmd === 'seed-content') await seedContent(await adminApi());
+  else if (cmd === 'seed-review') { const p = new Pool({ connectionString: dbUrl(DB_NAME) }); try { await seedReviewFixtures(p); } finally { await p.end(); } }
+  else if (cmd === 'import-about') await importAbout();
   else if (cmd === 'up') await up();
   else if (cmd === 'status') await status();
   else if (cmd === 'stop') stopAll();
   else if (cmd === 'reset') { stopAll(); await sleep(1500); await dropDb(); const st = readState(); delete st.fixtures; if (fs.existsSync(F.state)) writeState(st); fs.rmSync(F.backendLog, { force: true }); await up(); }
   else if (cmd === 'cleanup') { stopAll(); await sleep(1500); await dropDb(); fs.rmSync(STATE_DIR, { recursive: true, force: true }); log(`Dropped ${DB_NAME}; deleted ${STATE_DIR}. The retest environment is gone.`); }
   else if (cmd === 'credentials') log(fs.existsSync(F.creds) ? `Credentials file: ${F.creds}\nShow it with:  Get-Content "${F.creds}"` : 'No credentials yet (run "up" first).');
-  else { log('Usage: node scripts/retest/retest-env.js setup|start|seed|up|status|stop|reset|cleanup|credentials'); process.exit(2); }
+  else { log('Usage: node scripts/retest/retest-env.js setup|start|seed|seed-content|seed-review|import-about|up|status|stop|reset|cleanup|credentials   (RETEST_PROFILE=e2e for the independent automated-test environment)'); process.exit(2); }
 })().catch((e) => { console.error('ERROR:', e.message); process.exit(1); });

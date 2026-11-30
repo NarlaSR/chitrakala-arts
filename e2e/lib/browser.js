@@ -1,0 +1,73 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright-core');
+const { FRONT, EVIDENCE, adminLogin } = require('./env');
+
+const CHROME = process.env.CHROME_PATH
+  || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((p) => fs.existsSync(p));
+
+async function launch() {
+  if (!CHROME) throw new Error('No Chrome/Edge found: set CHROME_PATH');
+  return chromium.launch({ executablePath: CHROME, headless: true });
+}
+
+/** A fresh browser context at a viewport; optionally signed in as the throwaway admin (token injected, no UI login). */
+async function newPage(browser, { width = 1440, height = 900, admin = false, geo = null } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, ignoreHTTPSErrors: true });
+  const consoleErrors = []; const failedRequests = [];
+  if (admin) {
+    const { token, user } = await adminLogin();
+    await context.addInitScript(([t, u]) => { localStorage.setItem('authToken', t); localStorage.setItem('user', u); }, [token, JSON.stringify(user)]);
+  }
+  if (geo) await context.addInitScript((g) => { try { localStorage.setItem('userCountry', g); } catch { /* ignore */ } }, geo);
+  const page = await context.newPage();
+  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+  page.on('pageerror', (e) => consoleErrors.push('pageerror: ' + e.message));
+  page.on('requestfailed', (r) => failedRequests.push(`${r.method()} ${r.url()} ${r.failure() && r.failure().errorText}`));
+  return { page, context, consoleErrors, failedRequests };
+}
+
+const goto = async (page, route) => {
+  await page.goto(FRONT + route, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.waitForTimeout(400);
+};
+
+async function shot(page, group, name) {
+  const dir = path.join(EVIDENCE, group);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.png`);
+  await page.screenshot({ path: file, fullPage: true });
+  return file;
+}
+
+/**
+ * Layout health of the page as rendered (used by the responsive tests): never a pass just because a screenshot exists.
+ *  - horizontalOverflow: the document is wider than the viewport
+ *  - headerOverlap: the fixed header covers the start of the page content
+ *  - brokenImages: <img> that failed to load or have zero size
+ *  - overflowingElements: visible elements whose right edge is beyond the viewport (first few)
+ */
+async function layoutHealth(page) {
+  return page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const out = { viewport: vw, horizontalOverflow: document.documentElement.scrollWidth > vw + 1, scrollWidth: document.documentElement.scrollWidth };
+    const header = document.querySelector('header');
+    const main = document.querySelector('main, .main-content, .admin-header, [class^="admin-"]');
+    if (header) {
+      const hb = header.getBoundingClientRect();
+      const style = getComputedStyle(header);
+      out.header = { height: Math.round(hb.height), position: style.position };
+      const firstContent = [...document.querySelectorAll('.main-content > *, .main-content h1, .main-content h2')].find((e) => e.getBoundingClientRect().height > 0);
+      if (firstContent && style.position === 'fixed') out.headerOverlap = Math.round(hb.bottom - firstContent.getBoundingClientRect().top);
+    }
+    out.brokenImages = [...document.images].filter((i) => i.complete && (i.naturalWidth === 0) && i.getBoundingClientRect().width > 0).map((i) => i.src.slice(0, 120));
+    out.overflowingElements = [...document.querySelectorAll('body *')].filter((e) => {
+      const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+      return r.width > 0 && r.right > vw + 2 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('.pi-table-wrap,.asd-table-wrap,.or-table-wrap,.imv-table-wrap,table,[class*="table-wrap"],[class*="scroll"]');
+    }).slice(0, 5).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 40)} right=${Math.round(e.getBoundingClientRect().right)}`);
+    return out;
+  });
+}
+
+module.exports = { launch, newPage, goto, shot, layoutHealth };

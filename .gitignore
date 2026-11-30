@@ -73,3 +73,5 @@ _private/
 preview-response.json
 preview-response-db.json
 preview-response-prod-snapshot.json
+# Browser acceptance run summary (copied to the evidence folder)
+e2e/last-run.json

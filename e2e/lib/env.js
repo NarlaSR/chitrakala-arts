@@ -1,0 +1,53 @@
+'use strict';
+// Test-environment access for the browser acceptance tests. SYNTHETIC DATA ONLY, scratch database only.
+//
+//   E2E_PROFILE=e2e (default)  -> independent automated environment: frontend :3100, backend :5100, database chitrakala_scratch_e2e
+//   E2E_PROFILE=retest         -> the manual retest environment: frontend :3000, backend :5000 (read-only tests only!)
+//
+// The throwaway admin password is read from the state folder (never printed, never logged) and exchanged for a token ONCE
+// per run; the token is cached for a short time so the login limiter (5 per 15 minutes) is never a problem.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const PROFILE = process.env.E2E_PROFILE || 'e2e';
+const CFG = PROFILE === 'retest'
+  ? { name: 'retest', front: 3000, back: 5000, state: path.join(os.homedir(), '.chitrakala-gate3a-retest'), db: 'chitrakala_scratch_retest' }
+  : { name: 'e2e', front: 3100, back: 5100, state: path.join(os.homedir(), '.chitrakala-gate3a-e2e'), db: 'chitrakala_scratch_e2e' };
+
+const FRONT = `http://localhost:${CFG.front}`;
+const BACK = `http://127.0.0.1:${CFG.back}`;
+const EVIDENCE = process.env.E2E_EVIDENCE_DIR
+  || 'C:/Development/Testing/Chitrakala Arts/Chitrakala_Gate3A_Automated_Evidence_2026-11-30';
+
+function password() {
+  const s = JSON.parse(fs.readFileSync(path.join(CFG.state, 'state.json'), 'utf8'));
+  if (!s.adminPassword) throw new Error('no throwaway admin password in the state folder');
+  return s.adminPassword;
+}
+
+async function adminLogin() {
+  const cache = path.join(CFG.state, 'e2e-token.json');
+  try {
+    const c = JSON.parse(fs.readFileSync(cache, 'utf8'));
+    if (Date.now() - c.at < 20 * 60 * 1000) return c;
+  } catch { /* no cache */ }
+  const r = await fetch(`${BACK}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: password() }) });
+  if (!r.ok) throw new Error(`admin login failed: HTTP ${r.status}`);
+  const j = await r.json();
+  const c = { token: j.token, user: j.user, at: Date.now() };
+  fs.writeFileSync(cache, JSON.stringify(c));
+  return c;
+}
+
+async function api(method, url, body, token) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const r = await fetch(BACK + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let json = null; try { json = await r.json(); } catch { /* empty */ }
+  return { status: r.status, body: json };
+}
+
+module.exports = { CFG, FRONT, BACK, EVIDENCE, adminLogin, api };

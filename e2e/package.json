@@ -1,0 +1,7 @@
+{
+  "name": "chitrakala-e2e",
+  "private": true,
+  "description": "Browser acceptance tests for the Gate 3A retest environment (synthetic data only). Uses the Chrome already installed on the machine; no browser download.",
+  "scripts": { "test": "node --test --test-concurrency=1 tests" },
+  "devDependencies": { "playwright-core": "^1.49.0" }
+}

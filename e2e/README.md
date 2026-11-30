@@ -1,0 +1,37 @@
+# Browser acceptance tests (Gate 3A)
+
+Automated browser tests for the Chitrakala Arts site, using [Playwright](https://playwright.dev) (`playwright-core`) with the **Chrome that is already installed** on the machine (no browser download). They replace the manual click-through of the synthetic walkthrough.
+
+**Synthetic data only, disposable databases only.** The tests never touch `chitrakala_dev`, staging or production, and never send e-mail (the contact form runs in dry-run mode in the test backend).
+
+## One command
+
+```powershell
+cd C:\Development\Projects\chitrakala-arts
+node e2e\run-all.js
+```
+
+This resets the independent **e2e** environment (database `chitrakala_scratch_e2e`, backend `:5100`, frontend `:3100`, state folder `%USERPROFILE%\.chitrakala-gate3a-e2e`) with fresh synthetic fixtures, then runs every test file in a fixed order (read-only files first, order-changing files last, the login-limiter test last). It writes `e2e\last-run.json` and one log per file in `%TEMP%`.
+
+`node e2e\run-all.js --no-reset` runs against the environment as it is (only the read-only files are repeatable).
+
+The **manual retest environment** (`chitrakala_scratch_retest`, ports 5000/3000) is a separate environment. It is never reset by these tests. Read-only checks can be pointed at it with `E2E_PROFILE=retest`; tests that change data refuse to run there.
+
+## Files
+
+| File | Group | What it checks |
+|---|---|---|
+| `tests/f_customer_pages.test.js` | F | Home and categories, images and placeholders, sized artwork (GB pricing), sold-out / made-to-order / not-found / hidden pages, the request flow and stored quote, About (real and empty), Contact, footer, contact form validation and dry-run, in-app footer links |
+| `tests/f2_currency_journeys.test.js` | F | US / India / international journeys: page, cart, confirmation, stored quote and admin all show one amount; legacy single-price page; dashboard navigation |
+| `tests/h_responsive.test.js` | H | 390 / 768 / 900 / 1440 px for every public and admin screen (layout health, not just a screenshot), the header at 820–1440 px, the request cart modal on a phone |
+| `tests/admin_screens.test.js` | A B D E G | Login / token / logout / session expiry, Review Queue, Physical Inventory (counts, offerability, panel vs public site), Movements (230-row pagination, filters), Shipments (wording, dates, READY_TO_SHIP), artwork editor (no-change save, size refusal, publication warnings) |
+| `tests/c_orders.test.js` | C | Availability request, exact-size reserve, release, cancel, fulfil, audit movements, no bypass of reservation rules |
+| `tests/z_login_limit.test.js` | G | The login limiter (deliberately exhausts it on the disposable backend) |
+
+Full-page screenshots are written to `C:\Development\Testing\Chitrakala Arts\Chitrakala_Gate3A_Automated_Evidence_2026-11-30\` (override with `E2E_EVIDENCE_DIR`), grouped by test group and viewport.
+
+## Rules these tests follow
+
+* A screenshot is evidence, never the assertion: every page is checked for layout health (no horizontal scroll, content not under the fixed header, no broken images, no console errors) and every number on a screen is compared with the API or the database.
+* The throwaway admin password is read from the state folder and exchanged for a token once per run; it is never printed or logged.
+* The backend suites (`server/tests`) cover the API-level scenarios; see `docs/inventory-operations/ARCH-INV-10-gate3a-final-report.md` for the full matrix.
