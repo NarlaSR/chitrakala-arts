@@ -301,7 +301,9 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
       assert.equal(order.status, 201);
       const orderBefore = await q('SELECT * FROM order_request_items WHERE order_request_id=$1', [order.body.orderRequest.id]);
       await setSetting('fx_rate', '50'); await setSetting('usd_multiplier', '3');
-      assert.equal((await api('POST', '/api/artworks/recalculate-prices', {})).status, 200);
+      // FIX-06: a change this large needs the explicit acknowledgement the admin screen sends after showing the preview
+      assert.equal((await api('POST', '/api/artworks/recalculate-prices', {})).status, 409);
+      assert.equal((await api('POST', '/api/artworks/recalculate-prices', { acknowledge_material_change: true })).status, 200);
       assert.equal(Number((await sizeRows(A.id))[0].price_usd), 50.99, 'persisted size USD unchanged by the bulk action');
       assert.equal((await api('PUT', `/api/artworks/${A.id}`, { sizes: JSON.stringify([{ id: small.id, size: 'Small', price: '6000' }]) })).status, 200);
       assert.deepEqual(await q('SELECT * FROM order_request_items WHERE order_request_id=$1', [order.body.orderRequest.id]), orderBefore, 'the submitted quote and snapshot are never rewritten');

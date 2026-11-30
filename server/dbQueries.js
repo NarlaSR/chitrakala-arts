@@ -946,6 +946,57 @@ async function updateArtworkPriceUsd(id, priceUsd, fxRateUsed = null, multiplier
   return result.rows[0];
 }
 
+// FIX-06 (2026-11-30): a legacy size (no persisted USD price) is priced at read time from its ARTWORK's stored
+// fx_rate_used / multiplier_used. A bulk recalculation rewrites those two columns, so running it on an artwork that
+// has legacy sizes would silently change every one of its published size prices (about +29% with today's settings
+// against the 1.75 multiplier the existing artworks were priced with). Until the owner approves a reconciliation
+// (docs/BUSINESS_DECISIONS.md D2-M), the bulk recalculation therefore SKIPS every artwork that still has a legacy size.
+// A size counts as legacy when its persisted USD is NULL, or when the persisted-size-USD migration is not applied.
+async function legacySizedArtworkCounts(runner, artworkIds = null) {
+  const caps = await getSchemaCaps();
+  const legacyCond = caps.sizeUsd ? 'WHERE price_usd IS NULL' : '';
+  const rows = (await runner.query(
+    `SELECT artwork_id, COUNT(*)::int AS legacy_sizes FROM artwork_sizes ${legacyCond}
+     ${artworkIds ? (legacyCond ? 'AND' : 'WHERE') + ' artwork_id = ANY($1)' : ''} GROUP BY artwork_id`,
+    artworkIds ? [artworkIds] : []
+  )).rows;
+  return new Map(rows.map(r => [r.artwork_id, r.legacy_sizes]));
+}
+
+const MATERIAL_REPRICE_PERCENT = 5; // a bulk change larger than this (up or down) needs explicit acknowledgement
+
+// Read-only: what a bulk recalculation WOULD do with the given settings. Nothing is written.
+async function getUsdRecalculationPlan({ fxRate, multiplier, artworkIds = null }) {
+  const rows = (await pool.query(
+    `SELECT id, title, price_inr, price_usd FROM artworks
+     WHERE price_inr IS NOT NULL${artworkIds ? ' AND id = ANY($1)' : ''} ORDER BY id`,
+    artworkIds ? [artworkIds] : []
+  )).rows;
+  const legacy = await legacySizedArtworkCounts(pool, artworkIds);
+  const changes = []; const skipped = [];
+  for (const row of rows) {
+    if (legacy.has(row.id)) { skipped.push({ id: row.id, title: row.title, legacy_sizes: legacy.get(row.id) }); continue; }
+    const newUsd = calculateUsdPrice(row.price_inr, fxRate, multiplier);
+    const oldUsd = row.price_usd === null || row.price_usd === undefined ? null : Number(row.price_usd);
+    const pct = oldUsd && oldUsd > 0 ? Math.round(((newUsd - oldUsd) / oldUsd) * 1000) / 10 : null;
+    changes.push({ id: row.id, title: row.title, old_usd: oldUsd, new_usd: newUsd, change_percent: pct });
+  }
+  const material = changes.filter(c => c.change_percent !== null && Math.abs(c.change_percent) > MATERIAL_REPRICE_PERCENT);
+  const pcts = changes.map(c => c.change_percent).filter(p => p !== null);
+  return {
+    considered: rows.length,
+    to_update: changes.length,
+    skipped_legacy_sizes: skipped.length,
+    skipped,
+    changed_count: changes.filter(c => c.old_usd !== c.new_usd).length,
+    material_count: material.length,
+    material_threshold_percent: MATERIAL_REPRICE_PERCENT,
+    max_increase_percent: pcts.length ? Math.max(0, ...pcts) : 0,
+    max_decrease_percent: pcts.length ? Math.min(0, ...pcts) : 0,
+    changes,
+  };
+}
+
 // Bulk USD price recalculation (admin "Recalculate prices"). INV-SIZE-01:
 // updates ONLY the pricing snapshot columns — price_usd, fx_rate_used, multiplier_used — plus updated_at.
 // It never rewrites any other artwork column (image, status, show_on_website, sku, notes, …) and never
@@ -962,12 +1013,15 @@ async function recalculateUsdPrices({ fxRate, multiplier, artworkIds = null }) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const rows = (await client.query(
+    const candidates = (await client.query(
       `SELECT id, price_inr FROM artworks
        WHERE price_inr IS NOT NULL${artworkIds ? ' AND id = ANY($1)' : ''}
        ORDER BY id FOR UPDATE`,
       artworkIds ? [artworkIds] : []
     )).rows;
+    // FIX-06: artworks that still have a legacy size are skipped (see legacySizedArtworkCounts).
+    const legacy = await legacySizedArtworkCounts(client, artworkIds);
+    const rows = candidates.filter(r => !legacy.has(r.id));
     for (const row of rows) {
       await client.query(
         `UPDATE artworks
@@ -1665,7 +1719,7 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
 
     // Lock the shipment row and re-check its status inside the transaction: the route validated the
     // transition against an earlier read, and a concurrent change must never be overwritten.
-    const locked = await client.query('SELECT status, notes FROM shipments WHERE id = $1 FOR UPDATE', [id]);
+    const locked = await client.query('SELECT status, notes, shipped_date, delivered_date FROM shipments WHERE id = $1 FOR UPDATE', [id]);
     if (!locked.rows[0]) { await client.query('ROLLBACK'); return null; }
     if (currentStatus !== undefined && locked.rows[0].status !== currentStatus) {
       await client.query('ROLLBACK');
@@ -1673,6 +1727,13 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
       err.code = 'SHIPMENT_STATE_CHANGED';
       throw err;
     }
+
+    // FIX-02: the real-world events are recorded when the status moves. Moving INTO Shipped records the shipped
+    // date and moving INTO Delivered records the delivered date: the date the administrator supplies, otherwise the
+    // day the transition is saved. Nothing is back-filled on records that already have a date or that are not
+    // making that transition (legacy rows keep a blank date: it is shown as "Not recorded", never invented).
+    const capturesShipped = status === 'SHIPPED' && currentStatus !== 'SHIPPED';
+    const capturesDelivered = status === 'DELIVERED' && currentStatus !== 'DELIVERED';
 
     const isCancelling = status === 'CANCELLED' && currentStatus !== 'CANCELLED';
     if (isCancelling) {
@@ -1690,8 +1751,8 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
          tracking_number      = COALESCE($6, tracking_number),
          status               = COALESCE($7, status),
          expected_ship_date   = COALESCE($8, expected_ship_date),
-         shipped_date         = COALESCE($9, shipped_date),
-         delivered_date       = COALESCE($10, delivered_date),
+         shipped_date         = COALESCE($9::date, shipped_date, CASE WHEN $12::boolean THEN CURRENT_DATE END),
+         delivered_date       = COALESCE($10::date, delivered_date, CASE WHEN $13::boolean THEN CURRENT_DATE END),
          notes                = COALESCE($11, notes),
          updated_at           = CURRENT_TIMESTAMP
        WHERE id = $1
@@ -1700,7 +1761,7 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
        destination_location ?? null, carrier ?? null,
        tracking_number ?? null, status ?? null,
        expected_ship_date ?? null, shipped_date ?? null,
-       delivered_date ?? null, notes ?? null]
+       delivered_date ?? null, notes ?? null, capturesShipped, capturesDelivered]
     );
     const shipment = result.rows[0];
     if (!shipment) { await client.query('ROLLBACK'); return null; }
@@ -2379,6 +2440,7 @@ module.exports = {
   validateArtworkSizesChange,
   reconcileArtworkSizes,
   recalculateUsdPrices,
+  getUsdRecalculationPlan,
   getShipmentArtworkOptionsAdmin,
   removeShipmentItemAdmin,
   PI_TRANSITION_MAP,

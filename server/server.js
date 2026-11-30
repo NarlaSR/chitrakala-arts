@@ -14,6 +14,7 @@ const { evaluateSkipDbInit } = require('./startupOptions');
 const db = require('./dbQueries');
 const { parseShipmentItemInput } = require('./shipmentItemInput');
 const { SHIPMENT_TRANSITION_MAP, TERMINAL_SHIPMENT_STATUSES, allowedNextShipmentStatuses } = require('./shipmentTransitions');
+const { validateShipmentDates } = require('./shipmentDates');
 const { parseMovementFilters } = require('./inventoryMovementFilters');
 const { parseSizesPayload } = require('./artworkSizes');
 const { resolveOrderItemSize } = require('./orderRequestItems');
@@ -1432,6 +1433,22 @@ app.post('/api/artworks/recalculate-prices', authenticateToken, async (req, res)
       return res.status(400).json({ error: 'Pricing settings not configured' });
     }
     
+    // FIX-06: a preview shows exactly what would change (nothing is written). A real run that would move any artwork
+    // price by more than the material threshold needs the explicit acknowledgement the admin screen sends after showing
+    // the preview. Artworks that still have legacy size prices are never recalculated (see legacySizedArtworkCounts).
+    const plan = await db.getUsdRecalculationPlan({ fxRate, multiplier });
+    if (req.body && req.body.preview === true) {
+      return res.json({ preview: true, fx_rate: fxRate, multiplier, ...plan, changes: plan.changes.slice(0, 100) });
+    }
+    if (plan.material_count > 0 && !(req.body && req.body.acknowledge_material_change === true)) {
+      return res.status(409).json({
+        error: `This recalculation would change ${plan.material_count} artwork price(s) by more than ${plan.material_threshold_percent}%. Review the preview and confirm.`,
+        code: 'MATERIAL_REPRICE_CONFIRMATION_REQUIRED',
+        material_count: plan.material_count, max_increase_percent: plan.max_increase_percent, max_decrease_percent: plan.max_decrease_percent,
+        skipped_legacy_sizes: plan.skipped_legacy_sizes,
+      });
+    }
+
     // INV-SIZE-01: a targeted, transactional update of ONLY price_usd / fx_rate_used / multiplier_used.
     // It no longer round-trips whole artwork rows through updateArtwork (which rewrote unrelated
     // columns such as image from an enriched query result, and used to rebuild size rows).
@@ -1440,6 +1457,8 @@ app.post('/api/artworks/recalculate-prices', authenticateToken, async (req, res)
     res.json({ 
       message: `Successfully recalculated prices for ${updatedCount} artworks`,
       count: updatedCount,
+      skipped_legacy_sizes: plan.skipped_legacy_sizes,
+      skipped: plan.skipped,
       fx_rate: fxRate,
       multiplier: multiplier
     });
@@ -2598,7 +2617,7 @@ app.patch('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
     // CLOSED and CANCELLED shipments are final and read-only: no status change and no field edits.
     if (TERMINAL_SHIPMENT_STATUSES.has(current.status)) {
       return res.status(400).json({
-        error: `This shipment is ${current.status} and is read-only; it cannot be changed.`,
+        error: `This shipment is ${current.status}: its details, manifest and status can no longer be changed. Physical inventory records are managed separately.`,
         code: 'SHIPMENT_READ_ONLY',
       });
     }
@@ -2632,9 +2651,14 @@ app.patch('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'carrier is required when marking shipment SHIPPED' });
     }
 
+    // FIX-02: dates must be real calendar dates, and a delivery cannot precede the shipment.
+    const dates = validateShipmentDates(rest, current);
+    if (!dates.ok) return res.status(400).json({ error: dates.error, code: dates.code });
+    for (const k of ['expected_ship_date', 'shipped_date', 'delivered_date']) delete rest[k];
+
     const username = req.user?.username || null;
     const shipment = await db.updateShipmentAdmin(
-      id, { status, carrier, ...rest, cancellation_reason: cancellationReason }, username, current.status
+      id, { status, carrier, ...rest, ...dates.fields, cancellation_reason: cancellationReason }, username, current.status
     );
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
     res.json({ ...shipment, allowed_next_statuses: allowedNextShipmentStatuses(shipment.status) });

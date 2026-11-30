@@ -1,4 +1,9 @@
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
+
+// DATE columns (shipment expected/shipped/delivered dates) carry no time and no timezone. node-postgres would turn them
+// into a Date at local midnight, which the browser then shows a day early for viewers west of the server's zone.
+// Return the plain "YYYY-MM-DD" text instead (type OID 1082).
+types.setTypeParser(1082, (value) => value);
 
 // Create PostgreSQL connection pool
 const isProduction = process.env.NODE_ENV === 'production';

@@ -337,6 +337,17 @@ describe('INV-SIZE-01 part B — unsized saves, order size validation, targeted 
       });
       const refsBefore = await refs();
 
+      // FIX-06: a size without a persisted USD price is "legacy"; its artwork is skipped by the bulk recalculation (it would
+      // silently reprice the size). This fixture's sizes only qualify for recalculation once their USD is persisted.
+      const caps = await db.getSchemaCaps();
+      if (!caps.sizeUsd) {
+        assert.equal(await db.recalculateUsdPrices({ fxRate: 90, multiplier: 2, artworkIds: [id] }), 0, 'without the migration every size is legacy: skipped');
+        return;
+      }
+      await query('UPDATE artwork_sizes SET price_usd = 1.99 WHERE artwork_id = $1', [id]);
+      const sizesBefore2 = await sizeRows(id);
+      sizesBefore.splice(0, sizesBefore.length, ...sizesBefore2);
+
       const count = await db.recalculateUsdPrices({ fxRate: 90, multiplier: 2, artworkIds: [id] });
       assert.equal(count, 1);
 
