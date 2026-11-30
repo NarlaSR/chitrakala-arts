@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { hasContactDetails } from '../utils/publicContent';
+import { hasContactDetails, formatAddressLines } from '../utils/publicContent';
+import { buildFooterSocialLinks } from '../utils/footerContent';
 import '../styles/Contact.css';
 
 const Contact = () => {
@@ -112,7 +113,7 @@ const Contact = () => {
                   Our contact details are being updated. Please use the form to send us a message.
                 </p>
               )}
-              {contactInfo?.emails && contactInfo.emails.length > 0 && (
+              {Array.isArray(contactInfo?.emails) && contactInfo.emails.length > 0 && (
                 <div className="contact-item">
                   <h3>Email</h3>
                   {contactInfo.emails.map((email, index) => (
@@ -132,15 +133,14 @@ const Contact = () => {
                 </div>
               )}
 
-              {contactInfo?.showAddress && contactInfo?.address && (
-                <div className="contact-item">
+              {contactInfo?.showAddress && formatAddressLines(contactInfo.address).length > 0 && (
+                <div className="contact-item" data-testid="contact-address">
                   <h3>Address</h3>
-                  <p>{contactInfo.address.street}</p>
-                  <p>{contactInfo.address.city}, {contactInfo.address.state} {contactInfo.address.zip}</p>
+                  {formatAddressLines(contactInfo.address).map((line, i) => <p key={i}>{line}</p>)}
                 </div>
               )}
 
-              {contactInfo?.showHours && contactInfo?.hours && (
+              {contactInfo?.showHours && contactInfo?.hours && (contactInfo.hours.weekdays || contactInfo.hours.weekend) && (
                 <div className="contact-item">
                   <h3>Hours</h3>
                   {contactInfo.hours.weekdays && <p>{contactInfo.hours.weekdays}</p>}
@@ -148,22 +148,13 @@ const Contact = () => {
                 </div>
               )}
 
-              {contactInfo?.showSocial && contactInfo?.social && (
-                <div className="contact-item">
+              {buildFooterSocialLinks(null, contactInfo).length > 0 && (
+                <div className="contact-item" data-testid="contact-social">
                   <h3>Follow Us</h3>
                   <div className="social-links">
-                    {contactInfo.social.facebook && (
-                      <a href={contactInfo.social.facebook} target="_blank" rel="noopener noreferrer">Facebook</a>
-                    )}
-                    {contactInfo.social.instagram && (
-                      <a href={contactInfo.social.instagram} target="_blank" rel="noopener noreferrer">Instagram</a>
-                    )}
-                    {contactInfo.social.pinterest && (
-                      <a href={contactInfo.social.pinterest} target="_blank" rel="noopener noreferrer">Pinterest</a>
-                    )}
-                    {contactInfo.social.twitter && (
-                      <a href={contactInfo.social.twitter} target="_blank" rel="noopener noreferrer">Twitter</a>
-                    )}
+                    {buildFooterSocialLinks(null, contactInfo).map((l) => (
+                      <a key={l.key} href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>
+                    ))}
                   </div>
                 </div>
               )}

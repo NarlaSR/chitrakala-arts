@@ -50,7 +50,19 @@ const Header = () => {
           <h1>{siteName}</h1>
         </Link>
 
-        <button className="mobile-menu-toggle" onClick={toggleMenu}>
+        {/* FIX-09: on a phone the links collapse into the menu, but the request cart must stay one tap away (with its count). */}
+        <button
+          className="request-cart-btn request-cart-btn--mobile"
+          onClick={() => setShowRequestCart(true)}
+          aria-label="View Artwork Request"
+        >
+          <span role="img" aria-label="artwork request">🛒</span>
+          {requestItems.length > 0 && (
+            <span className="request-cart-count">{requestItems.length}</span>
+          )}
+        </button>
+
+        <button className="mobile-menu-toggle" onClick={toggleMenu} aria-label="Menu" aria-expanded={isMenuOpen}>
           <span></span>
           <span></span>
           <span></span>

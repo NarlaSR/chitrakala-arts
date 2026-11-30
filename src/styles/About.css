@@ -101,3 +101,14 @@
     font-size: 1.75rem;
   }
 }
+
+.about-unavailable {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 2.5rem 2rem 3rem;
+}
+
+.about-unavailable h1 {
+  color: var(--primary-color);
+  margin-bottom: 1rem;
+}

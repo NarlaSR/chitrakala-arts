@@ -6,7 +6,14 @@
 
 .main-content {
   flex: 1;
-  padding-top: 110px;
+  /* the fixed header is about 119px tall at desktop width (100px logo + padding): leave room so no content starts under it */
+  padding-top: 130px;
+}
+
+@media (max-width: 1100px) and (min-width: 769px) {
+  .main-content {
+    padding-top: 110px;
+  }
 }
 
 .section-header {

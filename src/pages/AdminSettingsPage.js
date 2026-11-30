@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useRequireAdmin } from '../utils/useRequireAdmin';
 import { calculateUsdPrice } from '../utils/priceUtils';
 import '../styles/AdminSettings.css';
 
 const AdminSettingsPage = () => {
   const navigate = useNavigate();
+  useRequireAdmin();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [logoFile, setLogoFile] = useState(null);
@@ -240,19 +242,15 @@ const AdminSettingsPage = () => {
   };
 
   const handleRecalculateAllPrices = async () => {
-    const confirmed = window.confirm(
-      `This will recalculate USD prices for ALL artworks using:\n\n` +
-      `FX Rate: ${pricingSettings.fx_rate} INR/USD\n` +
-      `USD Multiplier: ${pricingSettings.usd_multiplier}x\n\n` +
-      `Are you sure you want to continue?`
-    );
-
-    if (!confirmed) return;
-
     setRecalculatingPrices(true);
     try {
       const token = localStorage.getItem('authToken');
       const apiBase = process.env.REACT_APP_API_URL || 'http://localhost:5000';
+      const post = (body) => fetch(`${apiBase}/api/artworks/recalculate-prices`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
 
       // Always save current form values first so the server uses the right FX rate
       const saveResponse = await fetch(`${apiBase}/api/pricing-settings`, {
@@ -269,16 +267,27 @@ const AdminSettingsPage = () => {
         return;
       }
 
-      const response = await fetch(`${apiBase}/api/artworks/recalculate-prices`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
+      // FIX-06: show what WOULD change first (nothing is written by a preview), then ask.
+      const previewResponse = await post({ preview: true });
+      if (!previewResponse.ok) { alert('Failed to preview the price recalculation. Nothing was changed.'); return; }
+      const p = await previewResponse.json();
+      const lines = [
+        `This will recalculate the USD price of ${p.to_update} artwork(s) using FX ${p.fx_rate} INR/USD and multiplier ${p.multiplier}x.`,
+        `${p.changed_count} price(s) would change; ${p.material_count} by more than ${p.material_threshold_percent}% (largest increase ${p.max_increase_percent}%, largest decrease ${p.max_decrease_percent}%).`,
+        p.skipped_legacy_sizes > 0
+          ? `${p.skipped_legacy_sizes} artwork(s) with existing size prices are NOT recalculated (their published size prices are kept until a reconciliation is approved).`
+          : null,
+        'Customer quotes already given are never changed.',
+        '',
+        'Do you want to apply this?',
+      ].filter((l) => l !== null);
+      if (!window.confirm(lines.join('\n'))) return;
+
+      const response = await post({ acknowledge_material_change: p.material_count > 0 });
 
       if (response.ok) {
         const data = await response.json();
-        alert(`Successfully recalculated prices for ${data.count} artworks!`);
+        alert(`Recalculated prices for ${data.count} artworks.${data.skipped_legacy_sizes ? ` ${data.skipped_legacy_sizes} artwork(s) with legacy size prices were skipped.` : ''}`);
       } else {
         alert('Failed to recalculate prices');
       }
@@ -629,8 +638,9 @@ const AdminSettingsPage = () => {
           </div>
 
           <div className="pricing-warning">
-            <strong>⚠️ Important:</strong> After changing FX rate or multiplier, click "Recalculate All Prices" 
-            to update all existing artworks. New artworks will automatically use the current settings.
+            <strong>⚠️ Important:</strong> "Recalculate All Prices" shows a preview first and changes nothing until you confirm.
+            Artworks that already have size prices are skipped, so published size prices never change silently. Quotes already given to
+            customers are never changed. New artworks automatically use the current settings.
           </div>
         </section>
 

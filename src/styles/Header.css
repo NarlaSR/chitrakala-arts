@@ -244,3 +244,75 @@
     row-gap: 0.25rem;
   }
 }
+
+/* FIX-09: between 769px and 1100px the nav used to wrap, dropping the cart icon onto a second line under the links.
+   Keep one tidy row instead: no divider bars, slightly tighter links, and a smaller logo/title near the narrow end. */
+@media (min-width: 769px) and (max-width: 1100px) {
+  .nav {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+  }
+
+  .nav-divider {
+    display: none;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 920px) {
+  .logo h1 {
+    font-size: 1rem;
+  }
+
+  .logo-image {
+    height: 52px;
+    max-width: 100px;
+  }
+
+  .nav a {
+    padding: 0.5rem 0.4rem;
+    font-size: 0.8rem;
+  }
+}
+
+/* FIX-09: the cart button next to the menu toggle exists for phones only; the one inside the links is hidden there. */
+.request-cart-btn--mobile {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .request-cart-btn--mobile {
+    display: flex;
+    margin-left: auto;
+    margin-right: 0.5rem;
+  }
+
+  .nav .request-cart-btn {
+    display: none;
+  }
+}
+
+/* FIX-09: on a narrow phone the site name may wrap onto two lines so the cart and the menu button always fit on screen. */
+@media (max-width: 480px) {
+  .logo {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .logo h1 {
+    white-space: normal;
+    font-size: 0.95rem;
+    line-height: 1.15;
+  }
+
+  .logo-image {
+    max-width: 64px;
+  }
+
+  .request-cart-btn--mobile {
+    flex-shrink: 0;
+  }
+
+  .mobile-menu-toggle {
+    flex-shrink: 0;
+  }
+}

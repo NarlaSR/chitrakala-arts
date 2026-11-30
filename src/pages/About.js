@@ -49,13 +49,22 @@ const About = () => {
   if (!aboutData) {
     return (
       <div className="about-page">
-        <div className="container">
+        <div className="about-unavailable">
+          <h1>About us</h1>
           <p data-testid="about-unavailable">{ABOUT_MESSAGES[loadError]}</p>
           <p><Link to="/contact">Contact us</Link></p>
         </div>
       </div>
     );
   }
+
+  // Content comes from the admin console and may be partly filled in: every block is optional and an empty one is
+  // simply not shown, so one missing field can never blank the whole page.
+  const story = aboutData.story || {};
+  const paragraphs = Array.isArray(story.paragraphs) ? story.paragraphs.filter(Boolean) : [];
+  const artForms = Array.isArray(aboutData.artForms) ? aboutData.artForms : [];
+  const process = aboutData.process || {};
+  const commitment = aboutData.commitment || {};
 
   return (
     <div className="about-page">
@@ -76,38 +85,46 @@ const About = () => {
       )}
 
       <div className="container">
-        <section className="about-section">
-          <h2>{aboutData.story.title}</h2>
-          {aboutData.story.paragraphs.map((paragraph, index) => (
-            <p key={index}>{paragraph}</p>
-          ))}
-          {aboutData.story.image && (
-            <div className="story-image">
-              <img src={aboutData.story.image} alt="Our Story" />
-            </div>
-          )}
-        </section>
+        {(story.title || paragraphs.length > 0 || story.image) && (
+          <section className="about-section" data-testid="about-story">
+            {story.title && <h2>{story.title}</h2>}
+            {paragraphs.map((paragraph, index) => (
+              <p key={index}>{paragraph}</p>
+            ))}
+            {story.image && (
+              <div className="story-image">
+                <img src={story.image} alt="Our Story" />
+              </div>
+            )}
+          </section>
+        )}
 
-        <section className="about-section">
-          <h2>Our Art Forms</h2>
-          
-          {aboutData.artForms.map((artForm) => (
-            <div className="art-form" key={artForm.id}>
-              <h3>{artForm.title}</h3>
-              <p>{artForm.description}</p>
-            </div>
-          ))}
-        </section>
+        {artForms.length > 0 && (
+          <section className="about-section" data-testid="about-art-forms">
+            <h2>Our Art Forms</h2>
 
-        <section className="about-section">
-          <h2>{aboutData.process.title}</h2>
-          <p>{aboutData.process.text}</p>
-        </section>
+            {artForms.map((artForm) => (
+              <div className="art-form" key={artForm.id}>
+                <h3>{artForm.title}</h3>
+                <p>{artForm.description}</p>
+              </div>
+            ))}
+          </section>
+        )}
 
-        <section className="about-section">
-          <h2>{aboutData.commitment.title}</h2>
-          <p>{aboutData.commitment.text}</p>
-        </section>
+        {(process.title || process.text) && (
+          <section className="about-section" data-testid="about-process">
+            {process.title && <h2>{process.title}</h2>}
+            {process.text && <p>{process.text}</p>}
+          </section>
+        )}
+
+        {(commitment.title || commitment.text) && (
+          <section className="about-section" data-testid="about-commitment">
+            {commitment.title && <h2>{commitment.title}</h2>}
+            {commitment.text && <p>{commitment.text}</p>}
+          </section>
+        )}
       </div>
     </div>
   );

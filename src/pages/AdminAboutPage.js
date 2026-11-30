@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useRequireAdmin } from '../utils/useRequireAdmin';
 import { aboutAPI } from '../services/api';
 import '../styles/AdminAbout.css';
 
 const AdminAboutPage = () => {
   const navigate = useNavigate();
+  useRequireAdmin();
   const [aboutData, setAboutData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

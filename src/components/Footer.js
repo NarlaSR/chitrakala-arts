@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useCurrency } from '../context/CurrencyContext';
+import { buildFooterSocialLinks } from '../utils/footerContent';
 import '../styles/Footer.css';
 
 const Footer = () => {
@@ -23,8 +25,11 @@ const Footer = () => {
     showSocial: true
   });
 
+  const [contact, setContact] = useState(null);
+
   useEffect(() => {
     fetchSettings();
+    fetchContact();
   }, []);
 
   const { countryCode } = useCurrency();
@@ -46,17 +51,21 @@ const Footer = () => {
     }
   };
 
+  // Social links may also be configured on the Contact page; a failure here simply means "no extra links".
+  const fetchContact = async () => {
+    try {
+      const response = await fetch(`${process.env.REACT_APP_API_URL || 'http://localhost:5000'}/api/contact`);
+      if (response.ok) setContact(await response.json());
+    } catch (error) {
+      console.error('Error fetching contact info for the footer:', error);
+    }
+  };
+
   const formatCopyright = (text) => {
     return text.replace('{year}', new Date().getFullYear());
   };
 
-  const socialPlatforms = [
-    { key: 'instagram', label: 'Instagram', icon: '📷' },
-    { key: 'facebook', label: 'Facebook', icon: '👍' },
-    { key: 'pinterest', label: 'Pinterest', icon: '📌' },
-    { key: 'twitter', label: 'Twitter', icon: '🐦' },
-    { key: 'youtube', label: 'YouTube', icon: '▶️' }
-  ];
+  const socialLinks = buildFooterSocialLinks(settings, contact);
 
   return (
     <footer className="footer">
@@ -69,38 +78,36 @@ const Footer = () => {
         <div className="footer-section">
           <h4>Quick Links</h4>
           <ul>
-            <li><a href="/">Home</a></li>
-            <li><a href="/about">About</a></li>
-            <li><a href="/contact">Contact</a></li>
+            <li><Link to="/">Home</Link></li>
+            <li><Link to="/about">About</Link></li>
+            <li><Link to="/contact">Contact</Link></li>
           </ul>
         </div>
         
         <div className="footer-section">
           <h4>Categories</h4>
           <ul>
-            <li><a href="/category/dot-mandala">Dot Mandala Art</a></li>
-            <li><a href="/category/lippan-art">Lippan Art</a></li>
-            <li><a href="/category/textile-design">Textile Designing</a></li>
+            <li><Link to="/category/dot-mandala">Dot Mandala Art</Link></li>
+            <li><Link to="/category/lippan-art">Lippan Art</Link></li>
+            <li><Link to="/category/textile-design">Textile Designing</Link></li>
           </ul>
         </div>
         
-        {settings.showSocial && (
-          <div className="footer-section">
+        {socialLinks.length > 0 && (
+          <div className="footer-section" data-testid="footer-connect">
             <h4>Connect</h4>
             <div className="social-links">
-              {socialPlatforms.map(platform => (
-                settings.social[platform.key] && (
-                  <a 
-                    key={platform.key}
-                    href={settings.social[platform.key]} 
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={platform.label}
-                  >
-                    {platform.label}
-                  </a>
-                )
-              )).filter(Boolean)}
+              {socialLinks.map(link => (
+                <a
+                  key={link.key}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={link.label}
+                >
+                  {link.label}
+                </a>
+              ))}
             </div>
           </div>
         )}

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
+import { describeShipmentDate } from '../utils/shipmentStatus';
 import '../styles/AdminShipments.css';
 
 const SHIPMENT_STATUSES = [
@@ -158,14 +159,10 @@ const AdminShipments = () => {
                     <td>{shipment.carrier || '—'}</td>
                     <td className="sh-td-center">{shipment.item_count}</td>
                     <td className="sh-td-date">
-                      {shipment.shipped_date
-                        ? new Date(shipment.shipped_date).toLocaleDateString()
-                        : '—'}
+                      {describeShipmentDate(shipment, 'shipped')}
                     </td>
                     <td className="sh-td-date">
-                      {shipment.delivered_date
-                        ? new Date(shipment.delivered_date).toLocaleDateString()
-                        : '—'}
+                      {describeShipmentDate(shipment, 'delivered')}
                     </td>
                     <td>
                       <Link

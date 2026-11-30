@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useRequireAdmin } from '../utils/useRequireAdmin';
 import '../styles/AdminContact.css';
 
 const AdminContactPage = () => {
   const navigate = useNavigate();
+  useRequireAdmin();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [contactData, setContactData] = useState({

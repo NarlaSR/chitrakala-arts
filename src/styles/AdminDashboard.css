@@ -350,3 +350,36 @@
   accent-color: #15803d;
   cursor: pointer;
 }
+
+/* FIX-09: the admin page header (title + action buttons) used to push the page wider than the screen (the Dashboard
+   needed a horizontal scroll even at 900px). The buttons now wrap onto further rows instead. */
+div.admin-header {
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+}
+
+div.admin-header h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+div.admin-header .admin-actions {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+@media (max-width: 768px) {
+  div.admin-header h1 {
+    font-size: 1.4rem;
+  }
+
+  div.admin-header .admin-actions {
+    justify-content: center;
+  }
+}
+
+/* FIX-09: the page title in the brown admin bar inherited the dark global heading colour (poor contrast). */
+div.admin-header h1 {
+  color: var(--white);
+}

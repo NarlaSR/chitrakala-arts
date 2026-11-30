@@ -30,3 +30,51 @@ export const getNextShipmentStatuses = (shipment) => {
 /** Options for the status dropdown: the current status first, then only the legal next ones. */
 export const getShipmentStatusOptions = (shipment) =>
   shipment ? [shipment.status, ...getNextShipmentStatuses(shipment)] : [];
+
+// ── Dates (FIX-02) ──────────────────────────────────────────────────────────────────────────────
+// The shipment dates are calendar dates without a time or timezone. They must be shown as written ("2026-11-30" is
+// 30 November for everyone), never converted through a timezone.
+
+const SHIPPED_STATUSES = ['SHIPPED', 'IN_TRANSIT', 'CUSTOMS', 'DELIVERED', 'CLOSED'];
+const DELIVERED_STATUSES = ['DELIVERED', 'CLOSED'];
+
+/** "2026-11-30" (or an ISO timestamp) -> locale date text for that calendar day; blank/invalid -> null. */
+export const formatCalendarDate = (value) => {
+  if (!value) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value));
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString();
+};
+
+/**
+ * Text for a shipment date cell. A blank date is "—" while the event has not happened yet, and "Not recorded" once the
+ * shipment has passed it (older records, or one that was moved without a date): never an invented date.
+ * @param {'shipped'|'delivered'|'expected'} kind
+ */
+export const describeShipmentDate = (shipment, kind) => {
+  const value = shipment && shipment[`${kind === 'expected' ? 'expected_ship' : kind}_date`];
+  const formatted = formatCalendarDate(value);
+  if (formatted) return formatted;
+  const status = shipment && shipment.status;
+  if (kind === 'shipped' && SHIPPED_STATUSES.includes(status)) return 'Not recorded';
+  if (kind === 'delivered' && DELIVERED_STATUSES.includes(status)) return 'Not recorded';
+  return '—';
+};
+
+// ── Wording for statuses that accept no further shipment changes (FIX-01) ────────────────────────
+// "Read-only" applies to the shipment record and its manifest. It does NOT stop work on the physical units: they can
+// still be inspected, marked damaged, recovered and archived under the inventory rules, so the message must say so.
+
+export const getShipmentLockedMessage = (status) => {
+  if (status === 'CLOSED') {
+    return 'Shipment details and manifest can no longer be modified. Physical inventory can still be inspected and managed.';
+  }
+  if (status === 'CANCELLED') {
+    return 'Shipment details and manifest can no longer be modified. Units that were still pending when it was cancelled were archived; their history stays in Physical Inventory.';
+  }
+  return null;
+};
+
+/** Shown on a Ready to Ship manifest: items may still be added but never removed (established lifecycle rule). */
+export const READY_TO_SHIP_MANIFEST_NOTE =
+  'This shipment is Ready to Ship. Items can still be added, but items cannot be removed and the shipment cannot go back to Draft.';

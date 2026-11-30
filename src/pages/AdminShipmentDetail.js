@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
 import ArtworkSearchSelect from '../components/ArtworkSearchSelect';
-import { isTerminalShipment, getShipmentStatusOptions } from '../utils/shipmentStatus';
+import { isTerminalShipment, getShipmentStatusOptions, describeShipmentDate, getShipmentLockedMessage, READY_TO_SHIP_MANIFEST_NOTE } from '../utils/shipmentStatus';
 import { getPiTransitions } from '../utils/physicalInventoryTransitions';
 import '../styles/AdminShipmentDetail.css';
 
@@ -70,7 +70,7 @@ const AdminShipmentDetail = () => {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [statusForm, setStatusForm] = useState({ status: '', carrier: '', delivered_date: '' });
+  const [statusForm, setStatusForm] = useState({ status: '', carrier: '', shipped_date: '', delivered_date: '' });
   const [statusSubmitting, setStatusSubmitting] = useState(false);
   const [statusSuccess, setStatusSuccess] = useState('');
   const [statusError, setStatusError] = useState('');
@@ -118,9 +118,8 @@ const AdminShipmentDetail = () => {
       setStatusForm({
         status: shipData.status,
         carrier: shipData.carrier || '',
-        delivered_date: shipData.delivered_date
-          ? new Date(shipData.delivered_date).toISOString().split('T')[0]
-          : '',
+        shipped_date: shipData.shipped_date ? String(shipData.shipped_date).slice(0, 10) : '',
+        delivered_date: shipData.delivered_date ? String(shipData.delivered_date).slice(0, 10) : '',
       });
       setPhysicalItems(Array.isArray(piData) ? piData : []);
     } catch (err) {
@@ -157,6 +156,7 @@ const AdminShipmentDetail = () => {
       const fields = { status: statusForm.status };
       if (statusForm.status === 'CANCELLED') fields.cancellation_reason = statusForm.cancellation_reason.trim();
       if (statusForm.carrier.trim()) fields.carrier = statusForm.carrier.trim();
+      if (statusForm.status === 'SHIPPED' && statusForm.shipped_date) fields.shipped_date = statusForm.shipped_date;
       if (statusForm.status === 'DELIVERED' && statusForm.delivered_date) {
         fields.delivered_date = statusForm.delivered_date;
       }
@@ -354,15 +354,15 @@ const AdminShipmentDetail = () => {
             </div>
             <div className="asd-meta-item">
               <span className="asd-meta-label">Expected Ship</span>
-              <span className="asd-meta-value">{fmtDate(shipment.expected_ship_date)}</span>
+              <span className="asd-meta-value">{describeShipmentDate(shipment, 'expected')}</span>
             </div>
             <div className="asd-meta-item">
               <span className="asd-meta-label">Shipped Date</span>
-              <span className="asd-meta-value">{fmtDate(shipment.shipped_date)}</span>
+              <span className="asd-meta-value">{describeShipmentDate(shipment, 'shipped')}</span>
             </div>
             <div className="asd-meta-item">
               <span className="asd-meta-label">Delivered Date</span>
-              <span className="asd-meta-value">{fmtDate(shipment.delivered_date)}</span>
+              <span className="asd-meta-value">{describeShipmentDate(shipment, 'delivered')}</span>
             </div>
             <div className="asd-meta-item">
               <span className="asd-meta-label">Created</span>
@@ -384,7 +384,7 @@ const AdminShipmentDetail = () => {
           {statusError && <div className="asd-error">{statusError}</div>}
           {isTerminalShipment(shipment) ? (
             <p className="asd-empty" data-testid="shipment-read-only">
-              This shipment is <strong>{STATUS_LABELS[shipment.status] || shipment.status}</strong> and is read-only. No further changes can be made.
+              This shipment is <strong>{STATUS_LABELS[shipment.status] || shipment.status}</strong>. {getShipmentLockedMessage(shipment.status)}
             </p>
           ) : (
           <form className="asd-status-form" onSubmit={handleStatusSubmit}>
@@ -422,11 +422,23 @@ const AdminShipmentDetail = () => {
                   disabled={statusSubmitting}
                 />
               )}
+              {statusForm.status === 'SHIPPED' && shipment.status !== 'SHIPPED' && (
+                <input
+                  className="asd-input"
+                  type="date"
+                  title="Shipped date (defaults to today)"
+                  aria-label="Shipped date (defaults to today)"
+                  value={statusForm.shipped_date || ''}
+                  onChange={(e) => setStatusForm(prev => ({ ...prev, shipped_date: e.target.value }))}
+                  disabled={statusSubmitting}
+                />
+              )}
               {statusForm.status === 'DELIVERED' && (
                 <input
                   className="asd-input"
                   type="date"
-                  title="Delivered date (optional)"
+                  title="Delivered date (defaults to today)"
+                  aria-label="Delivered date (defaults to today)"
                   value={statusForm.delivered_date}
                   onChange={(e) => setStatusForm(prev => ({ ...prev, delivered_date: e.target.value }))}
                   disabled={statusSubmitting}
@@ -493,6 +505,10 @@ const AdminShipmentDetail = () => {
             </div>
           ) : (
             <p className="asd-empty">No manifest items recorded.</p>
+          )}
+
+          {shipment.status === 'READY_TO_SHIP' && (
+            <p className="asd-empty" data-testid="ready-to-ship-note">{READY_TO_SHIP_MANIFEST_NOTE}</p>
           )}
 
           {/* Add item form — only for DRAFT / READY_TO_SHIP */}

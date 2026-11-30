@@ -126,10 +126,13 @@ const AdminInventoryMovements = () => {
   }, [authLoading, isAdmin, loadOptions]);
 
   const fetchPage = useCallback(async (offset) => {
+    // One extra row is requested only to learn whether another page exists, so "Load next page" never stays on screen
+    // after the last full page (a total that is an exact multiple of the page size used to show it once too often).
     const data = await inventoryAPI.getInventoryMovements({
-      ...applied, limit: PAGE_SIZE, offset,
+      ...applied, limit: PAGE_SIZE + 1, offset,
     });
-    return Array.isArray(data) ? data : [];
+    const all = Array.isArray(data) ? data : [];
+    return { rows: all.slice(0, PAGE_SIZE), more: all.length > PAGE_SIZE };
   }, [applied]);
 
   const load = useCallback(async () => {
@@ -137,8 +140,8 @@ const AdminInventoryMovements = () => {
     setError('');
     try {
       const page = await fetchPage(0);
-      setRows(page);
-      setHasMore(page.length === PAGE_SIZE);
+      setRows(page.rows);
+      setHasMore(page.more);
     } catch (err) {
       setRows([]);
       setHasMore(false);
@@ -156,8 +159,8 @@ const AdminInventoryMovements = () => {
     setLoadingMore(true);
     try {
       const page = await fetchPage(rows.length);
-      setRows(prev => [...prev, ...page]);
-      setHasMore(page.length === PAGE_SIZE);
+      setRows(prev => [...prev, ...page.rows]);
+      setHasMore(page.more);
     } catch (err) {
       setError(err?.response?.data?.error || 'Failed to load more movements.');
     } finally {

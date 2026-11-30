@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { artworksAPI, categoriesAPI } from '../services/api';
 import InventoryAlertsPanel from '../components/InventoryAlertsPanel';
-import { previewUsdForSave, previewSizeUsd } from '../utils/priceUtils';
+import { previewUsdForSave, previewSizeUsd, describeUsdChange, formatUsdChange } from '../utils/priceUtils';
 import '../styles/AdminDashboard.css';
 
 // MULTISIZE TEST: This is a trivial change to force a redeploy and confirm the latest code is deployed.
@@ -587,6 +587,17 @@ const AdminDashboard = () => {
                           Formula: (₹{Number(formData.price).toLocaleString('en-IN')} ÷ {pricingSettings.fx_rate}) × {pricingSettings.usd_multiplier} = ${calculatedUsd.toFixed(2)} (tiered rounding: under $100 ends in .99, $100–$499 ends in 9, $500+ in steps of $50)
                         </small>
                       )}
+                      {usdSource !== 'stored' && (() => {
+                        const change = editingArtwork ? describeUsdChange({ previousUsd: editingArtwork.price_usd, newUsd: calculatedUsd, priceInr: formData.price,
+                          snapshotFx: editingArtwork.fx_rate_used, snapshotMultiplier: editingArtwork.multiplier_used }) : null;
+                        if (!change || change.previousUsd === null) return null;
+                        return (
+                          <small className="usd-note" data-testid="usd-change" style={change.material ? { color: '#b45309', fontWeight: 600 } : undefined}>
+                            Published USD today: ${change.previousUsd.toFixed(2)} ({formatUsdChange(change)}).
+                            {change.material ? ` Material price change.${change.settingsDriven ? ' Part of this change comes from the current pricing settings, not only from the INR price.' : ''}` : ''}
+                          </small>
+                        );
+                      })()}
                       {usdSource !== 'stored' && (
                         <small className="usd-note">
                           Using FX Rate: {pricingSettings.fx_rate} INR/USD | Multiplier: {pricingSettings.usd_multiplier}x
@@ -678,9 +689,22 @@ const AdminDashboard = () => {
                       const pv = previewSizeUsd({ existingSize: sp.existing, priceInr: sp.price, fxRate: pricingSettings.fx_rate, multiplier: pricingSettings.usd_multiplier });
                       if (pv.source === 'none') return null;
                       const note = { stored: 'stored, unchanged', legacy: 'published (legacy), unchanged', calculated: 'new, tiered' }[pv.source];
+                      // FIX-06: a changed INR price shows what changes, by how much, and whether pricing settings contribute.
+                      const change = pv.source === 'calculated' && sp.existing
+                        ? describeUsdChange({ previousUsd: sp.existing.price_usd, newUsd: pv.usd, priceInr: sp.price,
+                            snapshotFx: editingArtwork && editingArtwork.fx_rate_used, snapshotMultiplier: editingArtwork && editingArtwork.multiplier_used })
+                        : null;
                       return (
                         <span className="size-usd-preview" data-testid="size-usd-preview" style={{ flex: 1, alignSelf: 'center', fontSize: '0.8rem', color: '#555' }}>
                           ${pv.usd.toFixed(2)} <em>({note})</em>
+                          {change && change.previousUsd !== null && (
+                            <span data-testid="size-usd-change"> was ${change.previousUsd.toFixed(2)} ({formatUsdChange(change)})</span>
+                          )}
+                          {change && change.material && (
+                            <span data-testid="size-usd-warning" role="alert" style={{ display: 'block', color: '#b45309', fontWeight: 600 }}>
+                              Material price change.{change.settingsDriven ? ' Part of this change comes from the current pricing settings, not only from the INR price.' : ''} Check it before saving.
+                            </span>
+                          )}
                         </span>
                       );
                     })()}

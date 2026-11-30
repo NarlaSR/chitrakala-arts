@@ -261,6 +261,37 @@ export const getDisplayedPricePayload = (item, countryCode) => {
   return p ? { displayed_unit_price: p.amount, displayed_currency: p.currency } : {};
 };
 
+/** A repricing larger than this (percent, up or down) is called out to the administrator. Same value as the server's bulk check. */
+export const MATERIAL_REPRICE_PERCENT = 5;
+
+/**
+ * What a USD change means to the administrator (FIX-06): the published price before, the price after, the percentage,
+ * and whether the change comes from a changed pricing setting rather than from the INR price alone.
+ *  - previousUsd   what is published today (null when there is none)
+ *  - changePercent signed, one decimal; null when there is nothing to compare
+ *  - material      the change exceeds MATERIAL_REPRICE_PERCENT
+ *  - settingsDriven the new price differs materially from what the SAME new INR price would have given with the
+ *                  fx rate / multiplier the artwork was originally priced at (so part of the change is the settings)
+ */
+export const describeUsdChange = ({ previousUsd, newUsd, priceInr, snapshotFx, snapshotMultiplier }) => {
+  const prev = previousUsd === null || previousUsd === undefined || Number(previousUsd) <= 0 ? null : Number(previousUsd);
+  const next = Number(newUsd);
+  if (prev === null || !Number.isFinite(next) || next <= 0) {
+    return { previousUsd: prev, changePercent: null, material: false, settingsDriven: false };
+  }
+  const changePercent = Math.round(((next - prev) / prev) * 1000) / 10;
+  const material = Math.abs(changePercent) > MATERIAL_REPRICE_PERCENT;
+  let settingsDriven = false;
+  if (material && Number(snapshotFx) > 0 && Number(snapshotMultiplier) > 0 && Number(priceInr) > 0) {
+    const atOriginalSettings = calculateUsdPrice(priceInr, snapshotFx, snapshotMultiplier);
+    settingsDriven = atOriginalSettings > 0 && Math.abs((next - atOriginalSettings) / atOriginalSettings) * 100 > MATERIAL_REPRICE_PERCENT;
+  }
+  return { previousUsd: prev, changePercent, material, settingsDriven };
+};
+
+export const formatUsdChange = (change) =>
+  change && change.changePercent !== null ? `${change.changePercent > 0 ? '+' : ''}${change.changePercent}%` : '';
+
 /** Admin preview of a size's USD price: the stored/published price when its INR is unchanged, otherwise the tiers. */
 export const previewSizeUsd = ({ existingSize, priceInr, fxRate, multiplier }) => {
   if (priceInr === '' || priceInr === null || priceInr === undefined || !Number(priceInr)) return { usd: 0, source: 'none' };
