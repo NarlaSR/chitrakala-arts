@@ -27,7 +27,8 @@ const TAG = 'GATE3B-TEST';
 const rehearsal = get('rehearsal-db');
 const BACK = 5200; const FRONT = 3200;
 const STATE = path.join(os.homedir(), '.chitrakala-gate3b-staging'); fs.mkdirSync(STATE, { recursive: true });
-const OUT = path.join(os.homedir(), 'gate3b'); fs.mkdirSync(OUT, { recursive: true });
+const { artifactDir, findLatest } = require('../lib/artifactPaths');   // standard artifact location (see docs/inventory-operations/ARCH-INV-10-artifact-locations.md)
+const OUT = artifactDir('Reports'); const OUT_LOGS = artifactDir('Logs');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const procs = []; let tempCfg = null;
 function cleanup() { for (const p of procs) spawnSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore' }); for (const port of [BACK, FRONT]) spawnSync('powershell', ['-NoProfile', '-Command', `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }`], { stdio: 'ignore' }); if (tempCfg) fs.rmSync(tempCfg, { force: true }); }
@@ -73,10 +74,10 @@ const waitPort = async (port, ms) => { const end = Date.now() + ms; while (Date.
   if (idr.d !== expectDb) stop(`connected to "${idr.d}"`);
   log(`[OK] target verified: host=${dbUrl.hostname} db=${idr.d} ${idr.v.split(' on ')[0]}${rehearsal ? ' (REHEARSAL on a local scratch database)' : ''}`);
   if (!rehearsal) {
-    const prior = path.join(OUT, fs.readdirSync(OUT).filter((f) => /^staging_a2_results_.*\.json$/.test(f)).sort().pop() || 'missing');
-    const dump = fs.readdirSync(OUT).filter((f) => /^staging_pre_a2_.*\.dump$/.test(f)).sort().pop();
+    const prior = findLatest(/^staging_a2_results_.*\.json$/, ['Reports']) || 'missing';
+    const dumpPath = findLatest(/^staging_pre_a2_.*\.dump$/, ['Backups']); const dump = dumpPath && path.basename(dumpPath);
     if (!fs.existsSync(prior) || !dump) stop('the A2 results or the staging backup are missing.');
-    const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(OUT, dump))).digest('hex');
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(dumpPath)).digest('hex');
     if (sha !== '129b6bbd51e02f7f954d950038c34124fb51c56870f34cc9acac0bfb08a0a6fc') stop('the staging backup no longer matches the SHA-256 recorded in A2.');
     log(`[OK] staging backup still available: ${dump} sha256=${sha.slice(0, 16)}...`);
   }
@@ -108,11 +109,11 @@ const waitPort = async (port, ms) => { const end = Date.now() + ms; while (Date.
 
   // ── browser tests (synthetic records only) ───────────────────────────────────────────────────────────────────────
   const tenv = { ...process.env, E2E_PROFILE: 'staging', E2E_TAG: TAG, E2E_STAGING_CONFIG: cfgPath, E2E_EXPECT_HOST: expectHost, E2E_EXPECT_DB: expectDb, E2E_DENY_HOST: denyHost,
-    E2E_EVIDENCE_DIR: path.join('C:/Development/Testing/Chitrakala Arts/Chitrakala_Gate3B_A3_Evidence_2026-11-30') };
+    E2E_EVIDENCE_DIR: process.env.E2E_EVIDENCE_DIR || path.join(artifactDir('Evidence'), `Gate3B_A3_${rehearsal ? 'rehearsal' : 'staging'}_${stamp}`) };
   const results = [];
   for (const f of ['p0_shipment_to_sale', 'staging_a3_extra']) {
     const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=300000', `tests/${f}.test.js`], { cwd: path.join(REPO, 'e2e'), env: tenv, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-    const out = (r.stdout || '') + (r.stderr || ''); fs.writeFileSync(path.join(OUT, `${rehearsal ? 'rehearsal' : 'staging'}_a3_${f}_${stamp}.log`), out);
+    const out = (r.stdout || '') + (r.stderr || ''); fs.writeFileSync(path.join(OUT_LOGS, `${rehearsal ? 'rehearsal' : 'staging'}_a3_${f}_${stamp}.log`), out);
     const n = (k) => Number((new RegExp(`^# ${k} (\\d+)`, 'm').exec(out) || [0, 0])[1]);
     results.push({ file: f, tests: n('tests'), pass: n('pass'), fail: n('fail') }); log(`[${n('fail') || n('pass') !== n('tests') || !n('tests') ? 'FAIL' : 'OK'}] ${f}: ${n('pass')}/${n('tests')} passed`);
   }

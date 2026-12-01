@@ -66,9 +66,9 @@ $env:PGOPTIONS  = '-c default_transaction_read_only=on -c statement_timeout=3000
 **Stop unless** the database is the **staging** one and `transaction_read_only` is `on`. Prove writes are refused: `& "$pg\psql.exe" -X -c "create temp table _probe(x int);"` must fail with *read-only transaction*.
 
 ```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\gate3b" | Out-Null     # outside the repository
-& "$pg\psql.exe" -X -f server\scripts\gate3b\preflight_readonly.sql | Tee-Object "$env:USERPROFILE\gate3b\staging_preflight_before.txt"
-& "$pg\psql.exe" -X -f server\scripts\gate3b\preservation_fingerprint.sql | Tee-Object "$env:USERPROFILE\gate3b\staging_fingerprint_before.txt"
+$art = 'C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10'; 'Reports','Backups','Worksheets' | ForEach-Object { New-Item -ItemType Directory -Force "$art\$_" | Out-Null }     # outside the repository; see ARCH-INV-10-artifact-locations.md
+& "$pg\psql.exe" -X -f server\scripts\gate3b\preflight_readonly.sql | Tee-Object "$art\Reports\staging_preflight_before.txt"
+& "$pg\psql.exe" -X -f server\scripts\gate3b\preservation_fingerprint.sql | Tee-Object "$art\Reports\staging_fingerprint_before.txt"
 ```
 
 Check in the preflight: the migration indicators (section 2 of the output), **`uq_ori_physical_inventory_id` is present (its absence is a hard stop)**, the row counts, the legacy-size count (these keep their published price), shipments and their dates, About/Contact present, and that section 11 (duplicate titles) is empty or understood. Also run the catalogue checks of the [staging schema verification procedure](ARCH-INV-10-staging-schema-verification-procedure.md) if staging has not been verified since the last schema change.
@@ -80,8 +80,8 @@ Both SQL files were tested on a scratch database: they write nothing, and the fi
 `preservation_fingerprint.sql` returns one MD5 per area (artworks incl. image bytes and prices, sizes, shipments, units, movements, orders and lines, About, art forms, Contact, pricing settings), using only columns that exist before the migration. **Save the "before" output; after every write step run it again and compare:**
 
 ```powershell
-& "$pg\psql.exe" -X -f server\scripts\gate3b\preservation_fingerprint.sql | Out-File "$env:USERPROFILE\gate3b\staging_fingerprint_after_migration.txt"
-Compare-Object (Get-Content "$env:USERPROFILE\gate3b\staging_fingerprint_before.txt") (Get-Content "$env:USERPROFILE\gate3b\staging_fingerprint_after_migration.txt")   # no output = identical
+& "$pg\psql.exe" -X -f server\scripts\gate3b\preservation_fingerprint.sql | Out-File "$art\Reports\staging_fingerprint_after_migration.txt"
+Compare-Object (Get-Content "$art\Reports\staging_fingerprint_before.txt") (Get-Content "$art\Reports\staging_fingerprint_after_migration.txt")   # no output = identical
 ```
 
 Any difference after the **migration or deployment** is a stop condition. After the **reconciliation** (step 13) only the rows you approved may differ.
@@ -93,9 +93,9 @@ Staging window (variables from step 2, **without** `PGOPTIONS`; `pg_dump` only r
 ```powershell
 Remove-Item Env:PGOPTIONS -ErrorAction SilentlyContinue
 $stamp = Get-Date -Format 'yyyyMMdd_HHmm'
-& "$pg\pg_dump.exe" -Fc -f "$env:USERPROFILE\gate3b\staging_pre_gate3b_$stamp.dump"      # no -d, no URL: the PG* variables name the database
-Get-Item "$env:USERPROFILE\gate3b\staging_pre_gate3b_$stamp.dump" | Select-Object Name, Length
-& "$pg\pg_restore.exe" --list "$env:USERPROFILE\gate3b\staging_pre_gate3b_$stamp.dump" | Select-Object -First 5
+& "$pg\pg_dump.exe" -Fc -f "$art\Backups\staging_pre_gate3b_$stamp.dump"      # no -d, no URL: the PG* variables name the database
+Get-Item "$art\Backups\staging_pre_gate3b_$stamp.dump" | Select-Object Name, Length
+& "$pg\pg_restore.exe" --list "$art\Backups\staging_pre_gate3b_$stamp.dump" | Select-Object -First 5
 ```
 
 **Prove it restores** into a local scratch database (new window, loopback variables only):
@@ -103,7 +103,7 @@ Get-Item "$env:USERPROFILE\gate3b\staging_pre_gate3b_$stamp.dump" | Select-Objec
 ```powershell
 $env:PGHOST='localhost'; $env:PGPORT='5433'; $env:PGUSER='postgres'; $env:PGDATABASE='postgres'; $env:PGSSLMODE='disable'; $env:PGPASSWORD='<local postgres password>'
 & "$pg\psql.exe" -X -c "CREATE DATABASE chitrakala_scratch_restore"
-& "$pg\pg_restore.exe" -d chitrakala_scratch_restore --no-owner "$env:USERPROFILE\gate3b\staging_pre_gate3b_$stamp.dump"
+& "$pg\pg_restore.exe" -d chitrakala_scratch_restore --no-owner "$art\Backups\staging_pre_gate3b_$stamp.dump"
 $env:PGDATABASE='chitrakala_scratch_restore'; & "$pg\psql.exe" -X -f server\scripts\gate3b\preservation_fingerprint.sql   # must equal staging_fingerprint_before.txt
 & "$pg\psql.exe" -X -d postgres -c "DROP DATABASE chitrakala_scratch_restore"
 ```
@@ -116,9 +116,9 @@ Staging window, `PGOPTIONS` removed, `ON_ERROR_STOP` on, from the repo root:
 
 ```powershell
 & "$pg\psql.exe" -X -v ON_ERROR_STOP=1 -f server\dbMigration\migrate_arch_inv10_customer_pricing.sql     # additive, wrapped in one transaction
-& "$pg\psql.exe" -X -f server\scripts\gate3b\preflight_readonly.sql | Out-File "$env:USERPROFILE\gate3b\staging_preflight_after_migration.txt"   # the four indicators now say true
-& "$pg\psql.exe" -X -f server\scripts\gate3b\preservation_fingerprint.sql | Out-File "$env:USERPROFILE\gate3b\staging_fingerprint_after_migration.txt"
-Compare-Object (Get-Content "$env:USERPROFILE\gate3b\staging_fingerprint_before.txt") (Get-Content "$env:USERPROFILE\gate3b\staging_fingerprint_after_migration.txt")   # no output = nothing preserved was touched
+& "$pg\psql.exe" -X -f server\scripts\gate3b\preflight_readonly.sql | Out-File "$art\Reports\staging_preflight_after_migration.txt"   # the four indicators now say true
+& "$pg\psql.exe" -X -f server\scripts\gate3b\preservation_fingerprint.sql | Out-File "$art\Reports\staging_fingerprint_after_migration.txt"
+Compare-Object (Get-Content "$art\Reports\staging_fingerprint_before.txt") (Get-Content "$art\Reports\staging_fingerprint_after_migration.txt")   # no output = nothing preserved was touched
 ```
 
 Running it twice is harmless (idempotent). **Rollback of the migration** (`rollback_arch_inv10_customer_pricing.sql`) drops only the new columns; use it only if no customer request has been stored with the new quote columns yet, otherwise you would delete those quotes: the safer fix is to restore the step-4 dump. The application works with or without the migration, so a rollback is never urgent.
@@ -160,15 +160,15 @@ Production window (same pattern as step 2, **production** values, `PGOPTIONS` re
 
 ```powershell
 & "$pg\psql.exe" -X -c "select current_database(), inet_server_addr(), current_setting('transaction_read_only');"     # must be PRODUCTION and on
-& "$pg\psql.exe" -X -f server\scripts\gate3b\preflight_readonly.sql           | Tee-Object "$env:USERPROFILE\gate3b\prod_preflight_before.txt"
-& "$pg\psql.exe" -X -f server\scripts\gate3b\preservation_fingerprint.sql     | Tee-Object "$env:USERPROFILE\gate3b\prod_fingerprint_before.txt"
+& "$pg\psql.exe" -X -f server\scripts\gate3b\preflight_readonly.sql           | Tee-Object "$art\Reports\prod_preflight_before.txt"
+& "$pg\psql.exe" -X -f server\scripts\gate3b\preservation_fingerprint.sql     | Tee-Object "$art\Reports\prod_fingerprint_before.txt"
 ```
 
 Then follow the [reconciliation addendum](ARCH-INV-10-first-shipment-reconciliation-addendum.md): prepare the received list from `server\scripts\reconciliation\first_shipment_input_template.csv`, run the report (also read-only, refuses the wrong database) and review it line by line:
 
 ```powershell
 cd server
-node scripts\reconciliation\first_shipment_report.js --input "$env:USERPROFILE\gate3b\received.csv" --confirm-target <production database name> --shipment SHIP-2026-001 --out-dir "$env:USERPROFILE\gate3b\report"
+node scripts\reconciliation\first_shipment_report.js --input "$art\Worksheets\received.csv" --confirm-target <production database name> --shipment SHIP-2026-001 --out-dir "$art\Worksheets\report"
 ```
 
 **Nothing in the report is executed.** It is the input to step 13.

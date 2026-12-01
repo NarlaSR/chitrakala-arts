@@ -216,7 +216,7 @@ async function main() {
   const args = process.argv.slice(2);
   const get = (n) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : null; };
   const input = get('input'); const confirm = get('confirm-target'); const shipmentRef = get('shipment');
-  const outDir = get('out-dir') || path.join(process.cwd(), 'reconciliation-output');
+  const outDir = get('out-dir') || require('../lib/artifactPaths').artifactDir('Worksheets');   // standard artifact location (was ./reconciliation-output)
   if (!input || !confirm) { console.error('Usage: node first_shipment_report.js --input received.csv --confirm-target <database name> [--shipment REF] [--out-dir folder]\nConnection: PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE (PGSSLMODE) environment variables only.'); process.exit(2); }
   if (process.env.DATABASE_URL && !process.env.PGDATABASE) console.warn('Note: DATABASE_URL is ignored on purpose; set the PG* variables.');
   const { Pool } = require('pg');

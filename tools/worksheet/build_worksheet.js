@@ -109,7 +109,7 @@ const isLocal = ['localhost', '127.0.0.1'].includes(url.hostname);
     row.getCell(10).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Stock will be recorded (received),Physically held - review,Reproducible - candidate for Made to Order (needs separate approval),Not physically held - review,Keep as is"'] };
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const outDir = get('out-dir', path.join(os.homedir(), 'gate3b')); fs.mkdirSync(outDir, { recursive: true });
+  const outDir = require(path.join(SERVER, 'scripts', 'lib', 'artifactPaths')).artifactDir('Worksheets', get('out-dir'));   // standard artifact location
   const file = path.join(outDir, `${rehearsal ? 'rehearsal' : 'production'}_first_shipment_reconciliation_worksheet_${stamp}.xlsx`);
   await wb.xlsx.writeFile(file);
   console.log(`Worksheet written: ${file}`);

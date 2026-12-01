@@ -40,7 +40,8 @@ const probe = psql(['-c', 'create temp table _probe(x int);']);
 if (probe.status === 0) stop('the write probe was NOT refused.');
 const r = psql(['-A', '-t', '-f', path.join(__dirname, 'schema_snapshot_readonly.sql')]);
 if (r.status !== 0) stop('snapshot failed: ' + String(r.stderr).split('\n')[0]);
-const OUT = get('out-dir', path.join(os.homedir(), 'gate3b')); fs.mkdirSync(OUT, { recursive: true });
+const { artifactDir } = require('../lib/artifactPaths');   // standard artifact location
+const OUT = artifactDir('Working', get('out-dir'));
 const f = path.join(OUT, `schema_${target}_${dbName}_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`);
 fs.writeFileSync(f, r.stdout.trim());
 console.log(`Target verified (${target}: host=${url.hostname} db=${dbName}, read-only, write probe refused). Wrote ${f}. Nothing was changed.`);

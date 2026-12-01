@@ -36,7 +36,8 @@ const localUrl = new URL(dotenv.parse(fs.readFileSync(path.join(SERVER, '.env'))
 if (!['localhost', '127.0.0.1'].includes(localUrl.hostname)) stop('server/.env is not a local database (it must stay on local development).');
 
 const PG = process.env.PG_BIN || 'C:/Program Files/PostgreSQL/18/bin';
-const OUT = path.join(os.homedir(), 'gate3b'); fs.mkdirSync(OUT, { recursive: true });
+const { artifactDir } = require('../lib/artifactPaths');   // standard artifact location
+const OUT = artifactDir('Backups'); const OUT_WORK = artifactDir('Working');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const prodClient = () => new Client({ connectionString: url.toString(), options: '-c default_transaction_read_only=on -c statement_timeout=0', ssl: { rejectUnauthorized: false } });
 const SCRATCH = 'chitrakala_scratch_prodrestore';
@@ -123,7 +124,7 @@ async function baseline(c) {
   if (JSON.stringify(rb.counts) !== JSON.stringify(base.counts)) diffs.push('row counts differ: ' + JSON.stringify(Object.keys(base.counts).filter((t) => rb.counts[t] !== base.counts[t]).map((t) => [t, base.counts[t], rb.counts[t]])));
   if (JSON.stringify(rb.fingerprint) !== JSON.stringify(base.fingerprint)) diffs.push('preservation fingerprints differ');
   for (const k of ['categories', 'settings', 'app_settings', 'users', 'image_storage_references', 'sequences']) if (rb[k] !== base[k]) diffs.push(`${k} differs`);
-  const bs = path.join(OUT, `production_backup_${stamp}_restored_schema.json`); fs.writeFileSync(bs, JSON.stringify(rb.schema)); const ps = path.join(OUT, `production_backup_${stamp}_production_schema.json`); fs.writeFileSync(ps, JSON.stringify(base.schema));
+  const bs = path.join(OUT_WORK, `production_backup_${stamp}_restored_schema.json`); fs.writeFileSync(bs, JSON.stringify(rb.schema)); const ps = path.join(OUT_WORK, `production_backup_${stamp}_production_schema.json`); fs.writeFileSync(ps, JSON.stringify(base.schema));
   const sd = spawnSync(process.execPath, [path.join(__dirname, 'schema_diff.js'), '--production', ps, '--staging', bs, '--local', bs], { encoding: 'utf8' });
   const sumLine = (sd.stdout || '').split('\n').find((l) => l.startsWith('identical=')) || '';
   const kv = Object.fromEntries(sumLine.split(' ').filter(Boolean).map((x) => x.split('=')));

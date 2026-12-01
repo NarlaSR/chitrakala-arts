@@ -24,7 +24,9 @@ const has = (n) => args.includes(`--${n}`);
 const stop = (m) => { console.error('STOP: ' + m); process.exit(3); };
 
 const rehearsal = get('rehearsal-local');            // a LOCAL database, read-only, to test the runner without any remote access
-const outDir = get('out-dir', path.join(os.homedir(), 'gate3b'));
+const { artifactDir } = require('../lib/artifactPaths');   // standard artifact location
+const outOverride = get('out-dir');                         // --out-dir puts everything in one folder (old behaviour)
+const dirFor = (kind) => artifactDir(kind, outOverride);
 let host; let dbName; let cfgPath = null; let url;
 if (rehearsal) {
   const lu = new URL(dotenv.parse(fs.readFileSync(path.join(SERVER, '.env'))).DATABASE_URL);
@@ -81,19 +83,18 @@ const probe = psql(['-c', 'create temp table _probe(x int);']);
 if (probe.status === 0 || !/read-only transaction/i.test(probe.stderr || '')) stop('the write probe was NOT refused.');
 console.log(`Target verified: host=${url.hostname} port=${url.port || '5432'} database=${db} artworks=${nArt} read_only=on, write probe refused by the server. ${ver.split(' on ')[0]}${rehearsal ? '  (REHEARSAL on a local database)' : ''}`);
 
-fs.mkdirSync(outDir, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const prefix = rehearsal ? 'rehearsal' : 'production';
 for (const f of FILES) {
   const r = psql([...(f.csv ? ['--csv'] : f.raw ? ['-A', '-t'] : []), '-f', path.join(__dirname, f.file)]);
   if (r.status !== 0) stop(`${f.file} failed: ${String(r.stderr).split('\n')[0]}`);
-  const out = path.join(outDir, `${prefix}_${f.name}_${stamp}.${f.csv ? 'csv' : f.raw ? 'json' : 'txt'}`);
+  const out = path.join(dirFor(f.csv ? 'Worksheets' : f.raw ? 'Working' : 'Reports'), `${prefix}_${f.name}_${stamp}.${f.csv ? 'csv' : f.raw ? 'json' : 'txt'}`);
   fs.writeFileSync(out, f.raw ? r.stdout.trim() : r.stdout);
   console.log(`Wrote ${out} (${r.stdout.split('\n').length - 1} lines)`);
 }
 // schema-only dump (DDL, no data): pg_dump reads inside a read-only snapshot; used to simulate the migration on a scratch copy of the REAL production schema
 if (has('schema-dump')) {
-  const dump = path.join(outDir, `${prefix}_schema_only_${stamp}.sql`);
+  const dump = path.join(dirFor('Working'), `${prefix}_schema_only_${stamp}.sql`);
   const d = spawnSync(PSQL.replace('psql.exe', 'pg_dump.exe'), ['-s', '--no-owner', '--no-privileges', '-f', dump], { env, encoding: 'utf8' });
   if (d.status !== 0) stop('pg_dump --schema-only failed: ' + String(d.stderr).split('\n')[0]);
   console.log(`Wrote ${dump} (schema only, no data).`);

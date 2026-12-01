@@ -81,3 +81,10 @@ e2e/last-run.json
 server/.env.staging*
 server/.env.production*
 .env.production*
+
+# Generated testing/operational artifacts live outside the repo (docs/inventory-operations/ARCH-INV-10-artifact-locations.md); safety net if a root is ever set inside it
+Claude-Testing/
+reconciliation-output/
+
+# Ad-hoc database backups as JSON
+*.backup.json

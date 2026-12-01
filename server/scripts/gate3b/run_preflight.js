@@ -26,7 +26,8 @@ if (get('config-file')) {
 }
 require(path.join(SERVER, 'node_modules', 'dotenv')).config({ path: envFile, quiet: true, override: true });
 const expectHost = get('expect-host'); const expectDb = get('expect-db'); const denyHost = get('deny-host'); const label = get('label', 'target');
-const outDir = get('out-dir', path.join(os.homedir(), 'gate3b'));
+const { artifactDir } = require('../lib/artifactPaths');   // standard artifact location
+const outDir = get('out-dir') || artifactDir('Reports');
 const stop = (m) => { console.error('STOP: ' + m); process.exit(3); };
 
 if (!expectHost) stop('--expect-host is required (the host you intend to inspect).');

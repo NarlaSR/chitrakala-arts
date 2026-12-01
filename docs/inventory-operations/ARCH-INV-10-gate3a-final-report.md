@@ -158,7 +158,7 @@ Not tested, stated plainly: the shipment **create form** and **made-to-order req
 | Browser (Playwright, fresh disposable environment, one command `node e2e/run-all.js`) | **`128 / 128`** — see the table below |
 | Production build | **Compiled successfully** |
 | Migration compatibility | Backend suites above; `gate3c` pre-migration, apply, idempotency and rollback tests; code feature-detects the migration |
-| Responsive screenshots | 4 viewports × 12 public + 10 admin screens, the header at 5 further widths, the cart modal, plus functional screenshots: **`135` PNG files** in `C:\Development\Testing\Chitrakala Arts\Chitrakala_Gate3A_Automated_Evidence_2026-11-30\` |
+| Responsive screenshots | 4 viewports × 12 public + 10 admin screens, the header at 5 further widths, the cart modal, plus functional screenshots: **`135` PNG files** in `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\Evidence\Chitrakala_Gate3A_Automated_Evidence_2026-11-30\` |
 
 | Browser file | Group | Result |
 |---|---|---|

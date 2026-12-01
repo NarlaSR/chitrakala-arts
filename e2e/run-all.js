@@ -26,7 +26,7 @@ for (const name of ORDER) {
   const out = (r.stdout || '') + (r.stderr || '');
   const n = (k) => Number((new RegExp(`^# ${k} (\\d+)`, 'm').exec(out) || [0, 0])[1]);
   results.push({ file: name, tests: n('tests'), pass: n('pass'), fail: n('fail'), skipped: n('skipped'), seconds: Math.round((Date.now() - t0) / 1000) });
-  fs.writeFileSync(path.join(os.tmpdir(), `e2e-${name}.log`), out);
+  fs.writeFileSync(path.join(require('../server/scripts/lib/artifactPaths').artifactDir('Logs'), `e2e-${name}.log`), out);
   console.log(`${name}: ${n('pass')}/${n('tests')} passed, ${n('fail')} failed (${results[results.length - 1].seconds}s)`);
 }
 const total = results.reduce((a, r) => ({ tests: a.tests + r.tests, pass: a.pass + r.pass, fail: a.fail + r.fail }), { tests: 0, pass: 0, fail: 0 });

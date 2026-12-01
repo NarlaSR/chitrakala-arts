@@ -2,6 +2,8 @@
 
 **Status: tooling complete and rehearsed on LOCAL databases only. No production or staging system was contacted in this step. Nothing was written anywhere.** Companion: [A5 assessment](ARCH-INV-10-gate-a5-production-assessment.md) (deployment findings, availability logic) · [Gate 3B plan](ARCH-INV-10-gate3b-execution-plan.md) · [A3 results](ARCH-INV-10-gate3b-a3-results.md).
 
+> **Output location (updated 2026-12-01):** every tool below writes to `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\<Working|Worksheets|Reports|Logs|Backups>` (override: `CHITRAKALA_ARTIFACT_ROOT`, or the tool's own `--out-dir`). See [artifact locations](ARCH-INV-10-artifact-locations.md). Where the commands below say `<prod json>` and similar, use the files in `Working`.
+
 ## 1. What was built (all read-only)
 
 | Tool | Purpose | Rehearsal result |

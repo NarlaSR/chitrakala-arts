@@ -44,7 +44,7 @@ All browser tests drive the real screens against a **disposable scratch environm
 | Read-only SQL packs for Gate 3B (preflight, fingerprint) | Run on a scratch database: **write nothing**; the fingerprint is **identical before the customer-pricing migration, after it, and after its rollback**; a write attempt in the read-only session is refused by the server |
 | Reconciliation report tool | 4 tests: every outcome, database unchanged, wrong target refused, no credential in output |
 
-Screenshots: `C:\Development\Testing\Chitrakala Arts\Chitrakala_Gate3A_Automated_Evidence_2026-11-30\` (`P0-lifecycle`, `P0-made-to-order`, `P0-compat` added).
+Screenshots: `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\Evidence\Chitrakala_Gate3A_Automated_Evidence_2026-11-30\` (`P0-lifecycle`, `P0-made-to-order`, `P0-compat` added).
 
 ## B. Gate 3A verdict: **PASS** for the technical and operational scope; the release is **not yet customer-ready**
 

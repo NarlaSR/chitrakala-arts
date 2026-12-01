@@ -44,7 +44,8 @@ const localEnv = (db) => ({
 const run = (exe, a, env, extra = {}) => spawnSync(path.join(PG, exe), a, { env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...extra });
 const first = (r) => String(r.stderr || r.stdout || '').split('\n').find((l) => l.trim()) || '(no output)';
 
-const OUT = path.join(os.homedir(), 'gate3b'); fs.mkdirSync(OUT, { recursive: true });
+const { artifactDir, findLatest } = require('../lib/artifactPaths');   // standard artifact location (see docs/inventory-operations/ARCH-INV-10-artifact-locations.md)
+const OUT = artifactDir('Reports'); const OUT_BACKUPS = artifactDir('Backups');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const results = { stamp, steps: [] };
 const step = (name, detail) => { results.steps.push({ name, detail }); log(`[OK] ${name}${detail ? ' - ' + detail : ''}`); };
@@ -80,7 +81,7 @@ const preflight = (env) => { const r = run('psql.exe', ['-X', '-q', '-f', SQL('p
   step('1b baseline matches A0', `${nowRows.length} fingerprint rows identical to ${a0}; migration not yet applied; reservation constraint present`);
 
   // ── 2. backup ────────────────────────────────────────────────────────────────────────────────────────────────────
-  const dump = path.join(OUT, `staging_pre_a2_${stamp}.dump`);
+  const dump = path.join(OUT_BACKUPS, `staging_pre_a2_${stamp}.dump`);
   const d = run('pg_dump.exe', ['-Fc', '--no-owner', '--no-privileges', '-f', dump], stagingEnv(true));      // no -d and no URL: the PG* variables name the database
   if (d.status !== 0 || !fs.existsSync(dump)) stop('pg_dump failed: ' + first(d));
   const size = fs.statSync(dump).size;

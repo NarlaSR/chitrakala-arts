@@ -20,8 +20,8 @@ const CFG = PROFILE === 'staging'
 
 const FRONT = `http://localhost:${CFG.front}`;
 const BACK = `http://127.0.0.1:${CFG.back}`;
-const EVIDENCE = process.env.E2E_EVIDENCE_DIR
-  || 'C:/Development/Testing/Chitrakala Arts/Chitrakala_Gate3A_Automated_Evidence_2026-11-30';
+const EVIDENCE = process.env.E2E_EVIDENCE_DIR   // default: <artifact root>\ARCH-INV-10\Evidence\Gate3A_Automated_Evidence_<date>
+  || require('path').join(require('../../server/scripts/lib/artifactPaths').artifactDir('Evidence'), `Gate3A_Automated_Evidence_${new Date().toISOString().slice(0, 10)}`);
 
 function password() {
   const s = JSON.parse(fs.readFileSync(path.join(CFG.state, 'state.json'), 'utf8'));

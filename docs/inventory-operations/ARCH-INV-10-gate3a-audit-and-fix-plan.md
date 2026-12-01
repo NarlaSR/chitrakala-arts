@@ -8,7 +8,7 @@
 
 | Item | Finding |
 |---|---|
-| `UI-WALKTHROUGH.md` | **Now provided** and used as the reference. Location: `C:\Development\Testing\Chitrakala Arts\Chitrakala_Gate3A_Evidence_Backup_2026-11-27\UI-WALKTHROUGH.md` (outside the repo). §0.1 reconciles this plan against it. |
+| `UI-WALKTHROUGH.md` | **Now provided** and used as the reference. Location: `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\Evidence\Chitrakala_Gate3A_Evidence_Backup_2026-11-27\UI-WALKTHROUGH.md` (outside the repo). §0.1 reconciles this plan against it. |
 | `FIXTURE-PLAN.md` | **Not available.** Fixture facts (for example whether G3R-02's damaged unit has an inspection date) stay unverified and are marked as such. |
 | Gate 3A runner and scratch DB | Not touched, as instructed. |
 | Capture-utility worktree (`tool/gate3-capture-utility`) | Not used or merged. I listed its folder once to look for the missing docs. It contains no walkthrough docs. |

@@ -1,6 +1,6 @@
 # Gate A5 — read-only production audit results (2026-12-01)
 
-**Verdict: A5 PASS (read-only audit, schema comparison, migration simulation, worksheet).** Nothing was written to production or staging; no migration, deployment, push or merge. Raw outputs stay on the owner's machine in `C:\Users\sanja\gate3b\` (not in Git); this page holds only counts and artwork identifiers, no customer data. The credential files were deleted afterwards.
+**Verdict: A5 PASS (read-only audit, schema comparison, migration simulation, worksheet).** Nothing was written to production or staging; no migration, deployment, push or merge. Raw outputs stay on the owner's machine in `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\` (subfolders Reports, Working, Worksheets; not in Git; moved there on 2026-12-01 from the former `gate3b` folder in the Windows profile); this page holds only counts and artwork identifiers, no customer data. The credential files were deleted afterwards.
 
 ## 1. Verified production identity
 

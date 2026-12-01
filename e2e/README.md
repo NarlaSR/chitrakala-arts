@@ -11,7 +11,7 @@ cd C:\Development\Projects\chitrakala-arts
 node e2e\run-all.js
 ```
 
-This resets the independent **e2e** environment (database `chitrakala_scratch_e2e`, backend `:5100`, frontend `:3100`, state folder `%USERPROFILE%\.chitrakala-gate3a-e2e`) with fresh synthetic fixtures, then runs every test file in a fixed order (read-only files first, order-changing files last, the login-limiter test last). It writes `e2e\last-run.json` and one log per file in `%TEMP%`.
+This resets the independent **e2e** environment (database `chitrakala_scratch_e2e`, backend `:5100`, frontend `:3100`, state folder `%USERPROFILE%\.chitrakala-gate3a-e2e`) with fresh synthetic fixtures, then runs every test file in a fixed order (read-only files first, order-changing files last, the login-limiter test last). It writes `e2e\last-run.json` (Git-ignored) and one log per file in `<artifact root>\ARCH-INV-10\Logs`.
 
 `node e2e\run-all.js --no-reset` runs against the environment as it is (only the read-only files are repeatable).
 
@@ -31,7 +31,7 @@ The **manual retest environment** (`chitrakala_scratch_retest`, ports 5000/3000)
 | `tests/c_orders.test.js` | C | Availability request, exact-size reserve, release, cancel, fulfil, audit movements, no bypass of reservation rules |
 | `tests/z_login_limit.test.js` | G | The login limiter (deliberately exhausts it on the disposable backend) |
 
-Full-page screenshots are written to `C:\Development\Testing\Chitrakala Arts\Chitrakala_Gate3A_Automated_Evidence_2026-11-30\` (override with `E2E_EVIDENCE_DIR`), grouped by test group and viewport.
+Full-page screenshots are written to `<artifact root>\ARCH-INV-10\Evidence\Gate3A_Automated_Evidence_<date>\` (default root `C:\Development\Testing\Chitrakala Arts\Claude-Testing`, see `docs/inventory-operations/ARCH-INV-10-artifact-locations.md`; override with `E2E_EVIDENCE_DIR` or `CHITRAKALA_ARTIFACT_ROOT`), grouped by test group and viewport.
 
 ## Rules these tests follow
 

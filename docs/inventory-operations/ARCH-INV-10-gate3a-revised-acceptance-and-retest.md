@@ -348,7 +348,7 @@ Expect the pill to show the pricing country on every page; UK prices are `$27.60
 
 ### 11.4 Evidence
 
-Screenshots (new folder, existing evidence untouched): `C:\Development\Testing\Chitrakala Arts\Chitrakala_Gate3A_Manual_Retest_Evidence_2026-11-29\`
+Screenshots (new folder, existing evidence untouched): `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\Evidence\Chitrakala_Gate3A_Manual_Retest_Evidence_2026-11-29\`
 - `W2.3_SUP-CUR-5_G3R-01_geo-GB_portrait-image_UK-prices.jpg`: corrected G3R-01 page, picture without blank area, UK prices, test-mode pill
 - `W2.3_G3R-02_geo-US_landscape-image_detail.jpg`: landscape picture uncropped
 - `W2.3_G3R-10_geo-GB_missing-image-placeholder_detail.jpg`: the new placeholder
@@ -437,7 +437,7 @@ $env:CI='true'; npx react-scripts test --watchAll=false; npm run build
 node e2e\run-all.js
 ```
 
-The browser suite never touches the manual retest environment. Its whole-screen rule (section 13) is built in: each screen is checked for layout health, for every number against the API or database, and for consistency with the public site, and a screenshot is saved (`C:\Development\Testing\Chitrakala Arts\Chitrakala_Gate3A_Automated_Evidence_2026-11-30\`).
+The browser suite never touches the manual retest environment. Its whole-screen rule (section 13) is built in: each screen is checked for layout health, for every number against the API or database, and for consistency with the public site, and a screenshot is saved (`C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\Evidence\Chitrakala_Gate3A_Automated_Evidence_2026-11-30\`).
 
 **New fixtures in the manual environment (existing counts unchanged):** review-queue artworks G3R-06 / 07 / 08 / 09 / 12 / 23 / 24, synthetic Contact and site settings, and the owner's **real About content** copied read-only from the dev database (`node scripts/retest/retest-env.js import-about`). Shipments #1 and #2 were created before the date fix, so they correctly show "Not recorded"; a fresh `reset` gives every shipment dates.
 

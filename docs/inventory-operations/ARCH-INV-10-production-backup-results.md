@@ -6,7 +6,7 @@
 |---|---|
 | Target | Host `crossover.proxy.rlwy.net`, port 54308, database `railway`, PostgreSQL **17.11**; staging host refused; client `pg_dump` 18.4 (newer than the server: supported) |
 | Identity evidence | (1) owner's attestation that the endpoint was verified in the Railway **production** environment; (2) independent corroboration read from the database content: the About image points at the production backend host, **no staging test shipment**, 3 real order requests, 46 artworks (staging has a `STAG-TEST` shipment and 0 orders) |
-| Backup file | `C:\Users\sanja\gate3b\production_backup_2026-12-01T04-35-48_pg17.11.dump` (custom format, `--no-owner --no-privileges`, restricted to the current Windows user) |
+| Backup file | `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\Backups\production_backup_2026-12-01T04-35-48_pg17.11.dump` (custom format, `--no-owner --no-privileges`, restricted to the current Windows user) |
 | Size / time | 14,478,665 bytes, 11 s; 113 archive entries, 16 table-data entries for 16 tables; **0 pg_dump warnings** |
 | SHA-256 | `99c864ca9e77731b0550f7fc514a3c6472234b00ba80c91d8badb817b25b179f` (also in `…dump.sha256`; re-verified independently) |
 | Companion files | `…_baseline.json` (fingerprints, counts, schema), `…_results.json` |
@@ -26,10 +26,12 @@ All 46 artwork images are stored **inside PostgreSQL** (`image_data`: 46 of 46; 
 
 ## Risks and notes
 
-* The dump holds real customer data (3 order requests, contact e-mails): keep it only in `C:\Users\sanja\gate3b\`, outside Git, until final business sign-off, then delete.
+* The dump holds real customer data (3 order requests, contact e-mails): keep it only in `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\Backups\` (user-only permissions), outside Git, until final business sign-off, then delete.
 * The consistent snapshot means production changes made during the 11-second backup are not in it (none were detected; sequences matched).
 * Existing staging A2 backup and the reconciliation worksheet were not touched.
 
 ## Next approvals
 
 Production migration (maintenance window, additive migration, fingerprint check) and the first-shipment reconciliation need your separate approval, after the completed worksheet and the owner decisions listed in the A5 results.
+
+_2026-12-01: the backup files were copied from the former `gate3b` folder to the standard artifact location; the SHA-256 above was verified on the copy._

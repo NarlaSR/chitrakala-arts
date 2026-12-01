@@ -32,7 +32,8 @@ for (const m of migrations) {
   console.log(`Applied ${m}`);
 }
 const snap = psql(DB, ['-A', '-t', '-f', path.join(__dirname, 'schema_snapshot_readonly.sql')]);
-const out = path.join(os.homedir(), 'gate3b'); fs.mkdirSync(out, { recursive: true });
+const { artifactDir } = require('../lib/artifactPaths');   // standard artifact location
+const out = artifactDir('Working');
 const simFile = path.join(out, `schema_simulated_after_migration_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`);
 fs.writeFileSync(simFile, snap.stdout.trim());
 psql('postgres', ['-c', `DROP DATABASE IF EXISTS ${DB}`]);
