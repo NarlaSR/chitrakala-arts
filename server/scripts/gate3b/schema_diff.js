@@ -24,7 +24,14 @@ for (const stmt of mig.split(';')) {
 function flatten(s) {
   const m = new Map();
   for (const c of s.tables) m.set(`column:${c.table}.${c.column}`, JSON.stringify({ t: c.udt || c.type, l: c.length, p: c.precision, s: c.scale, n: c.nullable, d: c.default && String(c.default).replace(/::[a-z ]+/g, ''), i: c.identity, g: c.generated, pos: undefined }));
-  for (const c of s.constraints) m.set(`constraint:${c.table}.${c.name}`, `${c.type} ${c.definition}`);
+  // PostgreSQL 18 lists NOT NULL as a catalogued constraint (contype 'n'); PostgreSQL 17 does not. Nullability is already compared per column above, so these rows would only be a server-version artefact.
+  // A CHECK (col IN (...)) is printed differently by PostgreSQL 17 and 18 (cast placement), so it is compared by its MEANING: the column and the SET of allowed values.
+  const canon = (c) => {
+    const vals = [...c.definition.matchAll(/'([^']*)'::character varying/g)].map((x) => x[1]);
+    const col = /CHECK \(\(\(?(\w+)\)?::text = ANY/.exec(c.definition);
+    return c.type === 'c' && col && vals.length ? `c CHECK ${col[1]} IN {${[...new Set(vals)].sort().join(',')}}` : `${c.type} ${c.definition}`;
+  };
+  for (const c of s.constraints.filter((x) => x.type !== 'n')) m.set(`constraint:${c.table}.${c.name}`, canon(c));
   for (const i of s.indexes) m.set(`index:${i.table}.${i.name}`, i.definition);
   for (const q of s.sequences) m.set(`sequence:${q.name}`, JSON.stringify([q.type, q.start, q.increment, q.min, q.max, q.cycle]));
   for (const q of s.sequence_owners) m.set(`sequence_owner:${q.sequence}`, `${q.table}.${q.column}`);

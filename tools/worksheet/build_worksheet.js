@@ -84,7 +84,7 @@ const isLocal = ['localhost', '127.0.0.1'].includes(url.hostname);
       let imageId = null;
       if (x.image_data) { try { const buf = await sharp(x.image_data).rotate().resize(110, 110, { fit: 'inside', background: '#ffffff' }).jpeg({ quality: 70 }).toBuffer(); imageId = wb.addImage({ buffer: buf, extension: 'jpeg' }); embedded++; } catch { flags.unreadable++; } }
       imageIds.set(x.artwork_id, { imageId, note: imageId !== null ? 'embedded (stored image)' : x.image_data ? 'IMAGE UNREADABLE' : /^https?:/.test(x.image || '') ? 'URL only - not embedded' : 'NO IMAGE' });
-      if (!imageId) { if (/UNREADABLE/.test(imageIds.get(x.artwork_id).note)) {} else if (/URL/.test(imageIds.get(x.artwork_id).note)) flags.urlOnly++; else flags.noImage++; }
+      if (imageId === null) { if (/UNREADABLE/.test(imageIds.get(x.artwork_id).note)) {} else if (/URL/.test(imageIds.get(x.artwork_id).note)) flags.urlOnly++; else flags.noImage++; }
     }
     const im = imageIds.get(x.artwork_id); imgNote = im.note;
     ws.addRow([null, x.title, x.category, x.artwork_id, x.sku, x.size_label || '(no sizes)', x.size_id || '', x.status, x.public ? 'Yes' : 'No', x.created_at ? new Date(x.created_at).toISOString().slice(0, 10) : '',

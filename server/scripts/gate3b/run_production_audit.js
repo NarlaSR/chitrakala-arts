@@ -54,6 +54,7 @@ const FILES = [
   { file: 'preflight_readonly.sql', name: 'preflight', csv: false },
   { file: 'preservation_fingerprint.sql', name: 'fingerprint', csv: false },
   { file: 'public_unavailability_check.sql', name: 'public_unavailability', csv: false },
+  { file: 'content_placeholder_check.sql', name: 'content_flags', csv: false },
   { file: 'schema_snapshot_readonly.sql', name: 'schema', csv: false, raw: true },      // one JSON document, catalog metadata only
 ];
 const FORBIDDEN = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|VACUUM|REINDEX|REFRESH|CALL|LOCK|COMMENT|SECURITY|DO)\b/i;
