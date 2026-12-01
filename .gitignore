@@ -79,3 +79,5 @@ e2e/last-run.json
 # Gate 3B: isolated staging connection file (never committed)
 .env.staging*
 server/.env.staging*
+server/.env.production*
+.env.production*

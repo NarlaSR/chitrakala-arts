@@ -53,6 +53,8 @@ Computed with the same formulas as the baseline, restricted to rows **not** tagg
 
 **The mitigating fact.** Shipments, physical units, inspection, reservation and fulfilment already exist in the **currently deployed** production code (earlier ARCH-INV phases), and that code does not apply D6. Stock can therefore be recorded **before** the new release, so that at deployment every artwork that should be offered already has Available units.
 
+> **Correction (Gate A5, 2026-12-01):** step 3 below (recording stock with the currently deployed production code) is **withdrawn**. The deployed shipment screen accepts a sized artwork with no size (free-text Size ID), which creates units that can never be offered. Reconcile with the **new** application inside a maintenance window instead: see `ARCH-INV-10-gate-a5-production-assessment.md`, section E.
+
 **Recommended sequence (production, every step needing its own approval):**
 
 | # | Step | Type |
