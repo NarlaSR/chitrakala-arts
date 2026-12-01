@@ -54,6 +54,7 @@ const FILES = [
   { file: 'preflight_readonly.sql', name: 'preflight', csv: false },
   { file: 'preservation_fingerprint.sql', name: 'fingerprint', csv: false },
   { file: 'public_unavailability_check.sql', name: 'public_unavailability', csv: false },
+  { file: 'schema_snapshot_readonly.sql', name: 'schema', csv: false, raw: true },      // one JSON document, catalog metadata only
 ];
 const FORBIDDEN = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|VACUUM|REINDEX|REFRESH|CALL|LOCK|COMMENT|SECURITY|DO)\b/i;
 for (const f of FILES) {
@@ -83,10 +84,17 @@ fs.mkdirSync(outDir, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const prefix = rehearsal ? 'rehearsal' : 'production';
 for (const f of FILES) {
-  const r = psql([...(f.csv ? ['--csv'] : []), '-f', path.join(__dirname, f.file)]);
+  const r = psql([...(f.csv ? ['--csv'] : f.raw ? ['-A', '-t'] : []), '-f', path.join(__dirname, f.file)]);
   if (r.status !== 0) stop(`${f.file} failed: ${String(r.stderr).split('\n')[0]}`);
-  const out = path.join(outDir, `${prefix}_${f.name}_${stamp}.${f.csv ? 'csv' : 'txt'}`);
-  fs.writeFileSync(out, r.stdout);
+  const out = path.join(outDir, `${prefix}_${f.name}_${stamp}.${f.csv ? 'csv' : f.raw ? 'json' : 'txt'}`);
+  fs.writeFileSync(out, f.raw ? r.stdout.trim() : r.stdout);
   console.log(`Wrote ${out} (${r.stdout.split('\n').length - 1} lines)`);
+}
+// schema-only dump (DDL, no data): pg_dump reads inside a read-only snapshot; used to simulate the migration on a scratch copy of the REAL production schema
+if (has('schema-dump')) {
+  const dump = path.join(outDir, `${prefix}_schema_only_${stamp}.sql`);
+  const d = spawnSync(PSQL.replace('psql.exe', 'pg_dump.exe'), ['-s', '--no-owner', '--no-privileges', '-f', dump], { env, encoding: 'utf8' });
+  if (d.status !== 0) stop('pg_dump --schema-only failed: ' + String(d.stderr).split('\n')[0]);
+  console.log(`Wrote ${dump} (schema only, no data).`);
 }
 console.log('Done. Nothing was changed.');

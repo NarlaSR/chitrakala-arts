@@ -1,0 +1,6 @@
+{
+  "name": "chitrakala-worksheet-tool",
+  "private": true,
+  "description": "Builds the first-shipment reconciliation Excel worksheet (read-only database access). Separate from the application so exceljs never ships with it.",
+  "dependencies": { "exceljs": "^4.4.0" }
+}
