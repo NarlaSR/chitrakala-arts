@@ -12,7 +12,9 @@ const os = require('node:os');
 const path = require('node:path');
 
 const PROFILE = process.env.E2E_PROFILE || 'e2e';
-const CFG = PROFILE === 'retest'
+const CFG = PROFILE === 'staging'
+  ? { name: 'staging', front: 3200, back: 5200, state: path.join(os.homedir(), '.chitrakala-gate3b-staging'), db: 'railway' }
+  : PROFILE === 'retest'
   ? { name: 'retest', front: 3000, back: 5000, state: path.join(os.homedir(), '.chitrakala-gate3a-retest'), db: 'chitrakala_scratch_retest' }
   : { name: 'e2e', front: 3100, back: 5100, state: path.join(os.homedir(), '.chitrakala-gate3a-e2e'), db: 'chitrakala_scratch_e2e' };
 
@@ -28,6 +30,14 @@ function password() {
 }
 
 async function adminLogin() {
+  if (CFG.name === 'staging') {
+    // the local test backend uses a throwaway JWT secret kept in the state folder: sign a short-lived admin token locally, so no real
+    // staging admin password is ever needed or read
+    const secret = JSON.parse(fs.readFileSync(path.join(CFG.state, 'state.json'), 'utf8')).jwt;
+    const jwt = require(path.join(__dirname, '..', '..', 'server', 'node_modules', 'jsonwebtoken'));
+    const user = { id: 1, username: 'admin', role: 'admin' };
+    return { token: jwt.sign(user, secret, { expiresIn: '2h' }), user, at: Date.now() };
+  }
   const cache = path.join(CFG.state, 'e2e-token.json');
   try {
     const c = JSON.parse(fs.readFileSync(cache, 'utf8'));

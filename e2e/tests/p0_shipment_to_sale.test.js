@@ -11,9 +11,12 @@ const { launch, newPage, goto, shot } = require('../lib/browser');
 const { adminLogin, api } = require('../lib/env');
 const { connect, requireDisposable } = require('../lib/db');
 
+const TAG = process.env.E2E_TAG || 'E2E';
+const STAGING = process.env.E2E_PROFILE === 'staging';   // on staging nothing is ever deleted: synthetic rows stay, clearly tagged
+
 describe('P0 shipment creation through completed sale', () => {
   let browser; let token; let pool;
-  const S = { ref: `E2E-LIFE-${Date.now()}` };           // shared state across the ordered steps
+  const S = { ref: `${TAG}-LIFE-${Date.now()}` };           // shared state across the ordered steps
   before(async () => { requireDisposable(); browser = await launch(); token = (await adminLogin()).token; pool = connect(); });
   after(async () => { if (browser) await browser.close(); if (pool) await pool.end(); });
   const q = async (sql, p = []) => (await pool.query(sql, p)).rows;
@@ -34,8 +37,8 @@ describe('P0 shipment creation through completed sale', () => {
   };
 
   before(async () => {
-    S.sized = await mk('E2E Lifecycle Sized', { price: '3000', sizes: [{ size: 'Small', price: '1500' }, { size: 'Large', price: '3000' }] });
-    S.single = await mk('E2E Lifecycle Single', { price: '2000', sizes: [] });
+    S.sized = await mk(`${TAG} Lifecycle Sized`, { price: '3000', sizes: [{ size: 'Small', price: '1500' }, { size: 'Large', price: '3000' }] });
+    S.single = await mk(`${TAG} Lifecycle Single`, { price: '2000', sizes: [] });
     S.sizes = await q('SELECT id, size_label FROM artwork_sizes WHERE artwork_id = $1', [S.sized.id]);
     S.small = S.sizes.find((s) => s.size_label === 'Small'); S.large = S.sizes.find((s) => s.size_label === 'Large');
   });
@@ -65,12 +68,13 @@ describe('P0 shipment creation through completed sale', () => {
         if (sizeLabel) await page.selectOption('.asd-add-form select', { label: sizeLabel });
         await page.fill('.asd-add-form input[name=quantity]', String(qty));
         await page.click('button:has-text("Add to Shipment")');
-        await page.waitForTimeout(900);
+        await page.waitForSelector('button:has-text("Add to Shipment")', { timeout: 20000 });
+        await page.waitForTimeout(1500);
       };
       // a sized artwork without a size is refused and creates nothing
       const before = await snapshot();
-      await page.fill('.asd-add-form input[role=combobox]', 'E2E Lifecycle Sized');
-      await page.locator('.asd-picker-option', { hasText: 'E2E Lifecycle Sized' }).first().click();
+      await page.fill('.asd-add-form input[role=combobox]', `${TAG} Lifecycle Sized ${S.ref}`);
+      await page.locator('.asd-picker-option', { hasText: `${TAG} Lifecycle Sized ${S.ref}` }).first().click();
       await page.fill('.asd-add-form input[name=quantity]', '1');
       await page.click('button:has-text("Add to Shipment")');
       await page.waitForTimeout(700);
@@ -79,10 +83,11 @@ describe('P0 shipment creation through completed sale', () => {
       await page.click('.asd-picker-link').catch(() => {});
 
       await goto(page, `/ckk-secure-admin/shipments/${S.shipmentId}`);
-      await add('E2E Lifecycle Sized', 'Small', 2);
-      await add('E2E Lifecycle Sized', 'Large', 1);
-      await add('E2E Lifecycle Single', null, 1);
+      await add(`${TAG} Lifecycle Sized ${S.ref}`, 'Small', 2);
+      await add(`${TAG} Lifecycle Sized ${S.ref}`, 'Large', 1);
+      await add(`${TAG} Lifecycle Single ${S.ref}`, null, 1);
       await shot(page, 'P0-lifecycle', '02-manifest-and-units');
+      await page.waitForFunction(() => document.querySelectorAll('.asd-pi-table tbody tr').length === 4, null, { timeout: 20000 });   // a remote database answers more slowly
       assert.equal(await page.locator('.asd-pi-table tbody tr').count(), 4);
     });
     const u = await units();
@@ -126,10 +131,12 @@ describe('P0 shipment creation through completed sale', () => {
     assert.deepEqual(await snapshot(), snap2, 'the pending unit was NOT archived and the shipment is still DRAFT');
     assert.equal((await q('SELECT status FROM shipments WHERE id = $1', [side.id]))[0].status, 'DRAFT');
     // clean the side fixture so the lifecycle counts below stay exact
-    await q('DELETE FROM inventory_movements WHERE physical_inventory_id = ANY($1)', [sideUnits.map((x) => x.id)]);
-    await q('DELETE FROM physical_inventory WHERE shipment_id = $1', [side.id]);
-    await q('DELETE FROM shipment_items WHERE shipment_id = $1', [side.id]);
-    await q('DELETE FROM shipments WHERE id = $1', [side.id]);
+    if (!STAGING) {
+      await q('DELETE FROM inventory_movements WHERE physical_inventory_id = ANY($1)', [sideUnits.map((x) => x.id)]);
+      await q('DELETE FROM physical_inventory WHERE shipment_id = $1', [side.id]);
+      await q('DELETE FROM shipment_items WHERE shipment_id = $1', [side.id]);
+      await q('DELETE FROM shipments WHERE id = $1', [side.id]);
+    }
   });
 
   it('4. READY_TO_SHIP, SHIPPED (carrier required, dates), IN_TRANSIT, CUSTOMS, DELIVERED through the status control', async () => {
@@ -214,7 +221,7 @@ describe('P0 shipment creation through completed sale', () => {
       await page.selectOption('#request-size-select', String(idx));
       await page.click('[data-testid=request-button]');
       await page.locator('.request-cart-btn:visible').first().click();
-      await page.fill('.request-details-form input[type=text]', 'E2E Lifecycle Customer');
+      await page.fill('.request-details-form input[type=text]', `${TAG} Lifecycle Customer`);
       await page.fill('.request-details-form input[type=email]', 'lifecycle@example.invalid');
       await page.click('.request-details-form button[type=submit]');
       await page.waitForURL(/request-confirmation/, { timeout: 15000 });
@@ -269,7 +276,7 @@ describe('P0 shipment creation through completed sale', () => {
     const u = await units();
     assert.equal(u.length, 4, 'still exactly the four units that were manifested');
     assert.deepEqual(u.map((x) => x.status).sort(), ['AVAILABLE', 'AVAILABLE', 'INSPECTED', 'SOLD']);
-    const perArtwork = await q('SELECT artwork_id, count(*)::int n FROM physical_inventory WHERE artwork_id = ANY($1) GROUP BY artwork_id', [[S.sized.id, S.single.id]]);
+    const perArtwork = await q('SELECT artwork_id, count(*)::int n FROM physical_inventory WHERE artwork_id = ANY($1) AND shipment_id = $2 GROUP BY artwork_id', [[S.sized.id, S.single.id], S.shipmentId]);
     assert.deepEqual(Object.fromEntries(perArtwork.map((r) => [r.artwork_id, r.n])), { [S.sized.id]: 3, [S.single.id]: 1 });
     assert.equal((await q('SELECT count(*)::int n FROM shipments WHERE reference_number = $1', [S.ref]))[0].n, 1);
     const ship = (await q(`SELECT count(*) FILTER (WHERE movement_type = 'CREATED')::int c, count(*) FILTER (WHERE movement_type = 'SHIPPED')::int s, count(*) FILTER (WHERE movement_type = 'RECEIVED')::int r

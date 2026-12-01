@@ -8,6 +8,12 @@ const { Pool } = require(path.join(SERVER, 'node_modules', 'pg'));
 const { CFG } = require('./env');
 
 function connect() {
+  if (CFG.name === 'staging') {
+    const cfg = require(path.join(SERVER, 'node_modules', 'dotenv')).parse(require('node:fs').readFileSync(process.env.E2E_STAGING_CONFIG));
+    const su = new URL(cfg.DATABASE_URL);
+    if (su.hostname !== process.env.E2E_EXPECT_HOST || su.pathname.slice(1) !== (process.env.E2E_EXPECT_DB || 'railway') || su.hostname === process.env.E2E_DENY_HOST) throw new Error('refusing: not the verified staging target');
+    return new Pool({ connectionString: cfg.DATABASE_URL, ...(['localhost','127.0.0.1'].includes(su.hostname) ? {} : { ssl: { rejectUnauthorized: false } }) });
+  }
   const u = new URL(process.env.DATABASE_URL);
   if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname)) throw new Error('refusing: PostgreSQL host is not loopback');
   if (!/^chitrakala_scratch_[a-z0-9_]+$/.test(CFG.db)) throw new Error('refusing: not a scratch database');
