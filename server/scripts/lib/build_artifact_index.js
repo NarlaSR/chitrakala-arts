@@ -27,6 +27,8 @@ const RULES = [
   ['Backups', /\.backup\.json\.sha256$/, 'SHA-256 of the JSON backup with the same name', 'ARCH-INV-05 (historical)', RET.backup],
   ['Backups', /\.dump\.sha256$/, 'SHA-256 of the dump with the same name', 'Gate 3B A2', RET.backup],
   ['Worksheets', /reconciliation_worksheet.*\.xlsx$/, 'First-shipment reconciliation worksheet (46 real thumbnails; the owner fills it in)', 'Gate A5', 'Owner working file: never overwrite; keep through sign-off.'],
+  ['Reports', /^V3_size_id_reconciliation_report_.*\.md$/, 'Why 23 Size IDs changed, six-artwork old-to-new mapping for owner approval, SHIP-2026-001 reference findings', 'First-shipment reconciliation V3 to V4', RET.keepSignoff],
+  ['Reports', /^v3_refresh_report_.*\.json$/, 'V3 refresh report: what changed in production since V2 (IDs, titles, counts; no customer data)', 'First-shipment reconciliation V3', RET.keepSignoff],
   ['Worksheets', /^production_availability_impact_.*\.csv$/, 'Per artwork/size: which public In Stock items would show "Currently Unavailable"', 'Gate A5', RET.keepSignoff],
   ['Worksheets', /^production_reconciliation_template_.*\.csv$/, 'Reconciliation template (CSV) from the production audit', 'Gate A5', RET.keepSignoff],
   ['Worksheets', /^first-shipment-reconciliation-.*\.(csv|md)$/, 'Read-only KEEP / ADD_UNITS / REVIEW mapping report', 'First-shipment reconciliation', RET.keepSignoff],
