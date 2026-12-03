@@ -1,5 +1,7 @@
 # ARCH-INV-10 — Release-Readiness Matrix & Deployment Checklist
 
+> **2026-12-03:** the deployment sequence (section 5) and rollback considerations (section 6) are **superseded** by the [deployment runbook](ARCH-INV-10-deployment-runbook.md): B2 assessment, hosted staging plan, final W1–W15 and the non-destructive rollback procedures. The rest of this document remains as the historical evidence record.
+
 **Branch:** `feature/ARCH-INV-10-inventory-ops-hardening` · **Head when written:** `1b7d605` (CP2.6) · **Base:** the ARCH-INV-09 merge (`6bc5451`)
 **Status:** Local development complete and locally validated. **Not deployed. Not pushed. No staging or production access has occurred for this work.** Any SHIP-2026-001 or production counts quoted anywhere in these documents are **historical (last verified in August 2026), not current**.
 **Companions:** [Operations playbook](ARCH-INV-10-inventory-operations-playbook.md) · [Owner checklist](ARCH-INV-10-owner-checklist.md) · [Reconciliation plan](ARCH-INV-10-first-shipment-reconciliation-plan.md) · [Size-integrity audit plan](ARCH-INV-10-production-size-integrity-audit-plan.md)

@@ -45,6 +45,19 @@ Maintained by the owner (Sanjay Narla). Decisions recorded 2026-11-27 and 2026-1
   4. **Hand-carried** batches use the carrier field to state the method ("Hand-carried"); no tracking number, courier company, origin, destination or expected date is required or invented. The status chain (Shipped → In Transit → Customs → Delivered) is unchanged.
   Tests: `server/tests/arch_inv10_b1_historical_arrival.test.js`, `src/__tests__/b1HistoricalArrival.test.js`, `e2e/tests/p0_b1_historical_arrival.test.js`.
 
+- **2026-12-03 — rollback and correction policy for inventory records (owner, in writing).**
+  1. The targeted-removal rollback **CP4b is permanently withdrawn**: it deleted inventory movement history.
+  2. **Shipments, physical inventory units and inventory movements are never deleted** as a rollback or correction. Corrections use the audited workflows:
+     - a Draft shipment is cancelled with a reason (D3/D3b);
+     - a unit is archived or marked damaged with a reason;
+     - a mistyped arrival date is re-saved before the shipment is closed.
+  3. RESERVED or SOLD units are not archived until their order relationship has been resolved through the audited order workflow. The application has no transition from those states.
+  4. A code rollback must preserve data and respect frontend/backend compatibility (frontend first). It never reverses the schema migration or inventory writes.
+  5. A full database restore is a last resort for genuine corruption. It must first account for every change made since the backup.
+  6. Any destructive inventory cleanup needs a separate review and its own written approval.
+
+  Procedures: `docs/inventory-operations/ARCH-INV-10-deployment-runbook.md` section 5.
+
 ## 3. Details and conventions
 
 ### D1 / D1-Q
