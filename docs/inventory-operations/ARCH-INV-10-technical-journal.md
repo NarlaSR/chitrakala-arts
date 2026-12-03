@@ -2,6 +2,30 @@
 
 A dated record of what was done, found and decided, newest first. Facts only; policy lives in [`docs/BUSINESS_DECISIONS.md`](../BUSINESS_DECISIONS.md), procedures in the [deployment runbook](ARCH-INV-10-deployment-runbook.md). Generated artifacts (reports, evidence, backups) are outside Git under `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-INV-10\` ([locations](ARCH-INV-10-artifact-locations.md)).
 
+## 2026-12-03 — Hosted staging S1–S8 accepted
+
+- **Authorisation:** owner, "S1–S8 for HOSTED STAGING ONLY".
+- **Owner S0 checks done:** PR environments off, unique staging `JWT_SECRET`, test `INQUIRY_EMAIL`, Vercel Authentication, Hobby plans.
+- **Deployments:**
+  - Pushed `feature/ARCH-INV-10-inventory-ops-hardening` (`cfaef81`, no pull request).
+  - Railway staging and the protected Vercel Preview run `cfaef81`.
+  - `main` stayed `6bc5451`.
+- **Version and isolation:** staging fingerprint 401, production 404. Preview API traffic went to staging only. Images still load from production URLs stored in staging data (F1).
+- **S5 synthetic lifecycle:**
+  - shipment #26 `GATE3B-TEST-HOSTED-01`, departure unknown, Delivered 2026-11-09;
+  - PI #47/#48 Available;
+  - inquiry #24 with a USD quote;
+  - PI #47 reserved, fulfilled and SOLD; PI #48 Available;
+  - artwork hidden again.
+- **S6 preservation:** non-synthetic rows identical to S1; only the expected S5 rows were added.
+- **S7 rollback rehearsal:**
+  - Pushed `rollback/arch-inv-09-6bc5451` at `6bc5451` and switched staging to it: fingerprint 404, all records readable, database unchanged.
+  - Switched back to `cfaef81`: 401.
+  - Mixed new-frontend/old-backend shows misleading admin labels (F4), which confirms the frontend-first rollback order.
+  - Brief 502 during version switches (F3).
+- **Open:** owner to confirm the #24 e-mail reached only the staging test inbox.
+- **Details:** [hosted staging results](ARCH-INV-10-hosted-staging-results.md).
+
 ## 2026-12-03 — B2 deployment-safety assessment, final deployment plan
 
 **Inputs:**

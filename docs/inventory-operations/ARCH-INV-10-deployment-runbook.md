@@ -41,7 +41,9 @@ The deployment architecture is known and the isolation of the frontend and the s
 
 **Railway PR environments (S0-1):** enabled in Project Settings → Environments. When on, opening a pull request creates a temporary environment, and the docs don't say which variables it copies. A hard-coded production `DATABASE_URL` could then reach a PR backend. **Rule: no pull request is opened until S0-1 confirms PR environments are off** (or that no environment copies production variables). The branch is pushed without a pull request; the owner opens the PR later.
 
-## 3. Hosted staging plan (needs its own authorisation; not executed)
+## 3. Hosted staging plan
+
+> **Executed and accepted 2026-12-03** (owner authorisation for S1–S8). Results, findings F1–F7 and evidence: [ARCH-INV-10-hosted-staging-results.md](ARCH-INV-10-hosted-staging-results.md). The rollback branch `rollback/arch-inv-09-6bc5451` now exists on GitHub at `6bc5451`.
 
 **Goal:** the exact release commit running on Railway staging plus a matching Vercel Preview, both on staging services only, with one focused end-to-end smoke test. The 149 browser tests are **not** repeated.
 
