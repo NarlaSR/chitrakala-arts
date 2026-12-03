@@ -2,6 +2,7 @@ const { pool }  = require('./db');
 const { calculateUsdPrice, calculateLegacyUsdPrice } = require('./priceUtils');
 const { classifyAvailability } = require('./inventoryAvailability');
 const { normalizeSizesArray, labelKey } = require('./artworkSizes');
+const { toDateOnly: dateOnly } = require('./shipmentDates');
 
 // ─── Schema capability detection (migrate_arch_inv10_customer_pricing.sql) ───────────────────────
 // The customer-pricing migration is additive and may be applied before or after the code is deployed, so the
@@ -1657,10 +1658,12 @@ async function getReservationCandidatesForItem(orderId, itemId) {
   const result = await pool.query(
     `SELECT pi.id, pi.artwork_id, pi.artwork_size_id, pi.status,
             pi.condition_notes, pi.notes, pi.received_date, pi.inspected_date,
-            pi.source, a.title AS artwork_title, asz.size_label
+            pi.source, a.title AS artwork_title, asz.size_label,
+            s.delivered_date AS shipment_delivered_date
      FROM physical_inventory pi
      LEFT JOIN artworks a ON a.id = pi.artwork_id
      LEFT JOIN artwork_sizes asz ON asz.id = pi.artwork_size_id
+     LEFT JOIN shipments s ON s.id = pi.shipment_id
      WHERE pi.artwork_id = $1
        AND pi.status = 'AVAILABLE'
        AND pi.artwork_size_id IS NOT DISTINCT FROM $2
@@ -1714,7 +1717,7 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
 
     const { status, reference_number, source_location, destination_location,
             carrier, tracking_number, expected_ship_date, shipped_date,
-            delivered_date, cancellation_reason } = fields;
+            delivered_date, cancellation_reason, shipped_date_unknown } = fields;
     let notes = fields.notes;
 
     // Lock the shipment row and re-check its status inside the transaction: the route validated the
@@ -1732,7 +1735,12 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
     // date and moving INTO Delivered records the delivered date: the date the administrator supplies, otherwise the
     // day the transition is saved. Nothing is back-filled on records that already have a date or that are not
     // making that transition (legacy rows keep a blank date: it is shown as "Not recorded", never invented).
-    const capturesShipped = status === 'SHIPPED' && currentStatus !== 'SHIPPED';
+    // B1 (2026-12-02): when the administrator states that the departure date is unknown, the shipped date stays
+    // NULL (shown as "Not recorded"); the day of entry is never substituted. The route accepts the flag only on the
+    // transition into Shipped and never together with a shipped date.
+    const enteringShipped = status === 'SHIPPED' && currentStatus !== 'SHIPPED';
+    const departureUnknown = enteringShipped && shipped_date_unknown === true && !shipped_date;
+    const capturesShipped = enteringShipped && !departureUnknown;
     const capturesDelivered = status === 'DELIVERED' && currentStatus !== 'DELIVERED';
 
     const isCancelling = status === 'CANCELLED' && currentStatus !== 'CANCELLED';
@@ -1740,6 +1748,12 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
       // Audit line on the shipment itself (who / when / why), appended to any existing notes.
       const line = `Cancelled by ${username || 'unknown'} at ${new Date().toISOString()}: ${cancellation_reason}`;
       notes = locked.rows[0].notes ? `${locked.rows[0].notes}\n${line}` : line;
+    }
+    if (departureUnknown) {
+      // Audit line: who stated that the departure date is unknown, and when (the real time of entry).
+      const base = notes ?? locked.rows[0].notes;
+      const line = `Marked Shipped by ${username || 'unknown'} at ${new Date().toISOString()}: departure date unknown (not recorded)`;
+      notes = base ? `${base}\n${line}` : line;
     }
 
     const result = await client.query(
@@ -1824,13 +1838,17 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
           `INSERT INTO inventory_movements
              (physical_inventory_id, artwork_id, movement_type, quantity_change,
               reference_type, reference_id, notes, created_by)
-           VALUES ($1, $2, 'SHIPPED', 0, 'shipment', $3, 'Shipment marked SHIPPED', $4)`,
-          [row.id, row.artwork_id, String(id), username || null]
+           VALUES ($1, $2, 'SHIPPED', 0, 'shipment', $3, $4, $5)`,
+          [row.id, row.artwork_id, String(id),
+           departureUnknown ? 'Shipment marked SHIPPED (departure date unknown, not recorded)' : 'Shipment marked SHIPPED',
+           username || null]
         );
       }
     }
 
     // ARCH-INV-06: DELIVERED cascade — all IN_TRANSIT PI rows become RECEIVED.
+    // B1: received_date keeps its meaning (the time the receipt was RECORDED, never backdated). The historical arrival
+    // is the shipment's delivered_date (DATE), which the movement note states; the admin screens show both.
     if (status === 'DELIVERED' && currentStatus !== 'DELIVERED') {
       const piResult = await client.query(
         `UPDATE physical_inventory
@@ -1844,8 +1862,10 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
           `INSERT INTO inventory_movements
              (physical_inventory_id, artwork_id, movement_type, quantity_change,
               reference_type, reference_id, notes, created_by)
-           VALUES ($1, $2, 'RECEIVED', 0, 'shipment', $3, 'Shipment marked DELIVERED', $4)`,
-          [row.id, row.artwork_id, String(id), username || null]
+           VALUES ($1, $2, 'RECEIVED', 0, 'shipment', $3, $4, $5)`,
+          [row.id, row.artwork_id, String(id),
+           `Shipment marked DELIVERED (arrival date ${dateOnly(shipment.delivered_date) || 'not recorded'})`,
+           username || null]
         );
       }
     }
@@ -2080,6 +2100,9 @@ async function getPhysicalInventoryAdmin(shipmentId = null) {
            a.title AS artwork_title, a.sku AS artwork_sku,
            asz.size_label AS size_label,
            s.reference_number AS shipment_reference,
+           -- B1: the historical arrival date (the shipment's delivered date, DATE "YYYY-MM-DD"); pi.received_date is
+           -- the time the receipt was recorded.
+           s.delivered_date AS shipment_delivered_date,
            -- D6 eligibility context: a unit is offerable only for an exact size match (sized artwork) or with no size (unsized artwork).
            EXISTS (SELECT 1 FROM artwork_sizes z WHERE z.artwork_id = pi.artwork_id) AS artwork_has_sizes,
            a.status AS artwork_status, a.show_on_website AS artwork_show_on_website,

@@ -61,6 +61,35 @@ export const describeShipmentDate = (shipment, kind) => {
   return '—';
 };
 
+/**
+ * B1 (2026-12-02): the request body for a status change on the shipment detail screen.
+ * On the move into Shipped the departure is either a supplied date, the default (the server records today), or —
+ * when "Departure date unknown" is ticked — explicitly unknown: the shipped date then stays blank ("Not recorded").
+ */
+export const buildShipmentStatusFields = (form, currentStatus) => {
+  const fields = { status: form.status };
+  if (form.status === 'CANCELLED') fields.cancellation_reason = (form.cancellation_reason || '').trim();
+  if ((form.carrier || '').trim()) fields.carrier = form.carrier.trim();
+  const enteringShipped = form.status === 'SHIPPED' && currentStatus !== 'SHIPPED';
+  if (enteringShipped && form.shipped_date_unknown) fields.shipped_date_unknown = true;
+  else if (form.status === 'SHIPPED' && form.shipped_date) fields.shipped_date = form.shipped_date;
+  if (form.status === 'DELIVERED' && form.delivered_date) fields.delivered_date = form.delivered_date;
+  return fields;
+};
+
+/**
+ * B1: a unit's historical arrival date is its shipment's delivered date (a calendar date, shown as written).
+ * It is not the same as the unit's received_date, which is the moment the receipt was recorded in the system.
+ */
+export const describeUnitArrival = (unit) => formatCalendarDate(unit && unit.shipment_delivered_date) || '—';
+
+/** The moment an inventory event was recorded (a real timestamp), as a local date; blank -> "—". */
+export const formatRecordedDate = (value) => {
+  if (!value) return '—';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString();
+};
+
 // ── Wording for statuses that accept no further shipment changes (FIX-01) ────────────────────────
 // "Read-only" applies to the shipment record and its manifest. It does NOT stop work on the physical units: they can
 // still be inspected, marked damaged, recovered and archived under the inventory rules, so the message must say so.

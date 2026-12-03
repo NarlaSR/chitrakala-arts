@@ -129,9 +129,9 @@ DRAFT ──► READY_TO_SHIP ──► SHIPPED ──► IN_TRANSIT ──► C
 |---|---|---|
 | **DRAFT** | Add items, **remove items**, edit | — |
 | **READY_TO_SHIP** | Add items. **You can no longer remove items, and cannot go back to Draft** | — |
-| **SHIPPED** | Carrier name is **required** when you set this | Every unit still `PENDING_SHIPMENT` becomes `IN_TRANSIT` and a **SHIPPED** movement is recorded (only on the actual change, not on re-saves) |
+| **SHIPPED** | Carrier name is **required** when you set this (for a hand-carried batch write the method, e.g. "Hand-carried"; no tracking number is needed). Shipped date: give it, leave it blank (today is recorded), or tick **"Departure date unknown"** (B1, 2026-12-02) — the date then stays blank and is shown as "Not recorded" | Every unit still `PENDING_SHIPMENT` becomes `IN_TRANSIT` and a **SHIPPED** movement is recorded (only on the actual change, not on re-saves). With "Departure date unknown" the shipment notes and each SHIPPED movement record who stated it and when |
 | **IN_TRANSIT**, **CUSTOMS** | Informational. You must pass through both, in order, to reach Delivered | — |
-| **DELIVERED** | Optional delivered date | Every unit still `IN_TRANSIT` becomes `RECEIVED`, with a received date, and a **RECEIVED** movement is recorded |
+| **DELIVERED** | Optional delivered date = the **arrival date** (may be a past date; accepted after an unknown departure; never before a known departure) | Every unit still `IN_TRANSIT` becomes `RECEIVED`, with a received date (**the moment the receipt is recorded**, never backdated), and a **RECEIVED** movement noting the arrival date is recorded. Screens show "Arrived" (the shipment's delivered date) and "Receipt recorded" separately |
 | **CLOSED** | — | Allowed by the server after Delivered, but **not offered in the Shipments screen today** |
 | **CANCELLED** | — | **Units are not changed.** Remove draft items *before* cancelling, or the `PENDING_SHIPMENT` units remain in the inventory list |
 
@@ -329,7 +329,8 @@ These are not hidden defects; plan around them.
 | Source and destination text | Yes | Shipment | Free text; SHIP-2026-001 was created as *Chitrakala Sanskriti / India* → *Sainar Chitrakala Ventures / USA* |
 | Expected ship date | Yes | Shipment | |
 | Carrier | Yes | Entered when setting **Shipped** | Required |
-| Delivered date | Optional | When setting **Delivered** | |
+| Shipped (departure) date | Optional | When setting **Shipped** | Blank = today, unless "Departure date unknown" is ticked (then "Not recorded") |
+| Delivered date | Optional | When setting **Delivered** | The historical arrival date; shown per unit as "Arrived" |
 | Status history of each piece | Yes | Inventory Movements | Who/when for create, ship, receive, inspect |
 | Contents: artwork title, **size label**, **quantity**, item notes | Yes | Shipment manifest | SKU shown only if the artwork has one (hidden artworks usually do not) |
 | Artwork descriptive data (description, dimensions, materials) | Yes | Catalog | Descriptive, **not** customs-validated |

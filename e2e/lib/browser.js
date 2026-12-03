@@ -13,8 +13,8 @@ async function launch() {
 }
 
 /** A fresh browser context at a viewport; optionally signed in as the throwaway admin (token injected, no UI login). */
-async function newPage(browser, { width = 1440, height = 900, admin = false, geo = null } = {}) {
-  const context = await browser.newContext({ viewport: { width, height }, ignoreHTTPSErrors: true });
+async function newPage(browser, { width = 1440, height = 900, admin = false, geo = null, timezoneId = undefined } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, ignoreHTTPSErrors: true, ...(timezoneId ? { timezoneId } : {}) });
   const consoleErrors = []; const failedRequests = [];
   if (admin) {
     const { token, user } = await adminLogin();

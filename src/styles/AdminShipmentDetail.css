@@ -165,6 +165,17 @@
   border-color: var(--primary-color, #8b4513);
 }
 
+/* B1: "Departure date unknown" option next to the shipped date */
+.asd-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  color: var(--text-dark, #2c2c2c);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 .asd-input:disabled {
   background: #f5f5f5;
   color: #999;

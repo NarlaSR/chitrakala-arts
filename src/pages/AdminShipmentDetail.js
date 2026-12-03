@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
 import ArtworkSearchSelect from '../components/ArtworkSearchSelect';
-import { isTerminalShipment, getShipmentStatusOptions, describeShipmentDate, getShipmentLockedMessage, READY_TO_SHIP_MANIFEST_NOTE } from '../utils/shipmentStatus';
+import { isTerminalShipment, getShipmentStatusOptions, describeShipmentDate, getShipmentLockedMessage, READY_TO_SHIP_MANIFEST_NOTE, buildShipmentStatusFields } from '../utils/shipmentStatus';
 import { getPiTransitions } from '../utils/physicalInventoryTransitions';
 import '../styles/AdminShipmentDetail.css';
 
@@ -153,13 +153,7 @@ const AdminShipmentDetail = () => {
     }
     setStatusSubmitting(true);
     try {
-      const fields = { status: statusForm.status };
-      if (statusForm.status === 'CANCELLED') fields.cancellation_reason = statusForm.cancellation_reason.trim();
-      if (statusForm.carrier.trim()) fields.carrier = statusForm.carrier.trim();
-      if (statusForm.status === 'SHIPPED' && statusForm.shipped_date) fields.shipped_date = statusForm.shipped_date;
-      if (statusForm.status === 'DELIVERED' && statusForm.delivered_date) {
-        fields.delivered_date = statusForm.delivered_date;
-      }
+      const fields = buildShipmentStatusFields(statusForm, shipment?.status);
       const updated = await inventoryAPI.updateShipment(id, fields);
       setShipment(prev => ({ ...prev, ...updated }));
       setStatusSuccess(`Status updated to ${STATUS_LABELS[updated.status]}.`);
@@ -422,7 +416,7 @@ const AdminShipmentDetail = () => {
                   disabled={statusSubmitting}
                 />
               )}
-              {statusForm.status === 'SHIPPED' && shipment.status !== 'SHIPPED' && (
+              {statusForm.status === 'SHIPPED' && shipment.status !== 'SHIPPED' && !statusForm.shipped_date_unknown && (
                 <input
                   className="asd-input"
                   type="date"
@@ -432,6 +426,18 @@ const AdminShipmentDetail = () => {
                   onChange={(e) => setStatusForm(prev => ({ ...prev, shipped_date: e.target.value }))}
                   disabled={statusSubmitting}
                 />
+              )}
+              {statusForm.status === 'SHIPPED' && shipment.status !== 'SHIPPED' && (
+                <label className="asd-checkbox-label" title="Leaves the shipped date blank (shown as Not recorded) instead of recording today">
+                  <input
+                    type="checkbox"
+                    aria-label="Departure date unknown"
+                    checked={!!statusForm.shipped_date_unknown}
+                    onChange={(e) => setStatusForm(prev => ({ ...prev, shipped_date_unknown: e.target.checked, shipped_date: '' }))}
+                    disabled={statusSubmitting}
+                  />
+                  {' '}Departure date unknown
+                </label>
               )}
               {statusForm.status === 'DELIVERED' && shipment.status !== 'DELIVERED' && (
                 <input
@@ -621,7 +627,7 @@ const AdminShipmentDetail = () => {
                     <th>PI ID</th>
                     <th>Artwork</th>
                     <th>Status</th>
-                    <th>Received</th>
+                    <th title="When the receipt was recorded in the system. The arrival date is the shipment's Delivered date.">Receipt recorded</th>
                     <th>Inspected</th>
                     <th>Condition Notes</th>
                     <th>Actions</th>

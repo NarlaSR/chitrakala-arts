@@ -7,6 +7,7 @@ import { getNoCandidatesMessage, isMadeToOrderItem, MADE_TO_ORDER_NOTE } from '.
 import { formatPrice } from '../utils/priceUtils';
 import { getRequestTimeAvailability, getCatalogStatusLabel } from '../utils/orderAvailability';
 
+import { formatCalendarDate, formatRecordedDate } from '../utils/shipmentStatus';
 import '../styles/AdminOrderRequests.css';
 
 const QUOTE_BASIS_LABELS = { INR_BASE: 'India (INR)', USD_BASE: 'USA (USD)', USD_INTL_15: 'International (USD + 15%)' };
@@ -605,9 +606,14 @@ const AdminOrderRequests = () => {
                                                         {pi.condition_notes && (
                                                           <span className="or-inv-candidate-notes">{pi.condition_notes}</span>
                                                         )}
+                                                        {formatCalendarDate(pi.shipment_delivered_date) && (
+                                                          <span className="or-inv-candidate-date">
+                                                            Arrived: {formatCalendarDate(pi.shipment_delivered_date)}
+                                                          </span>
+                                                        )}
                                                         {pi.received_date && (
                                                           <span className="or-inv-candidate-date">
-                                                            Received: {new Date(pi.received_date).toLocaleDateString()}
+                                                            Receipt recorded: {formatRecordedDate(pi.received_date)}
                                                           </span>
                                                         )}
                                                       </li>

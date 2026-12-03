@@ -46,4 +46,36 @@ function validateShipmentDates(body, current = {}) {
   return { ok: true, fields };
 }
 
-module.exports = { isRealDate, toDateOnly, validateShipmentDates };
+/**
+ * B1 (2026-12-02): validates the "departure date unknown" flag of a shipment PATCH.
+ *  - optional; when present it must be a boolean
+ *  - true is accepted only on the transition INTO Shipped, and never together with a shipped date (supplied now or
+ *    already stored on the shipment)
+ *    (the departure is either known and given, or unknown and left blank — never both, never the day of entry)
+ * @returns {{ ok: true, unknown: boolean } | { ok: false, error: string, code: string }}
+ */
+function validateDepartureUnknown(body, nextStatus, currentStatus, currentShippedDate = null) {
+  const raw = body.shipped_date_unknown;
+  if (raw === undefined || raw === null || raw === false) return { ok: true, unknown: false };
+  if (raw !== true) {
+    return { ok: false, error: 'shipped_date_unknown must be true or false', code: 'INVALID_DEPARTURE_FLAG' };
+  }
+  if (nextStatus !== 'SHIPPED' || currentStatus === 'SHIPPED') {
+    return {
+      ok: false,
+      error: 'An unknown departure date can only be stated when the shipment is being marked Shipped',
+      code: 'DEPARTURE_UNKNOWN_NOT_APPLICABLE',
+    };
+  }
+  const shipped = body.shipped_date;
+  if ((shipped !== undefined && shipped !== null && shipped !== '') || toDateOnly(currentShippedDate)) {
+    return {
+      ok: false,
+      error: 'Give either the shipped date or "departure date unknown", not both',
+      code: 'DEPARTURE_DATE_CONFLICT',
+    };
+  }
+  return { ok: true, unknown: true };
+}
+
+module.exports = { isRealDate, toDateOnly, validateShipmentDates, validateDepartureUnknown };

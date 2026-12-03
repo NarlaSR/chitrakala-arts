@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
 import InventoryAlertsPanel from '../components/InventoryAlertsPanel';
 import { getUnitOfferability, summariseAvailable, OFFERABILITY_LABELS, OFFERABILITY_HELP } from '../utils/unitEligibility';
+import { describeUnitArrival, formatRecordedDate } from '../utils/shipmentStatus';
 import '../styles/AdminPhysicalInventory.css';
 
 const PI_STATUSES = [
@@ -194,7 +195,8 @@ const AdminPhysicalInventory = () => {
                   <th>Size</th>
                   <th>Status</th>
                   <th>Shipment</th>
-                  <th>Received</th>
+                  <th title="The shipment's delivered date: when the unit actually arrived">Arrived</th>
+                  <th title="When the receipt was recorded in the system">Receipt recorded</th>
                   <th>Inspected</th>
                   <th>Source</th>
                   <th>Notes</th>
@@ -228,11 +230,8 @@ const AdminPhysicalInventory = () => {
                       })()}
                     </td>
                     <td>{item.shipment_reference || '—'}</td>
-                    <td className="pi-td-date">
-                      {item.received_date
-                        ? new Date(item.received_date).toLocaleDateString()
-                        : '—'}
-                    </td>
+                    <td className="pi-td-date">{describeUnitArrival(item)}</td>
+                    <td className="pi-td-date">{formatRecordedDate(item.received_date)}</td>
                     <td className="pi-td-date">
                       {item.inspected_date
                         ? new Date(item.inspected_date).toLocaleDateString()

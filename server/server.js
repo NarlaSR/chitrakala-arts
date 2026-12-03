@@ -14,7 +14,7 @@ const { evaluateSkipDbInit } = require('./startupOptions');
 const db = require('./dbQueries');
 const { parseShipmentItemInput } = require('./shipmentItemInput');
 const { SHIPMENT_TRANSITION_MAP, TERMINAL_SHIPMENT_STATUSES, allowedNextShipmentStatuses } = require('./shipmentTransitions');
-const { validateShipmentDates } = require('./shipmentDates');
+const { validateShipmentDates, validateDepartureUnknown } = require('./shipmentDates');
 const { parseMovementFilters } = require('./inventoryMovementFilters');
 const { parseSizesPayload } = require('./artworkSizes');
 const { resolveOrderItemSize } = require('./orderRequestItems');
@@ -2651,14 +2651,22 @@ app.patch('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'carrier is required when marking shipment SHIPPED' });
     }
 
-    // FIX-02: dates must be real calendar dates, and a delivery cannot precede the shipment.
+    // B1: "departure date unknown" keeps the shipped date blank instead of stamping the day of entry.
+    const departure = validateDepartureUnknown(rest, status, current.status, current.shipped_date);
+    if (!departure.ok) return res.status(400).json({ error: departure.error, code: departure.code });
+    delete rest.shipped_date_unknown;
+
+    // FIX-02: dates must be real calendar dates, and a delivery cannot precede the shipment (checked only when
+    // both dates are known: a delivery after an unknown departure is accepted).
     const dates = validateShipmentDates(rest, current);
     if (!dates.ok) return res.status(400).json({ error: dates.error, code: dates.code });
     for (const k of ['expected_ship_date', 'shipped_date', 'delivered_date']) delete rest[k];
 
     const username = req.user?.username || null;
     const shipment = await db.updateShipmentAdmin(
-      id, { status, carrier, ...rest, ...dates.fields, cancellation_reason: cancellationReason }, username, current.status
+      id,
+      { status, carrier, ...rest, ...dates.fields, cancellation_reason: cancellationReason, shipped_date_unknown: departure.unknown },
+      username, current.status
     );
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
     res.json({ ...shipment, allowed_next_statuses: allowedNextShipmentStatuses(shipment.status) });
