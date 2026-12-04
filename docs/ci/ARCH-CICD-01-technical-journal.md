@@ -1,0 +1,91 @@
+# ARCH-CICD-01 — CI/CD technical journal
+
+Public, non-sensitive record of the CI/CD work. The security assessment and any finding that concerns credentials are kept
+outside the repository (artifact folder `Claude-Testing\ARCH-CICD-01\Reports`), as decided by the owner on 2026-12-04.
+
+## Phase 1 — pull-request CI (checks only)
+
+**Status:** implemented and validated locally on branch `ci/ARCH-CICD-01-p1` (2026-12-04). Not pushed, no pull request,
+not merged. Hosted settings (GitHub, Railway, Vercel) unchanged.
+
+### What it is
+
+`.github/workflows/ci.yml` runs on pull requests, pushes and manual runs. Three jobs, all on `ubuntu-latest` with Node 22:
+
+| Job | Steps |
+|---|---|
+| `guards` | guard self-test; every test file classified; no env files, dumps, backups, keys or credential files tracked; secret scan of the current files and of every commit in the pull request or push; `node --check` of every server, e2e and tooling file |
+| `backend` | `npm ci --ignore-scripts` in `server/`; the database-free backend suites under a no-database guard; results check |
+| `frontend` | `npm ci --ignore-scripts`; the Jest suites; results check; `npm run build` (not uploaded, not deployed) |
+
+### What it deliberately does not do
+
+- **No deployment.** No deploy step, platform CLI, deploy hook or webhook. The workflow has no secrets: the only token is
+  GitHub's own `GITHUB_TOKEN`, limited to `contents: read` (top-level `permissions: {}`). Checkout does not keep the token.
+- **No database.** Database suites are listed in the manifest as not run in Phase 1. The database-free suites run with
+  `.github/ci/no-db-guard.cjs` preloaded into every Node process: loading a PostgreSQL client, opening any TCP connection
+  (loopback included) or having `DATABASE_URL`/`PG*` set fails the test.
+- **No runtime change.** Node 22 is pinned in the workflow only. `package.json`, `engines`, `.nvmrc`, `server/railway.json`
+  and the Vercel project are unchanged, so the hosted runtimes are not affected.
+- Actions are pinned to full commit SHAs (`actions/checkout` v7.0.1, `actions/setup-node` v7.2.0).
+
+### Files
+
+| File | Purpose |
+|---|---|
+| `.github/workflows/ci.yml` | the workflow |
+| `.github/ci/test-manifest.json` | classification of every tracked test file: run in CI, or not in Phase 1 with the reason |
+| `.github/ci/check-test-results.cjs` | fails on a skipped, todo, failed or missing test, a suite that did not run, an unexpected suite, or an unclassified test file |
+| `.github/ci/node-test-json-reporter.mjs` | `node:test` reporter that records every test result for the check above |
+| `.github/ci/no-db-guard.cjs` | proves the backend CI suites use no database and no network |
+| `.github/ci/check-tracked-files.cjs` | fails on tracked env files, database dumps/backups (by name, and PostgreSQL archives by content), keys, certificates and credential files |
+| `.github/ci/scan-secrets.cjs` | offline secret scan; prints rule, location and an 8-character fingerprint, never the value |
+| `.github/ci/security-allowlist.json` | reviewed exceptions, each with a reason; tracked-file exceptions are pinned to the exact file version or allowed keys |
+| `.github/ci/check-syntax.cjs` | `node --check` of every tracked Node file outside `src/` |
+| `.github/ci/self-test.cjs` | plants each kind of problem in a throw-away repository and proves every guard fails on it, without printing the planted values |
+
+### Test classification (Phase 1)
+
+- **Backend, run in CI (3):** `arch_inv10_startup_options`, `gate3b_schema_diff_constraint_canon`, `gate3b_usd_tiered_pricing`.
+  Verified database-free by reading each suite and its imports and by running them under the no-database guard.
+- **Backend, not in Phase 1 (15):** every other `server/tests` suite connects to PostgreSQL (directly or by starting the
+  backend). Phase 2 runs them against a disposable CI database once each has a fail-closed scratch-database guard.
+- **Frontend, run in CI (9):** all `src/__tests__` suites.
+- **Browser, not in Phase 1 (11):** `e2e/tests` (Playwright, need a running backend on a scratch database).
+
+### Adding or changing tests
+
+A new test file fails CI until it is added to `.github/ci/test-manifest.json`. A test marked `skip` or `todo` fails CI;
+remove the marker or delete the test instead.
+
+### Reviewed exceptions
+
+Two pre-existing tracked files are allowed, each pinned: the root `.env` (frontend build settings; only
+`REACT_APP_API_URL` and `PORT` may appear) and one historical database archive under `server/dbMigration/` (any change
+fails CI; its removal follows a separately reviewed cleanup plan). One documentation placeholder is allowlisted in the
+secret scan by fingerprint.
+
+### Journal
+
+- **2026-12-04 — Phase 1 implemented locally.** Branch `ci/ARCH-CICD-01-p1` created from `f4bfde8`.
+- **2026-12-04 — local validation, clean worktree.** Every workflow step was run in a fresh Git worktree (no
+  `node_modules`, no untracked env files), Node v22.23.1, npm 10.9.8, `CI=true`, no `DATABASE_URL`/`PG*` set. All 12
+  steps passed:
+
+  | Step | Result |
+  |---|---|
+  | Guard self-test | 22/22 (every guard fails on its planted problem; no planted value printed) |
+  | Test classification | 38 tracked test files, 38 classified (backend CI 3, backend not in Phase 1 15, frontend 9, browser 11) |
+  | Tracked files | 366 checked, 2 reviewed exceptions, no violation |
+  | Secret scan | 348 text files and the 6 commits not yet on `main`: no finding (1 allowlisted placeholder) |
+  | Syntax | 87 files (`.github` 7, `e2e` 15, `server` 58, `tools` 7) |
+  | Backend install | `npm ci --ignore-scripts`: 178 packages |
+  | Backend tests | 37/37 in 3 suites (16 + 9 + 12); 0 failed, 0 skipped, 0 todo, 0 cancelled; under the no-database guard |
+  | Frontend install | `npm ci --ignore-scripts`: 1306 packages |
+  | Frontend tests | 130/130 in 9 suites; 0 pending, 0 todo, 0 failed |
+  | Production build | passed with `CI=true` (warnings would fail it) |
+
+  Node 22 compatibility: every dependency that declares an `engines.node` range (864 frontend, 132 server) accepts 22.23.1.
+  The first local attempt failed before any test ran, because of a copy error in the local harness. It was fixed and rerun;
+  the log is kept with the evidence. The self-test also caught a scanner bug during development: a placeholder-host rule was
+  too broad. It was fixed before this run.

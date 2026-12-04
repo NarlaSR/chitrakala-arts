@@ -1,0 +1,25 @@
+{
+  "_comment": "ARCH-CICD-01 Phase 1. Exceptions for check-tracked-files.cjs and scan-secrets.cjs. Every entry needs a reason. A tracked-file exception is pinned to the exact Git blob (or, for an env file, to its allowed keys), so any change to the file fails CI until it is reviewed again.",
+  "trackedFiles": [
+    {
+      "path": ".env",
+      "rule": "env-file",
+      "allowedKeys": ["REACT_APP_API_URL", "PORT"],
+      "reason": "Pre-existing frontend build settings (public API address and local port); no secrets. Any other key fails CI."
+    },
+    {
+      "path": "server/dbMigration/chitrakala_arts_backup_2026_02_17.backup",
+      "rule": "database-dump",
+      "blob": "a49c664f9d6d22328e674780e134d3f37f16f914",
+      "reason": "Pre-existing file. Its removal follows a separately reviewed cleanup plan; until then it must not change."
+    }
+  ],
+  "secretFindings": [
+    {
+      "rule": "resend-api-key",
+      "path": "docs/orders/ORD-04-admin-owner-email-notification-results.md",
+      "fingerprint": "17423788",
+      "reason": "Fabricated placeholder made of plain words, documented in the same table row as fake; the provider rejected it."
+    }
+  ]
+}

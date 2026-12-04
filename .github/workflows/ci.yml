@@ -1,0 +1,110 @@
+# ARCH-CICD-01 Phase 1: pull-request CI. Checks only.
+# - No deployment: no deploy step, no platform CLI, no deploy hook, no secrets of any kind (only the read-only GITHUB_TOKEN).
+# - No database: the backend job runs only the database-free suites, under a guard that fails on any PostgreSQL client or TCP use.
+# - Node 22 is pinned here only. package.json, engines, .nvmrc and the Railway/Vercel runtime are not changed.
+# - Every test file is classified in .github/ci/test-manifest.json; a skipped, todo or missing test fails the run.
+name: CI
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  guards:
+    name: Repository guards (self-test, test classification, tracked files, secrets, server syntax)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the secret scan reads every commit of the pull request or push
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: node --version
+      - name: Guard self-test (each guard must fail on a planted problem)
+        run: node .github/ci/self-test.cjs
+      - name: Every test file is classified
+        run: node .github/ci/check-test-results.cjs --classification
+      - name: No environment files, database dumps, backups, keys or credential files
+        run: node .github/ci/check-tracked-files.cjs
+      - name: Secret scan (current files and every commit of this pull request or push)
+        run: node .github/ci/scan-secrets.cjs --tree --ci-range
+      - name: Server syntax
+        run: node .github/ci/check-syntax.cjs
+
+  backend:
+    name: Backend tests (database-free suites only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: node --version
+      - name: Install server dependencies from the lockfile (install scripts disabled)
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the database-free suites under the no-database guard
+        env:
+          NODE_OPTIONS: --require "${{ github.workspace }}/.github/ci/no-db-guard.cjs"
+        run: |
+          node --test --test-concurrency=1 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=./.github/ci/node-test-json-reporter.mjs --test-reporter-destination="$RUNNER_TEMP/backend.jsonl" \
+            $(node -p "require('./.github/ci/test-manifest.json').backend.ci.join(' ')")
+      - name: Every expected suite ran; nothing skipped, todo or failed
+        if: ${{ !cancelled() }}
+        run: node .github/ci/check-test-results.cjs --backend "$RUNNER_TEMP/backend.jsonl"
+
+  frontend:
+    name: Frontend tests and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: node --version
+      - name: Install dependencies from the lockfile (install scripts disabled)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the frontend tests
+        run: npx react-scripts test --watchAll=false --ci --json --outputFile="$RUNNER_TEMP/frontend.json"
+      - name: Every expected suite ran; nothing skipped, todo or failed
+        if: ${{ !cancelled() }}
+        run: node .github/ci/check-test-results.cjs --frontend "$RUNNER_TEMP/frontend.json"
+      - name: Production build (not deployed, not uploaded)
+        run: npm run build
