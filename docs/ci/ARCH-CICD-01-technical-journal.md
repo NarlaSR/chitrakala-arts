@@ -132,3 +132,20 @@ secret scan by fingerprint.
       fails 3 tests in a UTC process and in an Asia/Kolkata process. Before the fix it would have passed in UTC.
   - **Local tooling note:** Git Bash on Windows drops IANA `TZ` values before Node starts, so local runs set the zone
     through a Node launcher. CI on Linux sets `TZ` directly.
+  - **Correction:** an earlier local note said the original suite passed "under India time". That run never received the
+    zone, for the reason above.
+- **2026-12-04 — verified on GitHub (PR #34, head `14d621d`).** Push run `47436715631` and pull-request run `47436725143`
+  both succeeded on GitHub-hosted runners (Node v22.23.5). The token was `Contents: read` and `Metadata: read` only.
+  - **Guards:** self-test 26/26; 37/37 test files classified; 358 tracked files; the PR's 4 commits secret-scanned;
+    81 files syntax-checked.
+  - **Backend:** 28/28 in 2 suites; 0 skipped, todo or cancelled.
+  - **Frontend:** 131/131 in each of UTC (offset 0), America/New_York (+300) and Asia/Kolkata (−330). Each zone was verified
+    by the results check; 0 pending, todo or failed.
+  - **Production build:** compiled successfully.
+  - **Logs:** no secret values.
+  - **Deployments:** one protected Vercel Preview per push (unauthenticated requests are redirected to the Vercel login);
+    no Railway deployment.
+- **2026-12-04 — pre-merge deployment gate.** The merge is held for an owner decision on hosting settings.
+  - Confirmed: the live backend's automatic deploys are disabled, and Vercel production domain auto-assignment is disabled
+    (a merge creates only a staged production build).
+  - Open: one other hosting service deploys automatically from `main`.
