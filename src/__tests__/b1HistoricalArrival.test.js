@@ -50,10 +50,37 @@ describe('B1 status request body', () => {
   });
 });
 
-describe('B1 dates on screen', () => {
-  const realTZ = process.env.TZ;
-  afterEach(() => { process.env.TZ = realTZ; });
+// Time zones (ARCH-CICD-01, 2026-12-04). Jest gives every test file its own copy of process.env, so assigning
+// process.env.TZ inside a test never reaches Node's clock: only the zone the process started in is in effect. These checks
+// therefore run the real helper in a NEW Node process whose TZ is set before it starts, and prove the zone was applied by
+// its UTC offset. The UTC-12 demonstration also uses Intl with an explicit timeZone. CI additionally runs this whole suite
+// in processes started in UTC, America/New_York and Asia/Kolkata.
+const { spawnSync } = require('child_process');
+const path = require('path');
+const { pathToFileURL } = require('url');
 
+const HELPER_URL = pathToFileURL(path.join(__dirname, '..', 'utils', 'shipmentStatus.js')).href;
+// Date#getTimezoneOffset on 2026-11-09 (minutes behind UTC) for each zone: the proof that the child really ran there.
+const ZONE_OFFSETS = { 'Pacific/Kiritimati': -840, 'Asia/Kolkata': -330, UTC: 0, 'America/Los_Angeles': 480, 'Etc/GMT+12': 720 };
+const CALENDAR_DATES = ['2026-11-09', '2026-11-07', '2027-01-01'];
+
+/** Runs formatCalendarDate / describeUnitArrival in a fresh Node process started in `tz`. */
+function inZone(tz, dates) {
+  const code = `import(${JSON.stringify(HELPER_URL)}).then((m) => process.stdout.write(JSON.stringify({
+    offset: new Date(Date.UTC(2026, 10, 9)).getTimezoneOffset(),
+    naiveDay: new Date('2026-11-09').getDate(),
+    rows: ${JSON.stringify(dates)}.map((v) => {
+      const [y, mo, d] = v.split('-').map(Number);
+      return { value: v, shown: m.formatCalendarDate(v), arrival: m.describeUnitArrival({ shipment_delivered_date: v }),
+        expected: new Date(y, mo - 1, d).toLocaleDateString(), naive: new Date(v).toLocaleDateString() };
+    }),
+  })))`;
+  const r = spawnSync(process.execPath, ['-e', code], { env: { ...process.env, TZ: tz }, encoding: 'utf8', timeout: 20000 });
+  if (r.status !== 0 || !r.stdout) throw new Error(`child process in ${tz} failed (${r.status}): ${String(r.stderr).slice(0, 500)}`);
+  return JSON.parse(r.stdout);
+}
+
+describe('B1 dates on screen', () => {
   test('an unknown departure is "Not recorded" once shipped; the arrival shows its calendar date', () => {
     const s = { status: 'DELIVERED', shipped_date: null, delivered_date: '2026-11-09' };
     expect(describeShipmentDate(s, 'shipped')).toBe('Not recorded');
@@ -61,18 +88,36 @@ describe('B1 dates on screen', () => {
     expect(describeShipmentDate({ status: 'CLOSED', shipped_date: null }, 'shipped')).toBe('Not recorded');
   });
 
-  test.each(['Pacific/Kiritimati', 'Etc/GMT+12', 'UTC', 'Asia/Kolkata', 'America/Los_Angeles'])(
-    'arrival dates never shift across the date line (%s)', (tz) => {
-      process.env.TZ = tz;
-      const expected = new Date(2026, 10, 9).toLocaleDateString();
-      expect(formatCalendarDate('2026-11-09')).toBe(expected);
-      expect(describeUnitArrival({ shipment_delivered_date: '2026-11-09' })).toBe(expected);
-      expect(describeUnitArrival({ shipment_delivered_date: '2026-11-07' })).toBe(new Date(2026, 10, 7).toLocaleDateString());
+  test('in this process too, the arrival shows its calendar date (whatever zone the test run started in)', () => {
+    expect(formatCalendarDate('2026-11-09')).toBe(new Date(2026, 10, 9).toLocaleDateString());
+    expect(describeUnitArrival({ shipment_delivered_date: '2026-11-09' })).toBe(new Date(2026, 10, 9).toLocaleDateString());
+    expect(describeUnitArrival({ shipment_delivered_date: '2026-11-07' })).toBe(new Date(2026, 10, 7).toLocaleDateString());
+  });
+
+  test.each(Object.keys(ZONE_OFFSETS))(
+    'arrival dates never shift across the date line (%s, separate process started in that zone)', (tz) => {
+      const r = inZone(tz, CALENDAR_DATES);
+      expect(r.offset).toBe(ZONE_OFFSETS[tz]); // the zone really applied
+      for (const row of r.rows) {
+        expect(row.shown).toBe(row.expected);
+        expect(row.arrival).toBe(row.expected);
+      }
+      // West of UTC, an implementation that parsed the date as an instant would show the previous day for every date:
+      // this check would catch it there (east of UTC, and in UTC, that mistake happens to show the same day).
+      if (ZONE_OFFSETS[tz] > 0) for (const row of r.rows) expect(row.naive).not.toBe(row.expected);
     });
 
   test('the naive conversion would have shifted the day at UTC-12 (why calendar dates are not parsed as instants)', () => {
-    process.env.TZ = 'Etc/GMT+12';
-    expect(new Date('2026-11-09').getDate()).toBe(8);
+    // Deterministic, independent of the machine's zone: "2026-11-09" parsed as an instant is UTC midnight, the 8th at UTC-12.
+    const dayIn = (timeZone) => new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+      .format(new Date('2026-11-09'));
+    expect(dayIn('Etc/GMT+12')).toBe('11/08/2026');
+    expect(dayIn('UTC')).toBe('11/09/2026');
+    // The same fact observed in a real process started at UTC-12, where the helper still shows the 9th.
+    const r = inZone('Etc/GMT+12', ['2026-11-09']);
+    expect(r.offset).toBe(720);
+    expect(r.naiveDay).toBe(8);
+    expect(r.rows[0].shown).toBe(r.rows[0].expected);
     expect(formatCalendarDate('2026-11-09')).toBe(new Date(2026, 10, 9).toLocaleDateString());
   });
 

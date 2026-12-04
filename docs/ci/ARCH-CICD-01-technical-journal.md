@@ -107,3 +107,28 @@ secret scan by fingerprint.
     the process starts in UTC, as GitHub runners do. Reproduced locally with `TZ=UTC`. This is a time-zone dependence in an
     existing test, not an application defect, and CI found it as intended.
   - **Deployments:** one Vercel Preview of `4bc427b` (not production). No Railway deployment. Production unchanged.
+- **2026-12-04 — time-zone fix (owner-approved).**
+  - **Root cause:** Jest gives every test file its own copy of `process.env`, so `process.env.TZ = …` inside a test never
+    reaches Node's clock. A probe showed the UTC offset unchanged after every assignment.
+    - The UTC-12 test therefore only passed on machines whose own zone is west of UTC.
+    - The five-zone date-line test only ever tested the zone the process started in.
+    - The application code was correct: `formatCalendarDate` builds the date from its parts and never parses an instant.
+  - **Test correction** (`src/__tests__/b1HistoricalArrival.test.js` only; no application code changed):
+    - The cross-zone checks now run the real helper in a new Node process started in each zone (Pacific/Kiritimati,
+      Asia/Kolkata, UTC, America/Los_Angeles, Etc/GMT+12). Each proves the zone applied by its UTC offset.
+    - They also check a third date (2027-01-01, the year boundary). West of UTC they also assert that an instant-based
+      implementation would show a different day.
+    - The UTC-12 demonstration uses `Intl` with an explicit `timeZone`, plus a real UTC-12 process.
+    - A same-process check remains. No assertion was removed. The suite went from 13 to 14 tests.
+  - **CI:** the frontend suite runs three times, in processes started in UTC, America/New_York and Asia/Kolkata. Every run
+    executes even if an earlier one fails. Each results check (`--zone`) first proves its own process is in that zone. The
+    build runs only if all three pass. Self-test is now 26 checks, including a process in the wrong zone.
+  - **Local validation, clean worktree, Node v22.23.1:** all 17 steps passed.
+    - Self-test 26/26. Backend 28/28.
+    - Frontend 131/131 in each of UTC (offset 0), America/New_York (+300) and Asia/Kolkata (−330); 0 pending, todo or
+      failed.
+    - Build "Compiled successfully" with `CI=true`.
+    - **Regression check, in the throwaway copy only:** with `formatCalendarDate` changed to parse an instant, the B1 suite
+      fails 3 tests in a UTC process and in an Asia/Kolkata process. Before the fix it would have passed in UTC.
+  - **Local tooling note:** Git Bash on Windows drops IANA `TZ` values before Node starts, so local runs set the zone
+    through a Node launcher. CI on Linux sets `TZ` directly.

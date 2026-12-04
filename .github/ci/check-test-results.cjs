@@ -3,7 +3,11 @@
 //
 //   node .github/ci/check-test-results.cjs --classification
 //   node .github/ci/check-test-results.cjs --backend <node-test.jsonl>
-//   node .github/ci/check-test-results.cjs --frontend <jest-results.json>
+//   node .github/ci/check-test-results.cjs --frontend <jest-results.json> [--zone <IANA time zone>]
+//
+// --zone: the run is one of several in different time zones. The check first proves that its OWN process (started with the
+//   same TZ environment as the test run) really is in that zone, by comparing local wall-clock time with Intl for the zone
+//   at several instants, and labels the report with the zone.
 //
 // --classification: every test file tracked in Git must be listed exactly once in test-manifest.json (run in CI, or not in
 //   Phase 1 with a reason), and every listed file must exist. A new test file therefore cannot be silently left out.
@@ -87,9 +91,22 @@ function frontend(file) {
     if (r[k]) problems.push(`frontend: Jest reports ${k}=${r[k]}`);
   }
   if (r.success !== true) problems.push('frontend: Jest reports success=false');
-  report.push(`frontend total: ${passed}/${total} tests passed in ${ran.size} suites (Jest: ${r.numPassedTests} passed, ${r.numPendingTests} pending, ${r.numTodoTests} todo, ${r.numFailedTests} failed)`);
+  report.push(`frontend total${arg('zone') ? ` [${arg('zone')}]` : ''}: ${passed}/${total} tests passed in ${ran.size} suites (Jest: ${r.numPassedTests} passed, ${r.numPendingTests} pending, ${r.numTodoTests} todo, ${r.numFailedTests} failed)`);
 }
 
+function checkZone(zone) {
+  const instants = [Date.UTC(2026, 0, 15, 12), Date.UTC(2026, 6, 15, 12), Date.UTC(2026, 10, 9, 0), Date.UTC(2026, 11, 31, 23, 30)];
+  const local = (t) => { const d = new Date(t); return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()].join('-'); };
+  let fmt;
+  try { fmt = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }); }
+  catch { problems.push(`--zone ${zone} is not a valid time zone`); return; }
+  const inZone = (t) => { const p = Object.fromEntries(fmt.formatToParts(new Date(t)).map((x) => [x.type, x.value])); return [p.year, p.month, p.day, p.hour, p.minute].map(Number).join('-'); };
+  const differs = instants.filter((t) => local(t) !== inZone(t));
+  if (differs.length) problems.push(`time zone: this process is not running in ${zone} (process zone ${Intl.DateTimeFormat().resolvedOptions().timeZone}, offset ${new Date(instants[2]).getTimezoneOffset()} min); the TZ setting did not apply`);
+  else report.push(`time zone: process verified in ${zone} (offset ${new Date(instants[2]).getTimezoneOffset()} min on 2026-11-09)`);
+}
+
+if (arg('zone')) checkZone(arg('zone'));
 if (args.includes('--classification')) classification();
 if (arg('backend')) backend(path.resolve(arg('backend')));
 if (arg('frontend')) frontend(path.resolve(arg('frontend')));

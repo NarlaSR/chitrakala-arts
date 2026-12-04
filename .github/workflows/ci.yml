@@ -3,6 +3,7 @@
 # - No database: the backend job runs only the database-free suites, under a guard that fails on any PostgreSQL client or TCP use.
 # - Node 22 is pinned here only. package.json, engines, .nvmrc and the Railway/Vercel runtime are not changed.
 # - Every test file is classified in .github/ci/test-manifest.json; a skipped, todo or missing test fails the run.
+# - Frontend tests run in three processes started in UTC, America/New_York and Asia/Kolkata.
 name: CI
 
 on:
@@ -101,10 +102,38 @@ jobs:
       - run: node --version
       - name: Install dependencies from the lockfile (install scripts disabled)
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run the frontend tests
-        run: npx react-scripts test --watchAll=false --ci --json --outputFile="$RUNNER_TEMP/frontend.json"
-      - name: Every expected suite ran; nothing skipped, todo or failed
+      # The suite runs three times, each in a process STARTED in one time zone (TZ is set before Jest starts; changing
+      # process.env.TZ inside a running Jest process has no effect). Every run executes even if an earlier one fails,
+      # and each results check first proves its own process is in that zone.
+      - name: Frontend tests (process started in UTC)
         if: ${{ !cancelled() }}
-        run: node .github/ci/check-test-results.cjs --frontend "$RUNNER_TEMP/frontend.json"
-      - name: Production build (not deployed, not uploaded)
+        env:
+          TZ: UTC
+        run: npx react-scripts test --watchAll=false --ci --json --outputFile="$RUNNER_TEMP/frontend-UTC.json"
+      - name: Results check (UTC)
+        if: ${{ !cancelled() }}
+        env:
+          TZ: UTC
+        run: node .github/ci/check-test-results.cjs --frontend "$RUNNER_TEMP/frontend-UTC.json" --zone UTC
+      - name: Frontend tests (process started in America/New_York)
+        if: ${{ !cancelled() }}
+        env:
+          TZ: America/New_York
+        run: npx react-scripts test --watchAll=false --ci --json --outputFile="$RUNNER_TEMP/frontend-America_New_York.json"
+      - name: Results check (America/New_York)
+        if: ${{ !cancelled() }}
+        env:
+          TZ: America/New_York
+        run: node .github/ci/check-test-results.cjs --frontend "$RUNNER_TEMP/frontend-America_New_York.json" --zone America/New_York
+      - name: Frontend tests (process started in Asia/Kolkata)
+        if: ${{ !cancelled() }}
+        env:
+          TZ: Asia/Kolkata
+        run: npx react-scripts test --watchAll=false --ci --json --outputFile="$RUNNER_TEMP/frontend-Asia_Kolkata.json"
+      - name: Results check (Asia/Kolkata)
+        if: ${{ !cancelled() }}
+        env:
+          TZ: Asia/Kolkata
+        run: node .github/ci/check-test-results.cjs --frontend "$RUNNER_TEMP/frontend-Asia_Kolkata.json" --zone Asia/Kolkata
+      - name: Production build (only if every zone passed; not deployed, not uploaded)
         run: npm run build

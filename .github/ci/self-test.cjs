@@ -66,6 +66,13 @@ try {
   expect('results check fails on a skipped (pending) frontend test', r.status === 1 && /PENDING/.test(out(r)), out(r).slice(-300));
   r = node([path.join(CI, 'check-test-results.cjs'), '--frontend', fe(feAll.slice(1))]);
   expect('results check fails when a frontend suite did not run', r.status === 1 && /did not run/.test(out(r)), out(r).slice(-300));
+  const feClean = fe(feAll);
+  for (const zone of ['UTC', 'America/New_York', 'Asia/Kolkata']) {
+    r = node([path.join(CI, 'check-test-results.cjs'), '--frontend', feClean, '--zone', zone], { env: { ...cleanEnv(), TZ: zone } });
+    expect(`results check verifies a process really started in ${zone}`, r.status === 0 && new RegExp(`process verified in ${zone}`).test(out(r)), out(r).slice(-300));
+  }
+  r = node([path.join(CI, 'check-test-results.cjs'), '--frontend', feClean, '--zone', 'Asia/Kolkata'], { env: { ...cleanEnv(), TZ: 'UTC' } });
+  expect('results check fails when the process is not in the expected zone', r.status === 1 && /is not running in Asia\/Kolkata/.test(out(r)), out(r).slice(-300));
 
   // 3. tracked-file guard and secret scan on a throw-away repository
   const repo = path.join(tmp, 'repo');
