@@ -5,8 +5,8 @@ outside the repository (artifact folder `Claude-Testing\ARCH-CICD-01\Reports`), 
 
 ## Phase 1 — pull-request CI (checks only)
 
-**Status:** implemented and validated locally on branch `ci/ARCH-CICD-01-p1` (2026-12-04). Not pushed, no pull request,
-not merged. Hosted settings (GitHub, Railway, Vercel) unchanged.
+**Status:** branch `ci/ARCH-CICD-01-p1-main`, based on `main` and containing only the Phase 1 CI files (2026-12-04).
+Not merged. Hosted settings (GitHub, Railway, Vercel) unchanged.
 
 ### What it is
 
@@ -46,7 +46,7 @@ not merged. Hosted settings (GitHub, Railway, Vercel) unchanged.
 
 ### Test classification (Phase 1)
 
-- **Backend, run in CI (3):** `arch_inv10_startup_options`, `gate3b_schema_diff_constraint_canon`, `gate3b_usd_tiered_pricing`.
+- **Backend, run in CI (2):** `arch_inv10_startup_options`, `gate3b_usd_tiered_pricing`.
   Verified database-free by reading each suite and its imports and by running them under the no-database guard.
 - **Backend, not in Phase 1 (15):** every other `server/tests` suite connects to PostgreSQL (directly or by starting the
   backend). Phase 2 runs them against a disposable CI database once each has a fail-closed scratch-database guard.
@@ -89,3 +89,9 @@ secret scan by fingerprint.
   The first local attempt failed before any test ran, because of a copy error in the local harness. It was fixed and rerun;
   the log is kept with the evidence. The self-test also caught a scanner bug during development: a placeholder-host rule was
   too broad. It was fixed before this run.
+- **2026-12-04 — isolated on `main`.** The validation above ran on a branch that also carried ARCH-INV-10 work not yet on
+  `main`. For a clean pull request, the Phase 1 commit was applied to `main` as branch `ci/ARCH-CICD-01-p1-main`.
+  One suite in the earlier list (`gate3b_schema_diff_constraint_canon`) arrives with that later ARCH-INV-10 work, so it was
+  removed from this branch's manifest. The classification guard reported the missing file, as designed. It returns to the
+  manifest when that work reaches `main`. No application code was changed. The original local branch `ci/ARCH-CICD-01-p1`
+  is kept unchanged as a recovery reference.

@@ -3,7 +3,6 @@
   "backend": {
     "ci": [
       "server/tests/arch_inv10_startup_options.test.js",
-      "server/tests/gate3b_schema_diff_constraint_canon.test.js",
       "server/tests/gate3b_usd_tiered_pricing.test.js"
     ],
     "notInPhase1": {
