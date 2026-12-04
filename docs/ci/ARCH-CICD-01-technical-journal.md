@@ -1,0 +1,151 @@
+# ARCH-CICD-01 — CI/CD technical journal
+
+Public, non-sensitive record of the CI/CD work. The security assessment and any finding that concerns credentials are kept
+outside the repository (artifact folder `Claude-Testing\ARCH-CICD-01\Reports`), as decided by the owner on 2026-12-04.
+
+## Phase 1 — pull-request CI (checks only)
+
+**Status:** branch `ci/ARCH-CICD-01-p1-main`, based on `main` and containing only the Phase 1 CI files (2026-12-04).
+Not merged. Hosted settings (GitHub, Railway, Vercel) unchanged.
+
+### What it is
+
+`.github/workflows/ci.yml` runs on pull requests, pushes and manual runs. Three jobs, all on `ubuntu-latest` with Node 22:
+
+| Job | Steps |
+|---|---|
+| `guards` | guard self-test; every test file classified; no env files, dumps, backups, keys or credential files tracked; secret scan of the current files and of every commit in the pull request or push; `node --check` of every server, e2e and tooling file |
+| `backend` | `npm ci --ignore-scripts` in `server/`; the database-free backend suites under a no-database guard; results check |
+| `frontend` | `npm ci --ignore-scripts`; the Jest suites; results check; `npm run build` (not uploaded, not deployed) |
+
+### What it deliberately does not do
+
+- **No deployment.** No deploy step, platform CLI, deploy hook or webhook. The workflow has no secrets: the only token is
+  GitHub's own `GITHUB_TOKEN`, limited to `contents: read` (top-level `permissions: {}`). Checkout does not keep the token.
+- **No database.** Database suites are listed in the manifest as not run in Phase 1. The database-free suites run with
+  `.github/ci/no-db-guard.cjs` preloaded into every Node process: loading a PostgreSQL client, opening any TCP connection
+  (loopback included) or having `DATABASE_URL`/`PG*` set fails the test.
+- **No runtime change.** Node 22 is pinned in the workflow only. `package.json`, `engines`, `.nvmrc`, `server/railway.json`
+  and the Vercel project are unchanged, so the hosted runtimes are not affected.
+- Actions are pinned to full commit SHAs (`actions/checkout` v7.0.1, `actions/setup-node` v7.2.0).
+
+### Files
+
+| File | Purpose |
+|---|---|
+| `.github/workflows/ci.yml` | the workflow |
+| `.github/ci/test-manifest.json` | classification of every tracked test file: run in CI, or not in Phase 1 with the reason |
+| `.github/ci/check-test-results.cjs` | fails on a skipped, todo, failed or missing test, a suite that did not run, an unexpected suite, or an unclassified test file |
+| `.github/ci/node-test-json-reporter.mjs` | `node:test` reporter that records every test result for the check above |
+| `.github/ci/no-db-guard.cjs` | proves the backend CI suites use no database and no network |
+| `.github/ci/check-tracked-files.cjs` | fails on tracked env files, database dumps/backups (by name, and PostgreSQL archives by content), keys, certificates and credential files |
+| `.github/ci/scan-secrets.cjs` | offline secret scan; prints rule, location and an 8-character fingerprint, never the value |
+| `.github/ci/security-allowlist.json` | reviewed exceptions, each with a reason; tracked-file exceptions are pinned to the exact file version or allowed keys |
+| `.github/ci/check-syntax.cjs` | `node --check` of every tracked Node file outside `src/` |
+| `.github/ci/self-test.cjs` | plants each kind of problem in a throw-away repository and proves every guard fails on it, without printing the planted values |
+
+### Test classification (Phase 1)
+
+- **Backend, run in CI (2):** `arch_inv10_startup_options`, `gate3b_usd_tiered_pricing`.
+  Verified database-free by reading each suite and its imports and by running them under the no-database guard.
+- **Backend, not in Phase 1 (15):** every other `server/tests` suite connects to PostgreSQL (directly or by starting the
+  backend). Phase 2 runs them against a disposable CI database once each has a fail-closed scratch-database guard.
+- **Frontend, run in CI (9):** all `src/__tests__` suites.
+- **Browser, not in Phase 1 (11):** `e2e/tests` (Playwright, need a running backend on a scratch database).
+
+### Adding or changing tests
+
+A new test file fails CI until it is added to `.github/ci/test-manifest.json`. A test marked `skip` or `todo` fails CI;
+remove the marker or delete the test instead.
+
+### Reviewed exceptions
+
+Two pre-existing tracked files are allowed, each pinned: the root `.env` (frontend build settings; only
+`REACT_APP_API_URL` and `PORT` may appear) and one historical database archive under `server/dbMigration/` (any change
+fails CI; its removal follows a separately reviewed cleanup plan). One documentation placeholder is allowlisted in the
+secret scan by fingerprint.
+
+### Journal
+
+- **2026-12-04 — Phase 1 implemented locally.** Branch `ci/ARCH-CICD-01-p1` created from `f4bfde8`.
+- **2026-12-04 — local validation, clean worktree.** Every workflow step was run in a fresh Git worktree (no
+  `node_modules`, no untracked env files), Node v22.23.1, npm 10.9.8, `CI=true`, no `DATABASE_URL`/`PG*` set. All 12
+  steps passed:
+
+  | Step | Result |
+  |---|---|
+  | Guard self-test | 22/22 (every guard fails on its planted problem; no planted value printed) |
+  | Test classification | 38 tracked test files, 38 classified (backend CI 3, backend not in Phase 1 15, frontend 9, browser 11) |
+  | Tracked files | 366 checked, 2 reviewed exceptions, no violation |
+  | Secret scan | 348 text files and the 6 commits not yet on `main`: no finding (1 allowlisted placeholder) |
+  | Syntax | 87 files (`.github` 7, `e2e` 15, `server` 58, `tools` 7) |
+  | Backend install | `npm ci --ignore-scripts`: 178 packages |
+  | Backend tests | 37/37 in 3 suites (16 + 9 + 12); 0 failed, 0 skipped, 0 todo, 0 cancelled; under the no-database guard |
+  | Frontend install | `npm ci --ignore-scripts`: 1306 packages |
+  | Frontend tests | 130/130 in 9 suites; 0 pending, 0 todo, 0 failed |
+  | Production build | passed with `CI=true` (warnings would fail it) |
+
+  Node 22 compatibility: every dependency that declares an `engines.node` range (864 frontend, 132 server) accepts 22.23.1.
+  The first local attempt failed before any test ran, because of a copy error in the local harness. It was fixed and rerun;
+  the log is kept with the evidence. The self-test also caught a scanner bug during development: a placeholder-host rule was
+  too broad. It was fixed before this run.
+- **2026-12-04 — isolated on `main`.** The validation above ran on a branch that also carried ARCH-INV-10 work not yet on
+  `main`. For a clean pull request, the Phase 1 commit was applied to `main` as branch `ci/ARCH-CICD-01-p1-main`.
+  One suite in the earlier list (`gate3b_schema_diff_constraint_canon`) arrives with that later ARCH-INV-10 work, so it was
+  removed from this branch's manifest. The classification guard reported the missing file, as designed. It returns to the
+  manifest when that work reaches `main`. No application code was changed. The original local branch `ci/ARCH-CICD-01-p1`
+  is kept unchanged as a recovery reference.
+- **2026-12-04 — first GitHub run (PR #34, head `4bc427b`, base `711d469`).** The jobs ran on GitHub-hosted runners
+  (Ubuntu 26.04, Node v22.23.5). The token was `Contents: read` and `Metadata: read` only.
+  - **Guards:** passed. Self-test 22/22; 37/37 test files classified; 358 tracked files; the PR's 2 commits secret-scanned;
+    81 files syntax-checked.
+  - **Backend:** passed. 28/28 tests in 2 suites; 0 skipped, todo or cancelled.
+  - **Frontend:** failed, 129/130. The production build was not reached.
+  - **The failing test:** `b1HistoricalArrival` › "the naive conversion would have shifted the day at UTC-12". It sets
+    `process.env.TZ` inside the test, and that has no effect when the test process starts in UTC.
+  - **Why it only failed on GitHub:** it passes on machines that start in America/New_York or Asia/Kolkata, but fails when
+    the process starts in UTC, as GitHub runners do. Reproduced locally with `TZ=UTC`. This is a time-zone dependence in an
+    existing test, not an application defect, and CI found it as intended.
+  - **Deployments:** one Vercel Preview of `4bc427b` (not production). No Railway deployment. Production unchanged.
+- **2026-12-04 — time-zone fix (owner-approved).**
+  - **Root cause:** Jest gives every test file its own copy of `process.env`, so `process.env.TZ = …` inside a test never
+    reaches Node's clock. A probe showed the UTC offset unchanged after every assignment.
+    - The UTC-12 test therefore only passed on machines whose own zone is west of UTC.
+    - The five-zone date-line test only ever tested the zone the process started in.
+    - The application code was correct: `formatCalendarDate` builds the date from its parts and never parses an instant.
+  - **Test correction** (`src/__tests__/b1HistoricalArrival.test.js` only; no application code changed):
+    - The cross-zone checks now run the real helper in a new Node process started in each zone (Pacific/Kiritimati,
+      Asia/Kolkata, UTC, America/Los_Angeles, Etc/GMT+12). Each proves the zone applied by its UTC offset.
+    - They also check a third date (2027-01-01, the year boundary). West of UTC they also assert that an instant-based
+      implementation would show a different day.
+    - The UTC-12 demonstration uses `Intl` with an explicit `timeZone`, plus a real UTC-12 process.
+    - A same-process check remains. No assertion was removed. The suite went from 13 to 14 tests.
+  - **CI:** the frontend suite runs three times, in processes started in UTC, America/New_York and Asia/Kolkata. Every run
+    executes even if an earlier one fails. Each results check (`--zone`) first proves its own process is in that zone. The
+    build runs only if all three pass. Self-test is now 26 checks, including a process in the wrong zone.
+  - **Local validation, clean worktree, Node v22.23.1:** all 17 steps passed.
+    - Self-test 26/26. Backend 28/28.
+    - Frontend 131/131 in each of UTC (offset 0), America/New_York (+300) and Asia/Kolkata (−330); 0 pending, todo or
+      failed.
+    - Build "Compiled successfully" with `CI=true`.
+    - **Regression check, in the throwaway copy only:** with `formatCalendarDate` changed to parse an instant, the B1 suite
+      fails 3 tests in a UTC process and in an Asia/Kolkata process. Before the fix it would have passed in UTC.
+  - **Local tooling note:** Git Bash on Windows drops IANA `TZ` values before Node starts, so local runs set the zone
+    through a Node launcher. CI on Linux sets `TZ` directly.
+  - **Correction:** an earlier local note said the original suite passed "under India time". That run never received the
+    zone, for the reason above.
+- **2026-12-04 — verified on GitHub (PR #34, head `14d621d`).** Push run `47436715631` and pull-request run `47436725143`
+  both succeeded on GitHub-hosted runners (Node v22.23.5). The token was `Contents: read` and `Metadata: read` only.
+  - **Guards:** self-test 26/26; 37/37 test files classified; 358 tracked files; the PR's 4 commits secret-scanned;
+    81 files syntax-checked.
+  - **Backend:** 28/28 in 2 suites; 0 skipped, todo or cancelled.
+  - **Frontend:** 131/131 in each of UTC (offset 0), America/New_York (+300) and Asia/Kolkata (−330). Each zone was verified
+    by the results check; 0 pending, todo or failed.
+  - **Production build:** compiled successfully.
+  - **Logs:** no secret values.
+  - **Deployments:** one protected Vercel Preview per push (unauthenticated requests are redirected to the Vercel login);
+    no Railway deployment.
+- **2026-12-04 — pre-merge deployment gate.** The merge is held for an owner decision on hosting settings.
+  - Confirmed: the live backend's automatic deploys are disabled, and Vercel production domain auto-assignment is disabled
+    (a merge creates only a staged production build).
+  - Open: one other hosting service deploys automatically from `main`.
