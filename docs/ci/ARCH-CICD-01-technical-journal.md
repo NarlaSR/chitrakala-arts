@@ -5,8 +5,8 @@ outside the repository (artifact folder `Claude-Testing\ARCH-CICD-01\Reports`), 
 
 ## Phase 1 — pull-request CI (checks only)
 
-**Status:** branch `ci/ARCH-CICD-01-p1-main`, based on `main` and containing only the Phase 1 CI files (2026-12-04).
-Not merged. Hosted settings (GitHub, Railway, Vercel) unchanged.
+**Status:** merged into `main` on 2026-12-04 (PR #34, merge commit `ab9c460`). CI checks only; nothing is deployed
+by the workflow. Phase 2 not started.
 
 ### What it is
 
@@ -149,3 +149,20 @@ secret scan by fingerprint.
   - Confirmed: the live backend's automatic deploys are disabled, and Vercel production domain auto-assignment is disabled
     (a merge creates only a staged production build).
   - Open: one other hosting service deploys automatically from `main`.
+- **2026-12-04 — gate resolved (owner-approved).** The other service was investigated read-only. It is an unused,
+  unexposed duplicate build of the repository: no public domain, no variables, no database and no other services, and
+  nothing in production or staging refers to it. With the owner's approval its automatic deploys from `main` were
+  turned off. Nothing was deleted, deployed or applied. Rechecked afterwards: the live backend's automatic deploys are
+  still disabled, staging still follows its feature branch, and Vercel production domain auto-assignment is still
+  disabled.
+- **2026-12-04 — merged.** PR #34 was merged with a merge commit; `main` is `ab9c460`.
+  - **CI on `main`** (push run `47442543073`, Node v22.23.5): all three jobs passed.
+    - Guards: self-test 26/26; 37/37 test files classified; secret scan and syntax check passed.
+    - Backend: 28/28.
+    - Frontend: 131/131 in each of UTC, America/New_York and Asia/Kolkata, each zone verified.
+    - Build: compiled successfully.
+  - **Deployments:** Vercel created a production build of `ab9c460`. It was not promoted: the production domains still
+    serve the `711d469` deployment. No Railway service deployed: the live backend and the other service both remain on
+    `711d469`, and staging is unchanged.
+  - **Live checks:** backend and staging health OK; maintenance mode off; the public site serves the same frontend as
+    before the merge.
