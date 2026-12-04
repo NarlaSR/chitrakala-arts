@@ -95,3 +95,15 @@ secret scan by fingerprint.
   removed from this branch's manifest. The classification guard reported the missing file, as designed. It returns to the
   manifest when that work reaches `main`. No application code was changed. The original local branch `ci/ARCH-CICD-01-p1`
   is kept unchanged as a recovery reference.
+- **2026-12-04 — first GitHub run (PR #34, head `4bc427b`, base `711d469`).** The jobs ran on GitHub-hosted runners
+  (Ubuntu 26.04, Node v22.23.5). The token was `Contents: read` and `Metadata: read` only.
+  - **Guards:** passed. Self-test 22/22; 37/37 test files classified; 358 tracked files; the PR's 2 commits secret-scanned;
+    81 files syntax-checked.
+  - **Backend:** passed. 28/28 tests in 2 suites; 0 skipped, todo or cancelled.
+  - **Frontend:** failed, 129/130. The production build was not reached.
+  - **The failing test:** `b1HistoricalArrival` › "the naive conversion would have shifted the day at UTC-12". It sets
+    `process.env.TZ` inside the test, and that has no effect when the test process starts in UTC.
+  - **Why it only failed on GitHub:** it passes on machines that start in America/New_York or Asia/Kolkata, but fails when
+    the process starts in UTC, as GitHub runners do. Reproduced locally with `TZ=UTC`. This is a time-zone dependence in an
+    existing test, not an application defect, and CI found it as intended.
+  - **Deployments:** one Vercel Preview of `4bc427b` (not production). No Railway deployment. Production unchanged.
