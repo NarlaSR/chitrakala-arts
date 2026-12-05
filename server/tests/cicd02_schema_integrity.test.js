@@ -38,7 +38,8 @@ async function refused(c, sql, params, sqlstate, constraint) {
   } catch (e) {
     if (e.code === 'ERR_ASSERTION') throw e;
     assert.equal(e.code, sqlstate, `${sql} -> ${e.message}`);
-    if (constraint) assert.equal(e.constraint, constraint);
+    if (Array.isArray(constraint)) assert.ok(constraint.includes(e.constraint), `${sql} -> refused by ${e.constraint}, expected one of ${constraint.join(', ')}`);
+    else if (constraint) assert.equal(e.constraint, constraint);
   } finally { await c.query('ROLLBACK TO SAVEPOINT s'); }
 }
 const one = async (c, sql, params) => (await c.query(sql, params)).rows[0];
@@ -73,11 +74,15 @@ describe(`ARCH-CICD-01 Phase 2 — schema and record integrity [${PROFILE}]`, ()
   });
 
   it('an artwork with physical units or shipment lines cannot be deleted (RESTRICT); its history stays', () => inTx(async (c) => {
+    // ON DELETE RESTRICT is reported as foreign_key_violation (23503) up to PostgreSQL 17 (production and CI run 17.11)
+    // and as restrict_violation (23001) from PostgreSQL 18. Either way the refusing constraint must be the RESTRICT one.
+    const version = Number((await one(c, 'SHOW server_version_num')).server_version_num);
+    const restrictState = version >= 180000 ? '23001' : '23503';
     const s = await seed(c);
-    await refused(c, 'DELETE FROM artworks WHERE id = $1', [s.a], '23001'); // restrict_violation
+    await refused(c, 'DELETE FROM artworks WHERE id = $1', [s.a], restrictState, ['physical_inventory_artwork_id_fkey', 'shipment_items_artwork_id_fkey']);
     await c.query('DELETE FROM physical_inventory WHERE id = $1', [s.unit]);
     await c.query('UPDATE order_request_items SET physical_inventory_id = NULL WHERE id = $1', [s.item]);
-    await refused(c, 'DELETE FROM artworks WHERE id = $1', [s.a], '23001'); // the shipment line still holds it
+    await refused(c, 'DELETE FROM artworks WHERE id = $1', [s.a], restrictState, 'shipment_items_artwork_id_fkey'); // the shipment line still holds it
     assert.equal((await one(c, 'SELECT count(*)::int n FROM artworks WHERE id = $1', [s.a])).n, 1);
   }));
 
