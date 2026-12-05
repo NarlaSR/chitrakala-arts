@@ -200,8 +200,8 @@ secret scan by fingerprint.
 ## Phase 2 — database integration tests and migration safety
 
 **Status:** implemented on branch `ci/ARCH-CICD-01-p2-db` (from `main` `77f27cf`) and validated locally on 2026-12-05.
-The owner approved a pull request; it is not merged. GitHub results are in the journal at the end of this section. After
-the merge, the owner decides whether the new job becomes a required check.
+Pull request #36 (owner-approved) is open and green on GitHub; it is not merged. The results are in the journal at the end
+of this section. After the merge, the owner decides whether the new job becomes a required check.
 
 ### What it is
 
@@ -327,10 +327,11 @@ only, with a random password required. The installed database server was not use
 
 ### Known limitations
 
-- **Unproven on GitHub's runners until the first run:** the service container, the `127.0.0.1` port binding and the
-  password step.
+- **PostgreSQL versions differ in error codes.** PostgreSQL 17 (production, CI) reports an `ON DELETE RESTRICT` refusal as
+  `23503`; PostgreSQL 18 reports `23001`. The integrity test expects the code of the server it runs on and the exact
+  refusing constraint.
 - **Not yet required:** the database job is not a required check until the owner updates the `Protect main` ruleset.
-- **Not covered here:** browser tests (Phase 3); PostgreSQL 18 (staging) is only covered by local runs.
+- **Not covered here:** browser tests (Phase 3). PostgreSQL 18, the staging version, is covered only by local runs.
 - **The guard is a safety net against mistakes, not a sandbox.** Deliberately hostile code could get around in-process
   hooks, for example with a native add-on. The backstop is that the CI job holds no secrets and no production or staging
   credentials, so it cannot sign in to any hosted database.
@@ -351,3 +352,36 @@ only, with a random password required. The installed database server was not use
   - a final step checks that no disposable database is left;
   - each flagged SQL file was reviewed again (table above).
   - Results are as above.
+- **2026-12-05 — pull request #36.** Branch `ci/ARCH-CICD-01-p2-db` was pushed and pull request #36 opened against `main`
+  (`77f27cf`). It is not merged.
+  - **First run** (`2e35aa9`, runs `47468578311` push and `47468650296` pull request): failed as it should.
+    - The guards, backend and frontend jobs passed.
+    - On PostgreSQL 17.11 the service, the `127.0.0.1` binding, the password step, both schema builds and the clean-up
+      all worked. 372 of 373 tests passed per profile.
+    - The one failure was the integrity test's `ON DELETE RESTRICT` check. It expected `23001`, the code PostgreSQL 18
+      (used locally) reports; 17 reports `23503`. The completeness gate failed the job, and no database was left.
+  - **Correction** (`b339bf2`): the test expects the code of the server's version and now also checks the exact
+    refusing constraint. Nothing else changed, and no assertion was removed.
+  - **Second run** (`b339bf2`, runs `47469138256` push and `47469143090` pull request): all four jobs passed.
+    - **database:** PostgreSQL 17.11.
+      - Guard self-test with the real client: 85/85.
+      - Migration check: pass.
+      - A login without the password was refused.
+      - `current`: 9 migrations; 373/373 tests in 17 suites.
+      - `pre_inv10`: 8 migrations; 373/373 tests in 17 suites.
+      - Both profiles: 0 skipped, todo, cancelled or failed; gate pass; database dropped. 0 disposable databases left.
+      - About 3.5 minutes.
+    - **guards:** self-test 85/85 with the stand-in client. Classification: 39 test files (backend CI 2, backend
+      database 17, excluded 0, frontend 9, browser 11). Tracked files, secret scan and syntax: pass.
+    - **backend:** 28/28.
+    - **frontend:** 131/131 in each of UTC, America/New_York and Asia/Kolkata (each verified); the build compiled.
+    - **Logs:** the token had `Contents: read` and `Metadata: read` only. No connection string, hosting address or
+      key-shaped value appears in any log; the password is masked.
+  - **Deployments:** none.
+    - Vercel created one Preview per push. Neither is a production environment, and both redirect visitors who are
+      not signed in to the Vercel login.
+    - There is no new Vercel production build and no new Railway deployment.
+    - The live site still serves the same bundle. Production and staging health checks return 200, with maintenance
+      mode off.
+    - `main` is still `77f27cf`, and the staging branch is unchanged.
+    - The repository has no Actions secrets, and the `Protect main` ruleset is unchanged.
