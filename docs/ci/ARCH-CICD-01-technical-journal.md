@@ -427,8 +427,8 @@ only, with a random password required. The installed database server was not use
 the browser job is the fifth required check of `Protect main`. Nothing was deployed or promoted: production, staging and
 Vercel production run what they ran before. The staging switch (`ARCH-CICD-01-P3-staging-branch-change-plan.md`) is
 an approved working plan: S1 (baseline), S2 (staging backup and restore proof), S3 (the `staging` environment and the
-`Protect staging` ruleset) and S4 (the first promotion, which created `staging` at `9f6f422`) are done, and S5–S8 are not
-approved. The results are in sections 8–12 of that plan.
+`Protect staging` ruleset) S4 (the first promotion, which created `staging` at `9f6f422`), S5 (Railway staging now deploys `staging`) and S6 (hosted
+verification, 17/17) are done; S7 and S8 are not approved. The results are in sections 8–13 of that plan.
 
 ### What it is
 
@@ -610,8 +610,8 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 - **The proxy check is conclusive only where nothing listens on `:5000`, that is in CI.**
   - Locally, a request the browser did not route would silently reach the manual retest backend (read-only).
   - The browser routes every `/api/` and `/uploads/` request, which are the paths the application uses.
-- **Hosted staging is not tested from CI yet.** The GitHub setup (S3) and the first promotion (S4) are done. The Railway
-  branch switch and a passing staging smoke still need approval (change plan, steps S5 to S7).
+- **Hosted staging has a read-only verification only.** S5 and S6 are done: staging deploys the `staging` branch, and the
+  read-only smoke passed 17/17. "Wait for CI" (S7) is optional and needs approval.
   - Browser tests against the protected Vercel preview need a "Protection Bypass for Automation" secret, which is an
     owner decision.
   - Synthetic **write** tests on hosted staging need explicit approval and a staging-only test credential.
@@ -748,3 +748,16 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
   - **Unchanged:** `main`, Railway (no new deployment), Vercel (no deployment, no promotion), the public state and the
     databases.
   - **Check runs:** the promotion's own three jobs now appear as check runs on the commit. They are not required checks.
+- **2026-12-05 — S5 and S6 (S7, S8, hosted write tests and Phase 4 not authorised).** Details in section 13 of the
+  change plan.
+  - **Preflight:** `main` = `staging` = `9f6f422` with five green checks. The S2 backup is valid. Public fingerprints and
+    the staging request log show no data change since the backup.
+  - **S5:** in the explicitly selected staging environment, only the backend service's branch was changed, from the
+    feature branch to `staging`; "Wait for CI" stayed off.
+    - A first mis-selected branch was caught in Railway's staged-change review and discarded before any deployment.
+    - Railway deployed `9f6f422` successfully. Health stayed 200 throughout, and `/api/version` reports the commit.
+  - **S6:** "Staging verification (read-only)" #1: **PASS, 17/17.** 39 artworks, image from staging, readiness 200,
+    maintenance off, admin refuses anonymous, security headers present.
+  - **Unchanged:** Railway production (still `main`, automatic deployment off, same active `711d469` release), Vercel
+    (no new deployment, no promotion, same bundle), the production public state and the databases.
+  - **Rollback:** not needed; the feature branch stays at `cfaef81`.

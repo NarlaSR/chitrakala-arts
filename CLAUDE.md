@@ -9,3 +9,9 @@
 7. Test and plan documents: `docs/inventory-operations/ARCH-INV-10-gate3a-audit-and-fix-plan.md` and `ARCH-INV-10-gate3a-revised-acceptance-and-retest.md`; the consolidated final report is `ARCH-INV-10-gate3a-final-report.md`.
 8. Browser acceptance tests live in `e2e/` (`node e2e\run-all.js`; see `e2e/README.md`). They run only against a disposable `chitrakala_scratch_*` environment; the manual retest environment is never reset by them. Every screen test is a whole-screen review (numbers, wording, layout, consistency with the data), not a screenshot.
 9. Generated testing and operational artifacts (backups, worksheets, reports, screenshots, logs) live in `C:\Development\Testing\Chitrakala Arts\Claude-Testing\<feature>\{Working,Worksheets,Evidence,Reports,Logs,Backups}`, never in Git, the Windows profile or a synced folder. Tools use `server/scripts/lib/artifactPaths.js` (override `CHITRAKALA_ARTIFACT_ROOT`); see `docs/inventory-operations/ARCH-INV-10-artifact-locations.md`. Credentials never go there.
+10. **ARCH-CICD-01 documentation at every milestone.** Update documentation before declaring a milestone complete:
+    - the canonical P-numbered tracker `docs/ci/ARCH-CICD-01-implementation-tracker.md` (keep IDs, names, What, Why and row order; change only How and Status);
+    - the private S-numbered Security & Operational Tracker (`Claude-Testing\ARCH-CICD-01\Reports\ARCH-CICD-01_security_operational_tracker.md`);
+    - the technical journal `docs/ci/ARCH-CICD-01-technical-journal.md` and the private stakeholder summary in the same Reports folder.
+
+    Never create duplicate trackers, put private security findings in public files, or push documentation without approval.
