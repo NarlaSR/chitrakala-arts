@@ -1,7 +1,7 @@
 # ARCH-CICD-01 Phase 3: change-control plan for the staging branch
 
-Status: **PLAN ONLY, not approved, nothing executed.** Written 2026-12-05. Phase 3 is merged (`9f6f422`); the read-only
-readiness review in section 8 recommends a few changes to the steps before they are executed.
+Status: **approved as a working plan on 2026-12-05; S1 and S2 done, S3–S8 not approved.** Phase 3 is merged (`9f6f422`).
+Section 8 holds the read-only readiness review, and section 9 the refinements requested for the S3–S8 decision.
 Railway staging keeps its current branch and "Wait for CI" stays off until the owner approves this plan and each step is
 executed under change control. Environment-specific identifiers and the backup procedure details are kept outside the
 repository.
@@ -45,8 +45,8 @@ Each step has a check, and it stops on any difference.
 
 | Step | Who / where | Action | Check before continuing |
 |---|---|---|---|
-| S1 | Claude, read-only | Snapshots (precondition 3) | Values match section 2 |
-| S2 | Owner-approved; Claude or owner | Staging database backup and restore test (precondition 4) | Restored row counts equal the source counts |
+| S1 | Claude, read-only | Snapshots (precondition 3) | Values match section 2. **Done 2026-12-05**: match |
+| S2 | Owner-approved; Claude or owner | Staging database backup and restore test (precondition 4) | Restored row counts equal the source counts. **Done 2026-12-05**: PASS with `server/scripts/staging/run_staging_backup.js` (section 10) |
 | S3a | Owner, GitHub settings | Create environment **`staging`**: required reviewer = owner; deployment branches = `main` only; **no secrets** | `promotion-check.cjs` reports a reviewer (it refuses to promote without one) |
 | S3b | Owner, GitHub settings | Create ruleset **"Protect staging"** (target `staging`): block deletion; block force pushes; require the four `main` checks plus the browser check; no bypass | A direct push of a new, untested commit to `staging` is refused (it has no green checks). A promoted `main` commit already has them. |
 | S4 | Owner starts "Promote to staging" on `main` | Inputs: the Phase 3 merge commit, a reason, `create_staging_branch` = true. The reviewer approves the `promote` job. | The job summary says `create`; a GitHub deployment record names the commit, the person who started it and the reason. Railway is still on the feature branch, so the verification job **is expected to time out here**. |
@@ -108,3 +108,118 @@ Recommended order (unchanged in substance):
 7. S6 verification.
 8. S7 "Wait for CI".
 9. S8 records.
+
+## 9. Refinements for the S3–S8 approval (2026-12-05)
+
+Written after S1 and S2 were approved. Nothing here has been implemented; each hosted step still needs its own approval.
+
+### 9.1 Single-maintainer approval (S3a, S4)
+
+- **Settings:**
+  - The `staging` environment has one required reviewer, the owner.
+  - "Prevent self-review" is **off**.
+  - "Allow administrators to bypass configured protection rules" is **off**.
+  - Deployment branches: `main` only.
+- **Flow:**
+  1. The owner starts "Promote to staging" on `main` with the commit and a reason.
+  2. The read-only `check` job decides.
+  3. The `promote` job then waits in "Waiting for review".
+  4. The owner opens the run, checks the commit and the check job's summary, and approves with a comment.
+  5. GitHub records who started the run, who approved it, when, and the comment.
+- **What the approval gives:**
+  - a deliberate second confirmation;
+  - an audit trail;
+  - a pause in which the check result can be read before anything moves.
+- **What it does not give:** a second person's review.
+- **If a second maintainer joins:** turn "Prevent self-review" on, so the person who starts a promotion cannot also approve it.
+
+### 9.2 How `Protect staging` lets the promotion through (S3b, S4)
+
+- **What the promote job does:** it moves `staging` with the workflow's own token (`contents: write` on that job only), through the Git references API, with `force: false`.
+- **Rules:** deletion blocked; force pushes blocked; the five `main` checks required (source: GitHub Actions); "up to date" off; "Do not require status checks on creation" **off**; bypass list empty.
+- **Why each rule lets the promotion through:**
+  - **Force-push rule:** satisfied, because the move is a fast-forward. `promotion-check.cjs` also refuses anything else.
+  - **Required-checks rule:** satisfied, because checks belong to a commit, and the promoted commit already passed all five on `main`.
+  - **No "Restrict creations" or "Restrict updates":** either would also block the workflow, because the bypass list stays empty.
+- **What blocks a stray push:** a direct push of an untested commit has no green checks. One that has green checks but did not come from `main` makes `staging` diverge, and the next promotion is refused ("only forward").
+- **First promotion (S4):** it is also the test of the ruleset. If GitHub refuses to create the branch, nothing changes. The fallback is in section 8.
+
+### 9.3 The expected version-check failure at S4
+
+- **Why it fails:** at S4 Railway staging still runs the feature branch (`cfaef81`). That code has neither `/api/version` nor `/api/health/ready`.
+- **Expected result:** the verification job that follows the promotion fails, after waiting 15 minutes, with exactly these two failed checks:
+  - "the deployed backend reports the promoted commit": *no answer*;
+  - "readiness": HTTP 404.
+
+  The run summary is recorded in the journal **before** S5.
+- **What counts as genuine:**
+  - any other failed check (liveness, catalogue, artwork, image, public content, admin refusal, headers);
+  - a different failure text, for example a commit that is reported but wrong;
+  - any failure in the `check` or `promote` job.
+
+  Any of these is a stop. The verification is not rerun to make S4 look green.
+- **S6 must pass with no failed check:** `/api/version` must report the exact promoted commit, and readiness must answer 200.
+- **Optional later improvement:** a `verify` input on the promotion workflow, so the first promotion can skip the verification explicitly. That is a separate, reviewed change, not part of this plan.
+
+### 9.4 Branch-switch rollback (S5), exact procedure
+
+1. **Open the right page.** Railway → project → environment selector **staging** (the page must show the staging domain) → the backend service → Settings → Source.
+2. **Switch back.** Under "Branch connected to staging", change the branch from `staging` back to `feature/ARCH-INV-10-inventory-ops-hardening`. That branch is unchanged at `cfaef81`; it must not be pushed to or deleted until this change is closed.
+3. **Let it deploy.** Railway deploys `cfaef81`. If it does not, redeploy the latest `cfaef81` deployment from the Deployments tab.
+4. **Check staging.** Compare with the S1 baseline:
+   - `/api/health` returns 200;
+   - `/api/version` returns 404 (expected for `cfaef81`);
+   - maintenance mode off;
+   - the public artwork count and catalogue checksum equal the S1 values, unless staging data changed in between.
+5. **Check production.** The production service still tracks `main` with automatic deployment off, and still runs `711d469`. Vercel production is unchanged.
+6. **Leave the branch alone.** The `staging` branch is not deleted or moved back; it is simply no longer deployed. Record the rollback in the journal.
+
+Faster alternative, when only the release is bad and the mapping is fine: redeploy the previous staging deployment (section 5).
+
+### 9.5 Is Railway "Wait for CI" safe and necessary? (S7)
+
+- **No new CI run.** A promotion moves `staging` with the workflow's token, and GitHub starts no workflow for pushes made by that token. No CI run therefore follows a promotion on `staging`; the commit's checks are already complete from `main`.
+- **Unknown Railway behaviour.** Railway documents "Wait for CI" as waiting for the workflows of the pushed commit. With none started by the push, it may deploy at once (the commit's checks are complete) or wait indefinitely. That has not been observed.
+- **Safe:** yes. The worst case is a deployment that waits. The rollback is to turn the setting off, which changes nothing else.
+- **Necessary:** no.
+  - Only the promotion workflow moves `staging`, and it requires green `main` CI, including the browser check, for the exact commit.
+  - `Protect staging` requires the same checks for any other push.
+- **Recommendation:** treat S7 as **optional**. Either skip it, or enable it once as an observed experiment on a later promotion, with the off-switch as rollback.
+
+### 9.6 Browser tests on hosted staging without production APIs or real customer data (P3.6)
+
+- **What exists today.** The current harness has a `staging` profile: a local backend on the staging database (Gate 3B tooling). In that profile the browser's network filter allows every address. It is refused in CI.
+- **Requirements for a hosted run:**
+  1. Run against the protected Vercel `staging` preview, whose API address is built in as the staging backend. Reaching it needs Vercel's "Protection Bypass for Automation" secret, kept in the `staging` GitHub environment.
+  2. A new network allow-list for that profile: the preview host, the staging API host and Vercel's asset hosts only. Every host in `promotion-policy.json` `productionHosts` is refused explicitly, and the run fails if any request to them is attempted (as the `:5000` proxy check does in CI).
+  3. Read-only suites first. Write journeys only with a staging-only test administrator account, on records with a test prefix. Clean-up hides or cancels records and never deletes them.
+  4. Data: S2 records what the staging database holds. Any record that is not clearly synthetic is treated as real customer data: never displayed in evidence, never changed.
+- Each of these is a separate decision (section 7).
+
+### 9.7 Vercel Preview access to the backend
+
+The risk assessment is kept in the private notes, as agreed for security findings. A remedy would be a reviewed code change, decided separately.
+
+## 10. S1 and S2 results (2026-12-05)
+
+**S1, read-only baseline.** All values match section 2.
+- **Railway production:** backend on `711d469`, tracking `main`, automatic deployment off, "Wait for CI" off.
+- **Railway staging:** backend on `cfaef81` (the feature branch), automatic deployment on, "Wait for CI" off.
+- **Databases:** staging and production run **different PostgreSQL major versions**, behind different proxy endpoints. A production database web address contains the word "staging", so no step identifies a database by name. The identifiers are in the private notes.
+- **Vercel:** production deployment `711d469`; automatic assignment of production domains off. The `9f6f422` build is staged and not promoted.
+- **GitHub:** no `staging` branch; no `staging` environment.
+- **Health:** staging and production `/api/health` 200; maintenance mode off on both; public artworks: production 42, staging 39.
+- **Backups:** Railway holds no backup of the staging database, and creating Railway backups needs a paid plan. The S2 runner is therefore the staging backup capability.
+
+**S2, backup and restore verification.** PASS.
+
+| Check | Result |
+|---|---|
+| Target identity | Git-ignored configuration with one `DATABASE_URL` for the stated staging endpoint; production endpoint and major version refused; owner attestation; read-only session, write probe refused; 1 `STAG-*` shipment and 40 `GATE3B-TEST` records; all 39 artworks served by the staging API present |
+| Schema and migrations | Identical to the repository's `current` schema (all migrations applied); 14 objects newer than `pre_inv10` |
+| Records in the snapshot | 16 tables: artworks 85, artwork sizes 80, physical inventory 45, inventory movements 185, shipments 23, shipment items 29, order requests 12, order request items 12, categories 7, users 1, plus 6 settings and content tables |
+| Backup | One consistent snapshot, custom format, 12,036,657 bytes; 113 archive entries including all 16 table-data entries; SHA-256 written, re-read and re-verified independently; readable by the owner's account only |
+| Restore | New throwaway PostgreSQL cluster on loopback, database `chitrakala_scratch_stagingrestore` |
+| Comparison | 16/16 tables with equal row counts and identical full-row fingerprints; 7 sequence positions equal; schema identical (169 columns, 44 constraints, 36 indexes, 7 sequences); 13 check, 12 foreign-key, 16 primary-key and 3 unique constraints, all validated |
+| Staging unchanged | Re-read after the restore: all 16 tables identical to the snapshot. The public catalogues and health of staging and production are identical before and after; no deployment |
+| Clean-up | Configuration file overwritten and deleted; throwaway cluster and its password removed. The backup, its checksum, the results, the schema snapshot and the log are kept in the private artifact area |

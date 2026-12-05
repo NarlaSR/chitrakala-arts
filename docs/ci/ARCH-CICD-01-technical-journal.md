@@ -426,7 +426,8 @@ only, with a random password required. The installed database server was not use
 **Status:** merged on 2026-12-05 (pull request #37, merge commit `9f6f422`). CI on `main` is green in all 5 jobs, and
 the browser job is the fifth required check of `Protect main`. Nothing was deployed or promoted: production, staging and
 Vercel production run what they ran before. The staging switch (`ARCH-CICD-01-P3-staging-branch-change-plan.md`) is
-still a plan; its readiness review is in section 8 of that plan.
+an approved working plan: S1 (baseline) and S2 (staging backup and restore proof) are done, and S3–S8 are not approved.
+The results are in sections 8–10 of that plan.
 
 ### What it is
 
@@ -574,6 +575,34 @@ Run 47536725671 (push to `main`): all 5 jobs passed. It was the only workflow ru
 `Promote to staging` and `Staging verification (read-only)` are now registered on GitHub (manual start only). Neither has
 run.
 
+### Staging backup runner (S2)
+
+`server/scripts/staging/run_staging_backup.js` is separate from the production backup runner, which is unchanged and still
+refuses staging. It checks three independent layers and stops at the first failure:
+
+1. **Before connecting:**
+   - the Git-ignored configuration holds only `DATABASE_URL`;
+   - it names the stated staging host, port and database;
+   - the stated production endpoint is refused, even by host name alone;
+   - no redirecting URL parameter;
+   - no `PG*` or `DATABASE_URL` variable in the environment;
+   - the owner attests the endpoint in Railway.
+2. **After connecting:** a read-only session, enforced by the server, with a write probe refused; the stated database;
+   the stated staging PostgreSQL major, which differs from production's.
+3. **Inside the backup snapshot:** staging-only synthetic records exist, and every artwork the public staging API
+   serves is in the database.
+
+Then it:
+- dumps that same snapshot (`pg_dump --snapshot`);
+- verifies the archive and its SHA-256;
+- restores into a **new throwaway loopback cluster**;
+- compares every table with locale-independent full-row fingerprints (rows hashed, hashes ordered with `COLLATE "C"`,
+  time zone and bytea format fixed on both sides), and also row counts, sequences, schema and constraints;
+- re-reads staging to confirm nothing changed.
+
+The checks are pure functions (`stagingTarget.js`) with 11 database-free tests (`cicd04_staging_backup_target`) in the
+backend CI job. It was proven first in a loopback self-test, with nine refusal scenarios, before it touched staging.
+
 ### Known limitations and dependencies
 
 - **Linux:** proven on GitHub (pull request #37). WSL on the development PC has no Node.js, Chrome or PostgreSQL.
@@ -660,3 +689,24 @@ run.
   - `Protect staging` must not restrict creations or updates.
   - The production backup runner refuses staging by design, so S2 needs a staging variant.
   - How Railway's "Wait for CI" treats a promotion is unconfirmed, because no new CI run follows it.
+- **2026-12-05 — staging change plan approved as a working plan; S1 and S2 authorised (S3–S8 not).**
+  - **S1, read-only.** Railway, Vercel and GitHub settings and deployments match the plan.
+    - Staging and production run different PostgreSQL major versions.
+    - A production database web address contains "staging", so databases are never identified by name.
+    - Railway holds no staging database backup (paid plan needed).
+  - **S2 tooling.** Built the staging backup runner above (local commit, not pushed).
+    - Loopback self-test: PASS.
+    - Nine refusal scenarios all stopped before any backup: production endpoint, ambiguous file, redirecting parameter,
+      `PGHOST` set, no attestation, production major, file not Git-ignored, no staging-only records, wrong database.
+    - Backend CI locally: 53/53; guard checks pass. The secret scan caught two literal example URLs in the new test,
+      which are now built from a helper.
+  - **S2 on staging: PASS.**
+    - Identity: all three layers confirmed staging.
+    - Schema identical to the repository's `current` profile.
+    - 16 tables: row counts and full-row fingerprints identical after the restore; 7 sequences; schema and
+      44 constraints identical and validated.
+    - Staging re-read unchanged. Public catalogues of staging and production unchanged; no deployment.
+    - Backup kept privately with its checksum; credential file shredded; throwaway cluster removed.
+  - **Found during clean-up (not changed):** two older, Git-ignored local files also hold the staging database
+    password. Reported to the owner privately.
+  - **Refinements 9.1–9.7** for the S3–S8 decision are written into the change plan; 9.7 is kept private.
