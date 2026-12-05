@@ -86,8 +86,16 @@ async function waitFor(fn, ms, label) {
   while (Date.now() < end) { if (await fn()) return; await sleep(1000); }
   throw new Error(`Timed out waiting for ${label}`);
 }
-function killTree(pid) { if (pid) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); }
+const IS_WINDOWS = process.platform === 'win32';
+// Stops a process started detached by this tool, with its children. Windows: taskkill /T. Elsewhere: the detached child
+// leads its own process group, so the whole group is signalled.
+function killTree(pid) {
+  if (!pid) return;
+  if (IS_WINDOWS) { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); return; }
+  try { process.kill(-pid, 'SIGTERM'); } catch { /* already gone */ }
+}
 function killPort(port) {
+  if (!IS_WINDOWS) return 0; // Linux/macOS: processes are stopped by PID (killTree); nothing else listens on these ports in CI
   const r = spawnSync('powershell', ['-NoProfile', '-Command',
     `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }`], { stdio: 'ignore' });
   return r.status;
@@ -105,10 +113,10 @@ async function setup() {
   const admin = new Pool({ connectionString: dbUrl('postgres') });
   await admin.query(`CREATE DATABASE ${DB_NAME}`); await admin.end();
   log(`Created ${DB_NAME}. Copying the SCHEMA ONLY (no data) from chitrakala_dev (read-only)...`);
-  const dump = spawnSync(`${PG_BIN}/pg_dump.exe`, [...pgArgs(), '-s', '--no-owner', '--no-privileges', '-d', 'chitrakala_dev'], { env: pgEnv(), maxBuffer: 1e9 });
+  const dump = spawnSync(`${PG_BIN}/pg_dump${IS_WINDOWS ? '.exe' : ''}`, [...pgArgs(), '-s', '--no-owner', '--no-privileges', '-d', 'chitrakala_dev'], { env: pgEnv(), maxBuffer: 1e9 });
   if (dump.status !== 0) throw new Error('pg_dump failed: ' + String(dump.stderr).slice(0, 300));
   const tmp = path.join(STATE_DIR, 'schema.sql'); fs.writeFileSync(tmp, dump.stdout);
-  const run = (file) => spawnSync(`${PG_BIN}/psql.exe`, [...pgArgs(), '-d', DB_NAME, '-q', '-v', 'ON_ERROR_STOP=0', '-f', file], { env: pgEnv() });
+  const run = (file) => spawnSync(`${PG_BIN}/psql${IS_WINDOWS ? '.exe' : ''}`, [...pgArgs(), '-d', DB_NAME, '-q', '-v', 'ON_ERROR_STOP=0', '-f', file], { env: pgEnv() });
   run(tmp); fs.unlinkSync(tmp);
   for (const m of ['migrate_arch_inv08_reservation_constraint.sql', 'migrate_arch_inv10_customer_pricing.sql']) {
     const r = run(path.join(SERVER_DIR, 'dbMigration', m));
@@ -150,7 +158,7 @@ async function startFrontend() {
   const out = fs.openSync(F.frontendLog, 'a');
   const env = { ...process.env, BROWSER: 'none', PORT: String(FRONTEND_PORT), REACT_APP_API_URL: `http://localhost:${BACKEND_PORT}` };
   delete env.DATABASE_URL;
-  const child = spawn('npm.cmd', ['start'], { cwd: REPO_DIR, env, detached: true, stdio: ['ignore', out, out], windowsHide: true, shell: true });
+  const child = spawn(IS_WINDOWS ? 'npm.cmd' : 'npm', ['start'], { cwd: REPO_DIR, env, detached: true, stdio: ['ignore', out, out], windowsHide: true, shell: IS_WINDOWS });
   child.unref();
   const st = readState(); st.frontendPid = child.pid; writeState(st);
   log('Starting the frontend (first compile takes about a minute)...');
@@ -433,7 +441,11 @@ async function up() {
   log('\nCredentials: run   Get-Content "' + F.creds + '"');
 }
 
-(async () => {
+// Importable by the CI browser harness (e2e/ci/run-ci.js), which builds its database from repository files and starts
+// its own backend; the CLI runs only when this file is executed directly.
+module.exports = { secrets, seed, adminApi, seedContent, seedReviewFixtures, DB_NAME, BACKEND_PORT, FRONTEND_PORT, STATE_DIR, F };
+
+if (require.main === module) (async () => {
   const cmd = process.argv[2];
   if (cmd === 'setup') await setup();
   else if (cmd === 'start') { await startBackend(); await startFrontend(); }

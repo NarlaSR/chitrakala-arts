@@ -68,6 +68,20 @@ try {
   r = node([path.join(CI, 'check-test-results.cjs'), '--backend', path.join(tmp, 'missing.jsonl')]);
   expect('results check fails when the results file is missing', r.status === 1 && /missing/.test(out(r)), out(r).slice(-300));
 
+  // Phase 3: browser suites
+  const brAll = manifest.browser.ci.files.map((f) => ev(f));
+  const brCheck = (lines) => node([path.join(CI, 'check-test-results.cjs'), '--browser', be(lines)]);
+  r = brCheck(brAll);
+  expect('results check passes a complete clean browser run and names the excluded suites', r.status === 0 && /NOT COVERED \(excluded browser suites\)/.test(out(r)), out(r).slice(-300));
+  r = brCheck([...brAll, ev(manifest.browser.ci.files[0], { skip: true })]);
+  expect('results check fails on a skipped browser test', r.status === 1 && /SKIPPED/.test(out(r)), out(r).slice(-300));
+  r = brCheck([...brAll, ev(manifest.browser.ci.files[1], { outcome: 'fail', error: 'timeout' })]);
+  expect('results check fails on a failed browser test', r.status === 1 && /FAILED/.test(out(r)), out(r).slice(-300));
+  r = brCheck(brAll.slice(1));
+  expect('results check fails when a browser suite did not run', r.status === 1 && /reported no tests/.test(out(r)), out(r).slice(-300));
+  r = brCheck([...brAll, ev(manifest.browser.excluded.files[0])]);
+  expect('results check fails when an excluded browser suite runs in CI', r.status === 1 && /not in the browser CI list/.test(out(r)), out(r).slice(-300));
+
   const suite = (f, statuses) => ({ name: path.join(root, f), status: statuses.every((s) => s === 'passed') ? 'passed' : 'failed', assertionResults: statuses.map((s, i) => ({ title: `t${i}`, status: s })) });
   const fe = (suites, extra = {}) => {
     const n = (s) => suites.reduce((a, x) => a + x.assertionResults.filter((t) => t.status === s).length, 0);
@@ -291,7 +305,130 @@ try {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
-const failed = results.filter((x) => !x.ok).length;
-console.log(`\n${results.length - failed}/${results.length} guard self-tests passed.`);
-if (failed) { console.error('CI SELF-TEST FAILED: a guard does not fail closed.'); process.exit(1); }
-console.log('CI SELF-TEST PASS');
+// Phase 3: staging promotion decision (pure) and the staging smoke target rules
+{
+  const { evaluatePromotion, POLICY } = require(path.join(CI, 'staging', 'promotion-check.cjs'));
+  const { targetProblem, privateKeysIn } = require(path.join(CI, 'staging', 'staging-smoke.cjs'));
+  const sha = crypto.randomBytes(20).toString('hex');
+  const older = crypto.randomBytes(20).toString('hex');
+  const goodRun = { event: 'push', head_branch: 'main', head_sha: sha, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' };
+  const checks = [...POLICY.requiredChecks, ...POLICY.promotionChecks].map((name) => ({ name, app_id: POLICY.githubActionsAppId, status: 'completed', conclusion: 'success' }));
+  const base = { sha, commitExists: true, mainCompareStatus: 'behind', mainPushRuns: [goodRun], checkRuns: checks, stagingSha: older, stagingCompareStatus: 'ahead', environmentReviewers: 1, createStagingBranch: false };
+  const ev = (o) => evaluatePromotion({ ...base, ...o });
+  let d = ev({});
+  expect('promotion: a commit on main with a green main run and all four checks fast-forwards staging', d.ok && d.mode === 'fast-forward', JSON.stringify(d));
+  expect('promotion: the policy requires exactly the four Protect main checks', POLICY.requiredChecks.length === 4 && POLICY.requiredChecks.includes('Database tests (disposable PostgreSQL 17, schema built from repository migrations)'), POLICY.requiredChecks.join('; '));
+  d = ev({ checkRuns: checks.filter((c) => !POLICY.promotionChecks.includes(c.name)) });
+  expect('promotion also requires the browser acceptance tests (not yet in the ruleset)', !d.ok && /Browser acceptance tests/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ environmentReviewers: 0 });
+  expect('promotion refuses while the staging environment has no required reviewer', !d.ok && /no required reviewer/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ environmentReviewers: undefined });
+  expect('promotion refuses when the staging environment could not be read', !d.ok && /no required reviewer/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ sha: sha.slice(0, 7) });
+  expect('promotion refuses a short or malformed commit', !d.ok && /40-character/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ mainCompareStatus: 'ahead' });
+  expect('promotion refuses a commit that is not on main', !d.ok && /not on main/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ mainCompareStatus: 'diverged' });
+  expect('promotion refuses an unrelated (diverged) commit', !d.ok && /not on main/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ mainPushRuns: [{ ...goodRun, event: 'pull_request' }] });
+  expect('promotion refuses a commit tested only in a pull request (no main run)', !d.ok && /no successful push run/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ mainPushRuns: [{ ...goodRun, head_branch: 'feature/x' }] });
+  expect('promotion refuses a commit whose run was on another branch', !d.ok && /no successful push run/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ mainPushRuns: [{ ...goodRun, conclusion: 'failure' }] });
+  expect('promotion refuses a commit whose main run failed', !d.ok && /no successful push run/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ mainPushRuns: [{ ...goodRun, path: '.github/workflows/other.yml' }] });
+  expect('promotion refuses a green run of a different workflow', !d.ok && /no successful push run/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ checkRuns: checks.slice(0, 3) });
+  expect('promotion refuses when a required check is missing (database tests)', !d.ok && /Database tests .* no successful run/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ checkRuns: [...checks, { ...checks[1], conclusion: 'failure' }] });
+  expect('promotion refuses when a required check also failed on the commit', !d.ok && /has a failed run/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ checkRuns: checks.map((c) => ({ ...c, app_id: 99999 })) });
+  expect('promotion refuses checks with the right names from another app', !d.ok && /no successful run/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ checkRuns: checks.map((c, i) => (i === 0 ? { ...c, status: 'in_progress', conclusion: null } : c)) });
+  expect('promotion refuses while a required check is still running', !d.ok, JSON.stringify(d));
+  d = ev({ stagingCompareStatus: 'behind' });
+  expect('promotion refuses to move staging backwards (older commit)', !d.ok && /cannot move forward/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ stagingCompareStatus: 'diverged' });
+  expect('promotion refuses a non-fast-forward staging update', !d.ok && /cannot move forward/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ stagingSha: sha });
+  expect('promotion of the commit staging already has changes nothing', d.ok && d.mode === 'no-change', JSON.stringify(d));
+  d = ev({ stagingSha: null });
+  expect('promotion refuses to create the staging branch unless asked', !d.ok && /does not exist/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ stagingSha: null, createStagingBranch: true });
+  expect('promotion creates the staging branch only when asked (first promotion)', d.ok && d.mode === 'create', JSON.stringify(d));
+  d = ev({ createStagingBranch: true });
+  expect('promotion refuses create_staging_branch when the branch exists', !d.ok && /already exists/.test(d.reasons.join()), JSON.stringify(d));
+  d = ev({ commitExists: false });
+  expect('promotion refuses a commit that does not exist', !d.ok && /does not exist in this repository/.test(d.reasons.join()), JSON.stringify(d));
+
+  for (const host of POLICY.productionHosts) expect(`staging smoke refuses the production host ${host}`, /PRODUCTION/.test(targetProblem(new URL(`https://${host}/`)) || ''), host);
+  expect('staging smoke refuses plain http', /https/.test(targetProblem(new URL(POLICY.staging.apiBaseUrl.replace('https:', 'http:'))) || ''), 'http allowed');
+  expect('staging smoke refuses an unknown host', /not an allowed staging host/.test(targetProblem(new URL('https://example.invalid/')) || ''), 'unknown host allowed');
+  expect('staging smoke refuses loopback unless --allow-loopback', /https|not an allowed/.test(targetProblem(new URL('http://127.0.0.1:5100/')) || ''), 'loopback allowed');
+  expect('staging smoke accepts the staging API host', targetProblem(new URL(POLICY.staging.apiBaseUrl)) === null, 'staging refused');
+  expect('staging smoke finds private fields at any depth', privateKeysIn({ a: [{ b: { password_hash: 'x' } }], token: 1 }).size === 2, 'not found');
+  expect('promotion and smoke never list a production host as staging', POLICY.staging.allowedHosts.every((h) => !POLICY.productionHosts.includes(h)), 'overlap');
+}
+
+// Phase 3: the workflows that touch staging are manual, least-privilege and never interpolate inputs into shell code
+{
+  const wf = (f) => fs.readFileSync(path.join(CI, '..', 'workflows', f), 'utf8');
+  const promote = wf('promote-staging.yml'); const verify = wf('staging-verify.yml');
+  expect('promote-staging runs only on manual dispatch', /^on:\s*\n\s+workflow_dispatch:/m.test(promote) && !/^\s+(push|pull_request|schedule|workflow_run):/m.test(promote), 'other trigger');
+  expect('promote-staging has top-level permissions {} and one serial concurrency group', /^permissions: \{\}/m.test(promote) && /group: staging-promotion\s*\n\s+cancel-in-progress: false/.test(promote), 'missing');
+  expect('only the promote job may write contents', (promote.match(/contents: write/g) || []).length === 1 && !/contents: write/.test(verify), 'contents: write count');
+  expect('the promote job uses the reviewer-protected staging environment', /environment: staging/.test(promote), 'environment missing');
+  expect('promote-staging only runs from main', /github\.ref == 'refs\/heads\/main'/.test(promote), 'ref check missing');
+  // an input may appear only as the whole value of a YAML key (env:, with:), never inside a run script or a condition
+  const inputLines = [promote, verify].flatMap((t) => t.split('\n')).filter((l) => /\$\{\{\s*(inputs|github\.event\.inputs)\./.test(l));
+  const unsafe = inputLines.filter((l) => /^\s*(run|if)\s*:/.test(l) || !/^\s*[A-Za-z_][\w-]*:\s*\$\{\{\s*(inputs|github\.event\.inputs)\.[\w-]+\s*\}\}\s*$/.test(l));
+  expect('no workflow input is interpolated into a run script or condition', inputLines.length > 0 && unsafe.length === 0, unsafe.join(' | ') || 'no input lines found');
+  expect('the staging workflows reference no production host and no deployment credential', ![promote, verify].some((t) => POLICY_HOSTS().some((h) => t.includes(h)) || /RAILWAY_TOKEN|VERCEL_TOKEN|DATABASE_URL/.test(t)), 'found');
+  function POLICY_HOSTS() { return JSON.parse(fs.readFileSync(path.join(CI, 'staging', 'promotion-policy.json'), 'utf8')).productionHosts; }
+}
+
+// Phase 3: gather() turns GitHub API answers (in GitHub's response shapes) into the decision input; no network is used
+async function promotionGatherChecks() {
+  const { gather, evaluatePromotion, POLICY } = require(path.join(CI, 'staging', 'promotion-check.cjs'));
+  const sha = crypto.randomBytes(20).toString('hex'); const prev = crypto.randomBytes(20).toString('hex');
+  const names = [...POLICY.requiredChecks, ...POLICY.promotionChecks];
+  const fakeGitHub = (o = {}) => {
+    const calls = [];
+    const gh = async (method, p) => {
+      calls.push(`${method} ${p}`);
+      if (method !== 'GET') throw new Error('gather must only read');
+      if (p === `/commits/${sha}`) return { status: 200, body: { sha } };
+      if (p === `/compare/${POLICY.mainBranch}...${sha}`) return { status: 200, body: { status: o.mainStatus || 'behind' } };
+      if (p.startsWith(`/actions/workflows/${POLICY.ciWorkflowFile}/runs?head_sha=${sha}&event=push&branch=${POLICY.mainBranch}`)) {
+        return { status: 200, body: { workflow_runs: [{ id: 1, event: 'push', head_branch: 'main', head_sha: sha, path: `.github/workflows/${POLICY.ciWorkflowFile}`, status: 'completed', conclusion: 'success' }] } };
+      }
+      if (p.startsWith(`/commits/${sha}/check-runs`)) return { status: 200, body: { check_runs: names.map((name) => ({ name, status: 'completed', conclusion: 'success', app: { id: POLICY.githubActionsAppId } })) } };
+      if (p === `/environments/${POLICY.stagingEnvironment}`) {
+        return o.noEnvironment ? { status: 404, body: null } : { status: 200, body: { protection_rules: [{ type: 'wait_timer' }, { type: 'required_reviewers', reviewers: o.noReviewer ? [] : [{ type: 'User' }] }] } };
+      }
+      if (p === `/git/ref/heads/${POLICY.stagingBranch}`) return o.noStaging ? { status: 404, body: null } : o.refError ? { status: 500, body: null } : { status: 200, body: { object: { sha: prev } } };
+      if (p === `/compare/${prev}...${sha}`) return { status: 200, body: { status: o.stagingStatus || 'ahead' } };
+      throw new Error(`unexpected request ${p}`);
+    };
+    return { gh, calls };
+  };
+  let f = fakeGitHub(); let facts = await gather(f.gh, sha, false); let d = evaluatePromotion(facts);
+  expect('gather: GitHub answers for a green main commit become a fast-forward decision (read requests only)', d.ok && d.mode === 'fast-forward' && f.calls.every((c) => c.startsWith('GET ')), JSON.stringify(d));
+  f = fakeGitHub({ noReviewer: true }); d = evaluatePromotion(await gather(f.gh, sha, false));
+  expect('gather: an environment without a required reviewer is refused', !d.ok && /no required reviewer/.test(d.reasons.join()), JSON.stringify(d));
+  f = fakeGitHub({ noEnvironment: true }); d = evaluatePromotion(await gather(f.gh, sha, false));
+  expect('gather: a missing staging environment is refused (GitHub would create it unprotected)', !d.ok && /no required reviewer/.test(d.reasons.join()), JSON.stringify(d));
+  f = fakeGitHub({ noStaging: true }); d = evaluatePromotion(await gather(f.gh, sha, true));
+  expect('gather: a missing staging branch with create_staging_branch becomes "create"', d.ok && d.mode === 'create', JSON.stringify(d));
+  f = fakeGitHub({ stagingStatus: 'diverged' }); d = evaluatePromotion(await gather(f.gh, sha, false));
+  expect('gather: a diverged staging branch is refused', !d.ok && /cannot move forward/.test(d.reasons.join()), JSON.stringify(d));
+  f = fakeGitHub({ refError: true }); let threw = false; try { await gather(f.gh, sha, false); } catch { threw = true; }
+  expect('gather: an unreadable staging branch stops the check (never treated as missing)', threw, 'did not throw');
+}
+
+promotionGatherChecks().catch((e) => expect('promotion gather checks ran', false, e.message)).then(() => {
+  const failed = results.filter((x) => !x.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} guard self-tests passed.`);
+  if (failed) { console.error('CI SELF-TEST FAILED: a guard does not fail closed.'); process.exit(1); }
+  console.log('CI SELF-TEST PASS');
+});

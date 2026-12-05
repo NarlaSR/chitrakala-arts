@@ -3,7 +3,8 @@
   "backend": {
     "ci": [
       "server/tests/arch_inv10_startup_options.test.js",
-      "server/tests/gate3b_usd_tiered_pricing.test.js"
+      "server/tests/gate3b_usd_tiered_pricing.test.js",
+      "server/tests/cicd03_deployment_info.test.js"
     ],
     "db": {
       "reason": "Connects to PostgreSQL. Phase 2 runs these, in this order, against a disposable chitrakala_scratch_* database built from repository files (.github/ci/db/schema-build.json), once for every profile, under .github/ci/db-safety-guard.cjs.",
@@ -28,7 +29,8 @@
         "server/tests/gate3b_customer_ready.test.js",
         "server/tests/gate3c_launch_decisions.test.js",
         "server/tests/gate3g_final_remediation.test.js",
-        "server/tests/gate3i_first_shipment_report.test.js"
+        "server/tests/gate3i_first_shipment_report.test.js",
+        "server/tests/cicd03_deployment_endpoints.test.js"
       ]
     },
     "dbExcluded": {
@@ -39,6 +41,7 @@
   "frontend": {
     "ci": [
       "src/__tests__/b1HistoricalArrival.test.js",
+      "src/__tests__/cicd03Release.test.js",
       "src/__tests__/customerCurrency.render.test.js",
       "src/__tests__/gate3aUtils.test.js",
       "src/__tests__/gate3bCustomerReady.test.js",
@@ -50,20 +53,26 @@
     ]
   },
   "browser": {
-    "notInPhase1": {
-      "reason": "Playwright browser acceptance tests that need a running backend on a chitrakala_scratch_* database (see e2e/README.md). Phase 3.",
+    "ci": {
+      "reason": "Playwright browser acceptance tests (Phase 3). CI runs them, in this order (read-only files first, order-changing files last, the login-limiter test last), against a disposable environment on the runner: a chitrakala_scratch_e2e database built from repository files, the backend under .github/ci/db-safety-guard.cjs, synthetic fixtures and a production build of the frontend served on loopback. The browser may only reach loopback addresses.",
       "files": [
-        "e2e/tests/about_real_content.test.js",
-        "e2e/tests/admin_screens.test.js",
-        "e2e/tests/c_orders.test.js",
-        "e2e/tests/f2_currency_journeys.test.js",
+        "e2e/tests/a0_deployment_smoke.test.js",
         "e2e/tests/f_customer_pages.test.js",
         "e2e/tests/h_responsive.test.js",
-        "e2e/tests/p0_b1_historical_arrival.test.js",
+        "e2e/tests/admin_screens.test.js",
+        "e2e/tests/f2_currency_journeys.test.js",
         "e2e/tests/p0_mto_and_compat.test.js",
         "e2e/tests/p0_shipment_to_sale.test.js",
-        "e2e/tests/staging_a3_extra.test.js",
+        "e2e/tests/p0_b1_historical_arrival.test.js",
+        "e2e/tests/c_orders.test.js",
         "e2e/tests/z_login_limit.test.js"
+      ]
+    },
+    "excluded": {
+      "reason": "Not run in CI. about_real_content checks the owner's real About content, which exists only in the manual retest environment (imported read-only from the development database). staging_a3_extra ran a local backend against the hosted staging database during Gate 3B (profile \"staging\"); hosted environments are tested over HTTP by the staging verification workflow instead.",
+      "files": [
+        "e2e/tests/about_real_content.test.js",
+        "e2e/tests/staging_a3_extra.test.js"
       ]
     }
   }

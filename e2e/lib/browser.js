@@ -2,20 +2,34 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
-const { FRONT, EVIDENCE, adminLogin } = require('./env');
+const { FRONT, EVIDENCE, adminLogin, isAllowedUrl } = require('./env');
 
-const CHROME = process.env.CHROME_PATH
-  || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((p) => fs.existsSync(p));
+// The browser already installed on the machine (no download): Windows Chrome/Edge, or Chrome/Chromium on Linux (GitHub's
+// Ubuntu runners have Google Chrome at /usr/bin/google-chrome). CHROME_PATH wins.
+const CANDIDATES = {
+  win32: ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'],
+  linux: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'],
+  darwin: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'],
+};
+const CHROME = process.env.CHROME_PATH || (CANDIDATES[process.platform] || []).find((p) => fs.existsSync(p));
 
 async function launch() {
-  if (!CHROME) throw new Error('No Chrome/Edge found: set CHROME_PATH');
+  if (!CHROME) throw new Error('No Chrome/Edge/Chromium found: set CHROME_PATH');
   return chromium.launch({ executablePath: CHROME, headless: true });
 }
 
 /** A fresh browser context at a viewport; optionally signed in as the throwaway admin (token injected, no UI login). */
 async function newPage(browser, { width = 1440, height = 900, admin = false, geo = null, timezoneId = undefined } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, ignoreHTTPSErrors: true, ...(timezoneId ? { timezoneId } : {}) });
-  const consoleErrors = []; const failedRequests = [];
+  const consoleErrors = []; const failedRequests = []; const blockedRequests = [];
+  // Network allowlist (ARCH-CICD-01 Phase 3): anything that is not loopback is aborted before it leaves the machine and
+  // reported (it also appears in failedRequests, which the tests check).
+  await context.route('**/*', (route) => {
+    const url = route.request().url();
+    if (isAllowedUrl(url)) return route.continue();
+    blockedRequests.push(url.split('?')[0].slice(0, 160));
+    return route.abort('blockedbyclient');
+  });
   if (admin) {
     const { token, user } = await adminLogin();
     await context.addInitScript(([t, u]) => { localStorage.setItem('authToken', t); localStorage.setItem('user', u); }, [token, JSON.stringify(user)]);
@@ -25,7 +39,7 @@ async function newPage(browser, { width = 1440, height = 900, admin = false, geo
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
   page.on('pageerror', (e) => consoleErrors.push('pageerror: ' + e.message));
   page.on('requestfailed', (r) => failedRequests.push(`${r.method()} ${r.url()} ${r.failure() && r.failure().errorText}`));
-  return { page, context, consoleErrors, failedRequests };
+  return { page, context, consoleErrors, failedRequests, blockedRequests };
 }
 
 const goto = async (page, route) => {

@@ -5,9 +5,13 @@
 //   node .github/ci/check-test-results.cjs --backend <node-test.jsonl>
 //   node .github/ci/check-test-results.cjs --backend-db <node-test.jsonl> --profile <schema profile>      (Phase 2)
 //   node .github/ci/check-test-results.cjs --frontend <jest-results.json> [--zone <IANA time zone>]
+//   node .github/ci/check-test-results.cjs --browser <node-test.jsonl>                                    (Phase 3)
 //
 // --backend-db: the same rules as --backend, for the database suites (backend.db.files) run on one schema profile
 //   (backend.db.profiles). Suites in backend.dbExcluded are reported as NOT covered.
+//
+// --browser: the same rules as --backend, for the browser suites (browser.ci.files). Suites in browser.excluded are
+//   reported as NOT covered.
 //
 // --zone: the run is one of several in different time zones. The check first proves that its OWN process (started with the
 //   same TZ environment as the test run) really is in that zone, by comparing local wall-clock time with Intl for the zone
@@ -32,7 +36,7 @@ const report = [];
 function classification() {
   const listed = [
     ...manifest.backend.ci, ...manifest.backend.db.files, ...manifest.backend.dbExcluded.files,
-    ...manifest.frontend.ci, ...manifest.browser.notInPhase1.files,
+    ...manifest.frontend.ci, ...manifest.browser.ci.files, ...manifest.browser.excluded.files,
   ];
   const seen = new Set();
   for (const f of listed) {
@@ -46,7 +50,7 @@ function classification() {
   report.push(`classification: ${testFiles.length} tracked test files, ${seen.size} classified ` +
     `(backend CI ${manifest.backend.ci.length}, backend database ${manifest.backend.db.files.length}, ` +
     `backend database excluded ${manifest.backend.dbExcluded.files.length}, ` +
-    `frontend CI ${manifest.frontend.ci.length}, browser not in Phase 1 ${manifest.browser.notInPhase1.files.length})`);
+    `frontend CI ${manifest.frontend.ci.length}, browser CI ${manifest.browser.ci.files.length}, browser excluded ${manifest.browser.excluded.files.length})`);
 }
 
 function backend(file, list = manifest.backend.ci, label = 'backend', listName = 'backend CI list') {
@@ -121,7 +125,11 @@ if (arg('backend-db')) {
   if (manifest.backend.dbExcluded.files.length) report.push(`NOT COVERED (excluded database suites): ${manifest.backend.dbExcluded.files.join(', ')}`);
 }
 if (arg('frontend')) frontend(path.resolve(arg('frontend')));
-if (!report.length && !problems.length) { console.error('usage: --classification | --backend <jsonl> | --backend-db <jsonl> --profile <name> | --frontend <json>'); process.exit(2); }
+if (arg('browser')) {
+  backend(path.resolve(arg('browser')), manifest.browser.ci.files, 'browser', 'browser CI list');
+  if (manifest.browser.excluded.files.length) report.push(`NOT COVERED (excluded browser suites): ${manifest.browser.excluded.files.join(', ')}`);
+}
+if (!report.length && !problems.length) { console.error('usage: --classification | --backend <jsonl> | --backend-db <jsonl> --profile <name> | --frontend <json> | --browser <jsonl>'); process.exit(2); }
 
 for (const l of report) console.log(l);
 if (problems.length) {

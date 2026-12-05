@@ -1,0 +1,52 @@
+# ARCH-CICD-01 Phase 3: READ-ONLY verification of hosted staging.
+# - Started by "Promote to staging" after a promotion, or by hand for a commit staging should be running.
+# - Only GET requests to the staging API host named in .github/ci/staging/promotion-policy.json; production hosts are
+#   refused before any request. No credential, no admin token, no database, no write of any kind.
+# - Waits until the backend reports the expected commit (/api/version), then checks health, database readiness, the
+#   public catalogue, an artwork and its image, About/Contact/settings, that an admin endpoint refuses an anonymous
+#   request, and security headers. The report (counts, commit, failures; no response bodies) goes to the job summary.
+# - Synthetic write tests against hosted staging are NOT part of this workflow (they need separate approval).
+name: Staging verification (read-only)
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        description: Full 40-character SHA staging should be running
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full 40-character SHA staging should be running
+        required: true
+        type: string
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  smoke:
+    name: Staging smoke (read-only GET checks)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    concurrency:
+      group: staging-verify
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Read-only smoke of the staging API (waits up to 15 minutes for the release)
+        env:
+          VERIFY_COMMIT: ${{ inputs.commit }}
+        run: node .github/ci/staging/staging-smoke.cjs --commit "$VERIFY_COMMIT" --report-dir "$RUNNER_TEMP/staging-smoke"

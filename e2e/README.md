@@ -38,3 +38,16 @@ Full-page screenshots are written to `<artifact root>\ARCH-INV-10\Evidence\Gate3
 * A screenshot is evidence, never the assertion: every page is checked for layout health (no horizontal scroll, content not under the fixed header, no broken images, no console errors) and every number on a screen is compared with the API or the database.
 * The throwaway admin password is read from the state folder and exchanged for a token once per run; it is never printed or logged.
 * The backend suites (`server/tests`) cover the API-level scenarios; see `docs/inventory-operations/ARCH-INV-10-gate3a-final-report.md` for the full matrix.
+
+## In CI (ARCH-CICD-01 Phase 3)
+
+The `browser` job in `.github/workflows/ci.yml` runs `node e2e/ci/run-ci.js --report-dir <folder>`. The script needs
+`DATABASE_URL` set to a loopback `chitrakala_scratch_*` database, which supplies only the server and its credentials.
+
+It builds its own `chitrakala_scratch_e2e` database from repository files, starts the backend under the CI database
+guard, adds the synthetic fixtures, and starts the frontend development server on `localhost:3100`. The development
+server is needed for the `?geo=` override. It then runs the suites listed in `.github/ci/test-manifest.json`
+`browser.ci`, checks that every suite ran, writes `browser-report.json`/`.md`, and always drops the database.
+
+The browser may reach loopback addresses only (`lib/browser.js`); anything else is aborted and recorded. Locally, the
+same command runs against a throwaway PostgreSQL cluster. It never touches the manual retest environment on 3000/5000.
