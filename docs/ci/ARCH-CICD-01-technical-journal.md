@@ -6,7 +6,8 @@ outside the repository (artifact folder `Claude-Testing\ARCH-CICD-01\Reports`), 
 ## Phase 1 — pull-request CI (checks only)
 
 **Status:** merged into `main` on 2026-12-04 (PR #34, merge commit `ab9c460`). CI checks only; nothing is deployed
-by the workflow. Phase 2 not started.
+by the workflow. Since 2026-12-05 `main` is protected by the `Protect main` ruleset, which requires these checks.
+Phase 2 not started.
 
 ### What it is
 
@@ -166,3 +167,32 @@ secret scan by fingerprint.
     `711d469`, and staging is unchanged.
   - **Live checks:** backend and staging health OK; maintenance mode off; the public site serves the same frontend as
     before the merge.
+- **2026-12-04 — journal closeout merged.** PR #35 (this journal only) was merged with a merge commit; `main` is
+  `77f27cf`. CI passed on the pull request and on `main` (push run `47443519528`) with the same results as above.
+  Vercel created a production build of `77f27cf` and did not promote it; no Railway service deployed.
+- **2026-12-05 — `main` protected (owner-approved).** Repository ruleset `Protect main`, enforcement **Active**,
+  target: the default branch.
+  - **Pull request required** before merging, with 0 required approvals (single maintainer). Other review options are
+    off; merge commit, squash and rebase remain allowed.
+  - **Required status checks**, source GitHub Actions, taken from the successful runs on `main`:
+    - `Repository guards (self-test, test classification, tracked files, secrets, server syntax)`
+    - `Backend tests (database-free suites only)`
+    - `Frontend tests and production build`
+  - **Status-check options:** branches must be up to date with `main` before merging. Checks are not required when a
+    branch is created.
+  - **Force pushes and deletion of `main`:** blocked.
+  - **Bypass list:** empty.
+  - **Everything else is off:** linear history, signed commits, required deployments, code scanning, and restrict
+    creations/updates.
+  - **Verified:**
+    - The rules GitHub applies to `main` are exactly the four above.
+    - `main` is reported as protected and is still `77f27cf`.
+    - A non-force push of a throwaway commit, identical in content to `main` and never on any branch, was rejected
+      with `GH013`: "Changes must be made through a pull request" and "3 of 3 required status checks are expected".
+  - **Deployments:** none. No workflow run or deployment was created, the live site is unchanged, and the hosting
+    settings were not touched.
+  - **Consequences:**
+    - Every change to `main`, documentation included, now goes through a pull request.
+    - Renaming a CI job blocks merging until the ruleset is updated in the same change.
+    - Phase 2 checks will be added to the ruleset when Phase 2 lands.
+    - On GitHub Free, rulesets are not enforced on private repositories.
