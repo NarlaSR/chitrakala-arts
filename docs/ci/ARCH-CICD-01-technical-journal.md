@@ -424,11 +424,14 @@ only, with a random password required. The installed database server was not use
 ## Phase 3 — browser tests in CI, release identity and controlled staging promotion
 
 **Status:** merged on 2026-12-05 (pull request #37, merge commit `9f6f422`). CI on `main` is green in all 5 jobs, and
-the browser job is the fifth required check of `Protect main`. Nothing was deployed or promoted: production, staging and
-Vercel production run what they ran before. The staging switch (`ARCH-CICD-01-P3-staging-branch-change-plan.md`) is
-an approved working plan: S1 (baseline), S2 (staging backup and restore proof), S3 (the `staging` environment and the
-`Protect staging` ruleset) S4 (the first promotion, which created `staging` at `9f6f422`), S5 (Railway staging now deploys `staging`) and S6 (hosted
-verification, 17/17) are done; S7 and S8 are not approved. The results are in sections 8–13 of that plan.
+the browser job is the fifth required check of `Protect main`. **Phase 3 is complete (closed 2026-12-05)**, except P3.6 (hosted browser and write tests), which awaits owner decisions.
+The staging switch (`ARCH-CICD-01-P3-staging-branch-change-plan.md`) is closed:
+- S1 (baseline), S2 (staging backup and restore proof), S3 (the `staging` environment and the `Protect staging` ruleset),
+  S4 (the first promotion, `staging` at `9f6f422`), S5 (Railway staging deploys `staging`), S6 (hosted verification, 17/17)
+  and S8 (close-out) are done.
+- S7 was skipped by owner decision: Railway "Wait for CI" stays off on purpose.
+
+The results are in sections 8–14 of that plan. Production and Vercel production run what they ran before Phase 3.
 
 ### What it is
 
@@ -611,7 +614,7 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
   - Locally, a request the browser did not route would silently reach the manual retest backend (read-only).
   - The browser routes every `/api/` and `/uploads/` request, which are the paths the application uses.
 - **Hosted staging has a read-only verification only.** S5 and S6 are done: staging deploys the `staging` branch, and the
-  read-only smoke passed 17/17. "Wait for CI" (S7) is optional and needs approval.
+  read-only smoke passed 17/17. "Wait for CI" (S7) was skipped by owner decision.
   - Browser tests against the protected Vercel preview need a "Protection Bypass for Automation" secret, which is an
     owner decision.
   - Synthetic **write** tests on hosted staging need explicit approval and a staging-only test credential.
@@ -761,3 +764,14 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
   - **Unchanged:** Railway production (still `main`, automatic deployment off, same active `711d469` release), Vercel
     (no new deployment, no promotion, same bundle), the production public state and the databases.
   - **Rollback:** not needed; the feature branch stays at `cfaef81`.
+- **2026-12-05 — S7 skipped (owner decision) and S8 close-out.** Details in section 14 of the change plan.
+  - **S7:** "Wait for CI" stays off on purpose. Promotion approval, the five required checks and `Protect staging` are the
+    controls.
+  - **Final read-only checks:** staging still runs `9f6f422` with the S5 start time (readiness 200, 39 artworks, content
+    unchanged). The production public state and bundle are identical. Railway production automatic deployment and
+    Vercel automatic promotion are both off, and the duplicate Railway project has no connected branch.
+  - **Close-out pull request:** the outstanding local commits (staging backup runner and its test, documents, the
+    `CLAUDE.md` documentation rule). It contains no workflow, application, migration or deployment change. Merged
+    under `Protect main` after the five required checks pass. The merge commit and the post-merge checks are recorded
+    with the next ARCH-CICD-01 update.
+  - **Phase 3 complete**, except P3.6.

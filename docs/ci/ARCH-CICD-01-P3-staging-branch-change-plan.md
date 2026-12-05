@@ -1,9 +1,9 @@
 # ARCH-CICD-01 Phase 3: change-control plan for the staging branch
 
-Status: **approved as a working plan on 2026-12-05; S1–S6 done; S7 and S8 not approved.** Phase 3 is merged (`9f6f422`).
+Status: **closed on 2026-12-05. S1–S6 and S8 are done; S7 was skipped by owner decision.** Phase 3 is merged (`9f6f422`).
 Section 8 holds the read-only readiness review, section 9 the refinements requested for the S3–S8 decision, section 10
-the S1 and S2 results, section 11 the S3 results, section 12 the S4 results and section 13 the S5 and S6 results.
-Railway staging deploys the `staging` branch since S5. "Wait for CI" stays off until S7 is approved separately. Environment-specific identifiers and the backup procedure details are kept outside the
+the S1 and S2 results, section 11 the S3 results, section 12 the S4 results, section 13 the S5 and S6 results and section 14 the close-out.
+Railway staging deploys the `staging` branch since S5. "Wait for CI" stays off on purpose (section 14). Environment-specific identifiers and the backup procedure details are kept outside the
 repository.
 
 ## 1. Why
@@ -52,8 +52,8 @@ Each step has a check, and it stops on any difference.
 | S4 | Owner starts "Promote to staging" on `main` | Inputs: the Phase 3 merge commit, a reason, `create_staging_branch` = true. The reviewer approves the `promote` job. | The job summary says `create`; a GitHub deployment record names the commit, the person who started it and the reason. Railway is still on the feature branch, so the verification job **is expected to time out here**. **Done 2026-12-05**: `staging` created at `9f6f422`; verification failed only on the two expected checks (section 12) |
 | S5 | Owner, Railway staging service settings | Change the source branch from the feature branch to `staging`. Leave "Wait for CI" off. **Touch nothing on the production service.** | Railway builds and deploys the `staging` commit. **Done 2026-12-05**: staging runs `9f6f422` (section 13) |
 | S6 | Owner starts "Staging verification (read-only)" with the same commit | Read-only smoke | PASS: `/api/version` reports the commit, readiness is 200, the catalogue and images answer, admin refuses an anonymous request. Recheck the production service (still `main`, automatic deployment off) and Vercel production (unchanged). **Done 2026-12-05**: PASS 17/17; production unchanged (section 13) |
-| S7 | Owner, Railway staging service settings (separate approval) | Turn on "Wait for CI" | The next promotion deploys only after GitHub reports the commit's checks as green |
-| S8 | Claude, documentation | Record the outcome in the journal and tracker. Keep the feature branch (it is the rollback) until the change is closed. | |
+| S7 | Owner, Railway staging service settings (separate approval) | Turn on "Wait for CI" | The next promotion deploys only after GitHub reports the commit's checks as green. **Skipped 2026-12-05 by owner decision**: "Wait for CI" stays off on purpose (section 14) |
+| S8 | Claude, documentation | Record the outcome in the journal and tracker. Keep the feature branch (it is the rollback) until the change is closed. | **Done 2026-12-05** (section 14) |
 
 ## 5. Rollback and recovery
 
@@ -430,3 +430,51 @@ is closed.
 **Next.**
 - **S7, separate approval:** "Wait for CI". It is optional (section 9.5).
 - **S8:** the documentation close-out.
+
+## 14. S7 decision and S8 close-out (2026-12-05)
+
+**S7 skipped (owner decision, intentional).** Railway "Wait for CI" stays **off** on staging. It is not an open task. The
+deployment controls are on the GitHub side:
+- **Who and what:** only the promotion workflow moves `staging`. It accepts only a commit already on `main` with green
+  `main` CI, moves forward only, and waits for the owner's approval in the `staging` environment.
+- **Required checks:** `Protect staging` requires the same five checks for any other push and blocks force pushes and
+  deletion.
+- **Why not Wait for CI as well:** it would add no check that is not already enforced. Its behaviour after a promotion,
+  where no new CI run starts, is unconfirmed (section 9.5).
+
+**Final checks (read-only, before the close-out pull request).**
+- **Staging:**
+  - `/api/version` reports `9f6f422a34827b084494d748700e62ee9d791451` with the same start time as at S5, so there was no
+    redeploy;
+  - readiness 200, maintenance off;
+  - 39 artworks, with catalogue and public-content fingerprints unchanged.
+  - The hosted verification result stands at 17/17 (S6).
+- **Production:**
+  - health 200, maintenance off;
+  - 42 artworks with the same catalogue checksum;
+  - About, Contact and settings unchanged;
+  - the site serves the same bundle.
+- **Hosting:**
+  - Railway production still tracks `main` with automatic deployment off.
+  - Vercel's automatic assignment of production domains is still disabled.
+  - The unused duplicate Railway project has no connected branch.
+  - So merging to `main` deploys nothing live.
+- **Branches:** `main` = `staging` = `9f6f422`. The feature branch is unchanged at `cfaef81` and is kept; deleting it is a
+  separate owner decision.
+
+**Close-out pull request.**
+- **Contents:** the outstanding local commits only. These are:
+  - the staging backup runner (`server/scripts/staging/*`) and its database-free test, registered in the test manifest;
+  - a comment-only wording update in `promotion-policy.json`;
+  - these documents;
+  - the documentation rule in `CLAUDE.md`.
+- **Not included:** no workflow, application code, migration or deployment setting.
+- **After the merge:** `staging` stays at `9f6f422`. A later promotion is a separate, approved run.
+
+**Phase 3 result.**
+- **Done:** P3.1–P3.5 and P3.7.
+- **Not started:** P3.6 (hosted browser and write tests) awaits owner decisions.
+- **Deployment controls in force:**
+  - Railway production: automatic deployment off.
+  - Vercel: automatic promotion off.
+  - Staging: changes only through the approved promotion.
