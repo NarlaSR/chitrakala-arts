@@ -221,9 +221,24 @@ function writeReport({ jsonl, gate, phases, startedAt }) {
     log(`node --test exited ${r.status}`);
     phase('browser suites');
 
+    // The development server's package.json proxy points at :5000, outside this environment. The browser sends the
+    // frontend's /api/ and /uploads/ requests straight to the backend under test (e2e/lib/env.js), so the proxy must never
+    // have been used; when it is, CRA logs "Proxy error" (nothing listens there) and the run fails here.
+    const frontendLog = fs.existsSync(path.join(REPORT_DIR, 'frontend.log')) ? fs.readFileSync(path.join(REPORT_DIR, 'frontend.log'), 'utf8') : '';
+    const proxyUsed = /Proxy error/i.test(frontendLog);
+    if (proxyUsed) fail('the frontend development server proxied a request outside the environment under test (see frontend.log)');
+    if (r.status !== 0) {
+      // the backend's own account of server errors (scrubbed), so a CI log shows the cause without the log files
+      const backendLog = fs.existsSync(path.join(REPORT_DIR, 'backend.log')) ? fs.readFileSync(path.join(REPORT_DIR, 'backend.log'), 'utf8') : '';
+      const errorLines = backendLog.split('\n').filter((l) => /error|exception|fail/i.test(l)).slice(-40);
+      if (errorLines.length) { log('backend error lines (last 40, scrubbed):'); for (const l of errorLines) log(`  ${scrub(l).slice(0, 300)}`); }
+      const proxyLines = frontendLog.split('\n').filter((l) => /Proxy error/i.test(l)).slice(0, 10);
+      for (const l of proxyLines) log(`  frontend: ${scrub(l).slice(0, 300)}`);
+    }
+
     const g = spawnSync(process.execPath, [path.join(CI_DIR, 'check-test-results.cjs'), '--browser', jsonl], { cwd: ROOT, encoding: 'utf8' });
     process.stdout.write(scrub(`${g.stdout || ''}${g.stderr || ''}`));
-    result = writeReport({ jsonl, gate: g.status, phases, startedAt });
+    result = writeReport({ jsonl, gate: g.status || (proxyUsed ? 1 : 0), phases, startedAt });
     if (result !== 'PASS') fail('browser acceptance tests did not all pass');
   } catch (e) {
     fail(scrub(e.message));

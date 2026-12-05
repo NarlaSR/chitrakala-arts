@@ -1,14 +1,14 @@
 'use strict';
 // ARCH-CICD-01 Phase 3 — deployment smoke (READ-ONLY). Runs first. Proves that the environment under test is the release
-// it claims to be and that the browser cannot reach anything but loopback.
+// it claims to be and that the browser cannot reach anything outside the environment under test.
 //   * backend: GET /api/version reports a commit (E2E_EXPECT_COMMIT, when given, exactly); GET /api/health/ready is 200;
 //   * frontend: <html data-release> carries the same commit (when E2E_EXPECT_COMMIT is given);
 //   * home page renders with no console error and no failed request;
-//   * a request to any non-loopback address is aborted inside the browser before it leaves the machine.
+//   * a request to a non-loopback address, or to a local port that is not this environment's, is aborted inside the browser.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { launch, newPage, goto } = require('../lib/browser');
-const { api } = require('../lib/env');
+const { api, CFG, BACK, backendAddressFor } = require('../lib/env');
 
 const EXPECT = process.env.E2E_EXPECT_COMMIT || null;
 
@@ -42,16 +42,23 @@ describe('A0 — deployment smoke (read-only)', () => {
     } finally { await ctx.context.close(); }
   });
 
-  it('A0.3 a request to a non-loopback address is blocked inside the browser', async () => {
+  it('A0.3 a request outside the environment under test (another host, or another local port) is blocked inside the browser', async () => {
     const ctx = await newPage(browser, { width: 1024 });
     try {
       await goto(ctx.page, '/?geo=US');
+      const attempt = (url) => ctx.page.evaluate(async (u) => {
+        try { await fetch(u, { mode: 'no-cors' }); return 'reached'; } catch { return 'blocked'; }
+      }, url);
       // a reserved .invalid host: the request is aborted by the browser policy before any DNS lookup or connection
-      const outcome = await ctx.page.evaluate(async () => {
-        try { await fetch('https://production-endpoint.invalid/api/health', { mode: 'no-cors' }); return 'reached'; } catch { return 'blocked'; }
-      });
-      assert.equal(outcome, 'blocked');
+      assert.equal(await attempt('https://production-endpoint.invalid/api/health'), 'blocked');
       assert.ok(ctx.blockedRequests.some((u) => u.startsWith('https://production-endpoint.invalid/')), 'recorded as blocked');
+      // a loopback port that is not this environment's (for example another local environment's backend)
+      const other = [5000, 5999].find((p) => p !== CFG.front && p !== CFG.back);
+      assert.equal(await attempt(`http://localhost:${other}/api/health`), 'blocked');
+      assert.ok(ctx.blockedRequests.some((u) => u.startsWith(`http://localhost:${other}/`)), 'other local port recorded as blocked');
+      // the frontend's own /api/ requests go straight to the backend under test (never through the development server's proxy)
+      assert.equal(backendAddressFor(`http://localhost:${CFG.front}/api/images/artworks/X1?t=1`), `${BACK}/api/images/artworks/X1?t=1`);
+      assert.equal(backendAddressFor(`http://localhost:${CFG.front}/static/js/main.js`), null);
     } finally { await ctx.context.close(); }
   });
 });

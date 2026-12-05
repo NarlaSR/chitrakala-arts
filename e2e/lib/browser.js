@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
-const { FRONT, EVIDENCE, adminLogin, isAllowedUrl } = require('./env');
+const { FRONT, EVIDENCE, adminLogin, isAllowedUrl, backendAddressFor } = require('./env');
 
 // The browser already installed on the machine (no download): Windows Chrome/Edge, or Chrome/Chromium on Linux (GitHub's
 // Ubuntu runners have Google Chrome at /usr/bin/google-chrome). CHROME_PATH wins.
@@ -26,6 +26,8 @@ async function newPage(browser, { width = 1440, height = 900, admin = false, geo
   // reported (it also appears in failedRequests, which the tests check).
   await context.route('**/*', (route) => {
     const url = route.request().url();
+    const direct = backendAddressFor(url); // the frontend's own /api/ and /uploads/ requests: to the backend under test
+    if (direct && isAllowedUrl(direct)) return route.continue({ url: direct });
     if (isAllowedUrl(url)) return route.continue();
     blockedRequests.push(url.split('?')[0].slice(0, 160));
     return route.abort('blockedbyclient');
@@ -36,7 +38,17 @@ async function newPage(browser, { width = 1440, height = 900, admin = false, geo
   }
   if (geo) await context.addInitScript((g) => { try { localStorage.setItem('userCountry', g); } catch { /* ignore */ } }, geo);
   const page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+  // A failed resource load names its path, so a report says which request failed. The text the tests filter on is
+  // otherwise unchanged; a path containing "favicon" is not appended, so no existing filter matches more than before.
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    let where = '';
+    if (/^Failed to load resource/.test(m.text()) && m.location() && m.location().url) {
+      let p = '?'; try { p = new URL(m.location().url).pathname; } catch { /* keep ? */ }
+      if (!/favicon/i.test(p)) where = ` [${p}]`;
+    }
+    consoleErrors.push(m.text() + where);
+  });
   page.on('pageerror', (e) => consoleErrors.push('pageerror: ' + e.message));
   page.on('requestfailed', (r) => failedRequests.push(`${r.method()} ${r.url()} ${r.failure() && r.failure().errorText}`));
   return { page, context, consoleErrors, failedRequests, blockedRequests };
