@@ -1,9 +1,13 @@
 'use strict';
-// ARCH-CICD-01 Phase 1: fail closed on incomplete or skipped test execution.
+// ARCH-CICD-01: fail closed on incomplete or skipped test execution.
 //
 //   node .github/ci/check-test-results.cjs --classification
 //   node .github/ci/check-test-results.cjs --backend <node-test.jsonl>
+//   node .github/ci/check-test-results.cjs --backend-db <node-test.jsonl> --profile <schema profile>      (Phase 2)
 //   node .github/ci/check-test-results.cjs --frontend <jest-results.json> [--zone <IANA time zone>]
+//
+// --backend-db: the same rules as --backend, for the database suites (backend.db.files) run on one schema profile
+//   (backend.db.profiles). Suites in backend.dbExcluded are reported as NOT covered.
 //
 // --zone: the run is one of several in different time zones. The check first proves that its OWN process (started with the
 //   same TZ environment as the test run) really is in that zone, by comparing local wall-clock time with Intl for the zone
@@ -27,7 +31,7 @@ const report = [];
 
 function classification() {
   const listed = [
-    ...manifest.backend.ci, ...manifest.backend.notInPhase1.files,
+    ...manifest.backend.ci, ...manifest.backend.db.files, ...manifest.backend.dbExcluded.files,
     ...manifest.frontend.ci, ...manifest.browser.notInPhase1.files,
   ];
   const seen = new Set();
@@ -40,29 +44,30 @@ function classification() {
   const testFiles = tracked.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f) || /(^|\/)__tests__\/.+\.[cm]?[jt]sx?$/.test(f));
   for (const f of testFiles) if (!seen.has(f)) problems.push(`${f} is a test file but is not classified in .github/ci/test-manifest.json`);
   report.push(`classification: ${testFiles.length} tracked test files, ${seen.size} classified ` +
-    `(backend CI ${manifest.backend.ci.length}, backend not in Phase 1 ${manifest.backend.notInPhase1.files.length}, ` +
+    `(backend CI ${manifest.backend.ci.length}, backend database ${manifest.backend.db.files.length}, ` +
+    `backend database excluded ${manifest.backend.dbExcluded.files.length}, ` +
     `frontend CI ${manifest.frontend.ci.length}, browser not in Phase 1 ${manifest.browser.notInPhase1.files.length})`);
 }
 
-function backend(file) {
-  if (!fs.existsSync(file)) { problems.push(`backend results file ${file} is missing (the test run did not complete)`); return; }
+function backend(file, list = manifest.backend.ci, label = 'backend', listName = 'backend CI list') {
+  if (!fs.existsSync(file)) { problems.push(`${label} results file ${file} is missing (the test run did not complete)`); return; }
   const events = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  const perFile = new Map(manifest.backend.ci.map((f) => [f, { tests: 0, pass: 0 }]));
+  const perFile = new Map(list.map((f) => [f, { tests: 0, pass: 0 }]));
   for (const e of events) {
     const f = e.file ? rel(e.file) : '(no file)';
-    if (!perFile.has(f)) { problems.push(`backend: a result came from ${f}, which is not in the backend CI list`); continue; }
-    if (e.skip) problems.push(`backend: ${e.kind} "${e.name}" in ${f} was SKIPPED`);
-    if (e.todo) problems.push(`backend: ${e.kind} "${e.name}" in ${f} is TODO`);
-    if (e.outcome !== 'pass') problems.push(`backend: ${e.kind} "${e.name}" in ${f} FAILED${e.error ? ': ' + e.error : ''}`);
+    if (!perFile.has(f)) { problems.push(`${label}: a result came from ${f}, which is not in the ${listName}`); continue; }
+    if (e.skip) problems.push(`${label}: ${e.kind} "${e.name}" in ${f} was SKIPPED`);
+    if (e.todo) problems.push(`${label}: ${e.kind} "${e.name}" in ${f} is TODO`);
+    if (e.outcome !== 'pass') problems.push(`${label}: ${e.kind} "${e.name}" in ${f} FAILED${e.error ? ': ' + e.error : ''}`);
     if (e.kind === 'test') { perFile.get(f).tests++; if (e.outcome === 'pass' && !e.skip && !e.todo) perFile.get(f).pass++; }
   }
   let total = 0; let passed = 0;
   for (const [f, c] of perFile) {
-    if (!c.tests) problems.push(`backend: ${f} reported no tests (did not run or did not load)`);
+    if (!c.tests) problems.push(`${label}: ${f} reported no tests (did not run or did not load)`);
     total += c.tests; passed += c.pass;
-    report.push(`backend  ${f}: ${c.pass}/${c.tests} passed`);
+    report.push(`${label}  ${f}: ${c.pass}/${c.tests} passed`);
   }
-  report.push(`backend total: ${passed}/${total} tests passed in ${perFile.size} suites; skipped/todo/failed: ${total - passed}`);
+  report.push(`${label} total: ${passed}/${total} tests passed in ${perFile.size} suites; skipped/todo/failed: ${total - passed}`);
 }
 
 function frontend(file) {
@@ -109,8 +114,14 @@ function checkZone(zone) {
 if (arg('zone')) checkZone(arg('zone'));
 if (args.includes('--classification')) classification();
 if (arg('backend')) backend(path.resolve(arg('backend')));
+if (arg('backend-db')) {
+  const profile = arg('profile');
+  if (!profile || !manifest.backend.db.profiles.includes(profile)) problems.push(`--backend-db needs --profile with one of: ${manifest.backend.db.profiles.join(', ')}`);
+  else backend(path.resolve(arg('backend-db')), manifest.backend.db.files, `database[${profile}]`, 'backend database list');
+  if (manifest.backend.dbExcluded.files.length) report.push(`NOT COVERED (excluded database suites): ${manifest.backend.dbExcluded.files.join(', ')}`);
+}
 if (arg('frontend')) frontend(path.resolve(arg('frontend')));
-if (!report.length && !problems.length) { console.error('usage: --classification | --backend <jsonl> | --frontend <json>'); process.exit(2); }
+if (!report.length && !problems.length) { console.error('usage: --classification | --backend <jsonl> | --backend-db <jsonl> --profile <name> | --frontend <json>'); process.exit(2); }
 
 for (const l of report) console.log(l);
 if (problems.length) {

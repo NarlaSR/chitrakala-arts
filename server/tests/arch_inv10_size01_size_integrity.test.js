@@ -21,6 +21,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+require('./helpers/dbTargetSafety').assertScratchDatabase(); // ARCH-CICD-01 Phase 2: fail closed unless DATABASE_URL is a loopback chitrakala_scratch_* database
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 (function assertLocalDatabase() {

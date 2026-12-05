@@ -1,6 +1,10 @@
-# ARCH-CICD-01 Phase 1: pull-request CI. Checks only.
+# ARCH-CICD-01: pull-request CI. Checks only.
 # - No deployment: no deploy step, no platform CLI, no deploy hook, no secrets of any kind (only the read-only GITHUB_TOKEN).
-# - No database: the backend job runs only the database-free suites, under a guard that fails on any PostgreSQL client or TCP use.
+# - Phase 1: the backend job runs only the database-free suites, under a guard that fails on any PostgreSQL client or TCP use.
+# - Phase 2: the database job runs the PostgreSQL suites against a DISPOSABLE PostgreSQL 17 service container that exists only
+#   for that job. Its schema is built from repository files (.github/ci/db/schema-build.json), never copied from any real
+#   database. A guard refuses every database that is not a loopback chitrakala_scratch_* database and every non-loopback
+#   connection. No hosted database, URL or credential is used; the per-run password is random, masked and discarded.
 # - Node 22 is pinned here only. package.json, engines, .nvmrc and the Railway/Vercel runtime are not changed.
 # - Every test file is classified in .github/ci/test-manifest.json; a skipped, todo or missing test fails the run.
 # - Frontend tests run in three processes started in UTC, America/New_York and Asia/Kolkata.
@@ -137,3 +141,109 @@ jobs:
         run: node .github/ci/check-test-results.cjs --frontend "$RUNNER_TEMP/frontend-Asia_Kolkata.json" --zone Asia/Kolkata
       - name: Production build (only if every zone passed; not deployed, not uploaded)
         run: npm run build
+
+  database:
+    name: Database tests (disposable PostgreSQL 17, schema built from repository migrations)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        # Official image pinned by digest: postgres:17.11, the production minor version. Disposable: it exists only for this
+        # job and is reachable only from this runner. Trust authentication is replaced below, before any test runs, by a
+        # random per-run password.
+        image: postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        env:
+          POSTGRES_USER: chitrakala_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U chitrakala_ci -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DB_SERVER: 127.0.0.1:5432
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: node --version
+      - name: Install server dependencies from the lockfile (install scripts disabled)
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Guard self-test with the real PostgreSQL client (every database guard must refuse its planted target)
+        run: node .github/ci/self-test.cjs --require-real-pg
+      - name: Migration safety (every SQL file classified; destructive statements reviewed for their exact content)
+        run: node .github/ci/db/check-migrations.cjs
+      - name: Require a random per-run database password (masked; never stored)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          PW="$(openssl rand -hex 24)"
+          echo "::add-mask::$PW"
+          docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -q -U chitrakala_ci -d postgres -c "ALTER ROLE chitrakala_ci PASSWORD '$PW'"
+          docker exec "$PG_CONTAINER" sh -c 'sed -i "s/trust\$/scram-sha-256/" "$PGDATA/pg_hba.conf"'
+          docker exec -e PGPASSWORD="$PW" "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -q -U chitrakala_ci -d postgres -Atc "SELECT pg_reload_conf()" >/dev/null
+          if docker exec -e PGPASSWORD= "$PG_CONTAINER" psql -w -h 127.0.0.1 -U chitrakala_ci -d postgres -Atc "SELECT 1" >/dev/null 2>&1; then
+            echo "A login without the password still works: refusing to continue."; exit 1
+          fi
+          docker exec -e PGPASSWORD="$PW" "$PG_CONTAINER" psql -w -h 127.0.0.1 -U chitrakala_ci -d postgres -Atc "SELECT 'password required; server ' || current_setting('server_version')"
+          echo "CI_DB_PASSWORD=$PW" >> "$GITHUB_ENV"
+
+      # Profile "current": the production schema since the ARCH-INV-10 release.
+      - name: Build the disposable database from repository files (current)
+        env:
+          DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_current
+        run: node .github/ci/db/build-test-database.cjs --profile current
+      - name: Database suites under the database safety guard (current)
+        env:
+          DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_current
+          CHITRAKALA_SCHEMA_PROFILE: current
+          NODE_OPTIONS: --require "${{ github.workspace }}/.github/ci/db-safety-guard.cjs"
+        run: |
+          node --test --test-concurrency=1 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=./.github/ci/node-test-json-reporter.mjs --test-reporter-destination="$RUNNER_TEMP/db-current.jsonl" \
+            $(node -p "require('./.github/ci/test-manifest.json').backend.db.files.join(' ')")
+      - name: Every database suite ran; nothing skipped, todo, cancelled or failed (current)
+        if: ${{ !cancelled() }}
+        run: node .github/ci/check-test-results.cjs --backend-db "$RUNNER_TEMP/db-current.jsonl" --profile current
+      - name: Discard the disposable database (current)
+        if: ${{ always() }}
+        env:
+          DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_current
+        run: node .github/ci/db/build-test-database.cjs --drop
+
+      # Profile "pre_inv10": the older production schema (before the customer-pricing migration). The code must keep working.
+      - name: Build the disposable database from repository files (pre_inv10)
+        if: ${{ !cancelled() }}
+        env:
+          DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_pre_inv10
+        run: node .github/ci/db/build-test-database.cjs --profile pre_inv10
+      - name: Database suites under the database safety guard (pre_inv10)
+        if: ${{ !cancelled() }}
+        env:
+          DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_pre_inv10
+          CHITRAKALA_SCHEMA_PROFILE: pre_inv10
+          NODE_OPTIONS: --require "${{ github.workspace }}/.github/ci/db-safety-guard.cjs"
+        run: |
+          node --test --test-concurrency=1 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=./.github/ci/node-test-json-reporter.mjs --test-reporter-destination="$RUNNER_TEMP/db-pre_inv10.jsonl" \
+            $(node -p "require('./.github/ci/test-manifest.json').backend.db.files.join(' ')")
+      - name: Every database suite ran; nothing skipped, todo, cancelled or failed (pre_inv10)
+        if: ${{ !cancelled() }}
+        run: node .github/ci/check-test-results.cjs --backend-db "$RUNNER_TEMP/db-pre_inv10.jsonl" --profile pre_inv10
+      - name: Discard the disposable database (pre_inv10)
+        if: ${{ always() }}
+        env:
+          DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_pre_inv10
+        run: node .github/ci/db/build-test-database.cjs --drop

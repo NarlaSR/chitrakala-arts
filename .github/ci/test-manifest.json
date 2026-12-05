@@ -1,13 +1,19 @@
 {
-  "_comment": "ARCH-CICD-01 Phase 1. Every test file in the repository must be listed here exactly once. CI runs only the 'ci' groups; check-test-results.cjs fails if a listed suite did not run, if any test was skipped, todo or failed, or if a test file is not classified.",
+  "_comment": "ARCH-CICD-01. Every test file in the repository must be listed here exactly once. CI runs the backend \"ci\" group (no database), the backend \"db\" group (Phase 2: disposable PostgreSQL, once per schema profile) and the frontend \"ci\" group. check-test-results.cjs fails if a listed suite did not run, if any test was skipped, todo, cancelled or failed, or if a test file is not classified. A database suite that cannot be isolated safely goes to backend.dbExcluded with a reason; it is then reported as NOT covered.",
   "backend": {
     "ci": [
       "server/tests/arch_inv10_startup_options.test.js",
       "server/tests/gate3b_usd_tiered_pricing.test.js"
     ],
-    "notInPhase1": {
-      "reason": "Connects to PostgreSQL. Phase 2 runs these against a disposable CI database after each suite has a fail-closed scratch guard.",
+    "db": {
+      "reason": "Connects to PostgreSQL. Phase 2 runs these, in this order, against a disposable chitrakala_scratch_* database built from repository files (.github/ci/db/schema-build.json), once for every profile, under .github/ci/db-safety-guard.cjs.",
+      "profiles": [
+        "current",
+        "pre_inv10"
+      ],
       "files": [
+        "server/tests/cicd02_schema_integrity.test.js",
+        "server/tests/cicd02_migration_safety.test.js",
         "server/tests/arch_inv08_reservation.test.js",
         "server/tests/arch_inv09_fulfillment.test.js",
         "server/tests/arch_inv10_b1_historical_arrival.test.js",
@@ -24,6 +30,10 @@
         "server/tests/gate3g_final_remediation.test.js",
         "server/tests/gate3i_first_shipment_report.test.js"
       ]
+    },
+    "dbExcluded": {
+      "reason": "Database suites that cannot yet be isolated safely. None at present.",
+      "files": []
     }
   },
   "frontend": {

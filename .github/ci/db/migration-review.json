@@ -1,0 +1,90 @@
+{
+  "_comment": "ARCH-CICD-01 Phase 2. Every destructive or risky statement in server/dbMigration must be reviewed here for the exact file content (sha256 of the text with LF line endings). check-migrations.cjs fails on any unreviewed statement and on any change to a reviewed file. A new entry, or a changed hash, is an explicit owner review in the pull request that adds it.",
+  "baselineReview": "Phase 2 baseline, 2026-12-05: historical files that are already applied in production (or were one-off corrections), recorded as found. Approved by the owner together with the Phase 2 pull request.",
+  "baselineSchemaMigrations": [
+    "server/dbMigration/migrate_add_artwork_sizes.sql",
+    "server/dbMigration/migrate_add_currency_pricing.sql",
+    "server/dbMigration/migrate_add_inventory_columns.sql",
+    "server/dbMigration/migrate_inv03a_schema.sql",
+    "server/dbMigration/migrate_web_vis01.sql",
+    "server/dbMigration/migrate_ord01_order_requests.sql",
+    "server/dbMigration/migrate_arch_inv03_shipment_physical_inventory.sql",
+    "server/dbMigration/migrate_arch_inv08_reservation_constraint.sql",
+    "server/dbMigration/migrate_arch_inv10_customer_pricing.sql"
+  ],
+  "files": [
+    {
+      "file": "server/dbMigration/migrate_add_artwork_sizes.sql",
+      "sha256": "fc80a23b7ec7a5596fec24b0f547b4504f909cd3fea1f6401f14ac246432b678",
+      "operations": [
+        "ON DELETE CASCADE x1"
+      ],
+      "note": "artwork_sizes.artwork_id cascades: deleting an artwork deletes its size rows. Size rows referenced by shipments, units or orders are detached (SET NULL), not deleted."
+    },
+    {
+      "file": "server/dbMigration/migrate_add_currency_pricing.sql",
+      "sha256": "acfe5edf4818dcfc155e444580144cad56550d3a3dbf332f5985d1027f24c433",
+      "operations": [
+        "UPDATE x1"
+      ],
+      "note": "Backfills artworks.price_inr from price only where price_inr IS NULL; never overwrites a value."
+    },
+    {
+      "file": "server/dbMigration/migrate_inv03a_schema.sql",
+      "sha256": "236e3dd83a63a04a333b358a4a5439812a24bbc28ae8d6175c2aa8f0eda9a597",
+      "operations": [
+        "UPDATE x1"
+      ],
+      "note": "Sets artworks.status to IN_STOCK only where status IS NULL."
+    },
+    {
+      "file": "server/dbMigration/migrate_web_vis01.sql",
+      "sha256": "d122d3804fc50a07d233b8186db11d7f80963e69609c124f947c0630a806987f",
+      "operations": [
+        "UPDATE x1"
+      ],
+      "note": "Backfills show_on_website = true for IN_STOCK artworks only in the run that adds the column (guarded DO block); re-runs change nothing."
+    },
+    {
+      "file": "server/dbMigration/migrate_ord01_order_requests.sql",
+      "sha256": "d90c74a7ccdc409666a7a1e7a4454adc6cd743bc5222c61c68e655927b8b84ad",
+      "operations": [
+        "ON DELETE CASCADE x1"
+      ],
+      "note": "order_request_items.order_request_id cascades: deleting an order request deletes its lines. Artwork and size references use SET NULL so history survives artwork deletion."
+    },
+    {
+      "file": "server/dbMigration/migrate_arch_inv03_shipment_physical_inventory.sql",
+      "sha256": "b17f086955af1e57fcdff54ee3c16fa005e8fe840d549cf4b90ad1323f2f4b15",
+      "operations": [
+        "ON DELETE CASCADE x1"
+      ],
+      "note": "shipment_items.shipment_id cascades: deleting a shipment deletes its item lines. Physical units keep their row (shipment_id SET NULL); artworks with units or shipment lines cannot be deleted (RESTRICT). Policy (BUSINESS_DECISIONS 2026-12-03): shipments, units and movements are never deleted as a rollback."
+    },
+    {
+      "file": "server/dbMigration/rollback_arch_inv10_customer_pricing.sql",
+      "sha256": "523454f6bb398538c18f1cbd4b02267ae0b51da8bdd2853f137dd9b10fb0462a",
+      "operations": [
+        "DROP COLUMN x10",
+        "DROP CONSTRAINT x4"
+      ],
+      "note": "Removes only the 10 columns and 4 CHECK constraints added by migrate_arch_inv10_customer_pricing.sql. Quotes recorded after the migration would be lost; run only after an explicit rollback decision. CI runs it only on disposable databases."
+    },
+    {
+      "file": "server/dbMigration/prod_phase3_pricing_correction.sql",
+      "sha256": "53c324c563a8fad25ef032ca6f8c48653f276cb9b1c2ceca0c2d8f0604811bec",
+      "operations": [
+        "UPDATE x1"
+      ],
+      "note": "One-off, already run in production with approval: usd_multiplier 1.75 -> 2.25, guarded by AND value = 1.75. Never run by CI."
+    },
+    {
+      "file": "server/dbMigration/s2_5_staging_baseline_correction.sql",
+      "sha256": "bfec3d32c912a0cffc1b0cbd9cea8edf3928e69ad8bc50f33251e790ca7a356f",
+      "operations": [
+        "UPDATE x2"
+      ],
+      "note": "One-off staging correction (usd_multiplier and category order). Never run by CI, never for production."
+    }
+  ]
+}

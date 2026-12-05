@@ -7,7 +7,7 @@ outside the repository (artifact folder `Claude-Testing\ARCH-CICD-01\Reports`), 
 
 **Status:** merged into `main` on 2026-12-04 (PR #34, merge commit `ab9c460`). CI checks only; nothing is deployed
 by the workflow. Since 2026-12-05 `main` is protected by the `Protect main` ruleset, which requires these checks.
-Phase 2 not started.
+Phase 2 (database tests) is described in its own section below.
 
 ### What it is
 
@@ -196,3 +196,119 @@ secret scan by fingerprint.
     - Renaming a CI job blocks merging until the ruleset is updated in the same change.
     - Phase 2 checks will be added to the ruleset when Phase 2 lands.
     - On GitHub Free, rulesets are not enforced on private repositories.
+
+## Phase 2 — database integration tests and migration safety
+
+**Status:** implemented and validated locally on branch `ci/ARCH-CICD-01-p2-db` (from `main` `77f27cf`), 2026-12-05.
+Not pushed. Waiting for the owner's approval to push and open a pull request. After the merge, the owner decides whether the
+new job becomes a required check.
+
+### What it is
+
+A fourth job, `database` ("Database tests (disposable PostgreSQL 17, schema built from repository migrations)"):
+
+| Step | What happens |
+|---|---|
+| service | the official `postgres:17.11` image (the production minor version), pinned by digest, bound to `127.0.0.1` on the runner; it exists only for this job |
+| guard self-test | `self-test.cjs --require-real-pg`: the database guards are exercised with the real node-postgres client installed by `npm ci`. The `guards` job has no `server/node_modules`, so there the self-test uses a minimal stand-in client and reports which one it used |
+| migration safety | `check-migrations.cjs`: every SQL file classified; every destructive statement reviewed for its exact content (no database) |
+| password | trust authentication is replaced by a random per-run password before any test; a login without it must fail; the value is masked and discarded |
+| per profile (`current`, then `pre_inv10`) | build the database from repository files; run the 17 database suites under the database safety guard; completeness gate; drop the database (always) |
+
+The three Phase 1 jobs are unchanged. The workflow still has no secrets, no deployment and `contents: read` only.
+
+### Safety design
+
+- **One rule** (`server/tests/helpers/dbTargetSafety.js`). A test database must be a loopback host and a
+  `chitrakala_scratch_*` name, given explicitly in `DATABASE_URL`, with no redirecting query parameter or `PG*` variable.
+- **Enforced three times:**
+  - every database suite checks the rule at load time (before this change, two suites had no guard, and five accepted
+    any loopback database, `chitrakala_dev` included);
+  - in CI, a preloaded guard re-checks the rule on every `pg` connection and blocks every non-loopback TCP connection;
+  - the schema builder checks it before it creates or drops anything.
+- **Fail closed.** A missing or unsafe database, a failed build, or a skipped, todo, cancelled or failed test fails the
+  job. So does a suite that did not run, or a results file that was not written. Suites that used to skip silently on an
+  unsafe target now fail.
+- **No real data.** The schema is built from `server/db.js` and `server/dbMigration` only. Every test row is synthetic,
+  using `TEST`/`CICD02` prefixes and `example.invalid` addresses. Nothing is copied from any real database.
+
+### Schema built from the repository
+
+- **Build order:** `server/db.js` `initializeDatabase()`, then the 9 schema migrations by date: artwork sizes, currency
+  pricing, inventory columns, INV-03A, WEB-VIS-01, ORD-01, ARCH-INV-03, ARCH-INV-08, ARCH-INV-10 customer pricing.
+- **Profiles:** `current` (all of them) and `pre_inv10` (without the customer-pricing migration).
+- **Fidelity:** both builds were compared with the catalog-only production schema snapshot taken read-only on 2026-12-01
+  during the ARCH-INV-10 release audit (kept outside the repository).
+  - `pre_inv10` is **identical** to production as it was then.
+  - `current` is identical to production plus the customer-pricing migration, which is the production schema since
+    2026-12-04. The only difference between the two is the 14 objects that migration adds.
+  - The comparison ignores only PostgreSQL-version formatting (column order, cast decorations, and the separate NOT NULL
+    entries that PostgreSQL 18 lists).
+- **Reviewed reference:** `.github/ci/db/expected-schema/{current,pre_inv10}.json` holds the result (16 tables;
+  169 and 159 columns). A build that differs fails the tests.
+
+### Migration safety
+
+- **Classification:** 22 SQL files. 9 schema migrations, 1 rollback, 2 one-off data corrections (never run by CI) and 10
+  read-only checks (verified to contain no write).
+- **Review:** 9 files contain statements that need review (UPDATE backfills, ON DELETE CASCADE, the rollback's DROPs, the
+  one-off corrections). Each is recorded in `migration-review.json` with its SHA-256 and a note. A new destructive
+  statement, or any edit to a reviewed file, fails CI until it is reviewed again. A new schema migration also needs a
+  rollback script.
+- **Tests on disposable databases** (`cicd02_migration_safety`):
+  - each profile builds from an empty database;
+  - the current schema only adds to the older one;
+  - **upgrade:** the older schema with representative records plus the migration equals a fresh current build, every
+    existing value is unchanged, and no invented quote value appears;
+  - the second application changes nothing;
+  - every idempotent migration re-runs without changing schema or data, and the two non-idempotent ones fail loudly;
+  - the rollback returns exactly to the older schema without losing original data, and re-applying works;
+  - a failing migration stops the build, and nothing after it is applied;
+  - unsafe targets are refused, and a disposable database can be dropped.
+- **Record integrity** (`cicd02_schema_integrity`, every check rolled back): restrictive deletes protect artworks with
+  units or shipment lines; order lines keep their snapshot when an artwork is deleted; deleting a size detaches rather
+  than deletes; movement history survives; one reservation per unit; foreign keys; status and quantity checks; unique
+  SKU and shipment reference; the customer-pricing CHECKs (current) and their absence (older schema).
+
+### Test classification (Phase 2)
+
+- **Backend, database (17), run once per profile:**
+  - the 2 new `cicd02_*` suites;
+  - the 15 suites that were not run in Phase 1: reservations (`arch_inv08`, `arch_inv10_reservation_conflict`),
+    fulfilment (`arch_inv09`), shipments and inventory lifecycle (`arch_inv10_shipment_lifecycle`, `arch_inv10_cp1`,
+    `arch_inv10_b1`), history and alerts (`arch_inv10_cp2`), publication (`arch_inv10_cp26`), sizes and historical pricing
+    (`arch_inv10_size01`, `arch_inv10_size01b`), and the release regression suites (`gate3a`, `gate3b_customer_ready`,
+    `gate3c`, `gate3g`, `gate3i`).
+- **Backend, database, excluded:** none. Every database suite could be isolated, and no test or assertion was weakened.
+- Browser tests remain for Phase 3.
+
+### Local validation (2026-12-05)
+
+Local runs used a throwaway PostgreSQL 18.4 cluster made with `initdb`: its own data directory, listening on 127.0.0.1
+only, with a random password required. The installed database server was not used. CI uses PostgreSQL 17.11.
+
+| Check | Result |
+|---|---|
+| guard self-test | 54/54 (26 Phase 1 + 28 Phase 2 negative cases), both with the real `pg` client (`--require-real-pg`) and, in a clean checkout without `server/node_modules`, with the stand-in |
+| migration safety check | pass: 22 files classified, 9 reviewed |
+| profile `current` | 373/373 tests in 17 suites; 0 skipped, todo, cancelled or failed; gate pass; database dropped |
+| profile `pre_inv10` | 373/373 tests in 17 suites; 0 skipped, todo, cancelled or failed; gate pass; database dropped |
+| unsafe targets (`chitrakala_dev`, missing URL, hosted host) | every suite failed before connecting; nothing skipped; no URL, host or password in any output |
+| password in logs | none |
+
+### Known limitations
+
+- **Unproven on GitHub's runners until the first run:** the service container, the `127.0.0.1` port binding and the
+  password step.
+- **Not yet required:** the database job is not a required check until the owner updates the `Protect main` ruleset.
+- **Not covered here:** browser tests (Phase 3); PostgreSQL 18 (staging) is only covered by local runs.
+- **Spawned backends are not under the preload guard.** Several suites start the backend as a separate process. Those
+  processes get the guarded `DATABASE_URL` but not the preloaded guard.
+- **Duration:** the job runs the database suites twice, once per profile, about 3 to 4 minutes in total locally.
+
+### Journal (Phase 2)
+
+- **2026-12-05 — assessment.** 15 database suites reviewed. Two had no database guard and read `server/.env`; five
+  accepted any loopback database; eight skipped silently on an unsafe target. The scratch-database recipe copied its
+  schema from `chitrakala_dev`. There is no migration ledger.
+- **2026-12-05 — implemented and validated locally.** Results as above. Branch `ci/ARCH-CICD-01-p2-db`, not pushed.

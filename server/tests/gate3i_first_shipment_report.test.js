@@ -10,6 +10,7 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+require('./helpers/dbTargetSafety').assertScratchDatabase(); // ARCH-CICD-01 Phase 2: fail closed unless DATABASE_URL is a loopback chitrakala_scratch_* database
 const { Pool } = require('pg');
 const { parseCsv, buildReport, renderMarkdown } = require('../scripts/reconciliation/first_shipment_report');
 

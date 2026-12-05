@@ -1,0 +1,50 @@
+{
+  "_comment": "ARCH-CICD-01 Phase 2. How CI builds a disposable test database from repository files only (never from chitrakala_dev, staging or production). Step 1 is server/db.js initializeDatabase() (the base tables the application creates at start-up); then the schema migrations below, in this order. Every .sql file in server/dbMigration must be classified here exactly once (check-migrations.cjs fails otherwise). Destructive statements are listed and pinned by hash in migration-review.json.",
+  "base": "server/db.js#initializeDatabase",
+  "schemaMigrations": [
+    { "file": "server/dbMigration/migrate_add_artwork_sizes.sql", "idempotent": false, "note": "plain CREATE TABLE / CREATE INDEX: a second run fails" },
+    { "file": "server/dbMigration/migrate_add_currency_pricing.sql", "idempotent": true },
+    { "file": "server/dbMigration/migrate_add_inventory_columns.sql", "idempotent": true },
+    { "file": "server/dbMigration/migrate_inv03a_schema.sql", "idempotent": true },
+    { "file": "server/dbMigration/migrate_web_vis01.sql", "idempotent": true },
+    { "file": "server/dbMigration/migrate_ord01_order_requests.sql", "idempotent": true },
+    { "file": "server/dbMigration/migrate_arch_inv03_shipment_physical_inventory.sql", "idempotent": true },
+    { "file": "server/dbMigration/migrate_arch_inv08_reservation_constraint.sql", "idempotent": false, "note": "plain ADD CONSTRAINT: a second run fails with 'already exists'" },
+    { "file": "server/dbMigration/migrate_arch_inv10_customer_pricing.sql", "idempotent": true }
+  ],
+  "profiles": {
+    "current": {
+      "description": "Every schema migration: the production schema since the ARCH-INV-10 release (2026-12-04).",
+      "exclude": []
+    },
+    "pre_inv10": {
+      "description": "Representative older schema: production before 2026-12-04, without the customer-pricing migration. The application must keep working on it (CLAUDE.md rule 4).",
+      "exclude": ["server/dbMigration/migrate_arch_inv10_customer_pricing.sql"]
+    }
+  },
+  "rollbacks": [
+    { "file": "server/dbMigration/rollback_arch_inv10_customer_pricing.sql", "reverts": "server/dbMigration/migrate_arch_inv10_customer_pricing.sql" }
+  ],
+  "oneOffDataCorrections": {
+    "reason": "Environment-specific data corrections that were run once, by hand, with approval. Never run by CI and not part of the schema.",
+    "files": [
+      "server/dbMigration/prod_phase3_pricing_correction.sql",
+      "server/dbMigration/s2_5_staging_baseline_correction.sql"
+    ]
+  },
+  "readOnlyChecks": {
+    "reason": "Read-only verification queries used during past releases. They must contain no write or schema statement.",
+    "files": [
+      "server/dbMigration/verify_prod_phase1_readonly.sql",
+      "server/dbMigration/verify_prod_phase3.sql",
+      "server/dbMigration/verify_prod_phase4_post_migration.sql",
+      "server/dbMigration/verify_staging_s10b_post.sql",
+      "server/dbMigration/verify_staging_s10b_pre.sql",
+      "server/dbMigration/verify_staging_s2.sql",
+      "server/dbMigration/verify_staging_s5.sql",
+      "server/dbMigration/verify_staging_s8_post.sql",
+      "server/dbMigration/verify_staging_s8_pre.sql",
+      "server/dbMigration/verify_staging_s9_post_publish.sql"
+    ]
+  }
+}
