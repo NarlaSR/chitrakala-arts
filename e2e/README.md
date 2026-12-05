@@ -49,5 +49,11 @@ guard, adds the synthetic fixtures, and starts the frontend development server o
 server is needed for the `?geo=` override. It then runs the suites listed in `.github/ci/test-manifest.json`
 `browser.ci`, checks that every suite ran, writes `browser-report.json`/`.md`, and always drops the database.
 
-The browser may reach loopback addresses only (`lib/browser.js`); anything else is aborted and recorded. Locally, the
-same command runs against a throwaway PostgreSQL cluster. It never touches the manual retest environment on 3000/5000.
+The browser may reach only the environment's own two ports on loopback (`lib/env.js`, `lib/browser.js`). Anything
+else, including another local environment's port, is aborted and recorded.
+
+The frontend's own `/api/` and `/uploads/` requests go straight to the backend under test, never through the
+development server's `package.json` proxy, which points at `:5000`. The run fails if that proxy was used.
+
+Locally, the same command runs against a throwaway PostgreSQL cluster, beside the manual retest environment on 3000/5000
+and without using it.
