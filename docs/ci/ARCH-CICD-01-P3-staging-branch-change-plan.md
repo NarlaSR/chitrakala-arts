@@ -1,8 +1,8 @@
 # ARCH-CICD-01 Phase 3: change-control plan for the staging branch
 
-Status: **approved as a working plan on 2026-12-05; S1, S2 and S3 (S3a, S3b) done; S4–S8 not approved.** Phase 3 is merged (`9f6f422`).
+Status: **approved as a working plan on 2026-12-05; S1–S4 done; S5–S8 not approved.** Phase 3 is merged (`9f6f422`).
 Section 8 holds the read-only readiness review, section 9 the refinements requested for the S3–S8 decision, section 10
-the S1 and S2 results and section 11 the S3 results.
+the S1 and S2 results, section 11 the S3 results and section 12 the S4 results.
 Railway staging keeps its current branch and "Wait for CI" stays off until the owner approves this plan and each step is
 executed under change control. Environment-specific identifiers and the backup procedure details are kept outside the
 repository.
@@ -50,7 +50,7 @@ Each step has a check, and it stops on any difference.
 | S2 | Owner-approved; Claude or owner | Staging database backup and restore test (precondition 4) | Restored row counts equal the source counts. **Done 2026-12-05**: PASS with `server/scripts/staging/run_staging_backup.js` (section 10) |
 | S3a | Owner, GitHub settings | Create environment **`staging`**: required reviewer = owner; deployment branches = `main` only; **no secrets** | `promotion-check.cjs` reports a reviewer (it refuses to promote without one). **Done 2026-12-05** (section 11) |
 | S3b | Owner, GitHub settings | Create ruleset **"Protect staging"** (target `staging`): block deletion; block force pushes; require the four `main` checks plus the browser check; no bypass | A direct push of a new, untested commit to `staging` is refused (it has no green checks). A promoted `main` commit already has them. **Done 2026-12-05**: Active, five checks (section 11) |
-| S4 | Owner starts "Promote to staging" on `main` | Inputs: the Phase 3 merge commit, a reason, `create_staging_branch` = true. The reviewer approves the `promote` job. | The job summary says `create`; a GitHub deployment record names the commit, the person who started it and the reason. Railway is still on the feature branch, so the verification job **is expected to time out here**. |
+| S4 | Owner starts "Promote to staging" on `main` | Inputs: the Phase 3 merge commit, a reason, `create_staging_branch` = true. The reviewer approves the `promote` job. | The job summary says `create`; a GitHub deployment record names the commit, the person who started it and the reason. Railway is still on the feature branch, so the verification job **is expected to time out here**. **Done 2026-12-05**: `staging` created at `9f6f422`; verification failed only on the two expected checks (section 12) |
 | S5 | Owner, Railway staging service settings | Change the source branch from the feature branch to `staging`. Leave "Wait for CI" off. **Touch nothing on the production service.** | Railway builds and deploys the `staging` commit |
 | S6 | Owner starts "Staging verification (read-only)" with the same commit | Read-only smoke | PASS: `/api/version` reports the commit, readiness is 200, the catalogue and images answer, admin refuses an anonymous request. Recheck the production service (still `main`, automatic deployment off) and Vercel production (unchanged). |
 | S7 | Owner, Railway staging service settings (separate approval) | Turn on "Wait for CI" | The next promotion deploys only after GitHub reports the commit's checks as green |
@@ -296,3 +296,81 @@ commit, and later move it forward, with the checks enforced on creation and no b
 4. **The verification job is expected to time out at S4**, because Railway is still on the feature branch (section 9.3).
 5. **A failed re-run of a required check on the promoted commit** later makes the workflow refuse that commit again
    (fail-closed). This is not a ruleset issue.
+
+## 12. S4 results (2026-12-05)
+
+Approved separately for S4 only. Claude started the run in the owner's GitHub session; the owner approved the
+`promote` job in their own account.
+
+**Preflight.** Every condition held, so the run was started:
+- `main` is `9f6f422a34827b084494d748700e62ee9d791451`, resolved from GitHub. Its push run of CI on `main` passed, and all
+  five required checks succeeded on it, from GitHub Actions.
+- **Environment `staging`:** the owner is the required reviewer, self-review is allowed and the administrator bypass is
+  off.
+- **`Protect staging`:** Active, five checks, empty bypass list.
+- **Branch:** no `staging` branch.
+- **Railway staging:** still on the feature branch at `cfaef81`, "Wait for CI" off.
+- **Railway production:** still on `main` at `711d469`, automatic deployment off.
+- **Vercel:** automatic assignment of production domains off.
+- **Credentials:** the promotion and verification workflows use only the workflow's own token, and no database,
+  Railway or Vercel credential.
+
+**Run.** "Promote to staging" #1, started from `main` with these inputs:
+- `commit` = the full SHA above;
+- `create_staging_branch` = true;
+- reason "ARCH-CICD-01 S4 — initial controlled staging branch bootstrap."
+
+| Job | Result |
+|---|---|
+| Check (read-only) | PROMOTABLE; current staging: branch does not exist; action `create` |
+| Approval | The run waited for the `staging` environment. The owner approved it ("approved", `staging`). |
+| Promote | Success: "staging is now `9f6f422…` (create); previous (none); started by NarlaSR; reason recorded" |
+| Verify (read-only smoke) | **FAIL, as expected: 15/17 checks passed.** The two failures are listed below. |
+
+**Result.**
+- **Branch:** `staging` exists at `9f6f422a34827b084494d748700e62ee9d791451`, exactly the approved commit. GitHub reports it as
+  protected, with the rules of `Protect staging`: deletion, non-fast-forward and the five required checks.
+- **Bootstrap answered:** GitHub accepted the creation with checks enforced on creation and no bypass. The fallback in
+  section 11 is not needed.
+- **Audit record:** a GitHub deployment to `staging` with ref = the promoted SHA, state `success` ("staging -> 9f6f422
+  (create)"). Its payload holds:
+  - the promoted commit, with no previous staging commit;
+  - mode `create`;
+  - initiator NarlaSR;
+  - the run;
+  - the reason, word for word.
+- **Second record:** GitHub also recorded the `promote` job's own deployment (ref `main`, waiting, then success).
+  The SHA ref was not refused (risk 2 in section 11 did not occur).
+- **No CI run:** no CI run started for `staging`, as expected for a change made with the workflow token.
+
+**Verification (expected bootstrap limitation, not a hosted verification).** Railway staging still runs the
+feature-branch code `cfaef81`, which predates both endpoints the release check needs.
+- `/api/version`: FAIL, "reported no answer after 900s" (HTTP 404, as before).
+- `/api/health/ready`: FAIL, HTTP 404.
+- **Passed:**
+  - liveness and the maintenance flag (off);
+  - the catalogue (39 artworks) and the check that it carries no private field;
+  - one artwork, and its image served from staging and not from production;
+  - About, Contact and settings, each with no private field;
+  - the admin endpoint refuses an anonymous request;
+  - security headers are present.
+
+Nothing was weakened or re-run, and the run stays marked as failed. A passing hosted verification needs S5, then S6.
+
+**Unchanged.**
+- **`main`:** still `9f6f422`.
+- **Railway:** both environments keep the same active deployment, with no new or building deployment, and their
+  branch settings are untouched.
+- **Vercel:** no deployment of the `staging` branch and no new deployment; production is not promoted and the live
+  bundle is unchanged.
+- **Public state:** health, maintenance mode, catalogues (42 and 39 artworks, same fingerprints) and the site bundle
+  are identical before and after.
+- **Databases:** none was contacted.
+
+**Before S5 (separate approval).**
+- **Code:** the `staging` commit `9f6f422` descends from `cfaef81`. Its only runtime changes on the backend are
+  `server/deploymentInfo.js` and `server/server.js` (the release and readiness endpoints). There is no migration and no
+  schema change; staging already has every migration (S2).
+- **Backup:** the S2 staging backup (taken earlier on 2026-12-05) is the restore point. Take a fresh one with the S2
+  runner if staging data changed since.
+- **Rollback:** section 9.4. The feature branch must stay at `cfaef81`, not pushed and not deleted.

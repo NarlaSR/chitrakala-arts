@@ -426,8 +426,9 @@ only, with a random password required. The installed database server was not use
 **Status:** merged on 2026-12-05 (pull request #37, merge commit `9f6f422`). CI on `main` is green in all 5 jobs, and
 the browser job is the fifth required check of `Protect main`. Nothing was deployed or promoted: production, staging and
 Vercel production run what they ran before. The staging switch (`ARCH-CICD-01-P3-staging-branch-change-plan.md`) is
-an approved working plan: S1 (baseline), S2 (staging backup and restore proof) and S3 (the `staging` environment and the
-`Protect staging` ruleset) are done, and S4–S8 are not approved. The results are in sections 8–11 of that plan.
+an approved working plan: S1 (baseline), S2 (staging backup and restore proof), S3 (the `staging` environment and the
+`Protect staging` ruleset) and S4 (the first promotion, which created `staging` at `9f6f422`) are done, and S5–S8 are not
+approved. The results are in sections 8–12 of that plan.
 
 ### What it is
 
@@ -609,8 +610,8 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 - **The proxy check is conclusive only where nothing listens on `:5000`, that is in CI.**
   - Locally, a request the browser did not route would silently reach the manual retest backend (read-only).
   - The browser routes every `/api/` and `/uploads/` request, which are the paths the application uses.
-- **Hosted staging is not tested from CI yet.** The GitHub setup (S3) is done. The first promotion, the Railway branch
-  switch and the staging smoke still need approval (change plan, steps S4 to S7).
+- **Hosted staging is not tested from CI yet.** The GitHub setup (S3) and the first promotion (S4) are done. The Railway
+  branch switch and a passing staging smoke still need approval (change plan, steps S5 to S7).
   - Browser tests against the protected Vercel preview need a "Protection Bypass for Automation" secret, which is an
     owner decision.
   - Synthetic **write** tests on hosted staging need explicit approval and a staging-only test credential.
@@ -732,3 +733,18 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
     - no `staging` branch, no promotion or verification run, no deployment;
     - Railway, Vercel and the databases are untouched;
     - public health, catalogues and the site bundle are identical to S2.
+- **2026-12-05 — S4, first promotion (S5–S8 not authorised).** Details in section 12 of the change plan.
+  - **Preflight:** GitHub, Railway and Vercel all matched the plan.
+  - **Run:** "Promote to staging" #1, started from `main` for `9f6f422` with `create_staging_branch`. The check job
+    decided `create`, and the owner approved the `staging` environment.
+  - **Result:** `staging` was created at exactly `9f6f422`, under `Protect staging`.
+    - GitHub accepted the creation with checks enforced on creation and no bypass, which answers the open bootstrap
+      question.
+    - The deployment record (ref = SHA, state success) holds the commit, the initiator, the run and the reason. The
+      possible refusal of a SHA ref did not occur.
+  - **Verification:** 15/17. It failed only on `/api/version` (no answer after 900 s) and `/api/health/ready` (404).
+    - This was expected: Railway staging still runs `cfaef81`, which has neither endpoint.
+    - It is recorded as a bootstrap limitation, not a hosted verification.
+  - **Unchanged:** `main`, Railway (no new deployment), Vercel (no deployment, no promotion), the public state and the
+    databases.
+  - **Check runs:** the promotion's own three jobs now appear as check runs on the commit. They are not required checks.
