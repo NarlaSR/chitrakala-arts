@@ -18,6 +18,8 @@ function connect() {
   if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname)) throw new Error('refusing: PostgreSQL host is not loopback');
   if (!/^chitrakala_scratch_[a-z0-9_]+$/.test(CFG.db)) throw new Error('refusing: not a scratch database');
   u.pathname = '/' + CFG.db;
+  // the same rule as the backend suites (ARCH-CICD-01 Phase 2): loopback, chitrakala_scratch_*, no redirecting parameters
+  require(path.join(SERVER, 'tests', 'helpers', 'dbTargetSafety.js')).assertScratchDatabase(u.toString());
   return new Pool({ connectionString: u.toString() });
 }
 const requireDisposable = () => {

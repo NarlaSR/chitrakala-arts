@@ -11,6 +11,7 @@ const { rateLimit } = require('express-rate-limit');
 const sharp = require('sharp');
 const { initializeDatabase, isDatabaseConfigured, pool } = require('./db');
 const { evaluateSkipDbInit } = require('./startupOptions');
+const { releaseInfo, createReadinessCheck, readinessResponse } = require('./deploymentInfo');
 const db = require('./dbQueries');
 const { parseShipmentItemInput } = require('./shipmentItemInput');
 const { SHIPMENT_TRANSITION_MAP, TERMINAL_SHIPMENT_STATUSES, allowedNextShipmentStatuses } = require('./shipmentTransitions');
@@ -123,6 +124,20 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Health/status endpoint - always accessible, including during maintenance mode
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' });
+});
+
+// Deployment verification (ARCH-CICD-01 Phase 3): the deployed commit, and whether the database answers a read-only
+// `SELECT 1`. Both are public and contain no configuration detail; readiness queries the database at most every 5 s.
+const SERVER_STARTED_AT = new Date();
+const checkReadiness = createReadinessCheck({ query: (sql) => pool.query(sql), configured: isDatabaseConfigured() });
+app.get('/api/version', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(releaseInfo(process.env, SERVER_STARTED_AT));
+});
+app.get('/api/health/ready', async (req, res) => {
+  const { status, body } = readinessResponse(await checkReadiness());
+  res.set('Cache-Control', 'no-store');
+  res.status(status).json(body);
 });
 
 // Read-only maintenance mode status for the public frontend to poll.

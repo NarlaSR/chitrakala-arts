@@ -1,0 +1,31 @@
+{
+  "_comment": "ARCH-CICD-01 Phase 3. Which commits may be promoted to staging, and what the staging checks may contact. Read by promotion-check.cjs and staging-smoke.cjs. Changing this file is a reviewed change like any other.",
+  "mainBranch": "main",
+  "stagingBranch": "staging",
+  "ciWorkflowFile": "ci.yml",
+  "githubActionsAppId": 15368,
+  "requiredChecks": [
+    "Repository guards (self-test, test classification, tracked files, secrets, server syntax)",
+    "Backend tests (database-free suites only)",
+    "Frontend tests and production build",
+    "Database tests (disposable PostgreSQL 17, schema built from repository migrations)"
+  ],
+  "promotionChecks": [
+    "Browser acceptance tests (synthetic data, loopback only)"
+  ],
+  "_promotionChecks": "Also required before a promotion, although not (yet) required by the main ruleset.",
+  "stagingEnvironment": "staging",
+  "minimumEnvironmentReviewers": 1,
+  "staging": {
+    "apiBaseUrl": "https://chitrakalaarts-staging.up.railway.app",
+    "allowedHosts": [
+      "chitrakalaarts-staging.up.railway.app"
+    ]
+  },
+  "productionHosts": [
+    "chitrakalaarts-production.up.railway.app",
+    "www.chitrakala-arts.com",
+    "chitrakala-arts.com",
+    "chitrakala-arts.vercel.app"
+  ]
+}

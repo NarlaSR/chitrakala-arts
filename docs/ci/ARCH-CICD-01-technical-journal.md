@@ -199,9 +199,9 @@ secret scan by fingerprint.
 
 ## Phase 2 — database integration tests and migration safety
 
-**Status:** implemented on branch `ci/ARCH-CICD-01-p2-db` (from `main` `77f27cf`) and validated locally on 2026-12-05.
-Pull request #36 (owner-approved) is open and green on GitHub; it is not merged. The results are in the journal at the end
-of this section. After the merge, the owner decides whether the new job becomes a required check.
+**Status:** done. Pull request #36 was merged on 2026-12-05 (`main` `ed5eef7`). The run on `main` passed, and the
+database job is a required check in `Protect main` (owner-approved). The results are in the journal at the end of this
+section.
 
 ### What it is
 
@@ -330,14 +330,16 @@ only, with a random password required. The installed database server was not use
 - **PostgreSQL versions differ in error codes.** PostgreSQL 17 (production, CI) reports an `ON DELETE RESTRICT` refusal as
   `23503`; PostgreSQL 18 reports `23001`. The integrity test expects the code of the server it runs on and the exact
   refusing constraint.
-- **Not yet required:** the database job is not a required check until the owner updates the `Protect main` ruleset.
+- **Required check name:** the database job is required by `Protect main` under its exact name. Renaming the job blocks
+  merging until the ruleset is updated in the same change.
 - **Not covered here:** browser tests (Phase 3). PostgreSQL 18, the staging version, is covered only by local runs.
 - **The guard is a safety net against mistakes, not a sandbox.** Deliberately hostile code could get around in-process
   hooks, for example with a native add-on. The backstop is that the CI job holds no secrets and no production or staging
   credentials, so it cannot sign in to any hosted database.
 - **Only Node.js child processes.** A future database test that needs `psql`, `pg_dump`, a shell or a worker thread will
   be refused, and must be redesigned or the guard reviewed.
-- **Duration:** the job runs the database suites twice, once per profile, about 3 to 4 minutes in total locally.
+- **Duration:** the job runs the database suites twice, once per profile: about 3 to 4 minutes locally and on GitHub.
+  Every pull request, documentation-only ones included, waits for it.
 
 ### Journal (Phase 2)
 
@@ -385,3 +387,232 @@ only, with a random password required. The installed database server was not use
       mode off.
     - `main` is still `77f27cf`, and the staging branch is unchanged.
     - The repository has no Actions secrets, and the `Protect main` ruleset is unchanged.
+- **2026-12-05 — pre-merge checks (owner-approved merge).**
+  - Pull request #36 was up to date with `main` (`77f27cf`, 0 commits behind). All four jobs had passed on the final head
+    `5d0b4e9`.
+  - The 34 changed files are all under `.github/`, `server/tests/` and `docs/ci/`. No application code, configuration,
+    credential, dump or backup is included.
+  - Hosting settings were as approved: the production backend does not deploy automatically, the staging backend follows
+    its own branch, the unused duplicate service has no branch connected, and Vercel does not assign production domains
+    automatically.
+- **2026-12-05 — merged.** Pull request #36 was merged with a merge commit; `main` is `ed5eef7`.
+  - **Run on `main`** (`47479720063`): all four jobs passed.
+    - **database:** PostgreSQL 17.11. Guard self-test with the real client 85/85; migration check pass.
+      - `current`: 9 migrations; 373/373 tests in 17 suites.
+      - `pre_inv10`: 8 migrations; 373/373 tests in 17 suites.
+      - Both profiles: 0 skipped, todo or failed; both databases dropped; 0 disposable databases left.
+    - **guards:** 85/85; 39 test files classified; tracked files, secret scan and syntax pass.
+    - **backend:** 28/28.
+    - **frontend:** 131/131 in each of UTC, America/New_York and Asia/Kolkata (each verified); the build compiled.
+    - **Logs:** read-only token; no connection string, hosting address or key-shaped value.
+  - **Deployments:** none.
+    - Vercel made a production build of `ed5eef7` and did not promote it. The live production deployment is still
+      `711d469`, and the site serves the same bundle.
+    - No Railway deployment.
+    - Production and staging health checks return 200, with maintenance mode off.
+    - No database was touched and no migration was run.
+- **2026-12-05 — database check required (owner-approved).** The `Protect main` ruleset now requires four GitHub Actions
+  checks:
+  - the three Phase 1 checks;
+  - `Database tests (disposable PostgreSQL 17, schema built from repository migrations)`, selected from GitHub's
+    suggestions, which come from actual successful runs.
+  - **Unchanged:** pull request required; branches must be up to date before merging; force pushes and deletion blocked;
+    empty bypass list; enforcement **Active**.
+  - **Verified:** the rules GitHub applies to `main` name this ruleset, with four required checks and "up to date"
+    enforced. No push to `main` was made to test it. The next pull request's merge box will show the four checks.
+
+## Phase 3 — browser tests in CI, release identity and controlled staging promotion
+
+**Status:** pull request #37 (branch `ci/ARCH-CICD-01-p3-staging`) is open and green on GitHub. The 5 jobs passed in
+both the push and the pull-request run, including the browser job on GitHub's Linux runners. It is not merged and nothing
+is deployed. No hosted setting has been changed. The staging branch switch is a separate plan
+(`ARCH-CICD-01-P3-staging-branch-change-plan.md`) that has not been approved.
+
+### What it is
+
+| Part | What | Files |
+|---|---|---|
+| Release identity | `GET /api/version` reports the service name, the commit the backend was built from (Railway's build-time commit variable, otherwise `GIT_COMMIT_SHA`; anything that is not a 40-character hex SHA is reported as `null`) and its start time. The frontend marks `<html data-release="<commit>">` from the build-time commit (Vercel's, otherwise `REACT_APP_GIT_COMMIT_SHA`). Both are `Cache-Control: no-store`. | `server/deploymentInfo.js`, `server/server.js`, `src/utils/release.js`, `src/index.js` |
+| Database readiness | `GET /api/health/ready`: `SELECT 1` only, cached for 5 s, one query at a time however many requests arrive, 2 s timeout. 200 `{status:'ready',database:'ok'}` or 503 `{status:'not_ready',database:'unavailable'}`, with no error text, host or setting. `/api/health` is unchanged. | same |
+| Browser job | a fifth CI job, `browser` ("Browser acceptance tests (synthetic data, loopback only)"). It uses the same disposable PostgreSQL 17.11 service and random password as the database job, and runs `e2e/ci/run-ci.js`. **Not required by `Protect main` yet**; the promotion workflow requires it. | `.github/workflows/ci.yml`, `e2e/ci/run-ci.js` |
+| Promotion | `Promote to staging`, a manual workflow, moves the `staging` branch forward to one commit that is on `main` and passed CI there, after a reviewer approves. It records who, what and why. | `.github/workflows/promote-staging.yml`, `.github/ci/staging/promotion-check.cjs`, `promotion-policy.json` |
+| Staging verification | `Staging verification (read-only)`: GET-only smoke of the staging API, which waits until `/api/version` reports the promoted commit. | `.github/workflows/staging-verify.yml`, `.github/ci/staging/staging-smoke.cjs` |
+
+### Browser job: how a run works
+
+`run-ci.js`:
+1. Builds `chitrakala_scratch_e2e` from repository files (profile `current`) under the database safety guard.
+2. Starts the backend on `:5100` under the guard. It gets a throwaway admin password and JWT secret, the contact form in dry-run mode and no e-mail key. `/api/health/ready` must answer, and `/api/version` must report the commit under test.
+3. Adds the synthetic fixtures (`retest-env.js seed`).
+4. Starts the frontend **development** server on `localhost:3100`, with its API on the loopback backend.
+   - It is bound to loopback only. CRA 5 accepts a specific host only with its host-name check off, which adds nothing
+     for a server that only this machine can reach.
+   - The harness then proves the binding: the port must **not** answer on any of the machine's other addresses.
+   - If a server exits during start-up, the run stops at once instead of waiting out its timeout.
+5. Runs every suite in `test-manifest.json` `browser.ci` in one serial `node --test` run.
+6. Runs the completeness gate (`check-test-results.cjs --browser`).
+7. Writes a report (pass/fail counts per suite, commit, failures) to the job summary.
+8. Always stops both servers, drops the database and deletes the run's throwaway admin password and token. It fails if
+   a credential appears in any report file.
+
+Why the development server: the suites choose the customer's country with the `?geo=` test override, which production
+builds compile out (`src/utils/geoOverride.js`). A first local run against a production build failed exactly the 8
+country-dependent tests, so the override really is absent from production. The frontend job keeps checking the production
+build.
+
+**Network boundary:** every browser page goes through `context.route`.
+- **Allowed:** only the two ports of the environment under test (frontend `:3100`, backend `:5100`), on a loopback
+  address (`localhost`, `127.0.0.1`, `::1`), plus `data:`, `blob:` and `about:`.
+- **Blocked:** anything else, a non-loopback host or another local port such as the manual retest backend on `:5000`, is
+  aborted inside the browser before any connection and recorded.
+- **The frontend's own `/api/` and `/uploads/` requests** go straight to the backend under test.
+  - Why: the backend answers fixture images with a relative address, and the development server's `package.json` proxy
+    would forward such a request to `:5000`, outside the environment.
+  - The run fails if that proxy was used at all.
+- **Test A0.3 proves the boundary** with a reserved `.invalid` host and with another local port.
+- **In CI** the harness also refuses any profile other than the disposable one, and its API and database helpers refuse
+  non-loopback or non-scratch targets.
+
+### What each kind of test proves
+
+| Test | Runs against | Proves | Does not prove |
+|---|---|---|---|
+| Browser acceptance tests (CI `browser` job) | the **development** build of the frontend and a local backend on the runner, with synthetic data | the customer and admin screens behave correctly, including the `?geo=` country journeys that only development builds can simulate | that the production bundle or a hosted deployment behaves the same |
+| Production build (CI `frontend` job) | `npm run build` (not served) | the production bundle compiles. The 136 frontend tests run in three time zones | browser behaviour of the production bundle |
+| Release identity (A0, `/api/version`, `<html data-release>`) | the environment under test | which commit the backend and frontend were built from | anything about other environments |
+| Staging smoke (`staging-verify.yml`) | the **deployed** staging API (production-like build), GET only | the promoted commit is the one running, its database answers, public data and images are served, admin refuses an anonymous request, and no private field is exposed | screen behaviour, or anything that needs a write |
+
+**Linux portability:** Chrome is found per platform (the runner's preinstalled `/usr/bin/google-chrome`; nothing is
+downloaded). Processes are stopped by process group. The `taskkill`, `npm.cmd` and `.exe` paths are used only on
+Windows. The retest script's command line runs only when it is started directly, so it can be loaded as a module.
+
+### Test classification (Phase 3)
+
+| List | Suites |
+|---|---|
+| `browser.ci` (10) | `a0_deployment_smoke` (new, read-only, first), `f_customer_pages`, `h_responsive`, `admin_screens`, `f2_currency_journeys`, `p0_mto_and_compat`, `p0_shipment_to_sale`, `p0_b1_historical_arrival`, `c_orders`, `z_login_limit` |
+| `browser.excluded` (2) | `about_real_content` (needs real business content, which does not exist yet), `staging_a3_extra` (written for hosted staging; needs approval for hosted writes) |
+| `backend.ci` (+1) | `cicd03_deployment_info` (14 tests, no database) |
+| `backend.db` (+1) | `cicd03_deployment_endpoints` (7 tests: version, readiness, 40-request burst leaves every table's row count unchanged, 503 without detail when the database is missing) |
+| `frontend.ci` (+1) | `cicd03Release` (5 tests) |
+
+### Promotion rules
+
+`promotion-check.cjs` (`evaluatePromotion` is pure and tested in the self-test) promotes only when **all** of these hold:
+- the commit is a full SHA that exists;
+- `main` contains it;
+- a **push** run of `ci.yml` **on `main`** for exactly that commit succeeded (a pull-request run does not count);
+- the four `Protect main` checks plus the browser check each succeeded on it, from GitHub Actions, with no failed run;
+- the `staging` environment exists **with a required reviewer** (GitHub would otherwise create it unprotected on first use);
+- `staging` only moves forward. It never moves backwards and is never forced; the update uses `force: false`. The
+  branch is created only with `create_staging_branch`, and only if it does not exist yet.
+
+The `promote` job re-checks everything immediately before the update. It records a GitHub deployment (environment
+`staging`) with the commit, the previous staging commit, who started it, the run and the reason.
+
+Workflow safeguards, each enforced by the self-test:
+- manual dispatch only, and only from `main`;
+- `permissions: {}` at the top; only the `promote` job has `contents: write`, and it uses the `staging` environment;
+- one promotion at a time, never cancelled;
+- inputs reach scripts only through environment variables;
+- no production host and no deployment or database credential anywhere.
+
+### Local validation (2026-12-05)
+
+On Windows 11, against the throwaway PostgreSQL 18.4 cluster (loopback only, random password). The manual retest
+environment on 3000/5000 was not changed.
+
+**Correction:** the first local browser runs did not use only the disposable environment.
+- **What happened:** they loaded the two fixture images through the development server's proxy from the manual retest
+  backend on `:5000`. That was a read-only GET of synthetic images.
+- **How it was found:** GitHub's Linux run, where nothing listens on `:5000`.
+- **Fix:** see the network boundary above. The table below is from the fixed harness: it ran with the retest backend
+  still on `:5000`, the proxy was never used, and A0.3 showed `:5000` blocked.
+
+| Check | Result |
+|---|---|
+| guard self-test | 136/136. The Phase 1 and 2 cases are unchanged. The 51 new cases cover:<ul><li>every promotion refusal and mode;</li><li>the GitHub-answer mapping, with a fake API;</li><li>the staging smoke target rules;</li><li>the workflow safeguards.</li></ul>Each workflow safeguard was also shown to fail on a planted problem: an input in a script, an extra trigger, a missing environment, a second `contents: write`, an input inside a value. |
+| classification, syntax, tracked files, secret scan | pass (43 test files classified) |
+| backend, no database | 42/42 (28 + 14) under the no-database guard |
+| database, profile `current` | 380/380 in 18 suites (373 + 7); gate pass; no password in logs; 0 databases left |
+| database, profile `pre_inv10` | 380/380 in 18 suites; gate pass; no password in logs; 0 databases left |
+| frontend | 136/136 (131 + 5) in each of three runs. Windows ignores `TZ` for Node, so the time-zone part is proven only on GitHub's Linux runners, as in Phases 1 and 2. |
+| browser harness | **152/152 in 10 suites**; 0 skipped; gate pass; the database dropped; both servers stopped; no credential in any report file.<ul><li>The development server was not reachable on any of the machine's 4 other addresses.</li><li>The suites took 350 s.</li><li>An earlier run against a production build failed exactly the 8 `?geo=`-dependent tests (see above).</li></ul> |
+| staging smoke | 17/17 against the disposable backend (`--allow-loopback`). It fails when the reported commit differs. Production hosts, plain http and short SHAs are refused before any request is made. |
+| promotion against GitHub | **not run**: it needs the merged workflow, the `staging` environment and an approved promotion |
+
+### GitHub validation (pull request #37, 2026-12-05)
+
+Head `a9d98c9`, base `main` `ed5eef7`. Run 47486516351 (push) and run 47486518685 (pull request) both passed. Counts are
+from the pull-request run; the push run matches.
+
+| Job | Result |
+|---|---|
+| Repository guards | 136/136 self-tests; 43/43 test files classified; tracked files pass; secret scan of the tree and the 6 commits passes; syntax pass |
+| Backend (no database) | 42/42 in 3 suites |
+| Frontend | 136/136 in each of UTC, America/New_York and Asia/Kolkata, each process verified in its zone; production build compiled |
+| Database (PostgreSQL 17.11) | 380/380 in 18 suites for `current` and for `pre_inv10`; 0 databases left |
+| Browser (Ubuntu runner, Chrome 158, PostgreSQL 17.11) | **152/152 in 10 suites**; gate pass; development server unreachable on the runner's 2 other addresses; throwaway credentials removed; database dropped; about 7 minutes |
+| Job logs | no connection string, admin password, token or key; per-run values masked |
+
+The two staging workflows are not registered on GitHub until they reach `main` (manual workflows register from the
+default branch), and neither has run.
+
+### Known limitations and dependencies
+
+- **Linux:** proven on GitHub (pull request #37). WSL on the development PC has no Node.js, Chrome or PostgreSQL.
+- **The proxy check is conclusive only where nothing listens on `:5000`, that is in CI.**
+  - Locally, a request the browser did not route would silently reach the manual retest backend (read-only).
+  - The browser routes every `/api/` and `/uploads/` request, which are the paths the application uses.
+- **Hosted staging is not tested from CI yet.** The promotion and staging smoke need the owner's GitHub and Railway setup
+  (change plan, steps S3 to S7).
+  - Browser tests against the protected Vercel preview need a "Protection Bypass for Automation" secret, which is an
+    owner decision.
+  - Synthetic **write** tests on hosted staging need explicit approval and a staging-only test credential.
+- **Environment reviewers on a private repository** need a paid GitHub plan. If the repository becomes private on a plan
+  without them, promotion is refused, which is the fail-safe outcome.
+- **The browser job takes about 7 minutes** on GitHub, the longest job. It runs in parallel with the others, so a pull
+  request now waits about 7 minutes instead of about 3 to 4.
+- Required-check names: if the browser check is later required by `Protect main`, renaming the job blocks merging until
+  the ruleset and `promotion-policy.json` are updated in the same change.
+
+### Journal (Phase 3)
+
+- **2026-12-05 — read-only assessment.**
+  - Production tracks `main` with automatic deployment disabled.
+  - Staging deploys automatically from the ARCH-INV-10 feature branch. Its application code is identical to `main`
+    except one frontend test.
+  - The staging database is at the current schema.
+  - Vercel production is pinned and automatic promotion is disabled. Previews are protected and there is no automation
+    bypass.
+  - No `staging` branch exists.
+- **2026-12-05 — implementation.** As above, with three findings along the way:
+  - Paths in `NODE_OPTIONS` need forward slashes on Windows.
+  - Node's test reporter needs a `file://` URL on Windows.
+  - The `?geo=` override exists only in development builds, which is why the harness uses the development server.
+- **2026-12-05 — pushed and pull request #37 opened (owner-approved; not merged).**
+  - **Pre-push checks:**
+    - only the Phase 3 files plus the Phase 2 closeout;
+    - up to date with `main`;
+    - no secrets or forbidden files;
+    - no workflow can promote on a push or pull request;
+    - the retest environment was up.
+  - **Removed before the push:** an unused Vercel host setting in `promotion-policy.json`.
+- **2026-12-05 — first GitHub run: two failures, both corrected.**
+  - **Browser job (both runs), 136/152.** 16 screens showing the two fixture images got HTTP 500.
+    - Cause: the development server's proxy forwarded the images' relative addresses to `:5000`, where nothing listens
+      on a runner.
+    - Locally the same requests had reached the manual retest backend; see the correction above.
+    - Fix: the browser routes the frontend's `/api/` and `/uploads/` requests to the backend under test, and may reach
+      only the environment's own two ports. The run fails if the proxy is used. A failed resource load now names its
+      path, and a failed run prints the backend's error lines. No assertion was relaxed.
+  - **Database job (push run only, `pre_inv10`).** A pre-existing assertion in `gate3b_customer_ready` failed at random:
+    it searched the stored item's whole JSON for the substring `999` (the client's ignored quote), which can also occur
+    inside a timestamp.
+    - Fix: every stored value is now checked exactly against 999. The check is as strict as before for the real defect,
+      without the false failures.
+- **2026-12-05 — second GitHub run (`a9d98c9`): all 5 jobs green in both runs**, with the counts above.
+  - **No deployment.** Railway production and staging have no new deployment; `/api/version` is not live on either.
+    Vercel production is still `711d469` and serves the same bundle. Vercel made two protected Previews (anonymous access
+    redirects to sign-in).
+  - **No changes on GitHub:** no `staging` branch; no environment added or changed; maintenance mode off.

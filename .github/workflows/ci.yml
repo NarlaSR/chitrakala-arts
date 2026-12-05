@@ -8,6 +8,8 @@
 # - Node 22 is pinned here only. package.json, engines, .nvmrc and the Railway/Vercel runtime are not changed.
 # - Every test file is classified in .github/ci/test-manifest.json; a skipped, todo or missing test fails the run.
 # - Frontend tests run in three processes started in UTC, America/New_York and Asia/Kolkata.
+# - Phase 3: the browser job runs the browser acceptance suites against a disposable environment on the runner (synthetic
+#   data, loopback only, same disposable PostgreSQL service and guard). It is not required by the main ruleset yet.
 name: CI
 
 on:
@@ -252,6 +254,79 @@ jobs:
           NODE_OPTIONS: --require "${{ github.workspace }}/.github/ci/db-safety-guard.cjs"
         run: node .github/ci/db/build-test-database.cjs --drop
 
+      - name: No disposable database is left behind
+        if: ${{ !cancelled() }}
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          LEFT="$(docker exec -e PGPASSWORD="$CI_DB_PASSWORD" "$PG_CONTAINER" psql -w -h 127.0.0.1 -U chitrakala_ci -d postgres -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_database WHERE datname LIKE 'chitrakala_scratch%'")"
+          echo "disposable databases left: $LEFT"
+          test "$LEFT" = "0"
+
+  browser:
+    # Phase 3. Not (yet) required by the main ruleset; "Promote to staging" requires it (promotion-policy.json).
+    name: Browser acceptance tests (synthetic data, loopback only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    services:
+      postgres:
+        # Same disposable PostgreSQL 17.11 service as the database job; it exists only for this job.
+        image: postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        env:
+          POSTGRES_USER: chitrakala_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U chitrakala_ci -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DB_SERVER: 127.0.0.1:5432
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            e2e/package-lock.json
+      - run: node --version
+      - name: Install dependencies from the lockfiles (install scripts disabled; no browser download)
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix server ci --ignore-scripts --no-audit --no-fund
+          npm --prefix e2e ci --ignore-scripts --no-audit --no-fund
+      - name: The runner's preinstalled Chrome is used (nothing is downloaded)
+        run: google-chrome --version
+      - name: Require a random per-run database password (masked; never stored)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          PW="$(openssl rand -hex 24)"
+          echo "::add-mask::$PW"
+          docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -q -U chitrakala_ci -d postgres -c "ALTER ROLE chitrakala_ci PASSWORD '$PW'"
+          docker exec "$PG_CONTAINER" sh -c 'sed -i "s/trust\$/scram-sha-256/" "$PGDATA/pg_hba.conf"'
+          docker exec -e PGPASSWORD="$PW" "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -q -U chitrakala_ci -d postgres -Atc "SELECT pg_reload_conf()" >/dev/null
+          if docker exec -e PGPASSWORD= "$PG_CONTAINER" psql -w -h 127.0.0.1 -U chitrakala_ci -d postgres -Atc "SELECT 1" >/dev/null 2>&1; then
+            echo "A login without the password still works: refusing to continue."; exit 1
+          fi
+          echo "CI_DB_PASSWORD=$PW" >> "$GITHUB_ENV"
+      # Builds chitrakala_scratch_e2e from repository files, starts the backend under the database safety guard and the
+      # frontend development server on loopback (the suites use the ?geo= test override, absent from production builds), adds synthetic fixtures, runs every suite in test-manifest.json browser.ci (the browser
+      # may reach loopback only), checks completeness and writes the report to the job summary; always drops the database.
+      - name: Browser suites against the disposable environment
+        env:
+          DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_browser
+        run: node e2e/ci/run-ci.js --report-dir "$RUNNER_TEMP/browser-report"
       - name: No disposable database is left behind
         if: ${{ !cancelled() }}
         env:

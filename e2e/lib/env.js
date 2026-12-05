@@ -20,6 +20,41 @@ const CFG = PROFILE === 'staging'
 
 const FRONT = `http://localhost:${CFG.front}`;
 const BACK = `http://127.0.0.1:${CFG.back}`;
+
+// ARCH-CICD-01 Phase 3. In CI (CI or GITHUB_ACTIONS set) only the disposable e2e profile may run: the manual retest
+// environment does not exist there, and the "staging" profile (a local backend on the hosted staging database, Gate 3B)
+// must never run from a CI runner. Hosted environments are checked over HTTP by the staging verification workflow.
+const IN_CI = !!(process.env.CI || process.env.GITHUB_ACTIONS);
+if (IN_CI && CFG.name !== 'e2e') throw new Error(`E2E_PROFILE=${CFG.name} is not allowed in CI (only the disposable e2e profile is).`);
+
+// Hosts the browser and the test process may reach. Local profiles: loopback only, so a test can never reach a
+// production or staging endpoint, even through a URL baked into the frontend build. Requests to anything else are
+// aborted and reported as failed requests.
+// Local profiles are further limited to the two ports of the environment under test, so a test can never silently use
+// another local environment (for example the manual retest backend on :5000 while the disposable one runs on :5100).
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+const ENV_PORTS = new Set([String(CFG.front), String(CFG.back)]);
+function isAllowedUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return false; }
+  if (['data:', 'blob:', 'about:'].includes(u.protocol)) return true;
+  if (CFG.name === 'staging') return true; // Gate 3B tooling, never in CI (refused above)
+  return ['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol) && LOOPBACK_HOSTS.has(u.hostname) && ENV_PORTS.has(u.port);
+}
+
+// The backend answers artwork images with a relative address (/api/images/artworks/<id>) when no absolute one is stored,
+// as for the synthetic fixtures. Requested from the frontend page, such an address reaches the development server, whose
+// package.json "proxy" (http://localhost:5000) would forward it to whatever listens on :5000 (the manual retest backend,
+// or nothing on a CI runner). Local profiles therefore send the frontend's own /api/ and /uploads/ requests straight to
+// the backend under test, as the backend host serves them in production. Returns the new address, or null.
+function backendAddressFor(raw) {
+  if (CFG.name === 'staging') return null;
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  if (!['http:'].includes(u.protocol) || !LOOPBACK_HOSTS.has(u.hostname) || u.port !== String(CFG.front)) return null;
+  if (!u.pathname.startsWith('/api/') && !u.pathname.startsWith('/uploads/')) return null;
+  return `${BACK}${u.pathname}${u.search}`;
+}
 const EVIDENCE = process.env.E2E_EVIDENCE_DIR   // default: <artifact root>\ARCH-INV-10\Evidence\Gate3A_Automated_Evidence_<date>
   || require('path').join(require('../../server/scripts/lib/artifactPaths').artifactDir('Evidence'), `Gate3A_Automated_Evidence_${new Date().toISOString().slice(0, 10)}`);
 
@@ -53,6 +88,7 @@ async function adminLogin() {
 }
 
 async function api(method, url, body, token) {
+  if (!isAllowedUrl(BACK + url)) throw new Error('refusing: the API address is not a loopback address');
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   const r = await fetch(BACK + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -60,4 +96,4 @@ async function api(method, url, body, token) {
   return { status: r.status, body: json };
 }
 
-module.exports = { CFG, FRONT, BACK, EVIDENCE, adminLogin, api };
+module.exports = { CFG, FRONT, BACK, EVIDENCE, IN_CI, isAllowedUrl, backendAddressFor, adminLogin, api };

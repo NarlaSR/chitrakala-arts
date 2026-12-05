@@ -465,7 +465,10 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
       assert.equal(Number(item.snapshot_price_inr), 10000);
       const published = (await pub(A.id)).sizes[0].price_usd;
       assert.equal(Number(item.snapshot_price_usd), Number(published), 'the base USD of the exact size as published, not x1.15');
-      assert.ok(!JSON.stringify(item).includes('999'), 'client-supplied quote fields are ignored');
+      // No stored value may be the client's quoted_price (999, '999', '999.00' ...). The check looks at every value of the
+      // item exactly: a substring match on the whole JSON also matched "999" inside timestamps and failed at random.
+      const values = []; (function walk(v) { if (v && typeof v === 'object') Object.values(v).forEach(walk); else values.push(v); })(item);
+      assert.ok(!values.some((v) => v !== null && v !== '' && typeof v !== 'boolean' && Number(v) === 999), `client-supplied quote fields are ignored: ${JSON.stringify(item)}`);
     });
   });
 

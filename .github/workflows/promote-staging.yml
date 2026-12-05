@@ -1,0 +1,115 @@
+# ARCH-CICD-01 Phase 3: promote ONE commit that is already on main, and already passed CI on main, to the staging branch.
+# - Manual only (workflow_dispatch). Runs only when started from main, so the checking scripts are main's reviewed code.
+# - The decision is .github/ci/staging/promotion-check.cjs (unit-tested in self-test.cjs). Promotable only when:
+#   the commit is on main; a push run of ci.yml on main for exactly this commit succeeded; every check main requires,
+#   plus the browser acceptance tests, succeeded on it; staging only moves forward (fast-forward, never forced); the
+#   "staging" environment has a required reviewer.
+# - One promotion at a time (concurrency group, never cancelled). The move waits for a reviewer's approval in the
+#   "staging" environment and is recorded as a GitHub deployment naming the commit, the previous staging commit, who
+#   started it and why.
+# - Moving the staging branch is the only write. No deployment credential, platform CLI, deploy hook or database is used:
+#   the hosting platform deploys staging from the branch on its own. Nothing here can reach production.
+# - Inputs reach scripts only through environment variables, never by interpolation into shell code.
+name: Promote to staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full 40-character SHA of a commit on main whose CI on main passed
+        required: true
+        type: string
+      reason:
+        description: Why this commit goes to staging (recorded in the audit trail)
+        required: true
+        type: string
+      create_staging_branch:
+        description: First promotion only - create the staging branch at this commit
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: staging-promotion
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '22'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check the commit is promotable (read-only)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      mode: ${{ steps.decide.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Decide (commit on main, CI passed on main, checks green, fast-forward only, reviewer-protected environment)
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROMOTE_COMMIT: ${{ inputs.commit }}
+          PROMOTE_CREATE: ${{ inputs.create_staging_branch }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$PROMOTE_CREATE" = "true" ]; then extra+=(--create-staging-branch); fi
+          node .github/ci/staging/promotion-check.cjs --commit "$PROMOTE_COMMIT" "${extra[@]}"
+
+  promote:
+    name: Move the staging branch (after reviewer approval)
+    needs: check
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.mode != 'no-change'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: staging
+    permissions:
+      contents: write
+      deployments: write
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Re-check, then move staging (fast-forward only) and record the promotion
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROMOTE_COMMIT: ${{ inputs.commit }}
+          PROMOTE_REASON: ${{ inputs.reason }}
+          PROMOTE_CREATE: ${{ inputs.create_staging_branch }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$PROMOTE_CREATE" = "true" ]; then extra+=(--create-staging-branch); fi
+          node .github/ci/staging/promotion-check.cjs --commit "$PROMOTE_COMMIT" "${extra[@]}" --apply --reason "$PROMOTE_REASON"
+
+  verify:
+    name: Verify the staging deployment (read-only)
+    needs: [check, promote]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.promote.result == 'success' || needs.promote.result == 'skipped') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/staging-verify.yml
+    with:
+      commit: ${{ inputs.commit }}
