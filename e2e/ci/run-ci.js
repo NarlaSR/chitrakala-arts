@@ -18,7 +18,7 @@
 //   5. the suites in test-manifest.json browser.ci, in order, in one node --test run (spec + JSON results); the browser may
 //      reach loopback addresses only (e2e/lib/browser.js);
 //   6. the completeness gate (check-test-results.cjs --browser) and a report (browser-report.json / .md);
-//   7. always: both servers are stopped and the database is dropped (unless --keep).
+//   7. always: both servers are stopped; the database and this run's throwaway credentials are removed (unless --keep).
 // No password, secret or connection string is printed or written to the report folder.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -154,6 +154,7 @@ function writeReport({ jsonl, gate, phases, startedAt }) {
   const phases = []; let t = Date.now();
   const phase = (name) => { phases.push({ name, seconds: Math.round((Date.now() - t) / 1000) }); t = Date.now(); };
   let result = 'FAIL';
+  let stateDir = null; // the throwaway admin password and token of this run (retest-env.js)
   try {
     for (const p of [BACK_PORT, FRONT_PORT]) if (await portOpen(p)) throw new Error(`port ${p} is already in use (stop the local e2e environment first)`);
 
@@ -167,7 +168,8 @@ function writeReport({ jsonl, gate, phases, startedAt }) {
     process.env.DATABASE_URL = e2eUrl;
     const retest = require(path.join(SERVER, 'scripts', 'retest', 'retest-env.js'));
     if (retest.DB_NAME !== DB_NAME || retest.BACKEND_PORT !== BACK_PORT || retest.FRONTEND_PORT !== FRONT_PORT) throw new Error('retest-env.js e2e profile does not match');
-    fs.rmSync(retest.STATE_DIR, { recursive: true, force: true }); // fresh throwaway secrets for every run
+    stateDir = retest.STATE_DIR;
+    fs.rmSync(stateDir, { recursive: true, force: true }); // fresh throwaway secrets for every run
     const s = retest.secrets();
     secretsToHide.push(s.adminPassword, s.jwt);
 
@@ -230,6 +232,7 @@ function writeReport({ jsonl, gate, phases, startedAt }) {
     stopAll();
     await sleep(1500);
     if (!flag('keep')) {
+      if (stateDir) { fs.rmSync(stateDir, { recursive: true, force: true }); log('removed the throwaway credentials of this run'); }
       try { builder(['--drop']); } catch (e) { fail(`could not drop ${DB_NAME}: ${scrub(e.message)}`); }
     } else log(`--keep: ${DB_NAME} left in place`);
     for (const f of fs.readdirSync(REPORT_DIR)) {

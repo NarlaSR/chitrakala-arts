@@ -451,7 +451,8 @@ merged or deployed. No hosted setting has been changed. The staging branch switc
 5. Runs every suite in `test-manifest.json` `browser.ci` in one serial `node --test` run.
 6. Runs the completeness gate (`check-test-results.cjs --browser`).
 7. Writes a report (pass/fail counts per suite, commit, failures) to the job summary.
-8. Always stops both servers and drops the database. It fails if a credential appears in any report file.
+8. Always stops both servers, drops the database and deletes the run's throwaway admin password and token. It fails if
+   a credential appears in any report file.
 
 Why the development server: the suites choose the customer's country with the `?geo=` test override, which production
 builds compile out (`src/utils/geoOverride.js`). A first local run against a production build failed exactly the 8
