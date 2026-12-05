@@ -199,9 +199,9 @@ secret scan by fingerprint.
 
 ## Phase 2 — database integration tests and migration safety
 
-**Status:** implemented on branch `ci/ARCH-CICD-01-p2-db` (from `main` `77f27cf`) and validated locally on 2026-12-05.
-Pull request #36 (owner-approved) is open and green on GitHub; it is not merged. The results are in the journal at the end
-of this section. After the merge, the owner decides whether the new job becomes a required check.
+**Status:** done. Pull request #36 was merged on 2026-12-05 (`main` `ed5eef7`). The run on `main` passed, and the
+database job is a required check in `Protect main` (owner-approved). The results are in the journal at the end of this
+section.
 
 ### What it is
 
@@ -330,14 +330,16 @@ only, with a random password required. The installed database server was not use
 - **PostgreSQL versions differ in error codes.** PostgreSQL 17 (production, CI) reports an `ON DELETE RESTRICT` refusal as
   `23503`; PostgreSQL 18 reports `23001`. The integrity test expects the code of the server it runs on and the exact
   refusing constraint.
-- **Not yet required:** the database job is not a required check until the owner updates the `Protect main` ruleset.
+- **Required check name:** the database job is required by `Protect main` under its exact name. Renaming the job blocks
+  merging until the ruleset is updated in the same change.
 - **Not covered here:** browser tests (Phase 3). PostgreSQL 18, the staging version, is covered only by local runs.
 - **The guard is a safety net against mistakes, not a sandbox.** Deliberately hostile code could get around in-process
   hooks, for example with a native add-on. The backstop is that the CI job holds no secrets and no production or staging
   credentials, so it cannot sign in to any hosted database.
 - **Only Node.js child processes.** A future database test that needs `psql`, `pg_dump`, a shell or a worker thread will
   be refused, and must be redesigned or the guard reviewed.
-- **Duration:** the job runs the database suites twice, once per profile, about 3 to 4 minutes in total locally.
+- **Duration:** the job runs the database suites twice, once per profile: about 3 to 4 minutes locally and on GitHub.
+  Every pull request, documentation-only ones included, waits for it.
 
 ### Journal (Phase 2)
 
@@ -385,3 +387,36 @@ only, with a random password required. The installed database server was not use
       mode off.
     - `main` is still `77f27cf`, and the staging branch is unchanged.
     - The repository has no Actions secrets, and the `Protect main` ruleset is unchanged.
+- **2026-12-05 — pre-merge checks (owner-approved merge).**
+  - Pull request #36 was up to date with `main` (`77f27cf`, 0 commits behind). All four jobs had passed on the final head
+    `5d0b4e9`.
+  - The 34 changed files are all under `.github/`, `server/tests/` and `docs/ci/`. No application code, configuration,
+    credential, dump or backup is included.
+  - Hosting settings were as approved: the production backend does not deploy automatically, the staging backend follows
+    its own branch, the unused duplicate service has no branch connected, and Vercel does not assign production domains
+    automatically.
+- **2026-12-05 — merged.** Pull request #36 was merged with a merge commit; `main` is `ed5eef7`.
+  - **Run on `main`** (`47479720063`): all four jobs passed.
+    - **database:** PostgreSQL 17.11. Guard self-test with the real client 85/85; migration check pass.
+      - `current`: 9 migrations; 373/373 tests in 17 suites.
+      - `pre_inv10`: 8 migrations; 373/373 tests in 17 suites.
+      - Both profiles: 0 skipped, todo or failed; both databases dropped; 0 disposable databases left.
+    - **guards:** 85/85; 39 test files classified; tracked files, secret scan and syntax pass.
+    - **backend:** 28/28.
+    - **frontend:** 131/131 in each of UTC, America/New_York and Asia/Kolkata (each verified); the build compiled.
+    - **Logs:** read-only token; no connection string, hosting address or key-shaped value.
+  - **Deployments:** none.
+    - Vercel made a production build of `ed5eef7` and did not promote it. The live production deployment is still
+      `711d469`, and the site serves the same bundle.
+    - No Railway deployment.
+    - Production and staging health checks return 200, with maintenance mode off.
+    - No database was touched and no migration was run.
+- **2026-12-05 — database check required (owner-approved).** The `Protect main` ruleset now requires four GitHub Actions
+  checks:
+  - the three Phase 1 checks;
+  - `Database tests (disposable PostgreSQL 17, schema built from repository migrations)`, selected from GitHub's
+    suggestions, which come from actual successful runs.
+  - **Unchanged:** pull request required; branches must be up to date before merging; force pushes and deletion blocked;
+    empty bypass list; enforcement **Active**.
+  - **Verified:** the rules GitHub applies to `main` name this ruleset, with four required checks and "up to date"
+    enforced. No push to `main` was made to test it. The next pull request's merge box will show the four checks.
