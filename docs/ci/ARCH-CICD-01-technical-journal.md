@@ -426,8 +426,8 @@ only, with a random password required. The installed database server was not use
 **Status:** merged on 2026-12-05 (pull request #37, merge commit `9f6f422`). CI on `main` is green in all 5 jobs, and
 the browser job is the fifth required check of `Protect main`. Nothing was deployed or promoted: production, staging and
 Vercel production run what they ran before. The staging switch (`ARCH-CICD-01-P3-staging-branch-change-plan.md`) is
-an approved working plan: S1 (baseline) and S2 (staging backup and restore proof) are done, and S3–S8 are not approved.
-The results are in sections 8–10 of that plan.
+an approved working plan: S1 (baseline), S2 (staging backup and restore proof) and S3 (the `staging` environment and the
+`Protect staging` ruleset) are done, and S4–S8 are not approved. The results are in sections 8–11 of that plan.
 
 ### What it is
 
@@ -609,8 +609,8 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 - **The proxy check is conclusive only where nothing listens on `:5000`, that is in CI.**
   - Locally, a request the browser did not route would silently reach the manual retest backend (read-only).
   - The browser routes every `/api/` and `/uploads/` request, which are the paths the application uses.
-- **Hosted staging is not tested from CI yet.** The promotion and staging smoke need the owner's GitHub and Railway setup
-  (change plan, steps S3 to S7).
+- **Hosted staging is not tested from CI yet.** The GitHub setup (S3) is done. The first promotion, the Railway branch
+  switch and the staging smoke still need approval (change plan, steps S4 to S7).
   - Browser tests against the protected Vercel preview need a "Protection Bypass for Automation" secret, which is an
     owner decision.
   - Synthetic **write** tests on hosted staging need explicit approval and a staging-only test credential.
@@ -710,3 +710,25 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
   - **Found during clean-up (not changed):** two older, Git-ignored local files also hold the staging database
     password. Reported to the owner privately.
   - **Refinements 9.1–9.7** for the S3–S8 decision are written into the change plan; 9.7 is kept private.
+- **2026-12-05 — S3a and S3b (GitHub settings only; S4–S8 not authorised).** Details in section 11 of the change plan.
+  - **Environment `staging`:**
+    - the owner is the required reviewer;
+    - "Prevent self-review" is off and the administrator bypass is off;
+    - deployment branches: `main` only;
+    - no secrets and no variables.
+    - All three workflow jobs run only from `main`, so the branch policy fits.
+  - **Ruleset `Protect staging`** (Active, target `staging` only, empty bypass list):
+    - deletion and force pushes are blocked;
+    - the five GitHub Actions checks are required;
+    - "up to date" is off, and checks are enforced on creation.
+  - **Bootstrap check before activation.** According to GitHub's rules and the ruleset's own description, a commit
+    that passed the checks on another ref may be pushed to `staging`.
+    - The `main` head carries all five checks, `success`, from GitHub Actions.
+    - A promotion starts no new run, because the workflow's own token does not trigger workflows.
+    - Not exercised, because the branch may not be created yet: S4 is the proof. If creation is refused, nothing
+      changes. The fallback (separate approval) is "Do not require status checks on creation".
+  - **Unchanged:**
+    - `Protect main` (last modified before S3);
+    - no `staging` branch, no promotion or verification run, no deployment;
+    - Railway, Vercel and the databases are untouched;
+    - public health, catalogues and the site bundle are identical to S2.

@@ -1,7 +1,8 @@
 # ARCH-CICD-01 Phase 3: change-control plan for the staging branch
 
-Status: **approved as a working plan on 2026-12-05; S1 and S2 done, S3–S8 not approved.** Phase 3 is merged (`9f6f422`).
-Section 8 holds the read-only readiness review, and section 9 the refinements requested for the S3–S8 decision.
+Status: **approved as a working plan on 2026-12-05; S1, S2 and S3 (S3a, S3b) done; S4–S8 not approved.** Phase 3 is merged (`9f6f422`).
+Section 8 holds the read-only readiness review, section 9 the refinements requested for the S3–S8 decision, section 10
+the S1 and S2 results and section 11 the S3 results.
 Railway staging keeps its current branch and "Wait for CI" stays off until the owner approves this plan and each step is
 executed under change control. Environment-specific identifiers and the backup procedure details are kept outside the
 repository.
@@ -47,8 +48,8 @@ Each step has a check, and it stops on any difference.
 |---|---|---|---|
 | S1 | Claude, read-only | Snapshots (precondition 3) | Values match section 2. **Done 2026-12-05**: match |
 | S2 | Owner-approved; Claude or owner | Staging database backup and restore test (precondition 4) | Restored row counts equal the source counts. **Done 2026-12-05**: PASS with `server/scripts/staging/run_staging_backup.js` (section 10) |
-| S3a | Owner, GitHub settings | Create environment **`staging`**: required reviewer = owner; deployment branches = `main` only; **no secrets** | `promotion-check.cjs` reports a reviewer (it refuses to promote without one) |
-| S3b | Owner, GitHub settings | Create ruleset **"Protect staging"** (target `staging`): block deletion; block force pushes; require the four `main` checks plus the browser check; no bypass | A direct push of a new, untested commit to `staging` is refused (it has no green checks). A promoted `main` commit already has them. |
+| S3a | Owner, GitHub settings | Create environment **`staging`**: required reviewer = owner; deployment branches = `main` only; **no secrets** | `promotion-check.cjs` reports a reviewer (it refuses to promote without one). **Done 2026-12-05** (section 11) |
+| S3b | Owner, GitHub settings | Create ruleset **"Protect staging"** (target `staging`): block deletion; block force pushes; require the four `main` checks plus the browser check; no bypass | A direct push of a new, untested commit to `staging` is refused (it has no green checks). A promoted `main` commit already has them. **Done 2026-12-05**: Active, five checks (section 11) |
 | S4 | Owner starts "Promote to staging" on `main` | Inputs: the Phase 3 merge commit, a reason, `create_staging_branch` = true. The reviewer approves the `promote` job. | The job summary says `create`; a GitHub deployment record names the commit, the person who started it and the reason. Railway is still on the feature branch, so the verification job **is expected to time out here**. |
 | S5 | Owner, Railway staging service settings | Change the source branch from the feature branch to `staging`. Leave "Wait for CI" off. **Touch nothing on the production service.** | Railway builds and deploys the `staging` commit |
 | S6 | Owner starts "Staging verification (read-only)" with the same commit | Read-only smoke | PASS: `/api/version` reports the commit, readiness is 200, the catalogue and images answer, admin refuses an anonymous request. Recheck the production service (still `main`, automatic deployment off) and Vercel production (unchanged). |
@@ -223,3 +224,75 @@ The risk assessment is kept in the private notes, as agreed for security finding
 | Comparison | 16/16 tables with equal row counts and identical full-row fingerprints; 7 sequence positions equal; schema identical (169 columns, 44 constraints, 36 indexes, 7 sequences); 13 check, 12 foreign-key, 16 primary-key and 3 unique constraints, all validated |
 | Staging unchanged | Re-read after the restore: all 16 tables identical to the snapshot. The public catalogues and health of staging and production are identical before and after; no deployment |
 | Clean-up | Configuration file overwritten and deleted; throwaway cluster and its password removed. The backup, its checksum, the results, the schema snapshot and the log are kept in the private artifact area |
+
+## 11. S3 results (2026-12-05)
+
+Approved separately for S3a and S3b only. Configured by Claude in the owner's signed-in GitHub session; no passkey
+prompt appeared. Verified afterwards through the public GitHub API and the settings pages.
+
+**S3a, environment `staging`.**
+
+| Setting | Value |
+|---|---|
+| Required reviewers | the repository owner (one reviewer) |
+| Prevent self-review | off (section 9.1: otherwise nobody could approve) |
+| Allow administrators to bypass | off |
+| Wait timer, custom protection rules | off |
+| Deployment branches and tags | selected branches: `main` only (one branch rule) |
+| Secrets, variables | none |
+
+**Before saving**, the promotion workflow was checked on `main`: the `check`, `promote` and `smoke` jobs all run only
+when `github.ref == 'refs/heads/main'`, and only `promote` uses the environment. A run started from `main` therefore
+satisfies the `main`-only branch policy.
+
+**S3b, ruleset "Protect staging".**
+
+| Setting | Value |
+|---|---|
+| Target | branch `staging` only (`refs/heads/staging`); applies to 0 branches today |
+| Enforcement | Active |
+| Bypass list | empty |
+| Rules | deletion blocked; force pushes blocked; status checks required |
+| Required checks (source GitHub Actions) | Repository guards (self-test, test classification, tracked files, secrets, server syntax); Backend tests (database-free suites only); Frontend tests and production build; Database tests (disposable PostgreSQL 17, schema built from repository migrations); Browser acceptance tests (synthetic data, loopback only) |
+| Up to date | off |
+| "Do not require status checks on creation" | off |
+| Restrict creations, restrict updates, pull request, linear history, signed commits, deployments, code scanning, code quality, coverage, Copilot review | off |
+
+**Bootstrap check (before activation).** The question was whether the workflow can create `staging` at a green `main`
+commit, and later move it forward, with the checks enforced on creation and no bypass.
+- **GitHub's documented rule:** after all required checks pass, commits may be pushed directly to the protected branch.
+  The rule's own text in the settings page reads: "commits must first be pushed to another ref where the checks pass".
+  A promoted commit has already done exactly that on `main`.
+- **The checks are on the commit, not the branch:** the current `main` head carries all five checks, each completed and
+  `success`, from GitHub Actions. That is the same source the ruleset requires.
+- **No new run follows a promotion:** the ref update uses the workflow's token, and GitHub does not start workflows for
+  events caused by that token. The checks GitHub evaluates are therefore exactly the ones from `main`.
+- **The workflow is stricter than the ruleset:** it refuses a commit that has any failed run of a required check.
+- **Not exercised directly:** the only proof is to create the branch, which was not authorised. The first promotion (S4)
+  is that proof.
+
+**Enforcement evidence.**
+- **Rulesets API:** two Active rulesets. `Protect staging` has the rules and five checks listed above.
+- **Branch rules API:** `staging` resolves to the rules deletion, non-fast-forward and required status checks.
+- **Protect main unchanged:** last modified at 15:50:34Z, before S3. It still has five checks, up to date, pull request,
+  deletion and force-push rules, and its existing "do not require checks on creation".
+- **Unchanged elsewhere:**
+  - no `staging` branch; "Promote to staging" and "Staging verification" have 0 runs; no `staging` deployment record;
+  - Railway and Vercel not opened or changed;
+  - public health, maintenance mode, catalogues (42 and 39 artworks, same fingerprints) and the site bundle identical to S1/S2;
+  - no database was contacted.
+
+**First-promotion compatibility risks (for S4).**
+1. **Branch creation refused by the required-checks rule.** Unlikely, given the evidence above. If it happens, the
+   workflow fails at `POST /git/refs`, no branch is created and nothing else changes. Recommended alternative, which
+   needs separate approval: turn on "Do not require status checks on creation" in `Protect staging`, as `Protect main`
+   already has. Updates stay check-protected, and creation stays limited to the workflow's own checks.
+2. **The explicit deployment record may be refused.** The promote step records a GitHub deployment with the commit SHA as
+   its ref, and the `main`-only branch policy may reject a SHA ref. This is non-fatal by design: the step logs a note,
+   and the run summary remains the audit record, together with the record GitHub creates for the `promote` job itself.
+   That second record names the workflow commit on `main`, not necessarily the promoted commit.
+3. **Approval wait.** The run pauses at `promote` until the owner approves it. With administrator bypass off, approval
+   cannot be skipped. An unapproved run expires after 30 days without changing anything.
+4. **The verification job is expected to time out at S4**, because Railway is still on the feature branch (section 9.3).
+5. **A failed re-run of a required check on the promoted commit** later makes the workflow refuse that commit again
+   (fail-closed). This is not a ruleset issue.
