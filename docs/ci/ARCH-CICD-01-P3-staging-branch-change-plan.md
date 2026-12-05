@@ -1,6 +1,7 @@
 # ARCH-CICD-01 Phase 3: change-control plan for the staging branch
 
-Status: **PLAN ONLY, not approved, nothing executed.** Written 2026-12-05.
+Status: **PLAN ONLY, not approved, nothing executed.** Written 2026-12-05. Phase 3 is merged (`9f6f422`); the read-only
+readiness review in section 8 recommends a few changes to the steps before they are executed.
 Railway staging keeps its current branch and "Wait for CI" stays off until the owner approves this plan and each step is
 executed under change control. Environment-specific identifiers and the backup procedure details are kept outside the
 repository.
@@ -76,4 +77,34 @@ Never by deleting records, rewriting history or force-pushing.
 
 - Hosted **browser** tests against the protected Vercel preview would need a Vercel "Protection Bypass for Automation" secret. That is an owner decision, so they are not part of this plan.
 - **Synthetic write tests** against hosted staging need explicit approval, a staging-only test administrator credential stored as an environment secret, and the cleanup rules (hide or cancel, never delete). They are not part of this plan.
-- Whether to add the browser check to the `main` ruleset once it has been stable for a few runs.
+- ~~Whether to add the browser check to the `main` ruleset~~: decided 2026-12-05; it is the fifth required check.
+
+## 8. Readiness review (read-only, 2026-12-05, after the merge)
+
+Nothing was changed while preparing this review. Each finding says what to do at the step it affects.
+
+| Area | Finding | Recommendation |
+|---|---|---|
+| `staging` environment: reviewer (S3a) | GitHub lets the person who started a run approve it, unless "Prevent self-review" is ticked. The owner is the only person with write access. | Required reviewer: the owner. **Leave "Prevent self-review" off**, or no promotion could ever be approved. The approval is then a deliberate second confirmation, not a second person's review. |
+| `staging` environment: administrator bypass (S3a) | Environments allow administrators to skip the protection rules by default. The owner is an administrator. | **Untick "Allow administrators to bypass configured protection rules"**, so every promotion waits for an explicit approval. |
+| `staging` environment: branches (S3a) | The promotion runs only from `main` (workflow condition and `promotion-check.cjs`). | Deployment branches: selected, `main` only. No secrets and no variables. `promotion-check.cjs` checks that a required reviewer exists. It does not check the branch rule or the bypass setting, so verify them by reading the settings page at S3a. |
+| `Protect staging` ruleset (S3b) | The promote job moves `staging` with the workflow's own token, as a normal fast-forward update (never forced). "Require status checks" looks at the checks of the commit being pushed. A promoted `main` commit already has them. | Rules: block deletion, block force pushes, require the 5 checks (same names and source app as `main`). **"Require branches to be up to date" off**, because it applies to pull requests and nothing merges into `staging`. Do **not** add "Restrict creations" or "Restrict updates": both would block the promotion unless the workflow were given a bypass, and the bypass list stays empty. |
+| Branch creation under the ruleset (S3b/S4) | Whether GitHub accepts the **creation** of `staging` by the workflow while the ruleset already exists has not been tried. The status-check rule has an option, "Do not require status checks on creation" (ticked in `Protect main`). | Keep the order S3b, then S4, and leave that option **unticked** in `Protect staging`: the first promotion's commit already has its checks, and an untested commit should not be able to create the branch. If S4 is refused, GitHub changes nothing. The job fails with the HTTP status, and the fallback is to tick that option for S4 and untick it straight afterwards (each a separate, approved action). Never add a bypass for this. |
+| Direct pushes to `staging` | A writer could push a non-`main` commit that has green checks (for example from a pull-request branch). | Accepted: the owner is the only writer. A diverged `staging` is detected: the next promotion is refused ("only forward"). |
+| Commit check when `/api/version` returns `null` or an old commit | `staging-smoke.cjs` waits up to 15 minutes for `/api/version` to report the exact commit, then **fails** ("no commit" or the commit it saw). The job's own limit is 25 minutes. `null` means Railway did not provide the deployment's commit (a deployment not built from GitHub) or the deployed code predates Phase 3. | Fail-closed as intended. At S4 the verification job is expected to fail this way, because staging still runs the feature branch: record it, do not rerun. At S6 a `null` commit is a stop: check the Railway deployment's source before going on. |
+| Staging database backup (S2) | The proven backup runner (`server/scripts/gate3b/run_production_backup.js`: consistent snapshot, `pg_restore --list`, checksum, restore into a disposable `chitrakala_scratch_*` database, comparison of counts and fingerprints) is **production-only by design**: it stops on a staging host or on staging test data. PostgreSQL 18 client tools are installed. | Before S2: a staging variant of the runner, with the same safeguards and a staging identity check instead of the production one (small, reviewed change). The staging connection details go into a Git-ignored file supplied by the owner, never into chat or a command line. Railway's own backup of the staging database is an additional option, not a replacement for the restore test. |
+| Rollback | The feature branch is unchanged at the commit staging runs now. Railway keeps earlier deployments for redeploy. | As in section 5. After a rollback to the feature branch or an older deployment, `/api/version` answers 404 (pre-Phase 3 code). That is expected and is not a failure of the rollback. |
+| Railway branch switch (S5) | Production and staging are environments of the **same** Railway service; the environment selector at the top of the page decides which one the settings page changes. Staging auto-deploys from its branch; production auto-deploy is disabled. | Before clicking: the selector reads **staging** and the page shows the staging domain. Connect `staging` only after S4 has created it. The switch deploys the branch's current commit. |
+| "Wait for CI" (S7) | Branch moves made by a workflow's token do not start new workflow runs, so no CI run follows a promotion on `staging`. The promoted commit's checks are already complete from `main`. How Railway handles a push with no new run is unconfirmed: it may deploy at once, or wait. | Turn it on as a separate step and watch the next promotion. If the deployment waits indefinitely, turn it off again (rollback in section 5). It adds defence in depth, because promotion already requires green CI. |
+| Protected Vercel previews | Each move of `staging` creates a Vercel preview, protected by Vercel sign-in. Earlier checks recorded that previews use the staging API, not production. | Owner access: signed in to Vercel, or a time-limited share link from the deployment page. Automated access needs the "Protection Bypass for Automation" secret (separate decision; section 7). Recheck at S1 that the preview API address is still the staging backend. |
+
+Recommended order (unchanged in substance):
+1. S1 snapshots.
+2. Staging backup runner, then S2 backup and restore test.
+3. S3a environment.
+4. S3b ruleset.
+5. S4 first promotion.
+6. S5 branch switch.
+7. S6 verification.
+8. S7 "Wait for CI".
+9. S8 records.

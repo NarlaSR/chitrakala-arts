@@ -423,10 +423,10 @@ only, with a random password required. The installed database server was not use
 
 ## Phase 3 — browser tests in CI, release identity and controlled staging promotion
 
-**Status:** pull request #37 (branch `ci/ARCH-CICD-01-p3-staging`) is open and green on GitHub. The 5 jobs passed in
-both the push and the pull-request run, including the browser job on GitHub's Linux runners. It is not merged and nothing
-is deployed. No hosted setting has been changed. The staging branch switch is a separate plan
-(`ARCH-CICD-01-P3-staging-branch-change-plan.md`) that has not been approved.
+**Status:** merged on 2026-12-05 (pull request #37, merge commit `9f6f422`). CI on `main` is green in all 5 jobs, and
+the browser job is the fifth required check of `Protect main`. Nothing was deployed or promoted: production, staging and
+Vercel production run what they ran before. The staging switch (`ARCH-CICD-01-P3-staging-branch-change-plan.md`) is
+still a plan; its readiness review is in section 8 of that plan.
 
 ### What it is
 
@@ -434,7 +434,7 @@ is deployed. No hosted setting has been changed. The staging branch switch is a 
 |---|---|---|
 | Release identity | `GET /api/version` reports the service name, the commit the backend was built from (Railway's build-time commit variable, otherwise `GIT_COMMIT_SHA`; anything that is not a 40-character hex SHA is reported as `null`) and its start time. The frontend marks `<html data-release="<commit>">` from the build-time commit (Vercel's, otherwise `REACT_APP_GIT_COMMIT_SHA`). Both are `Cache-Control: no-store`. | `server/deploymentInfo.js`, `server/server.js`, `src/utils/release.js`, `src/index.js` |
 | Database readiness | `GET /api/health/ready`: `SELECT 1` only, cached for 5 s, one query at a time however many requests arrive, 2 s timeout. 200 `{status:'ready',database:'ok'}` or 503 `{status:'not_ready',database:'unavailable'}`, with no error text, host or setting. `/api/health` is unchanged. | same |
-| Browser job | a fifth CI job, `browser` ("Browser acceptance tests (synthetic data, loopback only)"). It uses the same disposable PostgreSQL 17.11 service and random password as the database job, and runs `e2e/ci/run-ci.js`. **Not required by `Protect main` yet**; the promotion workflow requires it. | `.github/workflows/ci.yml`, `e2e/ci/run-ci.js` |
+| Browser job | a fifth CI job, `browser` ("Browser acceptance tests (synthetic data, loopback only)"). It uses the same disposable PostgreSQL 17.11 service and random password as the database job, and runs `e2e/ci/run-ci.js`. Required by `Protect main` since 2026-12-05, and by the promotion workflow. | `.github/workflows/ci.yml`, `e2e/ci/run-ci.js` |
 | Promotion | `Promote to staging`, a manual workflow, moves the `staging` branch forward to one commit that is on `main` and passed CI there, after a reviewer approves. It records who, what and why. | `.github/workflows/promote-staging.yml`, `.github/ci/staging/promotion-check.cjs`, `promotion-policy.json` |
 | Staging verification | `Staging verification (read-only)`: GET-only smoke of the staging API, which waits until `/api/version` reports the promoted commit. | `.github/workflows/staging-verify.yml`, `.github/ci/staging/staging-smoke.cjs` |
 
@@ -558,6 +558,22 @@ from the pull-request run; the push run matches.
 The two staging workflows are not registered on GitHub until they reach `main` (manual workflows register from the
 default branch), and neither has run.
 
+### Validation on `main` (merge commit `9f6f422`, 2026-12-05)
+
+Run 47536725671 (push to `main`): all 5 jobs passed. It was the only workflow run the merge started.
+
+| Job | Result |
+|---|---|
+| Repository guards | 136/136 self-tests; 43/43 test files classified; tracked files pass; secret scan pass; syntax pass |
+| Backend (no database) | 42/42 in 3 suites, 0 skipped |
+| Frontend | 136/136 in each of UTC, America/New_York and Asia/Kolkata, each process verified in its zone; production build compiled |
+| Database (PostgreSQL 17.11) | 380/380 in 18 suites for `current` and for `pre_inv10`, 0 skipped; 0 databases left |
+| Browser (Ubuntu runner, Chrome 158, PostgreSQL 17.11) | **152/152 in 10 suites, 0 skipped**; every expected suite ran; throwaway credentials removed; 0 databases left |
+| Job logs | no connection string, password, token or key |
+
+`Promote to staging` and `Staging verification (read-only)` are now registered on GitHub (manual start only). Neither has
+run.
+
 ### Known limitations and dependencies
 
 - **Linux:** proven on GitHub (pull request #37). WSL on the development PC has no Node.js, Chrome or PostgreSQL.
@@ -573,8 +589,8 @@ default branch), and neither has run.
   without them, promotion is refused, which is the fail-safe outcome.
 - **The browser job takes about 7 minutes** on GitHub, the longest job. It runs in parallel with the others, so a pull
   request now waits about 7 minutes instead of about 3 to 4.
-- Required-check names: if the browser check is later required by `Protect main`, renaming the job blocks merging until
-  the ruleset and `promotion-policy.json` are updated in the same change.
+- Required-check names: the browser check is required by `Protect main`. Renaming any of the five jobs blocks merging
+  until the ruleset (and, for promotion, `promotion-policy.json`) is updated in the same change.
 
 ### Journal (Phase 3)
 
@@ -616,3 +632,31 @@ default branch), and neither has run.
     Vercel production is still `711d469` and serves the same bundle. Vercel made two protected Previews (anonymous access
     redirects to sign-in).
   - **No changes on GitHub:** no `staging` branch; no environment added or changed; maintenance mode off.
+- **2026-12-05 — merged (owner-approved).**
+  - **Checks before the merge:**
+    - up to date with `main`; 28 reviewed files; no credentials, backups or private notes;
+    - all 5 checks green on `5d0b783`;
+    - the staging workflows start only by hand, and promotion refuses without a reviewer-protected `staging` environment;
+    - Railway production automatic deployment off; Vercel automatic promotion off; the unused duplicate project has no
+      connected branch.
+  - **Merge:** normal merge commit `9f6f422` (parents `ed5eef7` and `5d0b783`).
+  - **CI on `main`:** green in all 5 jobs, with the counts above.
+  - **No deployment.** Railway production and staging show no new deployment, and `/api/version` is not live on either.
+    Vercel built `9f6f422` as a staged production deployment, **not promoted**; the live site serves the same bundle as
+    before. No `staging` branch, no new environment, maintenance mode off.
+- **2026-12-05 — browser check required.** `Protect main` now requires five checks. The browser check was selected from
+  GitHub's suggestions after the green `main` run, so its name and source app match. Kept as they were:
+  - pull request required;
+  - the four existing checks;
+  - branches up to date;
+  - empty bypass list;
+  - deletion and force pushes blocked;
+  - "do not require status checks on creation".
+  
+  Saving needed the owner's passkey confirmation. No enforcement test was run.
+- **2026-12-05 — staging readiness review (read-only).** Recorded in section 8 of the change plan. Main points:
+  - "Prevent self-review" must stay off on the `staging` environment, or nobody could approve a promotion.
+  - The administrator bypass of the environment should be turned off.
+  - `Protect staging` must not restrict creations or updates.
+  - The production backup runner refuses staging by design, so S2 needs a staging variant.
+  - How Railway's "Wait for CI" treats a promotion is unconfirmed, because no new CI run follows it.
