@@ -199,9 +199,9 @@ secret scan by fingerprint.
 
 ## Phase 2 — database integration tests and migration safety
 
-**Status:** implemented and validated locally on branch `ci/ARCH-CICD-01-p2-db` (from `main` `77f27cf`), 2026-12-05.
-Not pushed. Waiting for the owner's approval to push and open a pull request. After the merge, the owner decides whether the
-new job becomes a required check.
+**Status:** implemented on branch `ci/ARCH-CICD-01-p2-db` (from `main` `77f27cf`) and validated locally on 2026-12-05.
+The owner approved a pull request; it is not merged. GitHub results are in the journal at the end of this section. After
+the merge, the owner decides whether the new job becomes a required check.
 
 ### What it is
 
@@ -213,7 +213,8 @@ A fourth job, `database` ("Database tests (disposable PostgreSQL 17, schema buil
 | guard self-test | `self-test.cjs --require-real-pg`: the database guards are exercised with the real node-postgres client installed by `npm ci`. The `guards` job has no `server/node_modules`, so there the self-test uses a minimal stand-in client and reports which one it used |
 | migration safety | `check-migrations.cjs`: every SQL file classified; every destructive statement reviewed for its exact content (no database) |
 | password | trust authentication is replaced by a random per-run password before any test; a login without it must fail; the value is masked and discarded |
-| per profile (`current`, then `pre_inv10`) | build the database from repository files; run the 17 database suites under the database safety guard; completeness gate; drop the database (always) |
+| per profile (`current`, then `pre_inv10`) | build the database from repository files; run the 17 database suites; completeness gate; drop the database (always). Building, testing and dropping all run under the database safety guard |
+| leftover check | no `chitrakala_scratch_*` database may remain at the end |
 
 The three Phase 1 jobs are unchanged. The workflow still has no secrets, no deployment and `contents: read` only.
 
@@ -221,11 +222,23 @@ The three Phase 1 jobs are unchanged. The workflow still has no secrets, no depl
 
 - **One rule** (`server/tests/helpers/dbTargetSafety.js`). A test database must be a loopback host and a
   `chitrakala_scratch_*` name, given explicitly in `DATABASE_URL`, with no redirecting query parameter or `PG*` variable.
-- **Enforced three times:**
+- **Enforced at every level:**
   - every database suite checks the rule at load time (before this change, two suites had no guard, and five accepted
     any loopback database, `chitrakala_dev` included);
-  - in CI, a preloaded guard re-checks the rule on every `pg` connection and blocks every non-loopback TCP connection;
-  - the schema builder checks it before it creates or drops anything.
+  - in CI, a preloaded guard (`.github/ci/db-safety-guard.cjs`):
+    - checks the process's database settings at start-up: `DATABASE_URL`, plus any `PGHOST`, `PGHOSTADDR`,
+      `PGDATABASE` (loopback and `chitrakala_scratch_*` only) and `PGSERVICE`/`PGSERVICEFILE` (refused);
+    - re-checks every `pg` connection against the host and database the client actually resolved, whether from a
+      connection string, a config object or `PG*` defaults;
+    - blocks every non-loopback TCP connection;
+  - **child processes.** The guard also wraps `child_process`:
+    - every Node.js child gets the guard again, even when `NODE_OPTIONS` was cleared. That covers the backends and
+      report scripts that seven suites start with a hand-built environment, their own children, and the schema builder;
+    - a child's database settings are checked before it starts;
+    - non-Node programs (such as `psql`), shell commands and worker threads are refused;
+  - the schema builder checks the rule before it loads the database client or creates or drops anything. It is the
+    only process allowed to reach the loopback maintenance database `postgres`, which it needs to create and drop the
+    test database.
 - **Fail closed.** A missing or unsafe database, a failed build, or a skipped, todo, cancelled or failed test fails the
   job. So does a suite that did not run, or a results file that was not written. Suites that used to skip silently on an
   unsafe target now fail.
@@ -255,6 +268,20 @@ The three Phase 1 jobs are unchanged. The workflow still has no secrets, no depl
   one-off corrections). Each is recorded in `migration-review.json` with its SHA-256 and a note. A new destructive
   statement, or any edit to a reviewed file, fails CI until it is reviewed again. A new schema migration also needs a
   rollback script.
+- **Per-file review (2026-12-05).** Approving this pull request does not authorise running any migration on staging or
+  production.
+
+  | File | Statement | Review |
+  |---|---|---|
+  | `migrate_add_artwork_sizes.sql` | `ON DELETE CASCADE` on `artwork_sizes.artwork_id` | Deleting an artwork deletes its size rows. The application deletes artworks only from the admin screen, and the database refuses when the artwork has physical units or shipment lines (RESTRICT, tested). Inquiry lines keep their snapshot because their size reference is set to NULL (tested). Accepted. |
+  | `migrate_add_currency_pricing.sql` | `UPDATE artworks SET price_inr = price` | Fills only empty `price_inr` values and never overwrites one. Accepted. |
+  | `migrate_inv03a_schema.sql` | `UPDATE artworks SET status = 'IN_STOCK'` | Changes only artworks with no status. Already applied in production, where a re-run changes nothing. On an older database that has artworks with no status, it would mark them in stock, and WEB-VIS-01 would then publish them. That is how these migrations have always behaved; recorded here. Accepted. |
+  | `migrate_web_vis01.sql` | `UPDATE artworks SET show_on_website = true` | Runs only when the column is first added, and only for IN_STOCK artworks. Later runs change nothing (tested). Accepted. |
+  | `migrate_ord01_order_requests.sql` | `ON DELETE CASCADE` on `order_request_items.order_request_id` | Deleting an inquiry deletes its lines, but the application has no way to delete an inquiry. Artwork and size references are set to NULL, so inquiries survive when an artwork is deleted (tested). Accepted. |
+  | `migrate_arch_inv03_shipment_physical_inventory.sql` | `ON DELETE CASCADE` on `shipment_items.shipment_id` | Deleting a shipment deletes its lines, but the application has no way to delete a shipment. Business policy (2026-12-03): shipments, units and movements are never deleted, and units keep their row (SET NULL). The file's DROP statements are in comments only. Accepted. |
+  | `rollback_arch_inv10_customer_pricing.sql` | 10 `DROP COLUMN`, 4 `DROP CONSTRAINT` | Removes exactly what the customer-pricing migration added (tested), so quotes recorded since then would be lost. Only after an explicit rollback decision and a verified backup. CI runs it only on disposable databases. Accepted as the rollback. |
+  | `prod_phase3_pricing_correction.sql` | `UPDATE pricing_settings` | One-off, already applied in production with approval. It changes the value only if it still has the old one. Never run by CI. |
+  | `s2_5_staging_baseline_correction.sql` | 2 `UPDATE` (USD multiplier, category order) | One-off staging correction. It does not check the old value, and it contains `psql` commands. Never run by CI, never for production. |
 - **Tests on disposable databases** (`cicd02_migration_safety`):
   - each profile builds from an empty database;
   - the current schema only adds to the older one;
@@ -289,10 +316,12 @@ only, with a random password required. The installed database server was not use
 
 | Check | Result |
 |---|---|
-| guard self-test | 54/54 (26 Phase 1 + 28 Phase 2 negative cases), both with the real `pg` client (`--require-real-pg`) and, in a clean checkout without `server/node_modules`, with the stand-in |
+| guard self-test | 85/85 (26 Phase 1 + 59 Phase 2 negative cases), both with the real `pg` client (`--require-real-pg`) and, in a clean checkout without `server/node_modules`, with the stand-in |
+| child processes | children started with a hand-built environment, with `NODE_OPTIONS` cleared, by `execFileSync`, by `fork`, and grandchildren all carry the guard. A child cannot reach a non-loopback address or `chitrakala_dev`. Children with an unsafe database setting, non-Node programs, shells and worker threads are not started. The cases were checked against a copy of the guard with the child-process wrapper removed: 15 of them failed, and the `fork` case failed when only `fork` was unwrapped |
+| connection overrides | refused: `?host=` (including a socket directory), `?options=`, a second host, look-alike host names, `PGHOST`/`PGHOSTADDR` off this machine, `PGDATABASE` or `PG*` naming `chitrakala_dev`, `PGSERVICE`, the maintenance database outside the builder, and a socket directory as the host |
 | migration safety check | pass: 22 files classified, 9 reviewed |
-| profile `current` | 373/373 tests in 17 suites; 0 skipped, todo, cancelled or failed; gate pass; database dropped |
-| profile `pre_inv10` | 373/373 tests in 17 suites; 0 skipped, todo, cancelled or failed; gate pass; database dropped |
+| profile `current` | 373/373 tests in 17 suites, every child process guarded; 0 skipped, todo, cancelled or failed; gate pass; database dropped; 0 disposable databases left |
+| profile `pre_inv10` | 373/373 tests in 17 suites, every child process guarded; 0 skipped, todo, cancelled or failed; gate pass; database dropped; 0 disposable databases left |
 | unsafe targets (`chitrakala_dev`, missing URL, hosted host) | every suite failed before connecting; nothing skipped; no URL, host or password in any output |
 | password in logs | none |
 
@@ -302,8 +331,11 @@ only, with a random password required. The installed database server was not use
   password step.
 - **Not yet required:** the database job is not a required check until the owner updates the `Protect main` ruleset.
 - **Not covered here:** browser tests (Phase 3); PostgreSQL 18 (staging) is only covered by local runs.
-- **Spawned backends are not under the preload guard.** Several suites start the backend as a separate process. Those
-  processes get the guarded `DATABASE_URL` but not the preloaded guard.
+- **The guard is a safety net against mistakes, not a sandbox.** Deliberately hostile code could get around in-process
+  hooks, for example with a native add-on. The backstop is that the CI job holds no secrets and no production or staging
+  credentials, so it cannot sign in to any hosted database.
+- **Only Node.js child processes.** A future database test that needs `psql`, `pg_dump`, a shell or a worker thread will
+  be refused, and must be redesigned or the guard reviewed.
 - **Duration:** the job runs the database suites twice, once per profile, about 3 to 4 minutes in total locally.
 
 ### Journal (Phase 2)
@@ -311,4 +343,11 @@ only, with a random password required. The installed database server was not use
 - **2026-12-05 — assessment.** 15 database suites reviewed. Two had no database guard and read `server/.env`; five
   accepted any loopback database; eight skipped silently on an unsafe target. The scratch-database recipe copied its
   schema from `chitrakala_dev`. There is no migration ledger.
-- **2026-12-05 — implemented and validated locally.** Results as above. Branch `ci/ARCH-CICD-01-p2-db`, not pushed.
+- **2026-12-05 — implemented and validated locally.** Branch `ci/ARCH-CICD-01-p2-db`, not pushed.
+- **2026-12-05 — owner approved a pull request.** Before pushing:
+  - the guard was extended to child processes;
+  - the schema builder now loads the database client only after the target passed the rule, and it builds and drops
+    under the guard;
+  - a final step checks that no disposable database is left;
+  - each flagged SQL file was reviewed again (table above).
+  - Results are as above.

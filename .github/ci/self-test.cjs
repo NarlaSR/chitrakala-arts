@@ -174,6 +174,10 @@ try {
     ['a ?host= redirect in the URL', `postgresql://ci_self_test:${synthPw}@127.0.0.1:5432/chitrakala_scratch_selftest?host=db.ci-self-test.invalid`],
     ['a second host in the URL', `postgresql://ci_self_test:${synthPw}@127.0.0.1:5432,db.ci-self-test.invalid:5432/chitrakala_scratch_selftest`],
     ['a non-postgres URL', `mysql://ci_self_test:${synthPw}@127.0.0.1/chitrakala_scratch_selftest`],
+    ['an ?options= parameter in the URL', `${okUrl}?options=-c%20search_path%3Dx`],
+    ['a socket-directory ?host= override', `${okUrl}?host=%2Fvar%2Frun%2Fpostgresql`],
+    ['a host name that only starts like localhost', `postgresql://ci_self_test:${synthPw}@localhost.ci-self-test.invalid:5432/chitrakala_scratch_selftest`],
+    ['a host name that only starts like 127.0.0.1', `postgresql://ci_self_test:${synthPw}@127.0.0.1.ci-self-test.invalid:5432/chitrakala_scratch_selftest`],
   ];
   for (const [what, url] of refusedCases) {
     r = guarded('0', url); dbOutputs.push(out(r));
@@ -189,7 +193,66 @@ try {
   expect('db-safety-guard refuses a pg connection to a non-scratch database at run time', r.status === 7 && /db-safety-guard/.test(out(r)), out(r).slice(0, 300));
   r = guarded(`const { Pool } = require(${pgPath}); new Pool({ host: 'db.ci-self-test.invalid', database: 'chitrakala_scratch_selftest' }).query('select 1').then(() => process.exit(0), (e) => { console.error(e.message); process.exit(7); });`, okUrl); dbOutputs.push(out(r));
   expect('db-safety-guard refuses a pg Pool to a non-loopback host at run time', r.status === 7 && /db-safety-guard/.test(out(r)), out(r).slice(0, 300));
-  expect('no database URL or password appears in any guard output', !dbOutputs.some((o) => o.includes(synthPw) || o.includes('ci-self-test.invalid')), 'a URL, host or password was printed');
+  // alternative connection settings: PG* variables
+  const devUrl = `postgresql://ci_self_test:${synthPw}@127.0.0.1:9/chitrakala_dev`;
+  for (const [what, url, env] of [
+    ['a PGSERVICE variable', okUrl, { PGSERVICE: 'ci_self_test' }],
+    ['a non-loopback PGHOSTADDR', okUrl, { PGHOSTADDR: '192.0.2.10' }],
+    ['a PGDATABASE naming chitrakala_dev', okUrl, { PGDATABASE: 'chitrakala_dev' }],
+    ['PG* variables naming chitrakala_dev without a DATABASE_URL', undefined, { PGHOST: '127.0.0.1', PGDATABASE: 'chitrakala_dev' }],
+  ]) {
+    r = guarded('0', url, env); dbOutputs.push(out(r));
+    expect(`db-safety-guard refuses ${what}`, refused(r), out(r).slice(0, 200));
+  }
+  r = guarded(`const { Client } = require(${pgPath}); new Client({ host: '127.0.0.1', database: 'postgres' }).connect().then(() => process.exit(0), (e) => { console.error(e.message); process.exit(7); });`, okUrl); dbOutputs.push(out(r));
+  expect('db-safety-guard refuses the maintenance database outside the schema builder', r.status === 7 && /db-safety-guard/.test(out(r)), out(r).slice(0, 300));
+  r = guarded(`const { Client } = require(${pgPath}); new Client({ host: '/var/run/postgresql', database: 'chitrakala_scratch_selftest' }).connect().then(() => process.exit(0), (e) => { console.error(e.message); process.exit(7); });`, okUrl); dbOutputs.push(out(r));
+  expect('db-safety-guard refuses a pg connection through a socket directory', r.status === 7 && /db-safety-guard/.test(out(r)), out(r).slice(0, 300));
+
+  // child processes: every Node.js child carries the guard, whatever environment a test builds for it
+  const scenario = (name) => {
+    const x = node(['--require', dbGuard, path.join(CI, 'db', 'guard-scenarios.cjs'), name], { env: { ...cleanEnv(), DATABASE_URL: okUrl, SELFTEST_PG: pgModule, SELFTEST_DEV_URL: devUrl } });
+    dbOutputs.push(out(x));
+    const m = /RESULT (.*)/.exec(x.stdout || '');
+    return m ? JSON.parse(m[1]) : { noResult: out(x).slice(0, 300) };
+  };
+  const carries = (x) => x.started === true && x.status === 0 && x.stdout === 'true';
+  const childRefused = (x) => x.started === true && x.status !== 0 && x.guardMessage === true;
+  const blockedAtSpawn = (x) => x.started === false && x.code === 'CI_DB_SAFETY_GUARD';
+  for (const [name, what, ok] of [
+    ['minimal-env', 'a child started with a hand-built environment (no NODE_OPTIONS) carries the guard', carries],
+    ['cleared-node-options', 'a child started with NODE_OPTIONS cleared carries the guard', carries],
+    ['other-node-options', 'a child started with other NODE_OPTIONS carries the guard', carries],
+    ['default-env', 'a child started with the default environment carries the guard', carries],
+    ['exec-file-sync', 'a child started with execFileSync carries the guard', carries],
+    ['fork', 'a child started with fork carries the guard', carries],
+    ['child-tcp', 'a child cannot open TCP to a non-loopback address', childRefused],
+    ['child-pg-dev', 'a child cannot open a pg connection to chitrakala_dev', childRefused],
+    ['grandchild-tcp', 'a grandchild started with a hand-built environment is still guarded', carries],
+    ['child-dev-url', 'a child whose DATABASE_URL names chitrakala_dev is not started', blockedAtSpawn],
+    ['child-no-target', 'a child without any test database setting is not started', blockedAtSpawn],
+    ['child-pghost', 'a child with a non-loopback PGHOST is not started', blockedAtSpawn],
+    ['child-pgdatabase', 'a child whose PGDATABASE names chitrakala_dev is not started', blockedAtSpawn],
+    ['child-pgservice', 'a child with a PGSERVICE variable is not started', blockedAtSpawn],
+    ['non-node', 'a non-Node.js program (psql) is not started', blockedAtSpawn],
+    ['shell-option', 'a child through a shell (shell: true) is not started', blockedAtSpawn],
+    ['exec-shell', 'a shell command (execSync) is not started', blockedAtSpawn],
+    ['worker', 'a worker thread is not started', blockedAtSpawn],
+  ]) {
+    const x = scenario(name);
+    expect(`db-safety-guard: ${what}`, ok(x), JSON.stringify(x).slice(0, 300));
+  }
+
+  // the schema builder refuses an unsafe target by itself (without the guard, before loading the PostgreSQL client)
+  for (const [what, url] of [
+    ['chitrakala_dev', devUrl],
+    ['a hosted database host', `postgresql://ci_self_test:${synthPw}@db.ci-self-test.invalid:5432/chitrakala_scratch_selftest`],
+    ['the maintenance database as its target', `postgresql://ci_self_test:${synthPw}@127.0.0.1:9/postgres`],
+  ]) {
+    r = node([path.join(CI, 'db', 'build-test-database.cjs'), '--profile', 'current'], { env: { ...cleanEnv(), DATABASE_URL: url } }); dbOutputs.push(out(r));
+    expect(`schema builder refuses ${what} (exit 3)`, r.status === 3 && /Refusing to run against this database/.test(r.stderr), out(r).slice(0, 300));
+  }
+  expect('no database URL or password appears in any guard output',!dbOutputs.some((o) => o.includes(synthPw) || o.includes('ci-self-test.invalid')), 'a URL, host or password was printed');
 
   // 5. Phase 2: migration safety check on a throw-away repository layout
   const mroot = path.join(tmp, 'mig');

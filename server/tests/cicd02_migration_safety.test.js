@@ -38,7 +38,9 @@ const pools = new Map();
 const dbName = (suffix) => { const n = `${BASE_DB}_m_${suffix}`; assert.ok(n.length <= 63, 'database name too long'); return n; };
 const urlFor = (name) => { const u = new URL(process.env.DATABASE_URL); u.pathname = `/${name}`; return u.toString(); };
 function runBuilder(name, extraArgs, envOverride = {}) {
-  const env = { ...process.env, NODE_OPTIONS: '', DATABASE_URL: urlFor(name), ...envOverride };
+  // NODE_OPTIONS is inherited: in CI the builder runs under the database safety guard too (the guard allows only the
+  // reviewed builder to reach the loopback maintenance database).
+  const env = { ...process.env, DATABASE_URL: urlFor(name), ...envOverride };
   return spawnSync(process.execPath, [BUILDER, ...extraArgs], { env, encoding: 'utf8', timeout: 120000 });
 }
 function build(name, profile, extra = []) {
@@ -203,12 +205,23 @@ describe('ARCH-CICD-01 Phase 2 — migration verification', () => {
   });
 
   it('the builder refuses unsafe targets before connecting, and prints no credential', () => {
+    // Under the CI database safety guard the builder is never even started for an unsafe target (the guard refuses the
+    // child process); without the guard the builder refuses by itself with exit 3. Either way nothing connects.
+    // (The builder's own refusal is also covered by the CI self-test, which runs without the guard.)
+    const guardActive = Boolean(global[Symbol.for('chitrakala.ci.dbSafetyGuard')]);
     const pw = 'cicd02-synthetic-pw-' + Date.now();
     for (const url of [`postgresql://u:${pw}@127.0.0.1:1/chitrakala_dev`, `postgresql://u:${pw}@db.cicd02.invalid:5432/chitrakala_scratch_x`, `postgresql://u:${pw}@127.0.0.1:1/postgres`, '']) {
-      const r = spawnSync(process.execPath, [BUILDER, '--profile', 'current'], { env: { ...process.env, NODE_OPTIONS: '', DATABASE_URL: url }, encoding: 'utf8' });
-      assert.equal(r.status, 3, `refused with exit 3: ${r.stderr}`);
-      assert.match(r.stderr, /Refusing to run against this database/);
-      assert.ok(!r.stderr.includes(pw) && !r.stdout.includes(pw) && !r.stderr.includes('cicd02.invalid'));
+      let r; let err;
+      try { r = spawnSync(process.execPath, [BUILDER, '--profile', 'current'], { env: { ...process.env, NODE_OPTIONS: '', DATABASE_URL: url }, encoding: 'utf8' }); } catch (e) { err = e; }
+      if (guardActive) {
+        assert.equal(err && err.code, 'CI_DB_SAFETY_GUARD', 'the CI guard refuses to start the builder for an unsafe target');
+        assert.ok(!err.message.includes(pw) && !err.message.includes('cicd02.invalid'));
+      } else {
+        assert.equal(err, undefined);
+        assert.equal(r.status, 3, `refused with exit 3: ${r.stderr}`);
+        assert.match(r.stderr, /Refusing to run against this database/);
+        assert.ok(!r.stderr.includes(pw) && !r.stdout.includes(pw) && !r.stderr.includes('cicd02.invalid'));
+      }
     }
   });
 

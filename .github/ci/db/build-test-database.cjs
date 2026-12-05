@@ -17,7 +17,6 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 const SERVER = path.join(ROOT, 'server');
 const safety = require(path.join(SERVER, 'tests', 'helpers', 'dbTargetSafety.js'));
-const { Client } = require(path.join(SERVER, 'node_modules', 'pg'));
 
 const args = process.argv.slice(2);
 const arg = (n) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : null; };
@@ -25,6 +24,9 @@ const stop = (msg, code = 1) => { console.error(`SCHEMA BUILD FAILED: ${msg}`); 
 
 let dbName;
 try { dbName = safety.assertScratchDatabase(process.env.DATABASE_URL); } catch (e) { stop(e.message, 3); }
+// The PostgreSQL client is loaded only after the target passed the rule (an unsafe target is refused even where the
+// server dependencies are not installed).
+const { Client } = require(path.join(SERVER, 'node_modules', 'pg'));
 const quoted = `"${dbName}"`; // safe: the name matched ^chitrakala_scratch_[a-z0-9_]+$
 
 const maintenanceUrl = () => { const u = new URL(process.env.DATABASE_URL); u.pathname = '/postgres'; return u.toString(); };

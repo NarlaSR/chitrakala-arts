@@ -202,6 +202,7 @@ jobs:
       - name: Build the disposable database from repository files (current)
         env:
           DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_current
+          NODE_OPTIONS: --require "${{ github.workspace }}/.github/ci/db-safety-guard.cjs"
         run: node .github/ci/db/build-test-database.cjs --profile current
       - name: Database suites under the database safety guard (current)
         env:
@@ -220,6 +221,7 @@ jobs:
         if: ${{ always() }}
         env:
           DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_current
+          NODE_OPTIONS: --require "${{ github.workspace }}/.github/ci/db-safety-guard.cjs"
         run: node .github/ci/db/build-test-database.cjs --drop
 
       # Profile "pre_inv10": the older production schema (before the customer-pricing migration). The code must keep working.
@@ -227,6 +229,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_pre_inv10
+          NODE_OPTIONS: --require "${{ github.workspace }}/.github/ci/db-safety-guard.cjs"
         run: node .github/ci/db/build-test-database.cjs --profile pre_inv10
       - name: Database suites under the database safety guard (pre_inv10)
         if: ${{ !cancelled() }}
@@ -246,4 +249,14 @@ jobs:
         if: ${{ always() }}
         env:
           DATABASE_URL: postgresql://chitrakala_ci:${{ env.CI_DB_PASSWORD }}@${{ env.DB_SERVER }}/chitrakala_scratch_ci_pre_inv10
+          NODE_OPTIONS: --require "${{ github.workspace }}/.github/ci/db-safety-guard.cjs"
         run: node .github/ci/db/build-test-database.cjs --drop
+
+      - name: No disposable database is left behind
+        if: ${{ !cancelled() }}
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          LEFT="$(docker exec -e PGPASSWORD="$CI_DB_PASSWORD" "$PG_CONTAINER" psql -w -h 127.0.0.1 -U chitrakala_ci -d postgres -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_database WHERE datname LIKE 'chitrakala_scratch%'")"
+          echo "disposable databases left: $LEFT"
+          test "$LEFT" = "0"
