@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+require('./helpers/dbTargetSafety').assertScratchDatabase(); // ARCH-CICD-01 Phase 2: fail closed unless DATABASE_URL is a loopback chitrakala_scratch_* database
 
 // Load db module after dotenv so DATABASE_URL is set
 const db = require('../dbQueries');
