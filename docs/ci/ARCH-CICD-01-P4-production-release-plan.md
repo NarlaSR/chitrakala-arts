@@ -1,11 +1,11 @@
 # ARCH-CICD-01 Phase 4: approval-gated production release (plan)
 
-Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R6 approved and done on 2026-12-06
-(R2 preparation is complete on the owner's side); results in sections 12–15. R7–R9 are not approved; each needs separate
+Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R7 approved and done on 2026-12-06
+(R2 preparation is complete on the owner's side); results in sections 12–16. R8–R9 are not approved; each needs separate
 authorisation.** The only hosted changes so far are R3 (the approved promotion moved `staging` to the candidate) and R5
 (the new rollback branch), plus the staging credential replacement (section 14). R6 deployed the candidate to the production
-backend together with the replacement credential (section 15). Vercel, the databases and the hosting settings were not
-changed, and the old credential is still active. Environment identifiers and security details are kept outside the
+backend together with the replacement credential (section 15), and R7 promoted the staged frontend build of the candidate (section 16). The databases and the hosting
+settings were not changed, and the old credential is still active. Environment identifiers and security details are kept outside the
 repository.
 
 ## 1. Principles
@@ -170,7 +170,7 @@ deliberately refuses production hosts, so it is not reused.
 | R4 production backup and restore proof | 1 | 0.25 |
 | R5–R8 release window (deploys by the owner, checks, rollback readiness) | 1.5 | 1 |
 | R9 audit record and documentation | 1 | — |
-| **Total** | **about 9.5 (about 9 spent, 0.5 remaining)** | **about 2** |
+| **Total** | **about 10 (about 9.5 spent, 0.5 remaining)** | **about 2** |
 
 This is within the Phase 4 estimate of 12 h, because no workflow is built.
 
@@ -362,3 +362,33 @@ been cancelled) was not triggered.
 
 **Next:** R7, the Vercel promotion of the staged build of the candidate, needs separate approval. Rollback is as in
 sections 5 and 13; until R9 the old credential is still valid, so a rollback to `711d469` works.
+
+## 16. R7 result: Vercel production promotion (2026-12-06)
+
+Approved for R7 only. The owner promoted the staged production deployment in their own authenticated Vercel session;
+Claude verified before and after, and made no change.
+
+**Before (all held):**
+- **Backend:** Railway production healthy and `/api/version` = the full candidate SHA.
+- **Staged deployment:** it was Ready, in the Production environment and marked Staged, with no custom domain. Its source
+  was branch `main` at exactly `3796267d8326b0a3ea84c00f5d04504ecdbdc001`. Its `data-release` marker equalled that SHA, and
+  its bundle (`main.1a9a92f8.js`) referenced only the production backend (22 references, none to staging).
+- **Rollback target:** the `711d469` production deployment was Ready and Current on the custom domain.
+- **Look-alike:** a Preview deployment of the same commit exists for branch `staging` (staging backend). The owner was
+  told which row to use and promoted the Production one, built from `main`.
+
+**Result: PASS.**
+| Check | Result |
+|---|---|
+| Live domain | `www` serves bundle `main.1a9a92f8.js`; the page's `data-release` = `3796267d8326b0a3ea84c00f5d04504ecdbdc001` |
+| Backend match | `/api/version` = the same SHA (start time unchanged since R6); health 200, readiness 200 |
+| Pages | Home, a category page (20 artworks, all images loaded), an artwork page (images loaded) and Contact (form shown, not submitted) load normally; the browser console has no errors from the site |
+| API target | the site loads only from its own host and the production backend |
+| Catalogue | 42 public artworks; catalogue, hidden-inclusive catalogue, categories, About, Contact and settings fingerprints equal the baseline; maintenance off; admin endpoint 401 |
+| Vercel | the promoted deployment is Current on the custom domain; the `711d469` deployment is Ready, no longer Current, and is the immediately previous production deployment (the Instant Rollback target); auto-assign of production domains is still disabled |
+| Railway and staging | production unchanged since R6; staging healthy (17/17 earlier, still 200/200); no new deployment or setting change |
+| Git and data | `main`, `staging` and the rollback branch unchanged; no migration; no database contacted |
+
+**Not done (needs separate approval):** R8 (post-release acceptance with the owner's Contact-form test) and R9 (acceptance,
+old-credential revocation, audit record, lifting the `main` freeze). The old credential is still active, so a rollback
+to `711d469` works (sections 5, 13 and 14).

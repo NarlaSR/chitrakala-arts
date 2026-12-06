@@ -782,9 +782,9 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 
 ## Phase 4 — approval-gated production release
 
-**Status:** release in progress. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved (R0). R1–R6 are
-done: the production backend runs the candidate `3796267`; the production frontend is still `711d469` (not promoted).
-R7–R9 await separate approval; the old credential stays active until R9.
+**Status:** release deployed, awaiting acceptance. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved
+(R0). R1–R7 are done: the production backend and frontend both run the candidate `3796267`. R8 (post-release acceptance)
+and R9 (revocation, audit record) await separate approval; the old credential stays active until R9.
 
 ### Journal (Phase 4)
 
@@ -883,3 +883,13 @@ R7–R9 await separate approval; the old credential stays active until R9.
     maintenance state and the admin 401 are identical to the baseline. Railway settings are unchanged. Vercel, the
     databases and the old credential were not touched.
   - **Note:** the owner confirmed "Active" without reporting the card's commit; identity rests on the server's own report.
+- **2026-12-06 — R7, Vercel production promotion (R8–R9 not authorised).** Details in plan section 16.
+  - **Before:** backend healthy on the candidate. The staged Production deployment (Ready, branch `main`, commit = the full
+    candidate SHA) carried the matching `data-release` and called only the production backend. The `711d469` deployment
+    was Ready and Current. A Preview deployment of the same commit (branch `staging`) was identified as the wrong
+    target and not used.
+  - **Promotion:** done by the owner in their own Vercel session on the staged Production deployment, without a rebuild.
+  - **After:** the custom domain serves the new bundle and `data-release` = the candidate; the backend reports the same
+    commit; home, a category, an artwork and Contact pages load; the catalogue still has 42 public artworks and every
+    fingerprint equals the baseline; the `711d469` deployment is now the previous production deployment (rollback
+    target); auto-assign is still disabled; Railway and staging are healthy and unchanged; no migration.
