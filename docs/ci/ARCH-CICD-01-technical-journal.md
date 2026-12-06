@@ -782,9 +782,9 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 
 ## Phase 4 — approval-gated production release
 
-**Status:** release preparation. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved (R0), and R1–R3 are
-done (R2 preparation is with the owner). `staging` runs the candidate `3796267`. R4–R9 are not approved. Production runs
-`711d469` and is unchanged.
+**Status:** release preparation complete except R2. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved
+(R0), and R1, R3, R4 and R5 are done (R2 preparation is with the owner). `staging` runs the candidate `3796267`. R6–R9 are
+not approved. Production runs `711d469` and is unchanged.
 
 ### Journal (Phase 4)
 
@@ -832,3 +832,27 @@ done (R2 preparation is with the owner). `staging` runs the candidate `3796267`.
       production deployment.
   - **R6 gate tightened (owner requirement):** a frozen `main` is not proof of what Railway builds. The owner reads the
     commit on the building deployment's card and cancels it if it is not the full candidate SHA (plan section 4).
+- **2026-12-06 — R4 and R5 (approved for these steps only; R6–R9 not authorised).** Details in plan section 13.
+  - **R4 PASS:** a fresh production backup with restore proof.
+    - **Safeguards:** the production endpoint was checked in Railway before connecting; the credential file was
+      Git-ignored and matched production; the runner's session is read-only and refused its write probe; the server is
+      PostgreSQL 17.11.
+    - **Backup:** `production_backup_2026-12-06T03-54-55_pg17.11.dump`, sha256 `22533ace…`, 113 archive entries.
+    - **Restore:** into a local scratch database. All 16 table counts equal, 12 of 12 fingerprints identical, schema
+      identical (265 objects, 0 drift).
+    - **Tool limitation:** the runner on `main` reported FAIL on the schema comparison only, for the 4 CHECK constraints
+      that PostgreSQL 17 and 18 print differently (the same case as 2026-12-04). The corrected offline verifier, which is
+      in a local unpushed commit, passed every comparison. The runner's FAIL file is kept unchanged next to the new
+      re-verification file. Putting the corrected tool on `main` needs a separate approval.
+    - **Versus 2026-12-04:** counts and fingerprints identical; only the users fingerprint differs, as expected after the
+      admin password rotation.
+    - **Clean-up:** credential file and scratch databases removed; the four earlier backups re-checksummed and unchanged.
+  - **R5 done:** `rollback/arch-inv-10-711d469` was created at the full SHA `711d4692e7fc980ae34957619c793bf685377196`,
+    with no other commit and no tree difference. The Railway `711d469` deployment is the single active one, and the Vercel
+    `711d469` deployment is Ready and current on the custom domain. The exact rollback procedure, with verification and
+    stop conditions, is recorded in plan section 13. No rollback was executed and the branch was not deployed.
+  - **Retention note:** Railway documents 72 hours of image retention on this plan. Measured from creation, it would end
+    about 2026-12-07 02:00 UTC; this is not verifiable without performing a rollback. The release window (D6) should
+    account for it, and the branch is the reliable route.
+  - **Unchanged:** `main` and `staging`, both Railway services' deployments and settings, Vercel production and its
+    settings, credentials, and the databases (read only).

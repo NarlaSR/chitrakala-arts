@@ -1,9 +1,9 @@
 # ARCH-CICD-01 Phase 4: approval-gated production release (plan)
 
-Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R3 approved and done on 2026-12-06
-(R2 preparation is with the owner); results in section 12. R4–R9 are not approved; each needs separate authorisation.**
-The only hosted change so far is R3: the approved promotion moved `staging` to the candidate. Nothing in production, the
-databases, credentials or hosted settings was changed. Environment identifiers and security details are kept outside the
+Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R5 approved and done on 2026-12-06
+(R2 preparation is with the owner); results in sections 12 and 13. R6–R9 are not approved; each needs separate
+authorisation.** The only hosted changes so far are R3 (the approved promotion moved `staging` to the candidate) and R5
+(the new rollback branch). Nothing in production, the databases, credentials or hosted settings was changed. Environment identifiers and security details are kept outside the
 repository.
 
 ## 1. Principles
@@ -136,9 +136,11 @@ deliberately refuses production hosts, so it is not reused.
 ## 9. Release blockers (must be resolved before R6)
 
 1. **Credential rotation not prepared yet (R2).** Tracked privately; owner action. It is applied at R6.
-2. **No current production backup.** The last one is from 2026-12-04; R4 is a gate of the release itself.
-3. **No backend rollback branch for `711d469`.** The only rollback branch points at an older commit, and Railway's image
-   rollback window is limited on the current plan. R5 resolves it.
+2. ~~**No current production backup.**~~ **Resolved at R4 (2026-12-06):** a fresh backup with restore proof (section 13).
+   Inquiries received after it are not in it (section 5).
+3. ~~**No backend rollback branch for `711d469`.**~~ **Resolved at R5 (2026-12-06):** `rollback/arch-inv-10-711d469`
+   points at exactly `711d469` (section 13). Railway's image rollback window is limited, so the branch is the reliable
+   fallback.
 4. ~~**The candidate is not yet the staging-verified commit.**~~ **Resolved at R3 (2026-12-06):** `staging` runs the
    candidate and verified 17/17.
 
@@ -164,7 +166,7 @@ deliberately refuses production hosts, so it is not reused.
 | R4 production backup and restore proof | 1 | 0.25 |
 | R5–R8 release window (deploys by the owner, checks, rollback readiness) | 1.5 | 1 |
 | R9 audit record and documentation | 1 | — |
-| **Total** | **about 9.5 (about 5.5 spent, 4 remaining)** | **about 2** |
+| **Total** | **about 9.5 (about 7 spent, 2.5 remaining)** | **about 2** |
 
 This is within the Phase 4 estimate of 12 h, because no workflow is built.
 
@@ -209,4 +211,85 @@ changed in Railway, nothing was deployed or revoked, and no message was sent.
 - **Observation:** Vercel built its normal Preview deployment for the `staging` branch at the candidate. It is a
   protected preview that uses the staging API, not a production deployment.
 
-**Next:** R4 (fresh production backup with restore proof) and R5 (backend rollback branch) need separate approval.
+**Next:** R4 and R5 were then approved and done (section 13).
+
+## 13. R4–R5 results (2026-12-06)
+
+Approved for R4 and R5 only. The backup, its checksum, the baseline and the evidence logs stay outside the repository.
+
+**R4, fresh production backup with restore proof: PASS (after one known tool limitation).**
+- **Identity, checked before connecting:** the production database endpoint was confirmed in the Railway production
+  environment, and it differs from the staging endpoint. The temporary credential file was Git-ignored and was checked by
+  the runner against the stated production host, port and database; the runner refuses staging and local targets.
+- **Read-only:** the runner opened a read-only session (server-enforced), and the write probe was refused. It has no
+  migration or write step. The server is PostgreSQL 17.11 (checked). The database content also looked like production
+  (About image on the production host, no staging test shipment).
+- **Backup:** `production_backup_2026-12-06T03-54-55_pg17.11.dump`, 14,712,898 bytes, sha256
+  `22533acea648ecc1a3e0e0734dc154a72c8ea0c3d2b5febdfe970e802bb705f6`. The dump and the baseline were taken inside one
+  consistent snapshot. The archive lists 113 entries, with 16 table-data entries for 16 tables.
+- **Restore proof:** restored into a new disposable local scratch database (PostgreSQL 18.4) and compared with the
+  baseline: all 16 table counts equal, 12 of 12 preservation fingerprints identical, categories, settings, app settings,
+  users, image storage and sequences identical, and the schema identical (265 objects, 0 drift).
+- **Known tool limitation (not a data problem):**
+  - The runner on `main` printed a FAIL verdict for the schema comparison only. It flagged the same 4 CHECK
+    constraints as on 2026-12-04, because PostgreSQL 17 and 18 print them with different cast placement. The data
+    comparisons had passed.
+  - The corrected offline verifier already exists in a local, unpushed commit. It recognises those constraints by
+    meaning. Run against this backup, it **passed** every comparison.
+  - The runner's own result file keeps its FAIL verdict unchanged, and the re-verification is a new file next to it.
+  - The corrected tool is not yet on `main`; bringing it there is a separate change that needs approval.
+- **Compared with the previous backup (2026-12-04):** table counts and all preservation fingerprints are identical. Only
+  the users fingerprint differs, as expected after the admin password was rotated following that backup.
+- **Production unchanged:** health, maintenance mode, 42 public artworks, the catalogue fingerprint and the live site
+  bundle are identical before and after. Only the runner's read-only session touched the database.
+- **Clean-up:** the temporary credential file was removed. The disposable scratch databases were dropped. The previous
+  four backups were checksum-verified and are unchanged. The development database and the manual retest database were
+  not touched.
+
+**R5, rollback preparation: DONE (no rollback was executed, and the rollback branch was not deployed).**
+- **Exact commit:** the production release `711d469` is `711d4692e7fc980ae34957619c793bf685377196`. It matches the
+  production deployment record and the commit shown on the Railway card, and it is an ancestor of `main`.
+- **Branch:** `rollback/arch-inv-10-711d469` was created on GitHub at exactly that commit (a new branch only). It has no
+  commit beyond it and no tree difference. `main` and `staging` are unchanged at the candidate, and the older rollback
+  branch is unchanged.
+- **Railway:** production still has one active deployment, the `711d469` one, created on 2026-12-04. Older removed
+  deployments offer **Rollback** in the dashboard. Railway documents a 72-hour retention on the current plan. If that
+  is measured from creation, it ends about 2026-12-07 02:00 UTC; the documentation does not say what happens after a
+  deployment is replaced, and a rollback cannot be tested without performing one. Plan the release window with that in
+  mind, and treat the branch as the reliable route.
+- **Vercel:** the `711d469` production deployment is Ready and is the one currently serving the custom domain. Once the
+  candidate is promoted at R7, it becomes the immediately previous production deployment, which is what Instant
+  Rollback needs. Nothing else may be promoted until the release is closed.
+
+**Recorded rollback procedure.** Decide to roll back only on a stop condition (section 4) or an owner decision. Frontend
+first, then backend. No data rollback is needed, because the release changes no data.
+1. **Frontend (Vercel):**
+   - Open the Production deployment whose commit is `711d469` and use **Instant Rollback**.
+   - Check that the confirmation names that deployment.
+   - **Verify:** the custom domain serves the previous bundle, without a `data-release` attribute; only the production
+     API is called; the catalogue fingerprint equals the R1 baseline.
+   - **Stop** if the offered target is any other deployment, or the option is not offered. Do not rebuild or redeploy from
+     a branch without a new approval.
+2. **Backend, preferred (Railway):**
+   - In production deployments, use **Rollback** on the `711d469` deployment.
+   - **Verify:** the card shows commit `711d469`; `/api/health` 200; `/api/version` 404 (expected for that commit);
+     maintenance mode off; 42 public artworks; the baseline fingerprints; an admin endpoint answers 401 anonymously.
+   - **Stop** if Rollback is not offered or the image is gone, and use the fallback.
+3. **Backend, fallback (Railway):**
+   - In Settings → Source, select branch `rollback/arch-inv-10-711d469`, then deploy.
+   - **Before it goes active**, read the commit on the building deployment's card. It must be the full SHA
+     `711d4692e7fc980ae34957619c793bf685377196`. If it is anything else, cancel the deployment and stop.
+   - Verify as in step 2. Switching the source back to `main` afterwards is a separate approved change. Automatic
+     deployment stays off.
+4. **Always:**
+   - Confirm health and the public state against the baseline.
+   - Do not revert `main`.
+   - Record the outcome in the journal.
+   - Use maintenance mode only as an emergency control, by owner decision.
+   - Restore the database from the backup above **only** for genuine corruption, with separate owner approval, after
+     exporting any inquiries received since the backup (section 5).
+
+**Unchanged after R4 and R5:** `main` and `staging` (both the candidate), the production backend and frontend
+deployments, the Railway and Vercel settings, credentials (none changed or revoked), and the databases (read only).
+
+**Next:** R6–R9 (the release itself) need separate approval.
