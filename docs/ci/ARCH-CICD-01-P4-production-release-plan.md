@@ -1,10 +1,10 @@
 # ARCH-CICD-01 Phase 4: approval-gated production release (plan)
 
-Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R7 approved and done on 2026-12-06
-(R2 preparation is complete on the owner's side); results in sections 12–16. R8–R9 are not approved; each needs separate
+Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R8 approved and done on 2026-12-06
+(R2 preparation is complete on the owner's side); results in sections 12–17. R9 is not approved and needs separate
 authorisation.** The only hosted changes so far are R3 (the approved promotion moved `staging` to the candidate) and R5
 (the new rollback branch), plus the staging credential replacement (section 14). R6 deployed the candidate to the production
-backend together with the replacement credential (section 15), and R7 promoted the staged frontend build of the candidate (section 16). The databases and the hosting
+backend together with the replacement credential (section 15), and R7 promoted the staged frontend build of the candidate (section 16); R8 accepted the release (section 17). The databases and the hosting
 settings were not changed, and the old credential is still active. Environment identifiers and security details are kept outside the
 repository.
 
@@ -392,3 +392,28 @@ Claude verified before and after, and made no change.
 **Not done (needs separate approval):** R8 (post-release acceptance with the owner's Contact-form test) and R9 (acceptance,
 old-credential revocation, audit record, lifting the `main` freeze). The old credential is still active, so a rollback
 to `711d469` works (sections 5, 13 and 14).
+
+## 17. R8 result: post-release acceptance (2026-12-06)
+
+Approved for R8 only: read-only production checks plus one owner-sent Contact-form message. Nothing was revoked, changed,
+deployed, migrated or pushed.
+
+**Result: PASS. No release blocker.**
+| Check | Result |
+|---|---|
+| Release identity | backend `/api/version` and the site's release marker both = `3796267d8326b0a3ea84c00f5d04504ecdbdc001`; `main` and `staging` unchanged |
+| Health | `/api/health` 200; `/api/health/ready` 200, database ok; maintenance mode off |
+| Catalogue and content | 42 public artworks; catalogue, hidden-inclusive catalogue, categories, About, Contact and settings fingerprints equal the R1 baseline |
+| Admin protection | admin endpoint 401 anonymously, 403 with an invalid token; security headers present |
+| Isolation | the live bundle references only the production backend; staging runs the same commit on its own backend and database, healthy, 39 artworks |
+| Contact test | one owner-sent message on the live site was delivered; the production credential shows as used; the old credential was still active, as planned |
+| Data | no migration in the release; the Contact message writes nothing to the database; no inventory or order change visible (public state unchanged) |
+
+**Non-blocking observation (not fixed in this release):** one home-page category ("Mixed Art") has an empty image
+reference in the data. The categories fingerprint is unchanged from the baseline, so it predates the release. Track it as a
+separate content item.
+
+**Next:** R9 needs separate approval: the owner accepts the release, identifies the historical credential unambiguously
+in the provider's key list (creation date and name, never from a record), and revokes only that one; then the audit
+record is completed and the `main` freeze is lifted with approval. Until then a rollback to `711d469` works
+(sections 5, 13 and 14).

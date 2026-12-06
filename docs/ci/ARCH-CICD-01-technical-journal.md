@@ -783,8 +783,8 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 ## Phase 4 — approval-gated production release
 
 **Status:** release deployed, awaiting acceptance. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved
-(R0). R1–R7 are done: the production backend and frontend both run the candidate `3796267`. R8 (post-release acceptance)
-and R9 (revocation, audit record) await separate approval; the old credential stays active until R9.
+(R0). R1–R8 are done: the production backend and frontend both run the candidate `3796267`, and post-release acceptance
+passed. R9 (revocation, audit record) awaits separate approval; the old credential stays active until R9.
 
 ### Journal (Phase 4)
 
@@ -893,3 +893,11 @@ and R9 (revocation, audit record) await separate approval; the old credential st
     commit; home, a category, an artwork and Contact pages load; the catalogue still has 42 public artworks and every
     fingerprint equals the baseline; the `711d469` deployment is now the previous production deployment (rollback
     target); auto-assign is still disabled; Railway and staging are healthy and unchanged; no migration.
+- **2026-12-06 — R8, post-release acceptance: PASS (R9 not authorised).** Details in plan section 17.
+  - **Checks:** frontend and backend both report the candidate; health and readiness 200; maintenance off; 42 public
+    artworks; all catalogue and content fingerprints equal the baseline; admin endpoint 401 (403 with an invalid token);
+    the live bundle uses only the production backend; staging separate and healthy.
+  - **Contact test:** one owner-sent message on the live site was delivered; the new production credential shows as used;
+    the old credential was still active.
+  - **Observation (non-blocking, not fixed):** one category has an empty image in the data; the fingerprint is unchanged
+    from the baseline.
