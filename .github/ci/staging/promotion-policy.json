@@ -13,7 +13,7 @@
   "promotionChecks": [
     "Browser acceptance tests (synthetic data, loopback only)"
   ],
-  "_promotionChecks": "Also required before a promotion, although not (yet) required by the main ruleset.",
+  "_promotionChecks": "Also required before a promotion. Since 2026-12-05 the main ruleset requires it too.",
   "stagingEnvironment": "staging",
   "minimumEnvironmentReviewers": 1,
   "staging": {

@@ -4,7 +4,8 @@
     "ci": [
       "server/tests/arch_inv10_startup_options.test.js",
       "server/tests/gate3b_usd_tiered_pricing.test.js",
-      "server/tests/cicd03_deployment_info.test.js"
+      "server/tests/cicd03_deployment_info.test.js",
+      "server/tests/cicd04_staging_backup_target.test.js"
     ],
     "db": {
       "reason": "Connects to PostgreSQL. Phase 2 runs these, in this order, against a disposable chitrakala_scratch_* database built from repository files (.github/ci/db/schema-build.json), once for every profile, under .github/ci/db-safety-guard.cjs.",
