@@ -1,9 +1,10 @@
 # ARCH-CICD-01 Phase 4: approval-gated production release (plan)
 
 Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R5 approved and done on 2026-12-06
-(R2 preparation is with the owner); results in sections 12 and 13. R6–R9 are not approved; each needs separate
+(R2 preparation is complete on the owner's side); results in sections 12–14. R6–R9 are not approved; each needs separate
 authorisation.** The only hosted changes so far are R3 (the approved promotion moved `staging` to the candidate) and R5
-(the new rollback branch). Nothing in production, the databases, credentials or hosted settings was changed. Environment identifiers and security details are kept outside the
+(the new rollback branch), plus the staging credential replacement (section 14). Nothing in production, the databases or
+hosted settings was changed, and no production credential was changed. Environment identifiers and security details are kept outside the
 repository.
 
 ## 1. Principles
@@ -135,7 +136,9 @@ deliberately refuses production hosts, so it is not reused.
 
 ## 9. Release blockers (must be resolved before R6)
 
-1. **Credential rotation not prepared yet (R2).** Tracked privately; owner action. It is applied at R6.
+1. ~~**Credential rotation not prepared yet (R2).**~~ **Prepared (2026-12-06):** the owner created separate staging and
+   production credentials; staging is done and verified (section 14). The production credential is applied at R6 and the
+   old one revoked at R9 (tracked privately).
 2. ~~**No current production backup.**~~ **Resolved at R4 (2026-12-06):** a fresh backup with restore proof (section 13).
    Inquiries received after it are not in it (section 5).
 3. ~~**No backend rollback branch for `711d469`.**~~ **Resolved at R5 (2026-12-06):** `rollback/arch-inv-10-711d469`
@@ -166,7 +169,7 @@ deliberately refuses production hosts, so it is not reused.
 | R4 production backup and restore proof | 1 | 0.25 |
 | R5–R8 release window (deploys by the owner, checks, rollback readiness) | 1.5 | 1 |
 | R9 audit record and documentation | 1 | — |
-| **Total** | **about 9.5 (about 7 spent, 2.5 remaining)** | **about 2** |
+| **Total** | **about 9.5 (about 8 spent, 1.5 remaining)** | **about 2** |
 
 This is within the Phase 4 estimate of 12 h, because no workflow is built.
 
@@ -293,3 +296,38 @@ first, then backend. No data rollback is needed, because the release changes no 
 deployments, the Railway and Vercel settings, credentials (none changed or revoked), and the databases (read only).
 
 **Next:** R6–R9 (the release itself) need separate approval.
+
+## 14. Staging credential and final preflight (2026-12-06)
+
+Approved: replace the staging credential, then run the final production preflight. Stop before any production change.
+
+**Staging credential: DONE.**
+- The owner entered a separate staging credential directly into the staging variable, in the Railway staging environment
+  on the backend service, and deployed it. The credential was never entered in chat, files or Git.
+- **Deploy checked:** staging reports the full candidate commit with a new start time; health and readiness 200; maintenance
+  off. The catalogue (39 artworks), hidden-inclusive catalogue, categories, About, Contact and settings fingerprints are
+  identical to before.
+- **Verification:** "Staging verification (read-only)" run #3 for the candidate passed **17/17**.
+- **Contact test:** one owner-sent Contact-form message on staging was delivered, and the new staging credential shows as
+  used. The message wrote nothing to the database.
+- Production was not modified.
+
+**Final production preflight: PASS (read-only).**
+| Check | Result |
+|---|---|
+| All five CI checks on the candidate | Repository guards, Backend tests, Frontend tests and production build, Database tests, Browser acceptance tests: all succeeded on `3796267d8326b0a3ea84c00f5d04504ecdbdc001` |
+| `main` frozen | `main` = the candidate; 0 commits ahead; `staging` = the candidate |
+| R4 backup | checksum valid; corrected restore verification PASS (16 tables, 12 fingerprint areas, schema identical 265, drift 0) |
+| Rollback branch | `rollback/arch-inv-10-711d469` is on GitHub (remote), at exactly `711d4692e7fc980ae34957619c793bf685377196` |
+| Railway production | environment production; one active deployment (`711d469`) and the previous deployments listed; branch `main`, automatic deployment disabled, root `/server`, healthcheck `/api/health` (timeout 10), start `node server.js`; **no staged changes** |
+| Vercel production | `711d469` is the current deployment on the custom domain (Ready); auto-assign of production domains disabled; the candidate build is staged, not promoted |
+| Public production state | health 200, maintenance off, 42 artworks, catalogue, About, Contact and settings fingerprints equal the baseline; live bundle unchanged |
+
+**Rollback and the credential (applies after R9).** A Railway rollback restores the old image **and that deployment's stored
+variables**. Until R9 that includes the old credential, which is still valid, so a rollback works. **After the old
+credential is revoked, a rollback to the `711d469` deployment would restore the revoked credential** and break e-mail
+sending. After R9, a rollback must therefore be followed by setting the current production credential again (a separate,
+approved step), and nobody may assume an old deployment's stored variables are still valid. Revoke the old credential only
+after the owner has accepted the release and a rollback is no longer expected.
+
+**Next:** R6 needs the owner's explicit approval.

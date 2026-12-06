@@ -782,9 +782,9 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 
 ## Phase 4 — approval-gated production release
 
-**Status:** release preparation complete except R2. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved
-(R0), and R1, R3, R4 and R5 are done (R2 preparation is with the owner). `staging` runs the candidate `3796267`. R6–R9 are
-not approved. Production runs `711d469` and is unchanged.
+**Status:** release preparation complete; the final production preflight passed. The plan
+(`ARCH-CICD-01-P4-production-release-plan.md`) is approved (R0), and R1–R5 and the staging credential replacement are
+done. `staging` runs the candidate `3796267`. R6–R9 await explicit approval. Production runs `711d469` and is unchanged.
 
 ### Journal (Phase 4)
 
@@ -856,3 +856,17 @@ not approved. Production runs `711d469` and is unchanged.
     account for it, and the branch is the reliable route.
   - **Unchanged:** `main` and `staging`, both Railway services' deployments and settings, Vercel production and its
     settings, credentials, and the databases (read only).
+- **2026-12-06 — staging credential replaced; final production preflight PASS (R6–R9 not yet approved).** Details in plan section 14.
+  - **Staging credential:** a separate staging credential was entered by the owner directly in Railway and deployed. The
+    deploy was checked from the running server (full candidate commit, new start time, health and readiness 200). The
+    staging catalogue and content fingerprints are unchanged. "Staging verification (read-only)" run #3: 17/17. One
+    owner-sent Contact message was delivered and the new credential shows as used.
+  - **Preflight:** the five CI checks passed on the candidate; `main` and `staging` are the candidate; the R4 backup and
+    its corrected restore verification are valid; `rollback/arch-inv-10-711d469` is on GitHub at exactly `711d469`;
+    Railway and Vercel production still run `711d469` with no staged changes and automatic deployment/assignment off; the
+    public production state equals the baseline.
+  - **Process change:** the first staging attempt was redone after a handling slip, tracked privately. From now on no key
+    step is performed or inspected in the Claude browser pane: the owner enters keys and reads Railway's change details in
+    their own browser, and every check by Claude uses public endpoints and GitHub.
+  - **Rollback note (applies after R9):** a Railway rollback restores the old image together with its stored variables,
+    so after the old credential is revoked a rollback would restore a revoked credential (plan section 14).
