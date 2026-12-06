@@ -1,11 +1,11 @@
 # ARCH-CICD-01 Phase 4: approval-gated production release (plan)
 
-Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R8 approved and done on 2026-12-06
-(R2 preparation is complete on the owner's side); results in sections 12–17. R9 is not approved and needs separate
-authorisation.** The only hosted changes so far are R3 (the approved promotion moved `staging` to the candidate) and R5
+Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R9 approved and done on 2026-12-06
+(R2 preparation is complete on the owner's side); results in sections 12–18. Phase 4 is complete; the final documentation
+merge and lifting the `main` freeze need separate approval.** The only hosted changes so far are R3 (the approved promotion moved `staging` to the candidate) and R5
 (the new rollback branch), plus the staging credential replacement (section 14). R6 deployed the candidate to the production
-backend together with the replacement credential (section 15), and R7 promoted the staged frontend build of the candidate (section 16); R8 accepted the release (section 17). The databases and the hosting
-settings were not changed, and the old credential is still active. Environment identifiers and security details are kept outside the
+backend together with the replacement credential (section 15), and R7 promoted the staged frontend build of the candidate (section 16); R8 accepted the release (section 17), and R9 revoked the historical credential (section 18). The databases and the hosting
+settings were not changed. Environment identifiers and security details are kept outside the
 repository.
 
 ## 1. Principles
@@ -170,7 +170,7 @@ deliberately refuses production hosts, so it is not reused.
 | R4 production backup and restore proof | 1 | 0.25 |
 | R5–R8 release window (deploys by the owner, checks, rollback readiness) | 1.5 | 1 |
 | R9 audit record and documentation | 1 | — |
-| **Total** | **about 10 (about 9.5 spent, 0.5 remaining)** | **about 2** |
+| **Total** | **about 10 (about 10 spent)** | **about 2** |
 
 This is within the Phase 4 estimate of 12 h, because no workflow is built.
 
@@ -417,3 +417,30 @@ separate content item.
 in the provider's key list (creation date and name, never from a record), and revokes only that one; then the audit
 record is completed and the `main` freeze is lifted with approval. Until then a rollback to `711d469` works
 (sections 5, 13 and 14).
+
+## 18. R9 result: acceptance and credential revocation (2026-12-06)
+
+The owner accepted the production release and approved R9. The owner revoked the credential in their own authenticated
+session; Claude verified before and after and made no hosting, database or Git change. No credential value was read,
+displayed, copied or recorded, and no test message was sent.
+
+**Before:** production and staging both ran `3796267d8326b0a3ea84c00f5d04504ecdbdc001` and were healthy; both replacement
+credentials showed use; the historical credential was identified by the owner in the provider's key list (by name, age
+and oldest-of-three, never by comparing values) and confirmed to have no other dependency (one domain, one sender, no other project).
+
+**Result: PASS.**
+| Check | Result |
+|---|---|
+| Revocation | only the historical credential was deleted by the owner; two keys remain (production and staging), each sending-only and domain-restricted |
+| Release identity | production and staging `/api/version` = the full candidate SHA; `main` and `staging` = the candidate; rollback branch for `711d469` unchanged |
+| Health | both environments: `/api/health` 200, `/api/health/ready` 200; maintenance off |
+| Public state | catalogue, content and settings fingerprints equal the baseline; admin endpoint 401; live bundle unchanged |
+| Not done | no test message, no deployment, no database or hosting change, nothing pushed |
+
+**Rollback limitation after revocation:** a Railway rollback restores the older image together with that deployment's
+stored variables. An older deployment may therefore restore the revoked credential; the replacement credential would then
+have to be applied again as a separate, approved step. The Vercel rollback is unaffected. The older Railway deployment is
+already removed and its image retention is limited (tracked privately).
+
+**Phase 4 status:** release accepted; the original CI/CD implementation (P0–P4) is complete. Still pending, with owner
+approval: pushing the documentation commits, the pull request and merge, and lifting the `main` freeze.

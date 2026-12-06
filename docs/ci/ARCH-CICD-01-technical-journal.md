@@ -782,9 +782,9 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 
 ## Phase 4 — approval-gated production release
 
-**Status:** release deployed, awaiting acceptance. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved
-(R0). R1–R8 are done: the production backend and frontend both run the candidate `3796267`, and post-release acceptance
-passed. R9 (revocation, audit record) awaits separate approval; the old credential stays active until R9.
+**Status:** release accepted; Phase 4 complete. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved
+(R0). R1–R9 are done: the production backend and frontend both run the candidate `3796267`, post-release acceptance
+passed, and the historical credential was revoked. The documentation merge and the `main` unfreeze await approval.
 
 ### Journal (Phase 4)
 
@@ -901,3 +901,12 @@ passed. R9 (revocation, audit record) awaits separate approval; the old credenti
     the old credential was still active.
   - **Observation (non-blocking, not fixed):** one category has an empty image in the data; the fingerprint is unchanged
     from the baseline.
+- **2026-12-06 — R9, acceptance and credential revocation; Phase 4 closed.** Details in plan section 18.
+  - **Revocation:** the owner accepted the release, identified the historical credential in the provider's list (name, age,
+    oldest of three; no values compared; no other dependency) and deleted only that one. Two keys remain.
+  - **After:** production and staging both report `3796267`; health and readiness 200; maintenance off; catalogue and content
+    fingerprints equal the baseline; admin 401. No test message was sent; nothing was deployed, migrated or pushed.
+  - **Rollback limitation:** an older Railway deployment may restore the revoked credential; the replacement would have to
+    be applied again as a separate approved step.
+  - **Closure:** Phase 4 release accepted; the original CI/CD implementation (P0–P4) is complete. Pending with approval:
+    pushing the documentation commits, the pull request and merge, and lifting the `main` freeze.
