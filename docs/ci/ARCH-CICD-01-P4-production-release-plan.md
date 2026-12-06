@@ -1,7 +1,7 @@
 # ARCH-CICD-01 Phase 4: approval-gated production release (plan)
 
-Status: **planning only. The read-only assessment and this plan are done (2026-12-06); no step is approved for
-execution.** Nothing in production, staging, the databases, credentials, hosted settings or deployment branches was
+Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R9 are not approved; each needs
+separate authorisation.** Nothing in production, staging, the databases, credentials, hosted settings or deployment branches was
 changed. Environment identifiers and security details are kept outside the repository.
 
 ## 1. Principles
@@ -31,8 +31,8 @@ changed. Environment identifiers and security details are kept outside the repos
 
 ## 3. Release candidate
 
-- **Candidate:** the `main` head when the release is approved: today `c13d426`, or the merge commit of this plan if it is
-  merged first.
+- **Candidate (D1, accepted):** the merge commit of this plan on `main`. Its runtime code equals `c13d426` and
+  `9f6f422`. It is recorded after the merge, and `main` stays frozen at it until R9.
 - **Change since production (`711d469` → `c13d426`, 30 commits):** all CI tooling, tests and documents, except:
   - **Backend:** `server/deploymentInfo.js` (new) and 15 lines in `server/server.js`, which add `GET /api/version` and
     `GET /api/health/ready`. They are read-only, cached, and expose no configuration.
@@ -52,14 +52,14 @@ changed. Environment identifiers and security details are kept outside the repos
 |---|---|---|---|---|
 | R0 | Owner approval | Approve this plan, the owner decisions (section 8) and the candidate. Freeze `main` until R9. | Written approval names the release commit | — |
 | R1 | Claude, read-only | Preflight: the candidate is the `main` head, and its push-run CI is green with all five checks. Production controls are still off (Railway automatic deployment, Vercel auto-assign; the duplicate project has no branch). Record the production baseline: deployments, public state, fingerprints. | All true and recorded | — |
-| R2 | Owner (separately approved) | Credential rotation (tracked privately): the replacement credential is set first and checked, and only then is the old one revoked. Done as its own change before the code release. | Private checklist passes; production healthy on `711d469` | Private checklist |
+| R2 | Owner (separately approved) | Credential rotation, preparation only (tracked privately): create the replacement credential and decide the staging side. Nothing is changed in Railway at this step. | Private checklist passes | nothing to undo (the old credential still works) |
 | R3 | Owner starts "Promote to staging" (approval in the `staging` environment) | Promote the candidate to `staging`. Railway staging deploys it. Then run "Staging verification (read-only)" for the same commit. Skipped if the candidate already is `staging`. | Verification 17/17; `/api/version` = candidate | Phase 3 plan, section 5 |
 | R4 | Owner provides a temporary credential file; Claude runs the runner | **Fresh production backup with restore proof** (`run_production_backup.js`, consistent snapshot, restore into a local `chitrakala_scratch_*` database, fingerprint comparison). The credential file is removed afterwards. | Checksum written; restore PASS (row counts, fingerprints, schema identical) | — (read-only) |
 | R5 | Claude (GitHub write, approved at R0) | Create the backend rollback branch `rollback/arch-inv-10-711d469` at `711d469`. Record the production rollback references: the Railway `711d469` deployment and the Vercel `711d469` deployment. | Branch at exactly `711d469`; references recorded | delete nothing; the branch stays until the release is closed |
-| R6 | **Owner, Railway production** | Deploy the latest `main` commit. Before deploying, check that the staged details show the candidate commit and no other change. Railway switches only after `/api/health` answers. | Deployment active; `/api/version` = candidate; `/api/health/ready` 200; health 200; admin 401 | Section 5, backend |
+| R6 | **Owner, Railway production** | Stage the replacement credential (R2) and deploy the latest `main` commit **in the same deployment**. Before deploying, check that the staged details list only that variable and that the deployment is of the candidate commit. Railway switches only after `/api/health` answers. | Deployment active; `/api/version` = candidate; `/api/health/ready` 200; health 200; admin 401 | Section 5, backend |
 | R7 | **Owner, Vercel** | Promote the staged production deployment whose commit is the candidate (Deployments → that deployment → Promote). | Custom domain serves `data-release` = candidate; only the production API is called | Section 5, frontend |
 | R8 | Claude, read-only | Post-release verification (section 6). | Every check passes | Section 5 |
-| R9 | Claude | Audit record (section 7), tracker, journal, private trackers. Lift the `main` freeze. | Recorded | — |
+| R9 | Owner, then Claude | When the owner accepts the release (no rollback expected), the owner revokes the old credential (private checklist). Then the audit record (section 7), the tracker, the journal and the private trackers are updated, and the `main` freeze is lifted. | Old credential revoked; recorded | — |
 
 **Maintenance mode** is not used for this release (recommended, decision D4): there is no migration, and Railway
 switches traffic only after the healthcheck passes. It stays available as the emergency control.
@@ -78,8 +78,9 @@ Frontend first, then backend. No data rollback is needed because nothing in the 
 
 - **Frontend:** Vercel → the `711d469` production deployment → **Instant Rollback**. It must stay the immediately previous
   production deployment, so promote nothing else until the release is closed. Auto-assign stays off.
-- **Backend, preferred:** Railway → production deployments → the `711d469` deployment → **Rollback**. This is available
-  only within the plan's image retention.
+- **Backend, preferred:** Railway → production deployments → the `711d469` deployment → **Rollback**. Railway documents
+  that a rollback restores the image and that deployment's variables. The old credential therefore stays valid until
+  R9, so a rollback works. Available only within the plan's image retention (72 hours on the current plan).
 - **Backend, fallback:** Settings → Source → branch `rollback/arch-inv-10-711d469` → Deploy. Switch back to `main`
   after the fix. This is a production setting change, used only for a rollback.
 - **Afterwards:**
@@ -124,15 +125,15 @@ deliberately refuses production hosts, so it is not reused.
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Release candidate | Merge this plan first. Then release the new `main` head after promoting it to staging and re-verifying it (R3), so that the release commit, the staging commit and the commit Railway deploys are the same |
-| D2 | Order of the credential rotation | As its own change before the code release (R2), so a problem in either has a single cause |
-| D3 | How R2 is checked | Private checklist (one option creates a real inquiry, as at the ARCH-INV-10 go-live, and needs the owner's explicit yes) |
+| D2 | Order of the credential rotation | **Revised at R0:** coordinated with the release (prepared at R2, applied at R6, old credential revoked at R9). Railway does not document which commit a variable-only deployment builds, so a separate rotation could release newer code unintentionally. With `main` frozen at the approved candidate, the one deployment at R6 can only carry approved code |
+| D3 | How the rotation is checked | One owner-sent Contact-form message after R7. It uses the same e-mail integration as inquiries, writes nothing to the database and changes no inventory or order state |
 | D4 | Maintenance mode during the release | Off (no migration; healthcheck-gated switch). Turn it on only as an emergency control |
 | D5 | Rollback branch | Approve creating `rollback/arch-inv-10-711d469` at R5 |
 | D6 | Release window | A low-traffic time when the owner can do R6 and R7 directly after each other, and can roll back for at least an hour |
 
 ## 9. Release blockers (must be resolved before R6)
 
-1. **Credential rotation (R2) not done yet.** Tracked privately; owner action.
+1. **Credential rotation not prepared yet (R2).** Tracked privately; owner action. It is applied at R6.
 2. **No current production backup.** The last one is from 2026-12-04; R4 is a gate of the release itself.
 3. **No backend rollback branch for `711d469`.** The only rollback branch points at an older commit, and Railway's image
    rollback window is limited on the current plan. R5 resolves it.

@@ -805,3 +805,13 @@ execution step is approved. Production runs `711d469` and is unchanged.
       API is called.
   - **Plan:** manual, owner-approved release R0–R9, no new workflow. The rollback branch for `711d469` is still to be
     created (R5). The four blockers and six owner decisions are in plan sections 8 and 9.
+- **2026-12-06 — R0 approved (plan, D1–D6, merging this plan); R1–R9 not authorised.**
+  - **D1:** the release candidate is this plan's merge commit; `main` is frozen at it until R9.
+  - **D2 revised:** Railway documents that applying a variable change redeploys the service, but not which commit that
+    deployment builds. A separate rotation could therefore release newer code unintentionally. The rotation is instead
+    prepared at R2, applied in the same deployment as the release at R6, and the old credential is revoked at R9.
+    Railway documents that a rollback restores the previous image and its variables, so rollback stays possible until R9.
+  - **D3:** the check is one owner-sent Contact-form message. The code shows it uses the same e-mail integration (same
+    client, credential variable, sender and recipient rule) as inquiries, and writes nothing to the database.
+  - **D4–D6:** maintenance mode off (emergency control only); the rollback branch is created at R5; the owner chooses
+    the release window before deployment.
