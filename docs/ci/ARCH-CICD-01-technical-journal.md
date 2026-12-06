@@ -782,8 +782,9 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 
 ## Phase 4 — approval-gated production release
 
-**Status:** planning. The read-only assessment and the plan (`ARCH-CICD-01-P4-production-release-plan.md`) are done; no
-execution step is approved. Production runs `711d469` and is unchanged.
+**Status:** release preparation. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved (R0), and R1–R3 are
+done (R2 preparation is with the owner). `staging` runs the candidate `3796267`. R4–R9 are not approved. Production runs
+`711d469` and is unchanged.
 
 ### Journal (Phase 4)
 
@@ -815,3 +816,19 @@ execution step is approved. Production runs `711d469` and is unchanged.
     client, credential variable, sender and recipient rule) as inquiries, and writes nothing to the database.
   - **D4–D6:** maintenance mode off (emergency control only); the rollback branch is created at R5; the owner chooses
     the release window before deployment.
+- **2026-12-06 — R1–R3 (approved for these steps only; R4–R9 not authorised).** Details in plan section 12.
+  - **R1 PASS:** the candidate `3796267` is `main` with five green checks. Railway and Vercel production run
+    `711d469` with automatic deployment and domain assignment off. Backup evidence re-verifies. The baseline is recorded,
+    and the staged Vercel build of the candidate reports the candidate and calls only the production API.
+  - **R2:** credential preparation is with the owner; the staging side is tracked privately and must be settled before
+    the old credential is revoked. Nothing changed in Railway.
+  - **R3 PASS:** "Promote to staging" #2 fast-forwarded `staging` from `9f6f422` to `3796267` after the owner's
+    environment approval. Railway staging reports the candidate; verification 17/17 in the run and in a separate
+    "Staging verification (read-only)" run. Staging catalogue, hidden-inclusive catalogue, categories, maintenance mode
+    and content fingerprints are unchanged. Production is unchanged on both platforms.
+    - **Dispatch note:** the first "Run workflow" submit did not register (no run was created). The inputs were then
+      typed, checked and submitted once; exactly one promotion run exists.
+    - **Observation:** Vercel built its normal protected Preview for the `staging` branch (staging API), not a
+      production deployment.
+  - **R6 gate tightened (owner requirement):** a frozen `main` is not proof of what Railway builds. The owner reads the
+    commit on the building deployment's card and cancels it if it is not the full candidate SHA (plan section 4).

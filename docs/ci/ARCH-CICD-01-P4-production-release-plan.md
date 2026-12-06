@@ -1,8 +1,10 @@
 # ARCH-CICD-01 Phase 4: approval-gated production release (plan)
 
-Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R9 are not approved; each needs
-separate authorisation.** Nothing in production, staging, the databases, credentials, hosted settings or deployment branches was
-changed. Environment identifiers and security details are kept outside the repository.
+Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R3 approved and done on 2026-12-06
+(R2 preparation is with the owner); results in section 12. R4–R9 are not approved; each needs separate authorisation.**
+The only hosted change so far is R3: the approved promotion moved `staging` to the candidate. Nothing in production, the
+databases, credentials or hosted settings was changed. Environment identifiers and security details are kept outside the
+repository.
 
 ## 1. Principles
 
@@ -56,7 +58,7 @@ changed. Environment identifiers and security details are kept outside the repos
 | R3 | Owner starts "Promote to staging" (approval in the `staging` environment) | Promote the candidate to `staging`. Railway staging deploys it. Then run "Staging verification (read-only)" for the same commit. Skipped if the candidate already is `staging`. | Verification 17/17; `/api/version` = candidate | Phase 3 plan, section 5 |
 | R4 | Owner provides a temporary credential file; Claude runs the runner | **Fresh production backup with restore proof** (`run_production_backup.js`, consistent snapshot, restore into a local `chitrakala_scratch_*` database, fingerprint comparison). The credential file is removed afterwards. | Checksum written; restore PASS (row counts, fingerprints, schema identical) | — (read-only) |
 | R5 | Claude (GitHub write, approved at R0) | Create the backend rollback branch `rollback/arch-inv-10-711d469` at `711d469`. Record the production rollback references: the Railway `711d469` deployment and the Vercel `711d469` deployment. | Branch at exactly `711d469`; references recorded | delete nothing; the branch stays until the release is closed |
-| R6 | **Owner, Railway production** | Stage the replacement credential (R2) and deploy the latest `main` commit **in the same deployment**. Before deploying, check that the staged details list only that variable and that the deployment is of the candidate commit. Railway switches only after `/api/health` answers. | Deployment active; `/api/version` = candidate; `/api/health/ready` 200; health 200; admin 401 | Section 5, backend |
+| R6 | **Owner, Railway production** | Stage the replacement credential (R2) and deploy the latest `main` commit **in the same deployment**. Before deploying, check that the staged details list only that variable. **Commit gate:** a frozen `main` alone is not proof of what Railway builds. Read the commit on the new deployment's card while it builds and confirm it is the full candidate SHA; if it is any other commit, cancel the deployment before it becomes active (or roll back per section 5 if it already did) and stop. Railway switches only after `/api/health` answers. | Deployment active; `/api/version` = candidate; `/api/health/ready` 200; health 200; admin 401 | Section 5, backend |
 | R7 | **Owner, Vercel** | Promote the staged production deployment whose commit is the candidate (Deployments → that deployment → Promote). | Custom domain serves `data-release` = candidate; only the production API is called | Section 5, frontend |
 | R8 | Claude, read-only | Post-release verification (section 6). | Every check passes | Section 5 |
 | R9 | Owner, then Claude | When the owner accepts the release (no rollback expected), the owner revokes the old credential (private checklist). Then the audit record (section 7), the tracker, the journal and the private trackers are updated, and the `main` freeze is lifted. | Old credential revoked; recorded | — |
@@ -137,8 +139,8 @@ deliberately refuses production hosts, so it is not reused.
 2. **No current production backup.** The last one is from 2026-12-04; R4 is a gate of the release itself.
 3. **No backend rollback branch for `711d469`.** The only rollback branch points at an older commit, and Railway's image
    rollback window is limited on the current plan. R5 resolves it.
-4. **The candidate is not yet the staging-verified commit.** Staging verified `9f6f422`; the candidate is a later
-   docs-only commit. R3 resolves it, or D1 accepts the runtime equivalence instead.
+4. ~~**The candidate is not yet the staging-verified commit.**~~ **Resolved at R3 (2026-12-06):** `staging` runs the
+   candidate and verified 17/17.
 
 ## 10. Deferred (not needed for a safe release)
 
@@ -162,6 +164,49 @@ deliberately refuses production hosts, so it is not reused.
 | R4 production backup and restore proof | 1 | 0.25 |
 | R5–R8 release window (deploys by the owner, checks, rollback readiness) | 1.5 | 1 |
 | R9 audit record and documentation | 1 | — |
-| **Total** | **about 9.5 (4 spent, 5.5 remaining)** | **about 2** |
+| **Total** | **about 9.5 (about 5.5 spent, 4 remaining)** | **about 2** |
 
 This is within the Phase 4 estimate of 12 h, because no workflow is built.
+
+## 12. R1–R3 results (2026-12-06)
+
+Approved for R1, R2 and R3 only, with the release candidate `3796267d8326b0a3ea84c00f5d04504ecdbdc001`. The evidence
+logs stay outside the repository.
+
+**R1, read-only preflight: PASS.**
+- **Candidate:** `main` is exactly the candidate. Its push run of CI passed all five required checks.
+- **Production:** Railway and Vercel both run `711d469`. Railway automatic deployment is off; Vercel automatic
+  assignment of production domains is off; the unused duplicate project has no connected branch.
+- **Backup evidence:** the latest production backup's checksum is valid and its offline re-verification passes. It is
+  still from 2026-12-04, so R4 stays a gate.
+- **Baseline recorded:** health, maintenance mode (off), 42 public artworks, catalogue, About, Contact and settings
+  fingerprints, the site bundle, admin 401, and both platforms' deployment records.
+- **Staged frontend:** the staged, unpromoted Vercel production build of the candidate reports `data-release` = the
+  full candidate SHA and calls only the production API.
+
+**R2, credential preparation: with the owner (tracked privately).** The owner was given the steps to create the
+replacement credential and keeps it in their own password manager. The staging side was assessed without reading any
+value; its handling is recorded privately and must be settled before the old credential is revoked (R9). Nothing was
+changed in Railway, nothing was deployed or revoked, and no message was sent.
+
+**R3, staging promotion: PASS.**
+- **Pre-checks:** staging was healthy and ran `9f6f422`; the `staging` environment and `Protect staging` were
+  unchanged; the candidate was on `main` with five green checks.
+- **Run:** "Promote to staging" #2, started from `main` for the full candidate SHA. The check job decided
+  `fast-forward` (`9f6f422` → `3796267`); the owner approved the `staging` environment; the promote job reported
+  "staging is now `3796267…` (fast-forward); previous `9f6f422…`". The branch was not recreated and no protection was
+  bypassed.
+- **Deployment:** Railway staging deployed the candidate: `/api/version` reports the full candidate SHA, and readiness
+  answers 200.
+- **Verification:** the run's own verification job **17/17**, and a separate "Staging verification (read-only)" run #2
+  for the same SHA **17/17**.
+- **Unchanged on staging:** the public catalogue (39 artworks), the catalogue including hidden artworks, categories,
+  maintenance mode (off), About, Contact and settings all have the same fingerprints as before the promotion. Only GET
+  requests were made, so the database was not written.
+- **Unchanged in production:** Railway production still has its single active `711d469` deployment and no new one;
+  Vercel production still serves `711d469` (same bundle), with the candidate build staged and not promoted. Health,
+  catalogue (42 artworks) and content fingerprints equal the R1 baseline.
+- **Observation:** Vercel built its normal Preview deployment for the `staging` branch at the candidate. It is a
+  protected preview that uses the staging API, not a production deployment.
+
+**Next:** R4 (fresh production backup with restore proof) and R5 (backend rollback branch) need separate approval.
