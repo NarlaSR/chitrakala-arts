@@ -784,7 +784,7 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 
 **Status:** release accepted; Phase 4 complete. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved
 (R0). R1–R9 are done: the production backend and frontend both run the candidate `3796267`, post-release acceptance
-passed, and the historical credential was revoked. The documentation merge and the `main` unfreeze await approval.
+passed, and the historical credential was revoked. The documentation was merged (PR #40, `448ef98`) and ARCH-CICD-01 is formally closed.
 
 ### Journal (Phase 4)
 
@@ -910,3 +910,13 @@ passed, and the historical credential was revoked. The documentation merge and t
     be applied again as a separate approved step.
   - **Closure:** Phase 4 release accepted; the original CI/CD implementation (P0–P4) is complete. Pending with approval:
     pushing the documentation commits, the pull request and merge, and lifting the `main` freeze.
+- **2026-12-06 — ARCH-CICD-01 formally closed.** The owner accepted the implementation and approved the documentation closeout.
+  - **Merge:** PR #40 (7 documentation-only commits: release plan, tracker, journal) merged as `448ef98`. The corrected backup
+    verifier, application code, backups, secrets and private reports were not part of it. Guards and secret scan passed
+    over the full range before the push.
+  - **CI:** all five required checks passed on the PR. On `main`, four passed first time; the browser acceptance job failed
+    once on one home-page smoke assertion ("header rendered", 151 of 152 browser tests passed) on a documentation-only change
+    and passed on a re-run of the failed job. Treat that smoke assertion as possibly timing-sensitive.
+  - **Production and staging:** unchanged by the merge (same release `3796267`, same start times, healthy; live site bundle
+    unchanged); no deployment or promotion happened.
+  - **Remaining:** security and operational items stay open in the private tracker; they are not part of this closure.
