@@ -478,3 +478,16 @@ deployment controls are on the GitHub side:
   - Railway production: automatic deployment off.
   - Vercel: automatic promotion off.
   - Staging: changes only through the approved promotion.
+
+## 15. Final merge and verification record (2026-12-06)
+
+- **Close-out pull request #38:** nine files, as reviewed. Pull-request and push CI runs were green in all five
+  required checks. Merged under `Protect main` with a merge commit: `main` = `c13d4268e9fc4ec4f3a3538560b9d39de1d3ed27`
+  (parents `9f6f422` and the reviewed branch head). Its tree is identical to the reviewed head.
+- **CI on `main`:** green in all five checks.
+- **After the merge:**
+  - `staging` is still `9f6f422`, and Railway staging still runs it, with the same start time as at S5.
+  - Railway production still runs `711d469`, with nothing building.
+  - Vercel built a staged production deployment of `c13d426` and did not promote it; the live site serves the same
+    bundle.
+  - The production and staging public fingerprints are identical to before the merge.

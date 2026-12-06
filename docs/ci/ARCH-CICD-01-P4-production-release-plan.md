@@ -1,0 +1,166 @@
+# ARCH-CICD-01 Phase 4: approval-gated production release (plan)
+
+Status: **planning only. The read-only assessment and this plan are done (2026-12-06); no step is approved for
+execution.** Nothing in production, staging, the databases, credentials, hosted settings or deployment branches was
+changed. Environment identifiers and security details are kept outside the repository.
+
+## 1. Principles
+
+- **A production release is a manual, owner-approved change.** Railway production automatic deployment and Vercel
+  automatic promotion stay **off**. Nothing in GitHub Actions can deploy production, and GitHub holds no production
+  credential.
+- **Minimum viable: no new workflow, test framework or infrastructure.** It reuses:
+  - the five required CI checks;
+  - the staging promotion and its read-only verification;
+  - the guarded production backup runner;
+  - the platforms' own deploy, promote and rollback controls.
+- **The site is inquiry-based.** A release never changes business data. Data correction or restore is a separate,
+  approved operation (see the ARCH-INV-10 runbook).
+
+## 2. Read-only baseline (2026-12-06)
+
+| | Value |
+|---|---|
+| Production backend (Railway) | Commit `711d469`, deployed 2026-12-04. Tracks `main`, automatic deployment **off**, "Wait for CI" off, healthcheck `/api/health`, root `/server`. `/api/version` and `/api/health/ready` do not exist in this commit (404) |
+| Production frontend (Vercel) | `711d469` on the custom domains. Automatic assignment of production domains **off**. Later `main` commits exist only as staged production builds (`9f6f422`, `c13d426`), not promoted |
+| Production public state | Health 200, maintenance off, 42 public artworks, admin refuses anonymous access (401), security headers present |
+| Staging | `staging` = `9f6f422`; Railway staging runs it; hosted verification 17/17 (Phase 3, S6) |
+| `main` | `c13d426` (Phase 3 close-out); CI green in all five checks |
+| Unused duplicate Railway project | No connected branch, so a merge to `main` does not deploy it |
+| Database backups | Railway keeps no managed backups on the current plan. Backups are made with the guarded runner (`server/scripts/gate3b/run_production_backup.js`, offline re-verification `verify_production_backup.js`). The latest is from 2026-12-04, after go-live: checksum valid, restore proof PASS. Data may have changed since, so a fresh backup is required at release time |
+
+## 3. Release candidate
+
+- **Candidate:** the `main` head when the release is approved: today `c13d426`, or the merge commit of this plan if it is
+  merged first.
+- **Change since production (`711d469` → `c13d426`, 30 commits):** all CI tooling, tests and documents, except:
+  - **Backend:** `server/deploymentInfo.js` (new) and 15 lines in `server/server.js`, which add `GET /api/version` and
+    `GET /api/health/ready`. They are read-only, cached, and expose no configuration.
+  - **Frontend:** `src/utils/release.js` (new) and 7 lines in `src/index.js`, which add `<html data-release="<commit>">`.
+  - **Unchanged:** no migration, no schema change, no dependency change; `server/railway.json` is unchanged.
+- **Runtime equivalence:** the runtime code of `c13d426` is identical to `9f6f422`, which staging runs and verified
+  17/17.
+- **Verified on the staged Vercel build of `c13d426`:**
+  - `data-release` reports the full commit;
+  - it calls only the production API.
+- **Risk:** low. A release adds two read-only endpoints and one HTML attribute. Both old and new code work with the
+  current schema.
+
+## 4. Release procedure (each step needs its gate; stop on any difference)
+
+| Step | Who | Action | Gate (stop if not met) | Rollback |
+|---|---|---|---|---|
+| R0 | Owner approval | Approve this plan, the owner decisions (section 8) and the candidate. Freeze `main` until R9. | Written approval names the release commit | — |
+| R1 | Claude, read-only | Preflight: the candidate is the `main` head, and its push-run CI is green with all five checks. Production controls are still off (Railway automatic deployment, Vercel auto-assign; the duplicate project has no branch). Record the production baseline: deployments, public state, fingerprints. | All true and recorded | — |
+| R2 | Owner (separately approved) | Credential rotation (tracked privately): the replacement credential is set first and checked, and only then is the old one revoked. Done as its own change before the code release. | Private checklist passes; production healthy on `711d469` | Private checklist |
+| R3 | Owner starts "Promote to staging" (approval in the `staging` environment) | Promote the candidate to `staging`. Railway staging deploys it. Then run "Staging verification (read-only)" for the same commit. Skipped if the candidate already is `staging`. | Verification 17/17; `/api/version` = candidate | Phase 3 plan, section 5 |
+| R4 | Owner provides a temporary credential file; Claude runs the runner | **Fresh production backup with restore proof** (`run_production_backup.js`, consistent snapshot, restore into a local `chitrakala_scratch_*` database, fingerprint comparison). The credential file is removed afterwards. | Checksum written; restore PASS (row counts, fingerprints, schema identical) | — (read-only) |
+| R5 | Claude (GitHub write, approved at R0) | Create the backend rollback branch `rollback/arch-inv-10-711d469` at `711d469`. Record the production rollback references: the Railway `711d469` deployment and the Vercel `711d469` deployment. | Branch at exactly `711d469`; references recorded | delete nothing; the branch stays until the release is closed |
+| R6 | **Owner, Railway production** | Deploy the latest `main` commit. Before deploying, check that the staged details show the candidate commit and no other change. Railway switches only after `/api/health` answers. | Deployment active; `/api/version` = candidate; `/api/health/ready` 200; health 200; admin 401 | Section 5, backend |
+| R7 | **Owner, Vercel** | Promote the staged production deployment whose commit is the candidate (Deployments → that deployment → Promote). | Custom domain serves `data-release` = candidate; only the production API is called | Section 5, frontend |
+| R8 | Claude, read-only | Post-release verification (section 6). | Every check passes | Section 5 |
+| R9 | Claude | Audit record (section 7), tracker, journal, private trackers. Lift the `main` freeze. | Recorded | — |
+
+**Maintenance mode** is not used for this release (recommended, decision D4): there is no migration, and Railway
+switches traffic only after the healthcheck passes. It stays available as the emergency control.
+
+**Global stop rule:** at any unexpected difference stop, keep the current state and roll back per section 5 if production
+is affected. The differences that trigger it:
+- a different commit;
+- a failing health or readiness check;
+- a changed public price, catalogue or content fingerprint;
+- a request to a staging or preview host;
+- an admin endpoint that answers anonymously.
+
+## 5. Rollback
+
+Frontend first, then backend. No data rollback is needed because nothing in the release changes data.
+
+- **Frontend:** Vercel → the `711d469` production deployment → **Instant Rollback**. It must stay the immediately previous
+  production deployment, so promote nothing else until the release is closed. Auto-assign stays off.
+- **Backend, preferred:** Railway → production deployments → the `711d469` deployment → **Rollback**. This is available
+  only within the plan's image retention.
+- **Backend, fallback:** Settings → Source → branch `rollback/arch-inv-10-711d469` → Deploy. Switch back to `main`
+  after the fix. This is a production setting change, used only for a rollback.
+- **Afterwards:**
+  - Confirm production reports health 200 and the old public state, with `/api/version` returning 404 again (expected for
+    `711d469`).
+  - Record it in the journal.
+  - `main` is not reverted. A fix goes through CI, staging and a new release.
+- **Database:** restore from the R4 backup **only** for genuine corruption and only with separate owner approval. Any
+  inquiries or orders received after R4 must be exported first (ARCH-INV-10 runbook, CP0).
+
+## 6. Read-only post-release verification (R8)
+
+The checks cover the same ground as the staging smoke, run by hand with GET requests only. The staging smoke tool
+deliberately refuses production hosts, so it is not reused.
+- **Release identity:** backend `/api/version` = the release commit; the custom-domain HTML has `data-release` = the
+  release commit.
+- **Health:** `/api/health` 200; `/api/health/ready` 200 with `database: ok`; maintenance mode off.
+- **Catalogue:** artwork count and catalogue fingerprint equal to the R1 baseline. No private field; one artwork page and
+  its image answer.
+- **Public content:** About, Contact and settings fingerprints equal to the baseline.
+- **Security:**
+  - an admin endpoint refuses an anonymous request (401);
+  - the security headers are present;
+  - the frontend calls only the production API.
+- **Platforms:** Railway production is still on `main` with automatic deployment off; Vercel auto-assign is still off;
+  no unexpected deployment.
+
+## 7. Audit record
+
+- **In the technical journal**, one entry per release. It names:
+  - the release commit and the approval (who, when, what was approved);
+  - the preflight results and the backup evidence (file name, checksum, restore result; the file itself stays outside
+    the repository);
+  - the Railway and Vercel deployment identities before and after;
+  - the verification results;
+  - the rollback references and the outcome.
+- **Platform records:** Railway and Vercel record their own GitHub deployments for the release commit.
+- **Private details** (environment identifiers, credential handling) are kept in the private notes.
+
+## 8. Owner decisions needed
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | Release candidate | Merge this plan first. Then release the new `main` head after promoting it to staging and re-verifying it (R3), so that the release commit, the staging commit and the commit Railway deploys are the same |
+| D2 | Order of the credential rotation | As its own change before the code release (R2), so a problem in either has a single cause |
+| D3 | How R2 is checked | Private checklist (one option creates a real inquiry, as at the ARCH-INV-10 go-live, and needs the owner's explicit yes) |
+| D4 | Maintenance mode during the release | Off (no migration; healthcheck-gated switch). Turn it on only as an emergency control |
+| D5 | Rollback branch | Approve creating `rollback/arch-inv-10-711d469` at R5 |
+| D6 | Release window | A low-traffic time when the owner can do R6 and R7 directly after each other, and can roll back for at least an hour |
+
+## 9. Release blockers (must be resolved before R6)
+
+1. **Credential rotation (R2) not done yet.** Tracked privately; owner action.
+2. **No current production backup.** The last one is from 2026-12-04; R4 is a gate of the release itself.
+3. **No backend rollback branch for `711d469`.** The only rollback branch points at an older commit, and Railway's image
+   rollback window is limited on the current plan. R5 resolves it.
+4. **The candidate is not yet the staging-verified commit.** Staging verified `9f6f422`; the candidate is a later
+   docs-only commit. R3 resolves it, or D1 accepts the runtime equivalence instead.
+
+## 10. Deferred (not needed for a safe release)
+
+- A `release-production.yml` workflow that verifies and records a release (assessment option 4a), and a deploy token in
+  GitHub (4b).
+- An automated production smoke.
+- Railway "Wait for CI" (Phase 3, S7 skipped by decision).
+- P3.6 (hosted browser and write tests).
+- A Node version pin.
+- Managed database backups (a paid Railway plan).
+- Security hardening items tracked privately.
+
+## 11. Effort (hours)
+
+| Work | Claude | Owner |
+|---|---|---|
+| Assessment and this plan (done) | 4 | — |
+| R1 preflight and baseline | 0.5 | — |
+| R2 credential rotation (support and checks) | 1 | 0.5 |
+| R3 promotion and staging re-verification | 0.5 | 0.25 |
+| R4 production backup and restore proof | 1 | 0.25 |
+| R5–R8 release window (deploys by the owner, checks, rollback readiness) | 1.5 | 1 |
+| R9 audit record and documentation | 1 | — |
+| **Total** | **about 9.5 (4 spent, 5.5 remaining)** | **about 2** |
+
+This is within the Phase 4 estimate of 12 h, because no workflow is built.
