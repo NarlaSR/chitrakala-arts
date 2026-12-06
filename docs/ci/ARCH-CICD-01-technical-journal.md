@@ -782,8 +782,9 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 
 ## Phase 4 — approval-gated production release
 
-**Status:** planning. The read-only assessment and the plan (`ARCH-CICD-01-P4-production-release-plan.md`) are done; no
-execution step is approved. Production runs `711d469` and is unchanged.
+**Status:** release accepted; Phase 4 complete. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved
+(R0). R1–R9 are done: the production backend and frontend both run the candidate `3796267`, post-release acceptance
+passed, and the historical credential was revoked. The documentation merge and the `main` unfreeze await approval.
 
 ### Journal (Phase 4)
 
@@ -815,3 +816,97 @@ execution step is approved. Production runs `711d469` and is unchanged.
     client, credential variable, sender and recipient rule) as inquiries, and writes nothing to the database.
   - **D4–D6:** maintenance mode off (emergency control only); the rollback branch is created at R5; the owner chooses
     the release window before deployment.
+- **2026-12-06 — R1–R3 (approved for these steps only; R4–R9 not authorised).** Details in plan section 12.
+  - **R1 PASS:** the candidate `3796267` is `main` with five green checks. Railway and Vercel production run
+    `711d469` with automatic deployment and domain assignment off. Backup evidence re-verifies. The baseline is recorded,
+    and the staged Vercel build of the candidate reports the candidate and calls only the production API.
+  - **R2:** credential preparation is with the owner; the staging side is tracked privately and must be settled before
+    the old credential is revoked. Nothing changed in Railway.
+  - **R3 PASS:** "Promote to staging" #2 fast-forwarded `staging` from `9f6f422` to `3796267` after the owner's
+    environment approval. Railway staging reports the candidate; verification 17/17 in the run and in a separate
+    "Staging verification (read-only)" run. Staging catalogue, hidden-inclusive catalogue, categories, maintenance mode
+    and content fingerprints are unchanged. Production is unchanged on both platforms.
+    - **Dispatch note:** the first "Run workflow" submit did not register (no run was created). The inputs were then
+      typed, checked and submitted once; exactly one promotion run exists.
+    - **Observation:** Vercel built its normal protected Preview for the `staging` branch (staging API), not a
+      production deployment.
+  - **R6 gate tightened (owner requirement):** a frozen `main` is not proof of what Railway builds. The owner reads the
+    commit on the building deployment's card and cancels it if it is not the full candidate SHA (plan section 4).
+- **2026-12-06 — R4 and R5 (approved for these steps only; R6–R9 not authorised).** Details in plan section 13.
+  - **R4 PASS:** a fresh production backup with restore proof.
+    - **Safeguards:** the production endpoint was checked in Railway before connecting; the credential file was
+      Git-ignored and matched production; the runner's session is read-only and refused its write probe; the server is
+      PostgreSQL 17.11.
+    - **Backup:** `production_backup_2026-12-06T03-54-55_pg17.11.dump`, sha256 `22533ace…`, 113 archive entries.
+    - **Restore:** into a local scratch database. All 16 table counts equal, 12 of 12 fingerprints identical, schema
+      identical (265 objects, 0 drift).
+    - **Tool limitation:** the runner on `main` reported FAIL on the schema comparison only, for the 4 CHECK constraints
+      that PostgreSQL 17 and 18 print differently (the same case as 2026-12-04). The corrected offline verifier, which is
+      in a local unpushed commit, passed every comparison. The runner's FAIL file is kept unchanged next to the new
+      re-verification file. Putting the corrected tool on `main` needs a separate approval.
+    - **Versus 2026-12-04:** counts and fingerprints identical; only the users fingerprint differs, as expected after the
+      admin password rotation.
+    - **Clean-up:** credential file and scratch databases removed; the four earlier backups re-checksummed and unchanged.
+  - **R5 done:** `rollback/arch-inv-10-711d469` was created at the full SHA `711d4692e7fc980ae34957619c793bf685377196`,
+    with no other commit and no tree difference. The Railway `711d469` deployment is the single active one, and the Vercel
+    `711d469` deployment is Ready and current on the custom domain. The exact rollback procedure, with verification and
+    stop conditions, is recorded in plan section 13. No rollback was executed and the branch was not deployed.
+  - **Retention note:** Railway documents 72 hours of image retention on this plan. Measured from creation, it would end
+    about 2026-12-07 02:00 UTC; this is not verifiable without performing a rollback. The release window (D6) should
+    account for it, and the branch is the reliable route.
+  - **Unchanged:** `main` and `staging`, both Railway services' deployments and settings, Vercel production and its
+    settings, credentials, and the databases (read only).
+- **2026-12-06 — staging credential replaced; final production preflight PASS (R6–R9 not yet approved).** Details in plan section 14.
+  - **Staging credential:** a separate staging credential was entered by the owner directly in Railway and deployed. The
+    deploy was checked from the running server (full candidate commit, new start time, health and readiness 200). The
+    staging catalogue and content fingerprints are unchanged. "Staging verification (read-only)" run #3: 17/17. One
+    owner-sent Contact message was delivered and the new credential shows as used.
+  - **Preflight:** the five CI checks passed on the candidate; `main` and `staging` are the candidate; the R4 backup and
+    its corrected restore verification are valid; `rollback/arch-inv-10-711d469` is on GitHub at exactly `711d469`;
+    Railway and Vercel production still run `711d469` with no staged changes and automatic deployment/assignment off; the
+    public production state equals the baseline.
+  - **Process change:** the first staging attempt was redone after a handling slip, tracked privately. From now on no key
+    step is performed or inspected in the Claude browser pane: the owner enters keys and reads Railway's change details in
+    their own browser, and every check by Claude uses public endpoints and GitHub.
+  - **Rollback note (applies after R9):** a Railway rollback restores the old image together with its stored variables,
+    so after the old credential is revoked a rollback would restore a revoked credential (plan section 14).
+- **2026-12-06 — R6, Railway production deployment (R7–R9 not authorised).** Details in plan section 15.
+  - **Before:** all gates held (`main` = candidate, backup and remote rollback branch valid, production environment and
+    service confirmed, no staged changes, baseline captured). The owner reviewed Railway's staged-change summary (one
+    change, the credential variable) and confirmed before deploying.
+  - **Deploy:** the owner entered the replacement credential and deployed in their own browser; nothing secret was shown
+    to Claude.
+  - **Result:** `/api/version` reports the full candidate SHA with a new start time; health and readiness 200 (database
+    ok). The deployment list shows one new Active deployment ("Merge pull request #39 …") and the previous `711d469`
+    deployment Removed. One health poll at the switch got no answer; the next poll, six seconds later, was 200.
+  - **Production state:** catalogue (42 artworks), hidden-inclusive catalogue, categories, About, Contact, settings, the
+    maintenance state and the admin 401 are identical to the baseline. Railway settings are unchanged. Vercel, the
+    databases and the old credential were not touched.
+  - **Note:** the owner confirmed "Active" without reporting the card's commit; identity rests on the server's own report.
+- **2026-12-06 — R7, Vercel production promotion (R8–R9 not authorised).** Details in plan section 16.
+  - **Before:** backend healthy on the candidate. The staged Production deployment (Ready, branch `main`, commit = the full
+    candidate SHA) carried the matching `data-release` and called only the production backend. The `711d469` deployment
+    was Ready and Current. A Preview deployment of the same commit (branch `staging`) was identified as the wrong
+    target and not used.
+  - **Promotion:** done by the owner in their own Vercel session on the staged Production deployment, without a rebuild.
+  - **After:** the custom domain serves the new bundle and `data-release` = the candidate; the backend reports the same
+    commit; home, a category, an artwork and Contact pages load; the catalogue still has 42 public artworks and every
+    fingerprint equals the baseline; the `711d469` deployment is now the previous production deployment (rollback
+    target); auto-assign is still disabled; Railway and staging are healthy and unchanged; no migration.
+- **2026-12-06 — R8, post-release acceptance: PASS (R9 not authorised).** Details in plan section 17.
+  - **Checks:** frontend and backend both report the candidate; health and readiness 200; maintenance off; 42 public
+    artworks; all catalogue and content fingerprints equal the baseline; admin endpoint 401 (403 with an invalid token);
+    the live bundle uses only the production backend; staging separate and healthy.
+  - **Contact test:** one owner-sent message on the live site was delivered; the new production credential shows as used;
+    the old credential was still active.
+  - **Observation (non-blocking, not fixed):** one category has an empty image in the data; the fingerprint is unchanged
+    from the baseline.
+- **2026-12-06 — R9, acceptance and credential revocation; Phase 4 closed.** Details in plan section 18.
+  - **Revocation:** the owner accepted the release, identified the historical credential in the provider's list (name, age,
+    oldest of three; no values compared; no other dependency) and deleted only that one. Two keys remain.
+  - **After:** production and staging both report `3796267`; health and readiness 200; maintenance off; catalogue and content
+    fingerprints equal the baseline; admin 401. No test message was sent; nothing was deployed, migrated or pushed.
+  - **Rollback limitation:** an older Railway deployment may restore the revoked credential; the replacement would have to
+    be applied again as a separate approved step.
+  - **Closure:** Phase 4 release accepted; the original CI/CD implementation (P0–P4) is complete. Pending with approval:
+    pushing the documentation commits, the pull request and merge, and lifting the `main` freeze.
