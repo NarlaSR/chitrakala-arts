@@ -1,10 +1,11 @@
 # ARCH-CICD-01 Phase 4: approval-gated production release (plan)
 
-Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R5 approved and done on 2026-12-06
-(R2 preparation is complete on the owner's side); results in sections 12–14. R6–R9 are not approved; each needs separate
+Status: **R0 approved on 2026-12-06 (plan, decisions D1–D6, and merging this plan). R1–R6 approved and done on 2026-12-06
+(R2 preparation is complete on the owner's side); results in sections 12–15. R7–R9 are not approved; each needs separate
 authorisation.** The only hosted changes so far are R3 (the approved promotion moved `staging` to the candidate) and R5
-(the new rollback branch), plus the staging credential replacement (section 14). Nothing in production, the databases or
-hosted settings was changed, and no production credential was changed. Environment identifiers and security details are kept outside the
+(the new rollback branch), plus the staging credential replacement (section 14). R6 deployed the candidate to the production
+backend together with the replacement credential (section 15). Vercel, the databases and the hosting settings were not
+changed, and the old credential is still active. Environment identifiers and security details are kept outside the
 repository.
 
 ## 1. Principles
@@ -169,7 +170,7 @@ deliberately refuses production hosts, so it is not reused.
 | R4 production backup and restore proof | 1 | 0.25 |
 | R5–R8 release window (deploys by the owner, checks, rollback readiness) | 1.5 | 1 |
 | R9 audit record and documentation | 1 | — |
-| **Total** | **about 9.5 (about 8 spent, 1.5 remaining)** | **about 2** |
+| **Total** | **about 9.5 (about 9 spent, 0.5 remaining)** | **about 2** |
 
 This is within the Phase 4 estimate of 12 h, because no workflow is built.
 
@@ -331,3 +332,33 @@ approved step), and nobody may assume an old deployment's stored variables are s
 after the owner has accepted the release and a rollback is no longer expected.
 
 **Next:** R6 needs the owner's explicit approval.
+
+## 15. R6 result: Railway production deployment (2026-12-06)
+
+Approved for R6 only. The owner entered the replacement production credential and deployed in their own authenticated
+browser; Claude checked only public endpoints, GitHub and non-secret Railway pages. No credential was displayed, copied or
+recorded.
+
+**Before:** `main` = the candidate and the R4 backup checksum valid; `rollback/arch-inv-10-711d469` on GitHub at exactly
+`711d469`; Railway production in the production environment on service `chitrakala_arts` with no staged changes;
+baseline captured at 05:27Z (health 200, maintenance off, 42 artworks, catalogue and content fingerprints, admin 401,
+`/api/version` 404). The owner reviewed Railway's staged-change summary: one change, `chitrakala_arts`, the credential
+variable only, and confirmed before deploying.
+
+**Result: PASS.**
+| Check | Result |
+|---|---|
+| Deployed commit | `/api/version` reports `3796267d8326b0a3ea84c00f5d04504ecdbdc001`, new start time 05:35:12Z |
+| Railway | one new Active deployment, titled "Merge pull request #39 …" (the candidate); the previous `711d469` deployment is now Removed (rollback target); no staged changes |
+| Health | `/api/health` 200; `/api/health/ready` 200 with database ok |
+| Continuity | The watcher saw one poll at 05:35:22Z with no answer from `/api/health` (readiness answered 200) at the moment of the switch, and 200 on the next poll at 05:35:28Z |
+| Public state | maintenance off; 42 artworks; catalogue, hidden-inclusive catalogue, categories, About, Contact and settings fingerprints equal the baseline; admin endpoint 401; security headers present |
+| Settings | branch `main`, automatic deployment disabled, root `/server`, healthcheck `/api/health` (10 s), start `node server.js`: unchanged |
+| Not touched | Vercel (live bundle unchanged, the candidate build still staged), the databases (no migration in the release; none contacted), staging, the old credential (still valid until R9) |
+
+**Owner card check:** the owner confirmed the deployment as Active; the commit on the card was not reported separately, so the
+identity rests on the running server's own report and on the deployment title. The gate (a different commit would have
+been cancelled) was not triggered.
+
+**Next:** R7, the Vercel promotion of the staged build of the candidate, needs separate approval. Rollback is as in
+sections 5 and 13; until R9 the old credential is still valid, so a rollback to `711d469` works.

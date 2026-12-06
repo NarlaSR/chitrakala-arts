@@ -782,9 +782,9 @@ backend CI job. It was proven first in a loopback self-test, with nine refusal s
 
 ## Phase 4 — approval-gated production release
 
-**Status:** release preparation complete; the final production preflight passed. The plan
-(`ARCH-CICD-01-P4-production-release-plan.md`) is approved (R0), and R1–R5 and the staging credential replacement are
-done. `staging` runs the candidate `3796267`. R6–R9 await explicit approval. Production runs `711d469` and is unchanged.
+**Status:** release in progress. The plan (`ARCH-CICD-01-P4-production-release-plan.md`) is approved (R0). R1–R6 are
+done: the production backend runs the candidate `3796267`; the production frontend is still `711d469` (not promoted).
+R7–R9 await separate approval; the old credential stays active until R9.
 
 ### Journal (Phase 4)
 
@@ -870,3 +870,16 @@ done. `staging` runs the candidate `3796267`. R6–R9 await explicit approval. P
     their own browser, and every check by Claude uses public endpoints and GitHub.
   - **Rollback note (applies after R9):** a Railway rollback restores the old image together with its stored variables,
     so after the old credential is revoked a rollback would restore a revoked credential (plan section 14).
+- **2026-12-06 — R6, Railway production deployment (R7–R9 not authorised).** Details in plan section 15.
+  - **Before:** all gates held (`main` = candidate, backup and remote rollback branch valid, production environment and
+    service confirmed, no staged changes, baseline captured). The owner reviewed Railway's staged-change summary (one
+    change, the credential variable) and confirmed before deploying.
+  - **Deploy:** the owner entered the replacement credential and deployed in their own browser; nothing secret was shown
+    to Claude.
+  - **Result:** `/api/version` reports the full candidate SHA with a new start time; health and readiness 200 (database
+    ok). The deployment list shows one new Active deployment ("Merge pull request #39 …") and the previous `711d469`
+    deployment Removed. One health poll at the switch got no answer; the next poll, six seconds later, was 200.
+  - **Production state:** catalogue (42 artworks), hidden-inclusive catalogue, categories, About, Contact, settings, the
+    maintenance state and the admin 401 are identical to the baseline. Railway settings are unchanged. Vercel, the
+    databases and the old credential were not touched.
+  - **Note:** the owner confirmed "Active" without reporting the card's commit; identity rests on the server's own report.
