@@ -5,7 +5,8 @@
       "server/tests/arch_inv10_startup_options.test.js",
       "server/tests/gate3b_usd_tiered_pricing.test.js",
       "server/tests/cicd03_deployment_info.test.js",
-      "server/tests/cicd04_staging_backup_target.test.js"
+      "server/tests/cicd04_staging_backup_target.test.js",
+      "server/tests/arch_inv11_allocation.test.js"
     ],
     "db": {
       "reason": "Connects to PostgreSQL. Phase 2 runs these, in this order, against a disposable chitrakala_scratch_* database built from repository files (.github/ci/db/schema-build.json), once for every profile, under .github/ci/db-safety-guard.cjs.",
@@ -31,7 +32,8 @@
         "server/tests/gate3c_launch_decisions.test.js",
         "server/tests/gate3g_final_remediation.test.js",
         "server/tests/gate3i_first_shipment_report.test.js",
-        "server/tests/cicd03_deployment_endpoints.test.js"
+        "server/tests/cicd03_deployment_endpoints.test.js",
+        "server/tests/arch_inv11_invoicing.test.js"
       ]
     },
     "dbExcluded": {
@@ -50,7 +52,8 @@
       "src/__tests__/gate3dImageAndGeo.test.js",
       "src/__tests__/gate3eAdminAvailability.test.js",
       "src/__tests__/gate3fPhysicalInventoryScreen.test.js",
-      "src/__tests__/gate3hFinalRemediation.test.js"
+      "src/__tests__/gate3hFinalRemediation.test.js",
+      "src/__tests__/archInv11Invoicing.test.js"
     ]
   },
   "browser": {
@@ -66,6 +69,7 @@
         "e2e/tests/p0_shipment_to_sale.test.js",
         "e2e/tests/p0_b1_historical_arrival.test.js",
         "e2e/tests/c_orders.test.js",
+        "e2e/tests/inv11_invoicing.test.js",
         "e2e/tests/z_login_limit.test.js"
       ]
     },

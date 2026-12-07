@@ -1,0 +1,317 @@
+import React, { useState, useEffect } from 'react';
+import { invoicingAPI } from '../../services/api';
+import {
+  CATEGORY_LABELS, TREATMENT_LABELS, METHOD_LABELS, STATE_LABELS, money, moneyMap, perSet, perSetMap, dateTime, trimDecimals, useAction, saveBlob,
+} from './invoicingUtils';
+import { Amounts, Field, Notices, Table, WarningList } from './shared';
+
+const EMPTY_EXPENSE = { category: 'FREIGHT', description: '', amount: '', currency: 'INR', treatment: 'UNCONFIRMED', inr_per_usd: '', payment_date: '', paid_by: '', reference: '' };
+
+const ExpenseForm = ({ shipmentId, expense, onDone, onCancel }) => {
+  const action = useAction();
+  const [form, setForm] = useState(() => (expense ? trimDecimals(expense, 'inr_per_usd') : EMPTY_EXPENSE));
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const supplier = form.category === 'SUPPLIER_PURCHASE';
+  const save = async (confirmDuplicate) => {
+    const body = { ...form, confirm_duplicate: confirmDuplicate };
+    const done = await action.run(() => (expense ? invoicingAPI.updateExpense(expense.id, body) : invoicingAPI.addExpense(shipmentId, body)));
+    if (!done) return;
+    setForm(EMPTY_EXPENSE);
+    onDone(expense ? 'Expense updated.' : 'Expense recorded.');
+  };
+  return (
+    <form className="sinv-box" onSubmit={(e) => { e.preventDefault(); save(false); }} data-testid="sinv-expense-form">
+      <h4 className="sinv-subtitle">{expense ? `Edit expense: ${CATEGORY_LABELS[expense.category]}` : 'Record a payment'}</h4>
+      <Notices action={action} />
+      {action.error?.code === 'DUPLICATE_EXPENSE' && (
+        <button type="button" className="btn-secondary" onClick={() => save(true)}>It was really paid twice: record it</button>
+      )}
+      <div className="sinv-grid">
+        <Field label="Type">
+          <select className="asd-select" value={form.category} onChange={set('category')}>
+            {Object.entries(CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <Field label="Amount"><input className="asd-input" inputMode="decimal" value={form.amount} onChange={set('amount')} /></Field>
+        <Field label="Currency paid">
+          <select className="asd-select" value={form.currency} onChange={set('currency')}>
+            <option value="INR">INR</option>
+            <option value="USD">USD</option>
+          </select>
+        </Field>
+        {!supplier && (
+          <Field label="Is it already inside the supplier's price?">
+            <select className="asd-select" value={form.treatment} onChange={set('treatment')}>
+              {Object.entries(TREATMENT_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label="Exchange rate used (INR for 1 USD)" hint="Optional. Needed only for the USD view.">
+          <input className="asd-input" inputMode="decimal" value={form.inr_per_usd ?? ''} onChange={set('inr_per_usd')} />
+        </Field>
+        <Field label="Payment date (if known)"><input className="asd-input" type="date" value={form.payment_date ?? ''} onChange={set('payment_date')} /></Field>
+        <Field label="Paid by"><input className="asd-input" maxLength={255} value={form.paid_by ?? ''} onChange={set('paid_by')} /></Field>
+        <Field label="Receipt / reference number"><input className="asd-input" maxLength={255} value={form.reference ?? ''} onChange={set('reference')} /></Field>
+        <Field label="Description" wide><input className="asd-input" maxLength={500} value={form.description ?? ''} onChange={set('description')} /></Field>
+      </div>
+      <div className="sinv-actions">
+        <button type="submit" className="btn-primary" disabled={action.busy}>{action.busy ? 'Saving…' : expense ? 'Save changes' : 'Record expense'}</button>
+        {onCancel && <button type="button" className="btn-secondary" onClick={onCancel}>Close</button>}
+      </div>
+    </form>
+  );
+};
+
+// 4. Money actually paid, kept in its original currency.
+export function ExpensesSection({ shipmentId, view, refresh }) {
+  const action = useAction();
+  const [editing, setEditing] = useState(null);
+  const [voiding, setVoiding] = useState(null);
+  const [reason, setReason] = useState('');
+  const done = () => { setEditing(null); setVoiding(null); setReason(''); refresh(); };
+
+  const attach = async (expense, file) => {
+    if (!file) return;
+    if (await action.run(() => invoicingAPI.addReceipt(expense.id, file), 'Receipt attached.')) refresh();
+  };
+  const download = (d) => action.run(async () => saveBlob(await invoicingAPI.getDocument(d.id), d.filename));
+  const voidIt = async () => {
+    if (await action.run(() => invoicingAPI.voidExpense(voiding.id, { version: voiding.version, reason }), 'Expense voided.')) done();
+  };
+
+  return (
+    <>
+      <p className="sinv-note">Expenses are kept apart from the invoice. They never change website prices.</p>
+      <Notices action={action} />
+      {view.expenses.length === 0 ? <p className="asd-empty">No payments recorded yet.</p> : (
+        <Table head={['Type', 'Amount', 'Status', 'Paid', 'Reference', 'Receipts', 'Actions']}>
+          {view.expenses.map((e) => (
+            <tr key={e.id} className={e.status === 'VOID' ? 'sinv-void-row' : ''}>
+              <td>{CATEGORY_LABELS[e.category]}{e.description ? <div className="sinv-muted">{e.description}</div> : null}</td>
+              <td className="sinv-nowrap">{money(e.amount, e.currency)}</td>
+              <td>
+                <span className={`sinv-badge sinv-badge--${e.state.toLowerCase()}`}>{STATE_LABELS[e.state]}</span>
+                {e.state_reasons.length > 0 && <div className="sinv-muted">Because {e.state_reasons.join('; ')}.</div>}
+                {e.state === 'PARTIAL' && <div className="sinv-muted">{money(e.unallocated, e.currency)} not allocated.</div>}
+                {e.status === 'VOID' && <div className="sinv-muted">{e.void_reason}</div>}
+              </td>
+              <td>{e.payment_date || '—'}{e.paid_by ? <div className="sinv-muted">{e.paid_by}</div> : null}</td>
+              <td>{e.reference || '—'}</td>
+              <td>
+                {e.documents.map((d) => <button key={d.id} type="button" className="sinv-link" onClick={() => download(d)}>{d.filename}</button>)}
+                {e.status === 'ACTIVE' && (
+                  <label className="sinv-link">
+                    Attach file
+                    <input type="file" className="sinv-hidden-file" accept="application/pdf,image/png,image/jpeg" onChange={(ev) => attach(e, ev.target.files[0])} />
+                  </label>
+                )}
+              </td>
+              <td>
+                {e.status === 'ACTIVE' && (
+                  <div className="sinv-actions">
+                    <button type="button" className="sinv-link" onClick={() => { setEditing(e); setVoiding(null); }}>Edit</button>
+                    <button type="button" className="sinv-link sinv-link--danger" onClick={() => { setVoiding(e); setEditing(null); }}>Void</button>
+                  </div>
+                )}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {voiding && (
+        <div className="sinv-box sinv-box--danger">
+          <h4 className="sinv-subtitle">Void {CATEGORY_LABELS[voiding.category]} {money(voiding.amount, voiding.currency)}</h4>
+          <p className="sinv-note">The record stays in the history and is no longer counted.</p>
+          <Field label="Reason (required)" wide><input className="asd-input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+          <div className="sinv-actions">
+            <button type="button" className="btn-primary" disabled={action.busy || !reason.trim()} onClick={voidIt}>Void expense</button>
+            <button type="button" className="btn-secondary" onClick={() => setVoiding(null)}>Keep it</button>
+          </div>
+        </div>
+      )}
+      {editing
+        ? <ExpenseForm key={editing.id} shipmentId={shipmentId} expense={editing} onDone={done} onCancel={() => setEditing(null)} />
+        : <ExpenseForm shipmentId={shipmentId} onDone={done} />}
+    </>
+  );
+}
+
+// 5. Share one expense over the artworks. Preview first; saving keeps the earlier allocation as history.
+export function AllocationSection({ view, refresh }) {
+  const action = useAction();
+  const eligible = view.expenses.filter((e) => e.status === 'ACTIVE' && e.category !== 'SUPPLIER_PURCHASE' && e.treatment === 'SEPARATE');
+  const [expenseId, setExpenseId] = useState('');
+  const [method, setMethod] = useState('PIECES');
+  const [excluded, setExcluded] = useState({});
+  const [amounts, setAmounts] = useState({});
+  const [preview, setPreview] = useState(null);
+  const [reason, setReason] = useState('');
+  const [history, setHistory] = useState(null);
+  const expense = eligible.find((e) => String(e.id) === String(expenseId)) || null;
+
+  // Anything that changes the inputs makes the preview obsolete.
+  useEffect(() => { setPreview(null); }, [expenseId, method, excluded, amounts, view]);
+
+  const choose = (id) => {
+    setExpenseId(id);
+    const e = eligible.find((x) => String(x.id) === String(id));
+    setMethod(e?.allocation?.method || 'PIECES');
+    setExcluded({});
+    setAmounts({});
+    setReason('');
+    setHistory(null);
+    action.clear();
+  };
+  const request = () => {
+    const included = view.lines.filter((l) => !excluded[l.shipment_item_id]).map((l) => l.shipment_item_id);
+    const entered = Object.fromEntries(Object.entries(amounts).filter(([id, v]) => String(v).trim() !== '' && !excluded[id]));
+    return { method, item_ids: included.length === view.lines.length ? undefined : included, [method === 'MANUAL' ? 'manual' : 'overrides']: entered };
+  };
+  const runPreview = async () => {
+    const result = await action.run(() => invoicingAPI.previewAllocation(expense.id, request()));
+    if (result) setPreview(result);
+  };
+  const save = async () => {
+    const done = await action.run(() => invoicingAPI.saveAllocation(expense.id, {
+      ...request(),
+      expense_version: expense.version,
+      expected_run_no: expense.allocation?.run_no ?? null,
+      expected: Object.fromEntries(preview.lines.map((l) => [l.shipment_item_id, l.amount])),
+      reason: reason || undefined,
+    }), 'Allocation saved.');
+    if (!done) return;
+    setReason('');
+    setAmounts({});
+    setHistory(null);
+    refresh();
+  };
+  const showHistory = async () => {
+    const result = await action.run(() => invoicingAPI.getAllocationHistory(expense.id));
+    if (result) setHistory(result);
+  };
+
+  if (!eligible.length) {
+    return <p className="asd-empty">There is nothing to allocate. Only expenses recorded as “Paid separately” are shared over the artworks.</p>;
+  }
+  return (
+    <>
+      <Notices action={action} />
+      <div className="sinv-grid">
+        <Field label="Expense to allocate" wide>
+          <select className="asd-select" value={expenseId} onChange={(e) => choose(e.target.value)}>
+            <option value="">Choose an expense…</option>
+            {eligible.map((e) => <option key={e.id} value={e.id}>{CATEGORY_LABELS[e.category]} — {money(e.amount, e.currency)} — {STATE_LABELS[e.state]}</option>)}
+          </select>
+        </Field>
+        <Field label="Method">
+          <select className="asd-select" value={method} onChange={(e) => { setMethod(e.target.value); setAmounts({}); }} disabled={!expense}>
+            {Object.entries(METHOD_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+      </div>
+      {expense && (
+        <>
+          {expense.allocation && (
+            <p className="sinv-note">
+              Current allocation: {METHOD_LABELS[expense.allocation.method].toLowerCase()}, {money(expense.allocation.allocated_amount, expense.currency)} of {money(expense.amount, expense.currency)}, saved {dateTime(expense.allocation.created_at)}.{' '}
+              <button type="button" className="sinv-link" onClick={showHistory}>Show earlier allocations</button>
+            </p>
+          )}
+          <Table head={['Apply to', 'Artwork', 'Sets', 'Pieces per set', method === 'MANUAL' ? 'Amount' : 'Fixed amount (optional)']}>
+            {view.lines.map((l) => (
+              <tr key={l.shipment_item_id}>
+                <td className="asd-td-center">
+                  <input type="checkbox" aria-label={`Apply to ${l.title}`} checked={!excluded[l.shipment_item_id]} onChange={(e) => setExcluded((x) => ({ ...x, [l.shipment_item_id]: !e.target.checked }))} />
+                </td>
+                <td>{l.title}{l.size_label ? ` (${l.size_label})` : ''}</td>
+                <td className="asd-td-center">{l.quantity}</td>
+                <td className="asd-td-center">{l.components_per_set || '—'}</td>
+                <td>
+                  <input className="asd-input sinv-amount" inputMode="decimal" aria-label={`Amount for ${l.title}`} disabled={!!excluded[l.shipment_item_id]}
+                    value={amounts[l.shipment_item_id] ?? ''} onChange={(e) => setAmounts((x) => ({ ...x, [l.shipment_item_id]: e.target.value }))} />
+                </td>
+              </tr>
+            ))}
+          </Table>
+          <button type="button" className="btn-secondary" onClick={runPreview} disabled={action.busy}>Preview allocation</button>
+        </>
+      )}
+      {preview && !preview.ok && <WarningList title="This method cannot be used yet" items={preview.errors} tone="block" />}
+      {preview && preview.ok && (
+        <div className="sinv-box" data-testid="sinv-allocation-preview">
+          <h4 className="sinv-subtitle">Preview — nothing is saved yet</h4>
+          <Table head={['Artwork', method === 'WEIGHT' ? 'Basis (grams)' : method === 'VALUE' ? 'Basis (value)' : 'Basis', 'Line amount', 'Per artwork / set']}>
+            {preview.lines.map((l) => (
+              <tr key={l.shipment_item_id}>
+                <td>{l.title}{l.size_label ? ` (${l.size_label})` : ''}</td>
+                <td>{l.is_override ? 'Fixed by hand' : l.basis ?? '—'}</td>
+                <td className="sinv-nowrap">{money(l.amount, preview.currency)}</td>
+                <td>{perSet(l.per_set, preview.currency)}</td>
+              </tr>
+            ))}
+          </Table>
+          <p className="sinv-total">
+            Allocated <strong>{money(preview.allocated_amount, preview.currency)}</strong> of <strong>{money(preview.expense_amount, preview.currency)}</strong>
+            {preview.unallocated_amount !== '0.00' && <span className="sinv-missing"> — {money(preview.unallocated_amount, preview.currency)} stays unallocated</span>}
+          </p>
+          {expense.allocation && <Field label="Reason for changing the allocation (required)" wide><input className="asd-input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>}
+          <button type="button" className="btn-primary" onClick={save} disabled={action.busy || (!!expense.allocation && !reason.trim())}>Save this allocation</button>
+        </div>
+      )}
+      {history && (
+        <Table head={['Version', 'Method', 'Allocated', 'Reason', 'Saved']}>
+          {history.map((r) => (
+            <tr key={r.id}>
+              <td>{r.run_no}{r.is_current ? ' (current)' : ''}</td>
+              <td>{METHOD_LABELS[r.method]}</td>
+              <td className="sinv-nowrap">{money(r.allocated_amount, r.currency)} of {money(r.expense_amount, r.currency)}</td>
+              <td>{r.reason || '—'}</td>
+              <td>{dateTime(r.created_at)} · {r.created_by}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </>
+  );
+}
+
+// 6. What each saleable artwork / set cost to land. Internal valuation only.
+export function LandedCostSection({ view }) {
+  const { summary } = view;
+  return (
+    <>
+      <p className="sinv-total">
+        <span className={`sinv-badge sinv-badge--${summary.status.toLowerCase()}`}>{summary.status === 'RECONCILED' ? 'Reconciled' : 'Incomplete'}</span>{' '}
+        Landed total: <strong>{moneyMap(summary.totals.landed)}</strong>
+        {summary.totals.landed_usd !== null && <> · in USD: <strong>{money(summary.totals.landed_usd, 'USD')}</strong></>}
+      </p>
+      <p className="sinv-note">For internal valuation only. Website prices are not changed.</p>
+      <WarningList title="Check these before relying on the figures" items={summary.warnings} />
+      {summary.lines.length > 0 && (
+        <Table head={['Artwork', 'Sets', 'Purchase per set', 'Freight per set', 'Other per set', 'Landed per set', 'Line total', 'Per set in USD']}>
+          {summary.lines.map((l) => (
+            <tr key={l.shipment_item_id}>
+              <td>{l.title}{l.size_label ? ` (${l.size_label})` : ''}</td>
+              <td className="asd-td-center">{l.quantity}</td>
+              <td className="sinv-nowrap">{l.purchase_unit_cost === null ? <span className="sinv-missing">Missing</span> : money(l.purchase_unit_cost, l.purchase_currency)}</td>
+              <td><Amounts text={perSetMap(l.per_set.freight)} /></td>
+              <td><Amounts text={perSetMap(l.per_set.other)} /></td>
+              <td><strong><Amounts text={l.complete ? perSetMap(l.per_set.total) : 'Incomplete'} /></strong></td>
+              <td><Amounts text={moneyMap(l.line_total)} /></td>
+              <td><Amounts text={perSet(l.per_set_usd, 'USD')} /></td>
+            </tr>
+          ))}
+          <tr className="sinv-total-row">
+            <td colSpan={2}>Shipment total</td>
+            <td><Amounts text={moneyMap(summary.totals.purchase)} /></td>
+            <td><Amounts text={moneyMap(summary.totals.freight)} /></td>
+            <td><Amounts text={moneyMap(summary.totals.other)} /></td>
+            <td />
+            <td><strong><Amounts text={moneyMap(summary.totals.landed)} /></strong></td>
+            <td />
+          </tr>
+        </Table>
+      )}
+    </>
+  );
+}

@@ -85,6 +85,23 @@
         "UPDATE x2"
       ],
       "note": "One-off staging correction (usd_multiplier and category order). Never run by CI, never for production."
+    },
+    {
+      "file": "server/dbMigration/migrate_arch_inv11_invoicing.sql",
+      "sha256": "ca29c9c252fd61c4d205980e05cb3db6b6ae75cc5dcbff089e4f5db4fa361194",
+      "operations": [
+        "ON DELETE CASCADE x1"
+      ],
+      "note": "ARCH-INV-11. shipment_line_details.shipment_item_id cascades: removing a line from a DRAFT shipment (existing behaviour) also removes its packing and cost attributes, which describe nothing without the line. Nothing else cascades; every change is kept in the append-only audit table."
+    },
+    {
+      "file": "server/dbMigration/rollback_arch_inv11_invoicing.sql",
+      "sha256": "4f52cfb4cc4cc3308b67c822fdf4e918f36a04b43cc8567fa0075446ca054505",
+      "operations": [
+        "DROP FUNCTION x3",
+        "DROP TABLE x11"
+      ],
+      "note": "ARCH-INV-11 rollback: drops only the objects that migration created, so all invoices, documents, expenses and allocations recorded since would be lost. Only after an explicit rollback decision and a verified backup. CI runs it only on disposable databases."
     }
   ]
 }

@@ -24,6 +24,7 @@ const { calculateUsdPrice, getPriceForCountry, isInrPriceUnchanged } = require('
 const { maybeGenerateSku } = require('./skuUtils');
 const { classifyPublicAvailability } = require('./publicAvailability');
 const { normalizeCountryCode, computeUnitQuote, lineTotal, requestQuote } = require('./quotePricing');
+const { registerInvoicingRoutes } = require('./invoicing/routes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -2777,6 +2778,9 @@ app.delete('/api/admin/shipments/:id/items/:item_id', authenticateToken, async (
     res.status(500).json({ error: 'Failed to remove shipment item' });
   }
 });
+
+// ARCH-INV-11: shipment-linked supplier invoices and landed cost (admin only; answers 503 until its migration is applied).
+registerInvoicingRoutes(app, { authenticateToken, pool, multer });
 
 // 404 handler
 app.use((req, res) => {
