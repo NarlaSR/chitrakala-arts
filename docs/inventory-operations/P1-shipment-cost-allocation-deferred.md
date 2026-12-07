@@ -1,5 +1,7 @@
 # P1 (deferred) — actual shipment cost, landed cost and margin reporting
 
+> **Update 2026-12-07:** cost allocation and landed cost (P1a, P1b and the weight method from P2) are implemented under ARCH-INV-11 on a local branch, not deployed. Margin reporting and suggested prices remain deferred. See [ARCH-INV-11-implementation-tracker.md](ARCH-INV-11-implementation-tracker.md). The text below is the 2026-11-30 record.
+
 **Status: DEFERRED. Not implemented, no migration written, not part of the ARCH-INV-10 release.** Source of the business rules: `docs/CHITRAKALA_SHIPMENT_COST_AND_PRODUCTION_MIGRATION_STRATEGY.md` (owner, 2026-11-30). This page records the intended design so nothing is lost; any implementation and production migration need a **separate release authorisation**, after the first shipment is reconciled and the core operations are live.
 
 ## Rules that already bind the current release
