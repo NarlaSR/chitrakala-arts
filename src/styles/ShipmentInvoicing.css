@@ -1,0 +1,154 @@
+/* ARCH-INV-11: Invoices and landed cost on Shipment Details. All classes are prefixed sinv- */
+
+.sinv-root { min-width: 0; }
+.sinv-root * { box-sizing: border-box; }
+/* ArtDetails.css styles .btn-primary / .btn-secondary globally with flex: 1; buttons here keep their own size. */
+.sinv-root .btn-primary, .sinv-root .btn-secondary {
+  flex: 0 0 auto;
+  padding: 0.6rem 1.2rem;
+  font-size: 0.9rem;
+  max-width: 100%;
+}
+.sinv-root .btn-primary:disabled, .sinv-root .btn-secondary:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+
+.sinv-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.sinv-summary > div {
+  border: 1px solid var(--border-color, #e5e5e5);
+  border-radius: 6px;
+  padding: 0.65rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.sinv-summary-value { font-size: 1.1rem; font-weight: 700; color: var(--text-dark, #2c2c2c); overflow-wrap: anywhere; }
+
+.sinv-section { border-top: 1px solid var(--border-color, #e5e5e5); }
+.sinv-section-head {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: none;
+  border: none;
+  padding: 0.8rem 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-align: left;
+  color: var(--text-dark, #2c2c2c);
+  cursor: pointer;
+}
+.sinv-section-head[aria-expanded="true"] { color: var(--primary-color, #8b4513); }
+.sinv-section-body { padding-bottom: 1.25rem; min-width: 0; }
+
+.sinv-box {
+  border: 1px solid var(--border-color, #e5e5e5);
+  border-radius: 6px;
+  padding: 1rem;
+  margin: 0.75rem 0;
+  min-width: 0;
+}
+.sinv-box--confirm { border-color: #d97706; background: #fffbeb; }
+.sinv-box--danger { border-color: #ef4444; background: #fef2f2; }
+
+.sinv-subtitle { margin: 0 0 0.75rem; font-size: 0.95rem; color: var(--text-dark, #2c2c2c); overflow-wrap: anywhere; }
+h5.sinv-subtitle { margin-top: 1.1rem; }
+
+.sinv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+  align-items: start;
+}
+.sinv-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.sinv-field--wide { grid-column: 1 / -1; }
+.sinv-field .asd-input, .sinv-field .asd-select { width: 100%; }
+.sinv-field input[type="file"] { max-width: 100%; }
+.sinv-label { font-size: 0.8rem; font-weight: 600; color: var(--text-dark, #2c2c2c); }
+.sinv-hint { font-size: 0.76rem; color: var(--text-light, #666); }
+.sinv-pair { display: flex; gap: 0.4rem; min-width: 0; }
+.sinv-field .sinv-pair .asd-input { flex: 1; width: auto; }
+.sinv-field .sinv-pair .asd-select { width: auto; }
+
+.sinv-note { font-size: 0.85rem; color: var(--text-light, #666); margin: 0 0 0.75rem; }
+.sinv-muted { display: block; font-size: 0.78rem; font-weight: 400; color: var(--text-light, #666); overflow-wrap: anywhere; }
+.sinv-subtitle .sinv-muted, .sinv-party summary .sinv-muted { display: inline; }
+.sinv-missing { color: #b45309; font-weight: 600; }
+.sinv-total { font-size: 0.95rem; margin: 0.75rem 0; overflow-wrap: anywhere; }
+.sinv-grand { font-size: 1.15rem; }
+.sinv-amount-text { padding: 0.5rem 0; font-weight: 700; overflow-wrap: anywhere; }
+.sinv-amount { width: 9rem; max-width: 100%; }
+.sinv-nowrap { white-space: nowrap; }
+
+.sinv-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0.5rem 0; min-width: 0; }
+.sinv-grow { flex: 1 1 220px; }
+.sinv-link {
+  background: none;
+  border: none;
+  padding: 0.1rem 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--primary-color, #8b4513);
+  text-decoration: underline;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.sinv-link--danger { color: #991b1b; }
+.sinv-link:focus-within { outline: 2px solid var(--primary-color, #8b4513); }
+/* The visually hidden file input stays inside its label; otherwise it escapes the table's scroll box and widens the page. */
+label.sinv-link { position: relative; display: inline-block; }
+.sinv-hidden-file { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; }
+
+.sinv-warnings { border-radius: 6px; padding: 0.65rem 0.9rem; margin: 0.6rem 0; font-size: 0.86rem; }
+.sinv-warnings ul { margin: 0.35rem 0 0; padding-left: 1.1rem; }
+.sinv-warnings--warn { background: #fef3c7; color: #713f12; }
+.sinv-warnings--block { background: #fee2e2; color: #991b1b; }
+
+.sinv-badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #334155;
+}
+.sinv-badge--issued, .sinv-badge--allocated, .sinv-badge--reconciled, .sinv-badge--complete { background: #dcfce7; color: #166534; }
+.sinv-badge--exception { background: #fee2e2; color: #991b1b; }
+.sinv-badge--draft, .sinv-badge--partial, .sinv-badge--stale, .sinv-badge--incomplete, .sinv-badge--not_allocated, .sinv-badge--unconfirmed { background: #fef3c7; color: #92400e; }
+.sinv-badge--void { background: #fee2e2; color: #991b1b; }
+
+/* Compact cells, wrapping headings: the eight-column landed cost table fits the card on a desktop screen. */
+.sinv-root .sinv-table th { white-space: normal; padding: 0.55rem 0.6rem; vertical-align: bottom; }
+.sinv-root .sinv-table td { vertical-align: top; padding: 0.55rem 0.6rem; }
+/* In a table the box scrolls sideways, so action words are never broken apart (file names may still wrap). */
+.sinv-table .sinv-actions { flex-wrap: nowrap; margin: 0; }
+.sinv-table .sinv-actions .sinv-link, .sinv-table label.sinv-link { white-space: nowrap; }
+.sinv-total strong { display: inline-block; }
+.sinv-void-row td { color: var(--text-light, #888); text-decoration: line-through; }
+.sinv-void-row td:nth-child(3) { text-decoration: none; }
+.sinv-total-row td { font-weight: 600; background: #f8f5f0; }
+
+.sinv-party { border: 1px solid var(--border-color, #e5e5e5); border-radius: 6px; padding: 0.55rem 0.8rem; margin: 0.5rem 0; min-width: 0; }
+.sinv-party summary { cursor: pointer; font-size: 0.88rem; font-weight: 600; overflow-wrap: anywhere; }
+.sinv-party[open] summary { margin-bottom: 0.75rem; }
+
+.sinv-line { border: 1px solid var(--border-color, #e5e5e5); border-radius: 6px; padding: 0.75rem; margin-bottom: 0.6rem; }
+.sinv-line--unresolved { border-color: #d97706; background: #fffbeb; }
+
+.sinv-ack { display: flex; gap: 0.5rem; align-items: flex-start; font-size: 0.88rem; margin-bottom: 0.4rem; }
+.sinv-preview-frame { width: 100%; height: 70vh; border: 1px solid var(--border-color, #e5e5e5); }
+
+@media (max-width: 600px) {
+  .asd-card.sinv-root { padding: 1rem 0.85rem; }
+  .sinv-box { padding: 0.75rem; }
+  .sinv-table td:first-child { min-width: 8.5rem; }
+  .sinv-table .sinv-actions { flex-direction: column; align-items: flex-start; }
+}

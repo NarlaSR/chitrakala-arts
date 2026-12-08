@@ -333,4 +333,43 @@ export const inventoryAPI = {
   },
 };
 
+// ARCH-INV-11: shipment-linked supplier invoices, expenses and landed cost (admin only).
+const data = (request) => request.then((response) => response.data);
+const multipart = { headers: { 'Content-Type': 'multipart/form-data' } };
+
+export const invoicingAPI = {
+  getCosting: (shipmentId) => data(api.get(`/admin/shipments/${shipmentId}/costing`)),
+  saveCostingSettings: (shipmentId, body) => data(api.put(`/admin/shipments/${shipmentId}/costing/settings`, body)),
+  saveLine: (shipmentId, itemId, body) => data(api.put(`/admin/shipments/${shipmentId}/costing/lines/${itemId}`, body)),
+
+  addExpense: (shipmentId, body) => data(api.post(`/admin/shipments/${shipmentId}/expenses`, body)),
+  updateExpense: (expenseId, body) => data(api.put(`/admin/expenses/${expenseId}`, body)),
+  voidExpense: (expenseId, body) => data(api.post(`/admin/expenses/${expenseId}/void`, body)),
+  previewAllocation: (expenseId, body) => data(api.post(`/admin/expenses/${expenseId}/allocation/preview`, body)),
+  saveAllocation: (expenseId, body) => data(api.post(`/admin/expenses/${expenseId}/allocation`, body)),
+  getAllocationHistory: (expenseId) => data(api.get(`/admin/expenses/${expenseId}/allocation/history`)),
+  addReceipt: (expenseId, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return data(api.post(`/admin/expenses/${expenseId}/documents`, form, multipart));
+  },
+
+  listInvoices: (shipmentId) => data(api.get(`/admin/shipments/${shipmentId}/invoices`)),
+  createDraft: (shipmentId, body) => data(api.post(`/admin/shipments/${shipmentId}/invoices`, body)),
+  attachExternal: (shipmentId, form) => data(api.post(`/admin/shipments/${shipmentId}/invoices/external`, form, multipart)),
+  getInvoice: (invoiceId) => data(api.get(`/admin/invoices/${invoiceId}`)),
+  saveDraft: (invoiceId, body) => data(api.put(`/admin/invoices/${invoiceId}`, body)),
+  issue: (invoiceId, body) => data(api.post(`/admin/invoices/${invoiceId}/issue`, body)),
+  revise: (invoiceId, body) => data(api.post(`/admin/invoices/${invoiceId}/revise`, body)),
+  voidInvoice: (invoiceId, body) => data(api.post(`/admin/invoices/${invoiceId}/void`, body)),
+  getAudit: (shipmentId) => data(api.get(`/admin/shipments/${shipmentId}/invoice-audit`)),
+
+  // Files are fetched with the admin token and handed to the browser as blobs; there are no public file links.
+  getInvoicePdf: (invoiceId) => data(api.get(`/admin/invoices/${invoiceId}/preview.pdf`, { responseType: 'blob' })),
+  getDocument: (documentId) => data(api.get(`/admin/documents/${documentId}/download`, { responseType: 'blob' })),
+
+  getBusinessDetails: () => data(api.get('/admin/invoice-settings')),
+  saveBusinessDetails: (body) => data(api.put('/admin/invoice-settings', body)),
+};
+
 export default api;

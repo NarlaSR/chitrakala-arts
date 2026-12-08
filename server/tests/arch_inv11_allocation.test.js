@@ -1,0 +1,372 @@
+'use strict';
+// ARCH-INV-11: money, allocation and landed-cost calculations (pure, no database). All figures are synthetic.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { toMinor, fromMinor, toUsdMinor, toRate } = require('../invoicing/money');
+const { allocate, distribute, perSetSplit } = require('../invoicing/allocation');
+const { computeLandedCost, engineLines, componentsBasis } = require('../invoicing/landedCost');
+const M = require('../invoicing/invoiceModel');
+const { renderInvoicePdf } = require('../invoicing/pdf');
+
+// A mixed shipment: a 2-piece set, a 3-piece set, a single piece, and two sets of a 4-piece artwork.
+const line = (id, quantity, pieces, extra = {}) => ({
+  shipment_item_id: id, title: `Line ${id}`, sku: `SYN-${id}`, size_label: null, quantity,
+  components_per_set: pieces, packed_weight: null, weight_unit: null, purchase_unit_cost: null,
+  incomplete_sets: 0, missing_components: 0, ...extra,
+});
+const MIXED = () => [
+  line(1, 1, 2, { packed_weight: '1.500', weight_unit: 'kg', purchase_unit_cost: '1000.00' }),
+  line(2, 1, 3, { packed_weight: '500.000', weight_unit: 'g', purchase_unit_cost: '3000.00' }),
+  line(3, 1, 1, { packed_weight: '1.000', weight_unit: 'kg', purchase_unit_cost: '500.00' }),
+  line(4, 2, 4, { packed_weight: '2.000', weight_unit: 'kg', purchase_unit_cost: '750.00' }),
+];
+const amounts = (r) => r.lines.map((l) => l.amountMinor);
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+const run = (method, amount = '1000.00', extra = {}) => allocate({ amountMinor: toMinor(amount), method, lines: engineLines(MIXED()), ...extra });
+
+test('money: exact minor units; more than two decimals, negatives and text are refused', () => {
+  assert.equal(toMinor('1234.5'), 123450);
+  assert.equal(toMinor('0.07'), 7);
+  assert.equal(toMinor(12.34), 1234);
+  assert.equal(toMinor('12.340'), 1234);
+  assert.equal(toMinor('12.345'), null);
+  assert.equal(toMinor('-1'), null);
+  assert.equal(toMinor('1,000'), null);
+  assert.equal(toMinor(''), null);
+  assert.equal(toMinor(null), null);
+  assert.equal(fromMinor(123450), '1234.50');
+  assert.equal(fromMinor(7), '0.07');
+});
+
+test('money: conversion to USD needs an explicit rate and rounds half up', () => {
+  assert.equal(toUsdMinor(100000, 'INR', null), null);
+  assert.equal(toUsdMinor(100000, 'INR', '0'), null);
+  assert.equal(toRate('83.1234567'), null);
+  assert.equal(toUsdMinor(100000, 'INR', '80'), 1250);
+  assert.equal(toUsdMinor(100, 'INR', '80'), 1); // 1.25 cents -> 1
+  assert.equal(toUsdMinor(120, 'INR', '80'), 2); // 1.50 cents -> 2
+  assert.equal(toUsdMinor(5000, 'USD', null), 5000);
+});
+
+test('distribute: always adds up exactly, with a deterministic remainder', () => {
+  assert.deepEqual(distribute(100, [1n, 1n, 1n]), [34, 33, 33]);
+  assert.deepEqual(distribute(2, [1n, 1n, 1n]), [1, 1, 0]);
+  for (const total of [1, 99, 100001, 6000001]) {
+    assert.equal(sum(distribute(total, [2n, 3n, 1n, 8n])), total);
+  }
+  assert.deepEqual(perSetSplit(10000, 3), [{ amountMinor: 3334, sets: 1 }, { amountMinor: 3333, sets: 2 }]);
+  assert.deepEqual(perSetSplit(9000, 3), [{ amountMinor: 3000, sets: 3 }]);
+});
+
+test('physical pieces: 2 + 3 + 1 + (2 sets x 4) = 14 pieces', () => {
+  const r = run('PIECES', '1400.00');
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.lines.map((l) => l.basis), [2, 3, 1, 8]);
+  assert.deepEqual(amounts(r), [20000, 30000, 10000, 80000]);
+  assert.equal(r.unallocatedMinor, 0);
+});
+
+test('physical pieces: a line without a recorded piece count blocks the method (never assumed to be 1)', () => {
+  const lines = MIXED();
+  lines[2].components_per_set = null;
+  const r = allocate({ amountMinor: 100000, method: 'PIECES', lines: engineLines(lines) });
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0].code, 'MISSING_COMPONENTS');
+  assert.deepEqual(r.errors[0].itemIds, [3]);
+});
+
+test('weight: units are converted, and one missing weight blocks the whole allocation', () => {
+  const r = run('WEIGHT', '1000.00');
+  assert.deepEqual(r.lines.map((l) => l.basis), [1500, 500, 1000, 2000]); // grams
+  assert.deepEqual(amounts(r), [30000, 10000, 20000, 40000]);
+  const lines = MIXED();
+  lines[1].packed_weight = null;
+  const bad = allocate({ amountMinor: 100000, method: 'WEIGHT', lines: engineLines(lines) });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.errors[0].code, 'MISSING_WEIGHT');
+  assert.deepEqual(bad.errors[0].itemIds, [2]);
+});
+
+test('weight: kg, g and lb compare on one scale', () => {
+  const lines = [line(1, 1, 1, { packed_weight: '1', weight_unit: 'lb' }), line(2, 1, 1, { packed_weight: '453.592', weight_unit: 'g' })];
+  const r = allocate({ amountMinor: 100000, method: 'WEIGHT', lines: engineLines(lines) });
+  assert.equal(sum(amounts(r)), 100000);
+  assert.ok(Math.abs(amounts(r)[0] - amounts(r)[1]) <= 1);
+});
+
+test('saleable units: a set counts once however many pieces it has', () => {
+  const r = run('UNITS', '1000.00');
+  assert.deepEqual(r.lines.map((l) => l.basis), [1, 1, 1, 2]);
+  assert.deepEqual(amounts(r), [20000, 20000, 20000, 40000]);
+});
+
+test('purchase value: in proportion to the line purchase totals; all values required', () => {
+  const r = run('VALUE', '600.00'); // 1000 / 3000 / 500 / 1500
+  assert.deepEqual(amounts(r), [10000, 30000, 5000, 15000]);
+  const lines = MIXED();
+  lines[0].purchase_unit_cost = null;
+  const bad = allocate({ amountMinor: 60000, method: 'VALUE', lines: engineLines(lines) });
+  assert.equal(bad.errors[0].code, 'MISSING_PURCHASE_VALUE');
+});
+
+test('manual: partial allocation is allowed and reported; over-allocation is refused', () => {
+  const partial = run('MANUAL', '1000.00', { manual: { 1: 30000, 3: 20000 } });
+  assert.equal(partial.ok, true);
+  assert.deepEqual(amounts(partial), [30000, 0, 20000, 0]);
+  assert.equal(partial.unallocatedMinor, 50000);
+  const over = run('MANUAL', '1000.00', { manual: { 1: 60000, 3: 50000 } });
+  assert.equal(over.errors[0].code, 'OVER_ALLOCATED');
+  assert.equal(run('MANUAL', '1000.00', { manual: { 99: 1 } }).errors[0].code, 'UNKNOWN_LINE');
+  assert.equal(run('MANUAL', '1000.00', { manual: { 1: -1 } }).errors[0].code, 'INVALID_AMOUNT');
+});
+
+test('override: one line is fixed by hand, the remainder follows the method', () => {
+  const r = run('UNITS', '1000.00', { overrides: { 2: 10000 } });
+  assert.deepEqual(amounts(r), [22500, 10000, 22500, 45000]);
+  assert.deepEqual(r.lines.map((l) => l.isOverride), [false, true, false, false]);
+});
+
+test('subset: an expense can apply to selected lines only', () => {
+  const r = run('UNITS', '300.00', { itemIds: [1, 4] });
+  assert.deepEqual(r.lines.map((l) => l.itemId), [1, 4]);
+  assert.deepEqual(amounts(r), [10000, 20000]);
+});
+
+test('rounding: every method reconciles to the exact amount', () => {
+  for (const method of ['PIECES', 'WEIGHT', 'UNITS', 'VALUE']) {
+    for (const amount of ['0.01', '100.00', '12345.67']) {
+      const r = run(method, amount);
+      assert.equal(sum(amounts(r)), toMinor(amount), `${method} ${amount}`);
+    }
+  }
+});
+
+// ---- landed cost -------------------------------------------------------------------------------------------------
+const savedRun = (lines, expense, method, extra = {}) => {
+  const r = allocate({ amountMinor: toMinor(expense.amount), method, lines: engineLines(lines), ...extra });
+  return {
+    method, expense_amount: expense.amount, currency: expense.currency, allocated_amount: fromMinor(r.allocatedMinor),
+    created_at: '2030-01-02T00:00:00Z',
+    lines: r.lines.map((x) => ({
+      shipment_item_id: x.itemId, quantity: lines.find((l) => l.shipment_item_id === x.itemId).quantity,
+      basis: x.basis, amount: fromMinor(x.amountMinor), is_override: x.isOverride,
+    })),
+  };
+};
+const expense = (id, category, amount, currency, extra = {}) => ({ id, category, amount, currency, treatment: 'SEPARATE', inr_per_usd: null, status: 'ACTIVE', allocation: null, ...extra });
+
+function reconciledCase() {
+  const lines = MIXED();
+  const freight = expense(1, 'FREIGHT', '1400.00', 'INR', { inr_per_usd: '80' });
+  freight.allocation = savedRun(lines, freight, 'PIECES');
+  const customs = expense(2, 'CUSTOMS_DUTY', '10.00', 'USD');
+  customs.allocation = savedRun(lines, customs, 'UNITS');
+  const paid = expense(3, 'SUPPLIER_PURCHASE', '6000.00', 'INR');
+  return { lines, costing: { purchase_currency: 'INR', purchase_inr_per_usd: '80', components_verified_basis: componentsBasis(lines) }, expenses: [freight, customs, paid] };
+}
+
+test('landed cost: purchase + allocated expenses, per currency, with a reconciled USD view', () => {
+  const r = computeLandedCost(reconciledCase());
+  assert.equal(r.status, 'RECONCILED');
+  assert.deepEqual(r.totals.purchase, { INR: '6000.00' });
+  assert.deepEqual(r.totals.freight, { INR: '1400.00' });
+  assert.deepEqual(r.totals.other, { USD: '10.00' });
+  assert.deepEqual(r.totals.landed, { INR: '7400.00', USD: '10.00' }); // never added together without conversion
+  assert.equal(r.totals.landed_usd, '102.50'); // 6000/80 + 1400/80 + 10
+  assert.equal(sum(r.lines.map((l) => toMinor(l.line_total_usd))), toMinor(r.totals.landed_usd));
+  const twoSets = r.lines[3];
+  assert.equal(twoSets.purchase_total, '1500.00');
+  assert.deepEqual(twoSets.per_set.total.INR, [{ amount: '1150.00', sets: 2 }]); // (1500 + 800) / 2
+  assert.deepEqual(twoSets.per_set.total.USD, [{ amount: '2.00', sets: 2 }]);
+});
+
+test('landed cost: an expense included in the supplier price is not added again', () => {
+  const c = reconciledCase();
+  c.expenses.push(expense(4, 'PACKAGING', '250.00', 'INR', { treatment: 'INCLUDED_IN_SUPPLIER_PRICE' }));
+  const r = computeLandedCost(c);
+  assert.equal(r.totals.landed.INR, '7400.00');
+  assert.equal(r.expenses.find((e) => e.id === 4).state, 'INCLUDED_IN_PRICE');
+  assert.equal(r.status, 'RECONCILED');
+});
+
+test('landed cost: an unconfirmed expense is not counted and keeps the summary incomplete', () => {
+  const c = reconciledCase();
+  c.expenses.push(expense(4, 'FREIGHT', '999.00', 'INR', { treatment: 'UNCONFIRMED' }));
+  const r = computeLandedCost(c);
+  assert.equal(r.totals.landed.INR, '7400.00');
+  assert.equal(r.status, 'INCOMPLETE');
+  assert.ok(r.warnings.some((w) => w.code === 'TREATMENT_UNCONFIRMED'));
+});
+
+test('landed cost: the supplier payment is a control total and is never added', () => {
+  const c = reconciledCase();
+  c.expenses[2].amount = '6500.00';
+  const r = computeLandedCost(c);
+  assert.equal(r.totals.landed.INR, '7400.00');
+  assert.ok(r.warnings.some((w) => w.code === 'PURCHASE_TOTAL_MISMATCH'));
+});
+
+test('landed cost: missing rate, missing purchase value, unallocated expense and incomplete set are all reported', () => {
+  const c = reconciledCase();
+  c.costing.purchase_inr_per_usd = null;
+  c.lines[0].purchase_unit_cost = null;
+  c.lines[1].incomplete_sets = 1;
+  c.expenses.push(expense(4, 'INSURANCE', '100.00', 'INR'));
+  const r = computeLandedCost(c);
+  const codes = r.warnings.map((w) => w.code);
+  for (const code of ['MISSING_RATE', 'MISSING_PURCHASE_VALUES', 'EXPENSES_NOT_RECONCILED', 'INCOMPLETE_SETS']) assert.ok(codes.includes(code), code);
+  assert.equal(r.status, 'INCOMPLETE');
+  assert.equal(r.totals.landed_usd, null);
+  assert.equal(r.lines[0].purchase_total, null);
+  assert.equal(r.expenses.find((e) => e.id === 4).state, 'NOT_ALLOCATED');
+});
+
+test('landed cost: a saved allocation is marked out of date when its inputs change', () => {
+  const c = reconciledCase();
+  c.lines[0].components_per_set = 5;
+  let r = computeLandedCost(c);
+  assert.equal(r.expenses[0].state, 'STALE');
+  assert.equal(r.expenses[1].state, 'ALLOCATED'); // by saleable units: pieces do not matter
+  assert.equal(r.status, 'INCOMPLETE');
+  const d = reconciledCase();
+  d.expenses[1].amount = '11.00';
+  r = computeLandedCost(d);
+  assert.equal(r.expenses[1].state, 'STALE');
+});
+
+test('landed cost: partial manual allocation is flagged', () => {
+  const c = reconciledCase();
+  c.expenses[1].allocation = savedRun(c.lines, c.expenses[1], 'MANUAL', { manual: { 1: 400 } });
+  const r = computeLandedCost(c);
+  assert.equal(r.expenses[1].state, 'PARTIAL');
+  assert.equal(r.expenses[1].unallocated, '6.00');
+  assert.equal(r.status, 'INCOMPLETE');
+});
+
+// ---- corrections after the independent review ----------------------------------------------------------------------
+
+// A synthetic courier shipment shaped like the historical case: 1 parcel, 8 merchandise pieces declared on the courier's
+// proforma, 11 verified physical pieces over 7 saleable artworks (2 + 2 + 3 + 1 + 1 + 1 + 1). All values synthetic.
+function courierCase() {
+  const lines = [line(11, 1, 2), line(12, 1, 2), line(13, 1, 3), line(14, 1, 1), line(15, 1, 1), line(16, 1, 1), line(17, 1, 1)]
+    .map((l) => ({ ...l, purchase_unit_cost: '100.00' }));
+  return {
+    lines,
+    costing: { purchase_currency: 'INR', purchase_inr_per_usd: '80', package_count: 1, declared_merchandise_quantity: 8, components_verified_basis: componentsBasis(lines) },
+    expenses: [],
+  };
+}
+
+test('quantities: parcels, declared merchandise, verified pieces and saleable sets are four separate numbers', () => {
+  const r = computeLandedCost(courierCase());
+  assert.deepEqual(
+    [r.quantities.package_count, r.quantities.declared_merchandise_quantity, r.quantities.components, r.quantities.saleable_sets],
+    [1, 8, 11, 7],
+  );
+  assert.equal(r.quantities.components_verified, true);
+  // the difference is a documentation exception, never missing inventory, and nothing is overwritten
+  assert.equal(r.statuses.quantities, 'EXCEPTION');
+  assert.equal(r.statuses.financial, 'RECONCILED');
+  assert.equal(r.status, 'INCOMPLETE');
+  const w = r.warnings.find((x) => x.code === 'DECLARED_QUANTITY_DIFFERS');
+  assert.match(w.message, /declare 8 merchandise pieces; the verified physical pieces are 11\. This is not treated as missing inventory/);
+  // the parcel count is never compared with pieces
+  assert.equal(r.warnings.some((x) => /parcel|package/i.test(x.message)), false);
+});
+
+test('quantities: equal declared and verified counts reconcile; a later change makes the verification lapse', () => {
+  const c = courierCase();
+  c.costing.declared_merchandise_quantity = 11;
+  let r = computeLandedCost(c);
+  assert.equal(r.statuses.quantities, 'RECONCILED');
+  assert.equal(r.status, 'RECONCILED');
+  c.lines[0].components_per_set = 3; // a piece count changed after it was verified
+  r = computeLandedCost(c);
+  assert.equal(r.quantities.components_verified, false);
+  assert.equal(r.statuses.quantities, 'INCOMPLETE');
+  assert.match(r.warnings.find((x) => x.code === 'COMPONENTS_NOT_VERIFIED').message, /changed after they were verified/);
+  const unverified = courierCase();
+  unverified.costing.components_verified_basis = null;
+  assert.equal(computeLandedCost(unverified).statuses.quantities, 'INCOMPLETE');
+});
+
+test('incomplete sets: no cost per set is shown for their line; the money spent stays in the line total', () => {
+  const c = reconciledCase();
+  c.lines[3].incomplete_sets = 1;
+  c.lines[3].missing_components = 1;
+  const r = computeLandedCost(c);
+  const l = r.lines[3];
+  assert.equal(l.per_set, null);
+  assert.equal(l.per_set_usd, null);
+  assert.match(l.per_set_withheld, /1 incomplete set/);
+  assert.deepEqual(l.line_total, { INR: '2300.00', USD: '4.00' }); // 1500 purchase + 800 freight, and USD 4 customs: preserved
+  assert.equal(r.statuses.sets, 'INCOMPLETE');
+  assert.equal(r.statuses.financial, 'RECONCILED');
+  assert.equal(r.status, 'INCOMPLETE');
+  assert.deepEqual(r.totals.landed, { INR: '7400.00', USD: '10.00' });
+});
+
+test('an allocation is never counted in a currency other than the one it was made in', () => {
+  const c = reconciledCase();
+  c.expenses[0].currency = 'USD'; // INR 1400 freight allocation, expense now says USD
+  const r = computeLandedCost(c);
+  assert.deepEqual(r.totals.freight, {});
+  assert.equal(r.expenses[0].state, 'STALE');
+  assert.equal(r.statuses.financial, 'INCOMPLETE');
+  assert.equal(r.lines.some((l) => l.allocated_freight.USD), false);
+});
+
+const draftInvoice = (extra = {}) => ({
+  invoice_number: 'SYN-1', issue_date: '2030-01-01', currency: 'INR', revision: 0, issuer_type: 'BUYER_PREPARED', intended_use: 'INTERNAL_RECORD',
+  header: { seller: { name: 'Synthetic Seller' }, buyer: { name: 'Synthetic Buyer' }, charges: {} }, ...extra,
+});
+const invoiceLine = (extra = {}) => ({ description: 'Synthetic panel', quantity: 1, unit_value: '100.00', line_total: '100.00', components_per_set: 1, total_components: 1, ...extra });
+const check = (invoice, lines = [invoiceLine()]) => M.checkInvoice({ invoice, lines, shipment: { status: 'CLOSED' }, manifest: [], costing: {}, expenses: [], today: '2030-06-01' });
+
+test('provenance: customs use needs the supplier\'s authorization, with its reference', () => {
+  let r = check(draftInvoice({ intended_use: 'CUSTOMS' }));
+  assert.ok(r.blockers.some((b) => b.code === 'CUSTOMS_NEEDS_SUPPLIER_AUTHORIZATION'));
+  r = check(draftInvoice({ issuer_type: 'SUPPLIER_AUTHORIZED' }));
+  assert.ok(r.blockers.some((b) => b.code === 'MISSING_SUPPLIER_AUTHORIZATION'));
+  r = check(draftInvoice({ issuer_type: 'SUPPLIER_AUTHORIZED', supplier_approval_reference: 'SYN-AUTH-1' }));
+  assert.deepEqual(r.blockers, []);
+  // a revision's issuer follows from its type and cannot be chosen freely
+  assert.equal(M.readIssuer({ issuer_type: 'SUPPLIER_AUTHORIZED', revision_type: 'INTERNAL_CORRECTION' }, { revision: 1 }).issuer_type, 'BUYER_PREPARED');
+  assert.equal(M.readIssuer({ revision_type: 'SUPPLIER_AMENDMENT' }, { revision: 1 }).issuer_type, 'SUPPLIER_AUTHORIZED');
+});
+
+test('customs details: a notice on an internal record, a blocker for customs use; HS codes are never guessed', () => {
+  let r = check(draftInvoice());
+  assert.deepEqual(r.blockers, []);
+  assert.match(r.notices.find((n) => n.code === 'CUSTOMS_DETAILS_MISSING').message, /HS \/ HTS code on line 1; country of origin on line 1; number of shipping packages; gross weight; delivery terms/);
+  const customs = draftInvoice({ issuer_type: 'SUPPLIER_AUTHORIZED', supplier_approval_reference: 'SYN-AUTH-1', intended_use: 'CUSTOMS' });
+  r = check(customs);
+  assert.ok(r.blockers.some((b) => b.code === 'CUSTOMS_DETAILS_MISSING'));
+  customs.header = { ...customs.header, packages: 1, gross_weight: '12.5', gross_weight_unit: 'kg', incoterms: 'DAP' };
+  r = check(customs, [invoiceLine({ hs_code: '9701.10', country_of_origin: 'Synthetic Country' })]);
+  assert.deepEqual(r.blockers, []);
+  assert.deepEqual(r.notices, []);
+  for (const bad of ['paintings', '97', '9701.10.00.00.1', '9701-10']) {
+    assert.throws(() => M.cleanLines([{ description: 'x', hs_code: bad }], []), /6 to 10 digits/);
+  }
+  assert.equal(M.cleanLines([{ description: 'x', hs_code: '9701.10.00' }], [])[0].hs_code, '9701.10.00');
+  // nothing customs-related is prefilled from the artwork or its category
+  const pre = M.prefill({ settings: {}, shipment: { status: 'CLOSED' }, manifest: [{ shipment_item_id: 1, title: 'Synthetic', quantity: 1, components_per_set: 1 }], costing: { purchase_currency: 'INR', package_count: 1, gross_weight: '12.500', gross_weight_unit: 'kg' }, currency: 'INR' });
+  assert.deepEqual([pre.lines[0].hs_code, pre.lines[0].country_of_origin, pre.header.incoterms], [null, null, null]);
+  assert.deepEqual([pre.header.packages, pre.header.gross_weight, pre.header.gross_weight_unit], [1, '12.5', 'kg']);
+});
+
+test('PDF: a buyer-prepared record says so; a supplier-authorized invoice states its reference; HS and origin are printed', () => {
+  const model = (extra) => ({
+    invoice_number: 'SYN-1', issue_date: '2030-01-01', currency: 'INR', revision: 0, header: { buyer: { name: 'Synthetic Buyer' }, charges: {}, packages: 1, gross_weight: '12.5', gross_weight_unit: 'kg', incoterms: 'DAP', incoterms_place: 'Synthetic City' },
+    lines: [invoiceLine({ hs_code: '9701.10', country_of_origin: 'Synthetic Country' })], totals: { merchandise: '100.00', charges: {}, total: '100.00', sets: 1, pieces: 1 }, ...extra,
+  });
+  // PDF text strings escape parentheses
+  const buyer = renderInvoicePdf(model({ issuer_type: 'BUYER_PREPARED' })).toString('latin1').replace(/\\([()])/g, '$1');
+  for (const part of ['BUYER-PREPARED RECORD - NOT ISSUED BY THE SELLER', 'Prepared by the buyer, Synthetic Buyer, as an internal record', 'not a customs or shipping document', 'Prepared by (buyer)', 'HS 9701.10', 'Origin: Synthetic Country', 'DAP Synthetic City (Incoterms 2020)', '12.5 kg']) {
+    assert.ok(buyer.includes(part), part);
+  }
+  const supplier = renderInvoicePdf(model({ issuer_type: 'SUPPLIER_AUTHORIZED', supplier_approval_reference: 'SYN-AUTH-1' })).toString('latin1');
+  assert.ok(supplier.includes("Issued with the seller's authorization. Authorization reference: SYN-AUTH-1."));
+  assert.ok(!supplier.includes('BUYER-PREPARED'));
+});

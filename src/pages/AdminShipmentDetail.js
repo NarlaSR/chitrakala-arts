@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
 import ArtworkSearchSelect from '../components/ArtworkSearchSelect';
+import ShipmentInvoicing from '../components/invoicing/ShipmentInvoicing';
 import { isTerminalShipment, getShipmentStatusOptions, describeShipmentDate, getShipmentLockedMessage, READY_TO_SHIP_MANIFEST_NOTE, buildShipmentStatusFields } from '../utils/shipmentStatus';
 import { getPiTransitions } from '../utils/physicalInventoryTransitions';
 import '../styles/AdminShipmentDetail.css';
@@ -737,6 +738,13 @@ const AdminShipmentDetail = () => {
             </div>
           )}
         </div>
+
+        {/* ARCH-INV-11: supplier invoices, expenses and landed cost (reads the shipment, never changes it) */}
+        <ShipmentInvoicing
+          shipmentId={id}
+          shipmentStatus={shipment.status}
+          manifestKey={(shipment.items || []).map(i => i.id).join(',')}
+        />
       </div>
     </div>
   );

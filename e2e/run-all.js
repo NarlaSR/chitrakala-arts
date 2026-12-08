@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
-const ORDER = ['a0_deployment_smoke', 'f_customer_pages', 'h_responsive', 'admin_screens', 'f2_currency_journeys', 'p0_mto_and_compat', 'p0_shipment_to_sale', 'p0_b1_historical_arrival', 'c_orders', 'z_login_limit'];   // read-only first, order-changing last
+const ORDER = ['a0_deployment_smoke', 'f_customer_pages', 'h_responsive', 'admin_screens', 'f2_currency_journeys', 'p0_mto_and_compat', 'p0_shipment_to_sale', 'p0_b1_historical_arrival', 'c_orders', 'inv11_invoicing', 'z_login_limit'];   // read-only first, order-changing last
 const env = { ...process.env, RETEST_PROFILE: 'e2e', E2E_PROFILE: 'e2e' };
 
 if (!process.argv.includes('--no-reset')) {

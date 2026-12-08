@@ -319,6 +319,8 @@ These are not hidden defects; plan around them.
 
 ## Appendix B — Commercial invoice workflow assessment (no invoice generation exists)
 
+> **Update 2026-12-07 (ARCH-INV-11, not yet deployed):** invoice generation and landed cost have been implemented on a local branch. The operating guide is [ARCH-INV-11-admin-invoice-guide.md](ARCH-INV-11-admin-invoice-guide.md). The assessment below describes the process until that release.
+
 **Current process (as described by the owner, not documented in this repository):** Chitrakala Sanskriti prepares a **standalone Excel commercial invoice** for each shipment to **Sainar Ventures Group LLC**. The repository contains **no invoice documentation or invoice code**; this appendix therefore states what the application records and what it does not, so the owner can cross-check. Nothing here implements or changes invoicing.
 
 ### B.1 What the application already records for a shipment
