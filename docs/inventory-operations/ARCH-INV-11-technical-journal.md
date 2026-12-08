@@ -76,6 +76,17 @@ Independent review verdict: PASS WITH CONDITIONS, no critical finding. The owner
 | M4: number policy (owner decision) | Numbers are never reused, even when void. A revision keeps its invoice's number. When the latest issued version is voided, the only correction is a further revision of that series under the same number; voiding a revision never reactivates or alters another version. The void is recorded with whether the series still has a valid version. | database, browser |
 | L3 | The void reason of a void invoice is protected by the trigger. | database (trigger) |
 
+### Historical courier shipment (read-only, unchanged)
+
+| Quantity | Value | Source |
+|---|---|---|
+| Shipping parcels | 1 | Courier waybill and receipt (owner) |
+| Merchandise pieces declared | 8 | Courier proforma invoice (owner) |
+| Verified physical artwork pieces | 11 (2 + 2 + 3 + 1 + 1 + 1 + 1) | Approved V4 reconciliation; owner's receipt attestation of 2026-12-04 |
+| Saleable artworks / sets | 7 | Shipment manifest and inventory units |
+
+A documentation reconciliation exception, open for owner review. No inventory correction is indicated, and no real shipment, inventory or invoice record was changed. The database suite reproduces this shape with synthetic data.
+
 ## Verification
 
 Local, disposable PostgreSQL on loopback, databases `chitrakala_scratch_*`, removed afterwards. Figures below are after the pre-PR corrections.
@@ -97,9 +108,25 @@ Covered by the database suite: authentication on every route, sets as one unit, 
 
 Not covered: no run against staging or production data; PostgreSQL 17 (the production major version) not run locally, only in CI once a pull request exists; PDF preview checked in headless Chrome only.
 
+## 2026-12-08 — pull request and CI
+
+With owner approval the commit trailers of the two commits made on Opus 5.5 were corrected (same file trees): `58af33b` → `31235c7`, `b6390c8` → `9a08738`. The branch was pushed and PR #42 opened against `main`; it is not merged.
+
+CI on `9a08738`, run for both the push and the pull request (all checks successful both times):
+
+| Check | Result |
+|---|---|
+| Repository guards | pass |
+| Backend, no database | pass |
+| Database tests on **PostgreSQL 17.11**, profiles `current` and `pre_inv10` | 408/408 each (28/28 ARCH-INV-11); migration applied; 0 disposable databases left |
+| Frontend, three time zones, and production build | 141/141 each; compiled |
+| Browser acceptance | 161/161 (9/9 ARCH-INV-11); 0 disposable databases left |
+
+PostgreSQL 17.11 compatibility is therefore confirmed for the schema build, the migration and every database suite. Still to do before production: the migration and its rollback on a PostgreSQL 17 restore of the production backup (staging step 5).
+
 ## Staging deployment plan (needs approval at each step)
 
-1. Independent review, then push the branch and open a pull request; all CI checks green, including the PostgreSQL 17 database job.
+1. Independent review, then push the branch and open a pull request; all CI checks green, including the PostgreSQL 17 database job. **Done 2026-12-08: PR #42, all checks green.**
 2. Merge with approval. Promote the commit to staging by the existing "Promote to staging" workflow. The code runs safely before the migration.
 3. Take and verify a staging backup. Apply `migrate_arch_inv11_invoicing.sql` to staging; run it a second time to confirm it is a no-op; compare the schema with `expected-schema/current.json`.
 4. Admin acceptance on staging with synthetic data: pieces, expenses, allocation, issue, download, revise, void, history, phone width.
