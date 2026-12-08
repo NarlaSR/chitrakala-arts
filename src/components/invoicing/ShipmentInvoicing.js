@@ -3,6 +3,7 @@ import { invoicingAPI } from '../../services/api';
 import { INVOICE_STATUS_LABELS, RECONCILIATION_LABELS, money, moneyMap, errorBody } from './invoicingUtils';
 import { WarningList } from './shared';
 import { ContentsSection, SetsSection } from './ContentsSections';
+import { useLeaveWarning } from './unsaved';
 import { ExpensesSection, AllocationSection, LandedCostSection } from './CostSections';
 import { InvoiceSection, HistorySection } from './InvoiceSections';
 import '../../styles/ShipmentInvoicing.css';
@@ -25,6 +26,7 @@ export default function ShipmentInvoicing({ shipmentId, shipmentStatus, manifest
   const [problem, setProblem] = useState(null);
   const [opened, setOpened] = useState({}); // a panel stays mounted once opened, so unsaved typing is not lost
   const [shown, setShown] = useState({});
+  useLeaveWarning();
 
   const refresh = useCallback(async () => {
     try {
@@ -52,7 +54,7 @@ export default function ShipmentInvoicing({ shipmentId, shipmentStatus, manifest
   const body = (key) => {
     if (key === 'contents') return <ContentsSection view={view} />;
     if (key === 'sets') return <SetsSection shipmentId={shipmentId} view={view} refresh={refresh} />;
-    if (key === 'invoice') return <InvoiceSection shipmentId={shipmentId} shipmentStatus={shipmentStatus} invoices={invoices} refresh={refresh} />;
+    if (key === 'invoice') return <InvoiceSection shipmentId={shipmentId} shipmentStatus={shipmentStatus} invoices={invoices} costing={view} refresh={refresh} />;
     if (key === 'expenses') return <ExpensesSection shipmentId={shipmentId} view={view} refresh={refresh} />;
     if (key === 'allocation') return <AllocationSection view={view} refresh={refresh} />;
     if (key === 'landed') return <LandedCostSection view={view} />;

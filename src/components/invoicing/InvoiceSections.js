@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { invoicingAPI } from '../../services/api';
-import { INVOICE_STATUS_LABELS, ISSUER_LABELS, money, dateTime, useAction, saveBlob } from './invoicingUtils';
+import { CATEGORY_LABELS, INVOICE_STATUS_LABELS, ISSUER_LABELS, money, dateTime, useAction, saveBlob } from './invoicingUtils';
 import { Field, Notices, Table } from './shared';
 import InvoiceEditor, { PartyFields } from './InvoiceEditor';
+import { confirmDiscard, useUnsaved } from './unsaved';
 
 const title = (i) => `${i.invoice_number || `Draft #${i.id}`}${i.revision > 0 ? ` · revision ${i.revision}` : ''}`;
 const StatusBadge = ({ invoice }) => (
@@ -14,14 +15,19 @@ const StatusBadge = ({ invoice }) => (
 const BusinessDetails = () => {
   const action = useAction();
   const [settings, setSettings] = useState(null);
+  const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
   const load = async () => {
     const result = await action.run(() => invoicingAPI.getBusinessDetails());
     if (result) setSettings(result);
   };
-  const set = (patch) => setSettings((s) => ({ ...s, data: { ...s.data, ...patch } }));
+  const set = (patch) => { setDirty(true); setSettings((s) => ({ ...s, data: { ...s.data, ...patch } })); };
   const save = async () => {
     const result = await action.run(() => invoicingAPI.saveBusinessDetails({ version: settings.version, data: settings.data }), 'Business details saved. New drafts will use them.');
-    if (result) setSettings(result);
+    if (result) {
+      setDirty(false);
+      setSettings(result);
+    }
   };
   const sign = settings?.data.signatory || {};
   return (
@@ -50,6 +56,7 @@ const ExternalForm = ({ shipmentId, hasActive, onDone }) => {
   const empty = { invoice_number: '', issue_date: '', currency: 'INR', total_amount: '', additional_reason: '', notes: '', issuer_type: '', supplier_approval_reference: '' };
   const [form, setForm] = useState(empty);
   const [file, setFile] = useState(null);
+  useUnsaved(!!file || Object.keys(empty).some((k) => form[k] !== empty[k]));
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const submit = async (e) => {
     e.preventDefault();
@@ -103,7 +110,7 @@ export const downloadInvoice = (action, invoice) => action.run(async () => {
 });
 
 // 3. The supplier commercial invoice.
-export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }) {
+export function InvoiceSection({ shipmentId, shipmentStatus, invoices, costing, refresh }) {
   const action = useAction();
   const [currency, setCurrency] = useState('INR');
   const [extraReason, setExtraReason] = useState('');
@@ -113,6 +120,25 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
   const [revise, setRevise] = useState({ revision_type: 'INTERNAL_CORRECTION', reason: '', supplier_approval_reference: '' });
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState(null);
+
+  const editorDirty = useRef(false);
+  const onDirty = useCallback((dirty) => { editorDirty.current = dirty; }, []);
+  // Anything that would replace or close an edited draft asks first.
+  const keepDraft = () => editorDirty.current && !confirmDiscard('The open draft has unsaved changes. Discard them?');
+  useUnsaved(!!reason || !!revise.reason || !!revise.supplier_approval_reference || !!extraReason);
+
+  const openId = useRef(null);
+  openId.current = open?.invoice.status === 'DRAFT' ? open.invoice.id : null;
+  const reloadDraft = useCallback(async () => {
+    const id = openId.current;
+    if (!id) return;
+    try {
+      const view = await invoicingAPI.getInvoice(id);
+      setOpen((current) => (current && current.invoice.id === id && view.invoice.status === 'DRAFT' ? view : current));
+    } catch { /* the next action reports the problem */ }
+  }, []);
+  // The shipment's records changed: refresh the open draft's checks. Typing in the editor is kept.
+  useEffect(() => { reloadDraft(); }, [costing, reloadDraft]);
 
   const closePreview = useCallback(() => setPreview((p) => { if (p) URL.revokeObjectURL(p.url); return null; }), []);
   useEffect(() => closePreview, [closePreview]);
@@ -124,13 +150,20 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
     .map(latestOf)
     .filter((i) => i.source === 'GENERATED' && i.issued_at);
 
+  const startPanel = (type, invoice) => {
+    if (keepDraft()) return;
+    setPanel({ type, invoice });
+    setOpen(null);
+  };
   const openInvoice = async (id) => {
+    if (keepDraft()) return;
     setPanel(null);
     closePreview();
     const view = await action.run(() => invoicingAPI.getInvoice(id));
     if (view) setOpen(view);
   };
   const generate = async () => {
+    if (keepDraft()) return;
     const view = await action.run(async () => {
       try {
         return await invoicingAPI.createDraft(shipmentId, { currency, additional_reason: askReason ? extraReason : undefined });
@@ -195,8 +228,8 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
                 <div className="sinv-actions">
                   <button type="button" className="sinv-link" onClick={() => openInvoice(i.id)}>{i.status === 'DRAFT' ? 'Edit draft' : 'View'}</button>
                   <button type="button" className="sinv-link" onClick={() => downloadInvoice(action, i)}>{i.status === 'DRAFT' ? 'Download draft PDF' : 'Download PDF'}</button>
-                  {i.status === 'ISSUED' && i.source === 'GENERATED' && <button type="button" className="sinv-link" onClick={() => { setPanel({ type: 'revise', invoice: i }); setOpen(null); }}>Create revised invoice</button>}
-                  <button type="button" className="sinv-link sinv-link--danger" onClick={() => { setPanel({ type: 'void', invoice: i }); setOpen(null); }}>Void</button>
+                  {i.status === 'ISSUED' && i.source === 'GENERATED' && <button type="button" className="sinv-link" onClick={() => startPanel('revise', i)}>Create revised invoice</button>}
+                  <button type="button" className="sinv-link sinv-link--danger" onClick={() => startPanel('void', i)}>Void</button>
                 </div>
               </td>
             </tr>
@@ -213,7 +246,7 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
               <tr key={i.id}>
                 <td>{title(i)}</td>
                 <td><StatusBadge invoice={i} /></td>
-                <td><button type="button" className="sinv-link" onClick={() => { setPanel({ type: 'revise', invoice: i }); setOpen(null); }}>Create revised invoice</button></td>
+                <td><button type="button" className="sinv-link" onClick={() => startPanel('revise', i)}>Create revised invoice</button></td>
               </tr>
             ))}
           </Table>
@@ -240,7 +273,7 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
           </div>
           <div className="sinv-actions">
             <button type="button" className="btn-primary" onClick={doRevise} disabled={action.busy || !revise.reason.trim()}>Start the revision</button>
-            <button type="button" className="btn-secondary" onClick={() => setPanel(null)}>Close</button>
+            <button type="button" className="btn-secondary" onClick={() => { setPanel(null); setRevise({ revision_type: 'INTERNAL_CORRECTION', reason: '', supplier_approval_reference: '' }); }}>Close</button>
           </div>
         </div>
       )}
@@ -257,13 +290,21 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
           <Field label="Reason (required)" wide><input className="asd-input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           <div className="sinv-actions">
             <button type="button" className="btn-primary" onClick={doVoid} disabled={action.busy || !reason.trim()}>Void invoice</button>
-            <button type="button" className="btn-secondary" onClick={() => setPanel(null)}>Keep it</button>
+            <button type="button" className="btn-secondary" onClick={() => { setPanel(null); setReason(''); }}>Keep it</button>
           </div>
         </div>
       )}
 
       {open && open.invoice.status === 'DRAFT' && (
-        <InvoiceEditor view={open} onChanged={changed} onPreview={showPreview} onClose={() => { setOpen(null); closePreview(); }} />
+        <InvoiceEditor
+          key={open.invoice.id}
+          view={open}
+          onChanged={changed}
+          onPreview={showPreview}
+          onClose={() => { if (keepDraft()) return; setOpen(null); closePreview(); }}
+          onDirty={onDirty}
+          onStale={reloadDraft}
+        />
       )}
       {open && open.invoice.status !== 'DRAFT' && (
         <div className="sinv-box" data-testid="sinv-readonly">
@@ -324,6 +365,24 @@ const ACTION_LABELS = {
   EXTERNAL_INVOICE_ATTACHED: 'External invoice attached',
 };
 
+// What an entry recorded beyond its reason: a withdrawn allocation, or the warnings an administrator confirmed.
+const AuditDetails = ({ entry }) => {
+  const d = entry.details || {};
+  const withdrawn = d.allocation_withdrawn;
+  const expense = d.before && d.before.category ? `${CATEGORY_LABELS[d.before.category] || d.before.category} ${money(d.before.amount, d.before.currency)}` : 'this expense';
+  const acknowledged = d.acknowledged?.map((a) => a.message) || (d.acknowledged_warnings || []).map((c) => c.toLowerCase().replace(/_/g, ' '));
+  return (
+    <>
+      {withdrawn && (
+        <span className="sinv-muted">
+          Allocation version {withdrawn.run_no} of {expense} withdrawn (changed: {(withdrawn.changed || []).join(', ') || 'not recorded'}). Reason: {withdrawn.reason || 'not recorded'}
+        </span>
+      )}
+      {entry.action === 'ISSUED' && acknowledged.length > 0 && <span className="sinv-muted">Confirmed before issuing: {acknowledged.join(' | ')}</span>}
+    </>
+  );
+};
+
 // 7. Every version, document and action. Nothing here is ever removed.
 export function HistorySection({ shipmentId, invoices }) {
   const action = useAction();
@@ -367,7 +426,7 @@ export function HistorySection({ shipmentId, invoices }) {
             <tr key={a.id}>
               <td className="sinv-nowrap">{dateTime(a.created_at)}</td>
               <td>{a.actor}</td>
-              <td>{ACTION_LABELS[a.action] || a.action}{a.details?.reason ? `: ${a.details.reason}` : ''}</td>
+              <td>{ACTION_LABELS[a.action] || a.action}{a.details?.reason ? `: ${a.details.reason}` : ''}<AuditDetails entry={a} /></td>
             </tr>
           ))}
         </Table>

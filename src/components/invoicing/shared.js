@@ -15,6 +15,26 @@ export const Notices = ({ action }) => (
   </>
 );
 
+// Shown on a form holding typing that has not been saved.
+export const UnsavedNote = ({ dirty, changedElsewhere, onDiscard }) => (dirty ? (
+  <p className="sinv-note sinv-missing" data-testid="sinv-unsaved">
+    {changedElsewhere ? 'Unsaved changes. This record was changed elsewhere, so saving will be refused.' : 'Unsaved changes.'}{' '}
+    <button type="button" className="sinv-link" onClick={onDiscard}>Discard changes</button>
+  </p>
+) : null);
+
+// Complete, incomplete-or-damaged and not-verified sets, kept apart.
+export const SetCondition = ({ condition }) => (condition ? (
+  <p className="sinv-total" data-testid="sinv-set-condition">
+    Verified complete sets: <strong>{condition.complete}</strong>
+    {' · '}Incomplete or damaged: <strong>{condition.incomplete_or_damaged}</strong>
+    {' · '}Not verified: <strong>{condition.not_verified}</strong>
+    {' '}of <strong>{condition.sets}</strong>
+    {condition.pieces_missing_or_damaged > 0 && <> · Pieces missing or damaged: <strong>{condition.pieces_missing_or_damaged}</strong></>}
+    {condition.damaged_in_inventory > 0 && <> · Units marked damaged in inventory: <strong>{condition.damaged_in_inventory}</strong></>}
+  </p>
+) : null);
+
 export const WarningList = ({ title, items, tone = 'warn' }) => (items && items.length ? (
   <div className={`sinv-warnings sinv-warnings--${tone}`}>
     <strong>{title}</strong>

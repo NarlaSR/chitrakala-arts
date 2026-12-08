@@ -5260,13 +5260,13 @@
       "name": "ck_si_customs_needs_supplier",
       "type": "c",
       "table": "shipment_invoices",
-      "definition": "CHECK ((((status)::text = 'DRAFT'::text) OR ((intended_use)::text = 'INTERNAL_RECORD'::text) OR ((issuer_type)::text = 'SUPPLIER_AUTHORIZED'::text)))"
+      "definition": "CHECK ((((status)::text = 'DRAFT'::text) OR (((status)::text = 'VOID'::text) AND (issued_at IS NULL)) OR ((intended_use)::text = 'INTERNAL_RECORD'::text) OR ((issuer_type)::text = 'SUPPLIER_AUTHORIZED'::text)))"
     },
     {
       "name": "ck_si_supplier_authorization",
       "type": "c",
       "table": "shipment_invoices",
-      "definition": "CHECK ((((status)::text = 'DRAFT'::text) OR ((source)::text = 'EXTERNAL'::text) OR ((issuer_type)::text = 'BUYER_PREPARED'::text) OR (supplier_approval_reference IS NOT NULL)))"
+      "definition": "CHECK ((((status)::text = 'DRAFT'::text) OR (((status)::text = 'VOID'::text) AND (issued_at IS NULL)) OR ((source)::text = 'EXTERNAL'::text) OR ((issuer_type)::text = 'BUYER_PREPARED'::text) OR (supplier_approval_reference IS NOT NULL)))"
     },
     {
       "name": "shipment_invoices_currency_check",

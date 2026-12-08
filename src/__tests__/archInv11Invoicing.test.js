@@ -20,7 +20,7 @@ const costingView = {
   expenses: [],
   summary: {
     status: 'INCOMPLETE',
-    statuses: { financial: 'RECONCILED', quantities: 'INCOMPLETE', sets: 'COMPLETE' },
+    statuses: { financial: 'RECONCILED', quantities: 'INCOMPLETE', sets: 'NOT_VERIFIED' },
     quantities: { saleable_sets: 2, incomplete_sets: 0, components: null, components_recorded_so_far: 0, components_recorded: false, components_verified: false, declared_merchandise_quantity: 8, package_count: 1 },
     lines: [],
     warnings: [{ code: 'GROUPING_UNRESOLVED', message: 'The number of physical pieces per artwork/set is not recorded for every line.' }],
@@ -79,7 +79,7 @@ test('totals and open points are visible; the seven sections start closed', asyn
   invoicingAPI.listInvoices.mockResolvedValue([{ id: 3, status: 'DRAFT', total_amount: null, currency: 'INR', invoice_number: null, documents: [] }]);
   await render();
   expect(text()).toContain('Invoice totalincompleteDraft');
-  expect(text()).toContain('Not reconciledCosts reconciledQuantities not verifiedAll sets complete1 point(s) to check');
+  expect(text()).toContain('Not reconciledCosts reconciledQuantities not verifiedSets not verified1 point(s) to check');
   expect(text()).toContain('INR 9,200.00 + USD 66.00');
   const heads = [...container.querySelectorAll('.sinv-section-head')];
   expect(heads.map((h) => h.textContent.replace(/[+−]$/, ''))).toEqual([
@@ -100,7 +100,7 @@ test('the four quantities stay apart; a declared-quantity difference is an excep
   await render();
   expect(text()).toContain('Not reconciled');
   expect(text()).toContain('Documentation exception');
-  expect(text()).toContain('Incomplete sets');
+  expect(text()).toContain('Incomplete or damaged sets');
   await click(button('2. Physical pieces and saleable sets'));
   expect(text()).toContain('Saleable artworks / sets: 2 · Physical pieces: 11 (verified) · Declared in documents: 8 · Shipping packages: 1 · Incomplete sets: 1');
   await click(button('6. Landed cost summary'));

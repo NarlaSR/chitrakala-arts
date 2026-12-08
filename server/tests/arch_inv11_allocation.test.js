@@ -7,6 +7,7 @@ const { allocate, distribute, perSetSplit } = require('../invoicing/allocation')
 const { computeLandedCost, engineLines, componentsBasis } = require('../invoicing/landedCost');
 const M = require('../invoicing/invoiceModel');
 const { renderInvoicePdf } = require('../invoicing/pdf');
+const { isCountry, COUNTRY_NAMES, COUNTRY_CODES } = require('../invoicing/countries');
 
 // A mixed shipment: a 2-piece set, a 3-piece set, a single piece, and two sets of a 4-piece artwork.
 const line = (id, quantity, pieces, extra = {}) => ({
@@ -343,7 +344,9 @@ test('customs details: a notice on an internal record, a blocker for customs use
   r = check(customs);
   assert.ok(r.blockers.some((b) => b.code === 'CUSTOMS_DETAILS_MISSING'));
   customs.header = { ...customs.header, packages: 1, gross_weight: '12.5', gross_weight_unit: 'kg', incoterms: 'DAP' };
-  r = check(customs, [invoiceLine({ hs_code: '9701.10', country_of_origin: 'Synthetic Country' })]);
+  // for customs use the line must be the shipment's, with its pieces verified
+  const manifest = [{ shipment_item_id: 1, title: 'Synthetic', quantity: 1, components_per_set: 1, incomplete_sets: 0, missing_components: 0 }];
+  r = M.checkInvoice({ invoice: customs, lines: [invoiceLine({ shipment_item_id: 1, hs_code: '9701.10', country_of_origin: 'India' })], shipment: { status: 'CLOSED' }, manifest, costing: { components_verified_basis: componentsBasis(manifest) }, expenses: [], today: '2030-06-01' });
   assert.deepEqual(r.blockers, []);
   assert.deepEqual(r.notices, []);
   for (const bad of ['paintings', '97', '9701.10.00.00.1', '9701-10']) {
@@ -359,14 +362,108 @@ test('customs details: a notice on an internal record, a blocker for customs use
 test('PDF: a buyer-prepared record says so; a supplier-authorized invoice states its reference; HS and origin are printed', () => {
   const model = (extra) => ({
     invoice_number: 'SYN-1', issue_date: '2030-01-01', currency: 'INR', revision: 0, header: { buyer: { name: 'Synthetic Buyer' }, charges: {}, packages: 1, gross_weight: '12.5', gross_weight_unit: 'kg', incoterms: 'DAP', incoterms_place: 'Synthetic City' },
-    lines: [invoiceLine({ hs_code: '9701.10', country_of_origin: 'Synthetic Country' })], totals: { merchandise: '100.00', charges: {}, total: '100.00', sets: 1, pieces: 1 }, ...extra,
+    lines: [invoiceLine({ hs_code: '9701.10', country_of_origin: 'India' })], totals: { merchandise: '100.00', charges: {}, total: '100.00', sets: 1, pieces: 1 }, ...extra,
   });
   // PDF text strings escape parentheses
   const buyer = renderInvoicePdf(model({ issuer_type: 'BUYER_PREPARED' })).toString('latin1').replace(/\\([()])/g, '$1');
-  for (const part of ['BUYER-PREPARED RECORD - NOT ISSUED BY THE SELLER', 'Prepared by the buyer, Synthetic Buyer, as an internal record', 'not a customs or shipping document', 'Prepared by (buyer)', 'HS 9701.10', 'Origin: Synthetic Country', 'DAP Synthetic City (Incoterms 2020)', '12.5 kg']) {
+  for (const part of ['BUYER-PREPARED RECORD - NOT ISSUED BY THE SELLER', 'Prepared by the buyer, Synthetic Buyer, as an internal record', 'not a customs or shipping document', 'Prepared by (buyer)', 'HS 9701.10', 'Origin: India', 'DAP Synthetic City (Incoterms 2020)', '12.5 kg']) {
     assert.ok(buyer.includes(part), part);
   }
   const supplier = renderInvoicePdf(model({ issuer_type: 'SUPPLIER_AUTHORIZED', supplier_approval_reference: 'SYN-AUTH-1' })).toString('latin1');
   assert.ok(supplier.includes("Issued with the seller's authorization. Authorization reference: SYN-AUTH-1."));
   assert.ok(!supplier.includes('BUYER-PREPARED'));
+});
+
+// ---------------------------------------------------------------- D1: printable text and structured country of origin
+
+const party = (p) => ({ name: `${p}a`, trade_name: `${p}b`, address_lines: [`${p}c`, `${p}d`], country: `${p}e`, tax_id: `${p}f`, contact: `${p}g` });
+const fullInvoice = () => ({
+  invoice_number: 'NUM1', issue_date: '2030-01-01', currency: 'INR', revision: 0, issuer_type: 'SUPPLIER_AUTHORIZED', intended_use: 'INTERNAL_RECORD', supplier_approval_reference: 'REF1',
+  header: {
+    seller: party('S'), buyer: party('B'), consignee: party('C'), ship_to: party('T'), importer_of_record: party('I'),
+    shipment: { reference: 'H1', carrier: 'H2', tracking: 'H3', shipment_date: 'H4', delivery_date: 'H5', origin: 'H6', destination: 'H7' },
+    payment_terms: 'PAY1', packages: 1, gross_weight: '1', gross_weight_unit: 'kg', incoterms: 'DAP', incoterms_place: 'PLACE1',
+    charges: { other: '1.00' }, other_charges_label: 'LABEL1', notes: 'NOTE1', signatory: { name: 'SIG1', title: 'SIG2', date: 'SIG3' },
+  },
+});
+const fullLine = () => invoiceLine({ description: 'DESC1', sku: 'SKU1', size_label: 'SIZE1', hs_code: 'HS1', country_of_origin: 'ORIG1', unresolved: true, unresolved_note: 'OPEN1' });
+const fullModel = (invoice, lines, notes = []) => ({
+  ...invoice, lines, shipment_departed: false, condition: { completeness: 'NOT_VERIFIED', verified: false, counts: null, notes },
+  totals: { merchandise: '100.00', charges: invoice.header.charges, total: '101.00', sets: 1, pieces: 1 },
+});
+// Every text field an administrator or a record can fill, as [path] into { invoice, lines, notes }.
+function textFields(data) {
+  const out = [];
+  const walk = (value, at) => {
+    if (typeof value === 'string') out.push(at);
+    else if (value && typeof value === 'object') Object.entries(value).forEach(([k, v]) => walk(v, [...at, k]));
+  };
+  walk(data, []);
+  const fixed = /(^|\.)(issuer_type|intended_use|currency|gross_weight|gross_weight_unit|incoterms|presentation|unit_value|line_total|other)$|^invoice\.header\.charges|^invoice\.issue_date$/;
+  return out.filter((p) => !fixed.test(p.join('.')));
+}
+const withBad = (data, at) => {
+  const copy = structuredClone(data);
+  let node = copy;
+  for (const k of at.slice(0, -1)) node = node[k];
+  node[at[at.length - 1]] += 'क';
+  return copy;
+};
+
+test('D1: every printable field is checked, and no final PDF can be produced with a character it would lose', () => {
+  const data = { invoice: fullInvoice(), lines: [fullLine()], notes: [{ line_no: 1, description: 'COND1', text: 'COND2' }] };
+  const good = renderInvoicePdf(fullModel(data.invoice, data.lines, data.notes)).toString('latin1');
+  const fields = textFields(data);
+  assert.ok(fields.length > 50, `${fields.length} fields`);
+  for (const at of fields) {
+    const name = at.join('.');
+    const original = at.reduce((node, k) => node[k], data);
+    assert.ok(good.includes(original), `${name} is printed`);
+    const bad = withBad(data, at);
+    assert.throws(() => renderInvoicePdf(fullModel(bad.invoice, bad.lines, bad.notes)), { name: 'UnprintableTextError' }, name);
+    if (at[0] !== 'notes') {
+      const blocker = check(bad.invoice, bad.lines).blockers.find((b) => b.code === 'UNPRINTABLE_CHARACTERS');
+      assert.ok(blocker, `${name} is reported`);
+      assert.match(blocker.message, /क \(U\+0915\)/, name);
+    }
+  }
+  // a condition note comes from the packing record
+  const manifest = [{ shipment_item_id: 1, title: 'Synthetic', quantity: 1, components_per_set: 2, incomplete_sets: 1, missing_components: 1, condition_note: 'टूटा हुआ' }];
+  const r = M.checkInvoice({ invoice: draftInvoice(), lines: [invoiceLine({ shipment_item_id: 1 })], shipment: { status: 'CLOSED' }, manifest, costing: {}, expenses: [], today: '2030-06-01' });
+  assert.match(r.blockers.find((b) => b.code === 'UNPRINTABLE_CHARACTERS').message, /condition note \(packing record, section 2\)/);
+  // the summary description replaces the lines
+  const summary = fullInvoice();
+  summary.header.presentation = 'AGGREGATED';
+  summary.header.aggregate_description = 'SUMMARY क';
+  assert.match(check(summary, [fullLine()]).blockers.find((b) => b.code === 'UNPRINTABLE_CHARACTERS').message, /aggregate description/);
+});
+
+test('D1: Western European text is preserved exactly; a draft preview shows a code, never "?", for anything else', () => {
+  const data = { ...fullInvoice() };
+  data.header.notes = 'Crème brûlée, Zürich, señor, façade, Øresund, Straße, Škoda – €5';
+  assert.deepEqual(check(data, [invoiceLine()]).blockers, []);
+  const pdf = renderInvoicePdf(fullModel(data, [fullLine()])).toString('latin1');
+  assert.ok(pdf.includes('Crème brûlée, Zürich, señor, façade, Øresund, Straße, \x8Akoda \x96 \x805'));
+  for (const text of ['हिन्दी', '₹500', 'తెలుగు', 'Łódź', '中文', '🎨']) {
+    data.header.notes = text;
+    assert.ok(check(data, [invoiceLine()]).blockers.some((b) => b.code === 'UNPRINTABLE_CHARACTERS'), text);
+    assert.throws(() => renderInvoicePdf(fullModel(data, [fullLine()])), { name: 'UnprintableTextError' }, text);
+  }
+  data.header.notes = 'क';
+  const preview = renderInvoicePdf(fullModel(data, [fullLine()]), { draft: true }).toString('latin1');
+  assert.ok(preview.includes('([U+0915]) Tj'));
+  assert.ok(!preview.includes('(?) Tj'));
+});
+
+test('D1: for customs use the country of origin must be a recognised country', () => {
+  assert.equal(COUNTRY_CODES.length, 249);
+  assert.equal(new Set(COUNTRY_CODES).size, 249);
+  assert.equal(COUNTRY_NAMES.filter((n) => !isCountry(n) || /^[A-Z]{2}$/.test(n)).length, 0, 'the runtime knows a name for every code');
+  for (const ok of ['India', 'india ', 'IN', 'United States', 'USA', 'United Kingdom', 'Côte d’Ivoire', 'Bosnia and Herzegovina', 'Saint Lucia', 'Turkey', 'Vietnam']) assert.ok(isCountry(ok), ok);
+  for (const bad of ['', 'in', 'ZZ', 'Made in India', 'Synthetic Country', 'Asia', 'भारत', 'I?dia', '????']) assert.ok(!isCountry(bad), bad);
+  const customs = draftInvoice({ issuer_type: 'SUPPLIER_AUTHORIZED', supplier_approval_reference: 'SYN-AUTH-1', intended_use: 'CUSTOMS' });
+  customs.header = { ...customs.header, packages: 1, gross_weight: '1', gross_weight_unit: 'kg', incoterms: 'DAP' };
+  const lines = [invoiceLine({ hs_code: '970110', country_of_origin: 'India' }), invoiceLine({ hs_code: '970110', country_of_origin: 'Handmade' })];
+  assert.match(check(customs, lines).blockers.find((b) => b.code === 'ORIGIN_NOT_RECOGNISED').message, /line 2 \("Handmade"\)/);
+  assert.ok(!check(draftInvoice(), lines).blockers.some((b) => b.code === 'ORIGIN_NOT_RECOGNISED'), 'an internal record may keep free text');
 });

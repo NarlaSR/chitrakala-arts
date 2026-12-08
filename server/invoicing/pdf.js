@@ -1,7 +1,8 @@
 'use strict';
 // ARCH-INV-11: a small PDF writer for the commercial invoice. No third-party package: the standard Helvetica fonts with
 // WinAnsi (Windows-1252) text only. Characters outside that set (for example Devanagari or the rupee sign) cannot be
-// printed; issuing is blocked while an invoice contains them (nothing is ever silently replaced).
+// printed: issuing is blocked while an invoice contains them, and this writer refuses to produce a final document with one.
+// Nothing is ever silently replaced.
 // The output depends only on the data passed in, so the same snapshot always produces the same bytes.
 
 // Unicode -> Windows-1252 byte for the 0x80-0x9F range (Latin-1 0xA0-0xFF maps to itself).
@@ -31,14 +32,24 @@ function unprintable(strings) {
   return [...bad];
 }
 
-// Only for the DRAFT preview: an unprintable character shows as "?" (the screen already lists it as a blocker).
+const codePoint = (ch) => `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+
+// An unprintable character can only reach the page on a DRAFT preview, where it shows as its code, for example [U+0915].
 function encode(s) {
   let out = '';
   for (const ch of String(s)) {
     const b = ch === '\t' || ch === '\n' || ch === '\r' ? 0x20 : byteOf(ch.codePointAt(0));
-    out += String.fromCharCode(b === null ? 0x3F : b);
+    out += b === null ? `[${codePoint(ch)}]` : String.fromCharCode(b);
   }
   return out;
+}
+
+class UnprintableTextError extends Error {
+  constructor(characters) {
+    super(`These characters cannot be printed on the PDF: ${characters.map((c) => `${c} (${codePoint(c)})`).join(', ')}.`);
+    this.name = 'UnprintableTextError';
+    this.characters = characters;
+  }
 }
 
 // Advance widths (1/1000 em) for ASCII 32..126, from the Adobe core font metrics.
@@ -86,9 +97,11 @@ const literal = (s) => `(${encode(s).replace(/[\\()]/g, '\\$&')})`;
 function createDocument({ watermark }) {
   const pages = [];
   let ops = null;
+  const missing = new Set(); // every character, in any text drawn, that the fonts cannot print
   const doc = {
     y: 0,
     pages,
+    missing,
     newPage() {
       ops = [];
       pages.push(ops);
@@ -99,6 +112,7 @@ function createDocument({ watermark }) {
     },
     text(s, x, y, { size = 9, bold = false, align = 'left', gray = 0 } = {}) {
       if (s === null || s === undefined || s === '') return;
+      for (const ch of unprintable([String(s)])) missing.add(ch);
       const w = widthOf(s, size, bold);
       const left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
       ops.push(`BT ${num(gray)} g /${bold ? 'F2' : 'F1'} ${size} Tf ${num(left)} ${num(y)} Td ${literal(s)} Tj ET`);
@@ -166,7 +180,8 @@ const COLUMNS = [
 /**
  * model: { invoice_number, issue_date, currency, revision, revision_type, supplier_approval_reference, header,
  *          lines: [{description, sku, size_label, quantity, components_per_set, total_components, unit_value, line_total, unresolved, unresolved_note}],
- *          totals: {merchandise, charges: {...}, total, sets, pieces}, shipment_departed, issuer_type, intended_use }
+ *          totals: {merchandise, charges: {...}, total, sets, pieces}, shipment_departed, issuer_type, intended_use,
+ *          condition: {completeness: 'COMPLETE'|'INCOMPLETE'|'NOT_VERIFIED', verified, counts, notes} (see invoiceModel) }
  */
 // What a document may claim. A buyer-prepared record says so on every page and never looks like the seller's own invoice.
 function provenance(model) {
@@ -314,12 +329,26 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   doc.rule(360, doc.y + 9, right, 1);
   doc.text(`TOTAL (${cur})`, 490, doc.y - 3, { size: 11, bold: true, align: 'right' });
   doc.text(model.totals.total === null ? 'incomplete' : grouped(model.totals.total), 555, doc.y - 3, { size: 11, bold: true, align: 'right' });
+  // "Complete" is printed only when the condition record says so; otherwise the quantities are stated without that claim.
+  const condition = model.condition || { completeness: 'NOT_VERIFIED', verified: false, counts: null, notes: [] };
+  const setsLabel = condition.completeness === 'COMPLETE' ? 'Complete artworks / sets' : 'Artworks / sets';
+  const setsNote = condition.completeness === 'NOT_VERIFIED' ? ' (completeness not verified)'
+    : condition.completeness === 'INCOMPLETE' ? (condition.counts ? `, of which incomplete or damaged: ${condition.counts.sets_incomplete_or_damaged}` : ' (includes incomplete or damaged sets, see below)')
+      : '';
+  const piecesNote = condition.counts ? `, of which missing or damaged: ${condition.counts.pieces_missing_or_damaged}` : condition.verified ? '' : ' (not verified)';
   const counts = [
-    model.totals.sets ? `Complete artworks / sets: ${model.totals.sets}` : null,
-    model.totals.pieces ? `Physical pieces: ${model.totals.pieces}` : null,
-  ].filter(Boolean);
+    model.totals.sets ? `${setsLabel}: ${model.totals.sets}${setsNote}` : null,
+    model.totals.pieces ? `${condition.counts ? 'Pieces listed' : 'Physical pieces'}: ${model.totals.pieces}${piecesNote}` : null,
+  ].filter(Boolean).flatMap((c) => wrap(c, 9, 300));
   counts.forEach((c, i) => doc.text(c, PAGE.margin, doc.y - 3 - i * 12, { size: 9 }));
-  doc.y -= 30;
+  doc.y -= Math.max(30, counts.length * 12 + 12);
+
+  if (condition.notes.length) {
+    need(40);
+    block('Condition of goods', PAGE.margin, 300, { size: 8, bold: true, gray: 0.35 });
+    for (const n of condition.notes) block(`${aggregated ? '' : `Line ${n.line_no}, `}${n.description}: ${n.text}`, PAGE.margin, right - PAGE.margin);
+    doc.y -= 6;
+  }
 
   if (h.notes) {
     need(30);
@@ -348,7 +377,9 @@ function renderInvoicePdf(model, { draft = false } = {}) {
     doc.text(`${draft ? 'DRAFT — NOT ISSUED  ·  ' : ''}${origin.footer}Invoice ${model.invoice_number || '(not assigned)'}${model.revision > 0 ? ` rev ${model.revision}` : ''}`, PAGE.margin, 34, { size: 8, gray: 0.35 });
     doc.text(`Page ${page} of ${count}`, right, 34, { size: 8, gray: 0.35, align: 'right' });
   });
+  for (const ch of unprintable([model.invoice_number])) doc.missing.add(ch); // also the document title
+  if (!draft && doc.missing.size) throw new UnprintableTextError([...doc.missing]);
   return doc.build(`Commercial Invoice ${model.invoice_number || 'draft'}`);
 }
 
-module.exports = { renderInvoicePdf, unprintable, wrap, widthOf };
+module.exports = { renderInvoicePdf, unprintable, codePoint, UnprintableTextError, wrap, widthOf };

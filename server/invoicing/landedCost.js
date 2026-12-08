@@ -29,18 +29,39 @@ function engineLines(lines) {
   }));
 }
 
-// What the admin confirmed when verifying the physical pieces: every line, its quantity and its pieces per set.
-// Any later change to the manifest or to a piece count makes the stored basis differ, so the verification lapses.
+// What the admin confirmed when verifying the physical pieces: every line, its quantity, its pieces per set and, when any
+// are recorded, its incomplete sets and missing or damaged pieces. Any later change makes the stored basis differ, so the
+// verification lapses. Lines with nothing incomplete keep the earlier form, so their stored verification stays valid.
 const componentsBasis = (lines) => [...lines].sort((a, b) => a.shipment_item_id - b.shipment_item_id)
-  .map((l) => `${l.shipment_item_id}:${l.quantity}:${l.components_per_set || ''}`).join(',');
+  .map((l) => `${l.shipment_item_id}:${l.quantity}:${l.components_per_set || ''}`
+    + (l.incomplete_sets > 0 || l.missing_components > 0 ? `:${l.incomplete_sets || 0}:${l.missing_components || 0}` : '')).join(',');
+
+// Physical inventory units carry no shipment-line id, so damage is compared per artwork and size: the units recorded as
+// damaged against the incomplete or damaged sets the packing record documents. `lines` are numbered in manifest order.
+function damageByArtwork(lines) {
+  const groups = new Map();
+  lines.forEach((l, i) => {
+    const key = `${l.artwork_id}|${l.artwork_size_id ?? ''}`;
+    const g = groups.get(key) || { numbers: [], damaged: 0, documented: 0 };
+    g.numbers.push(i + 1);
+    g.damaged = Math.max(g.damaged, l.damaged_units || 0);
+    g.documented += l.incomplete_sets || 0;
+    groups.set(key, g);
+  });
+  return [...groups.values()];
+}
 
 // The four quantities of a shipment, kept apart (never equated or overwritten).
 function quantityFacts(lines, costing) {
   const recorded = lines.length > 0 && lines.every((l) => l.components_per_set);
   const components = lines.reduce((a, l) => a + (l.components_per_set ? l.quantity * l.components_per_set : 0), 0);
+  const damage = damageByArtwork(lines);
   return {
     saleable_sets: lines.reduce((a, l) => a + l.quantity, 0),
     incomplete_sets: lines.reduce((a, l) => a + (l.incomplete_sets || 0), 0),
+    missing_components: lines.reduce((a, l) => a + (l.missing_components || 0), 0),
+    damaged_units: damage.reduce((a, g) => a + g.damaged, 0),
+    undocumented_damaged_units: damage.reduce((a, g) => a + Math.max(0, g.damaged - g.documented), 0),
     components: recorded ? components : null,
     components_recorded_so_far: components,
     components_recorded: recorded,
@@ -49,6 +70,22 @@ function quantityFacts(lines, costing) {
     components_verified_at: costing.components_verified_at || null,
     declared_merchandise_quantity: costing.declared_merchandise_quantity || null,
     package_count: costing.package_count || null,
+  };
+}
+
+// Complete, incomplete-or-damaged and not-verified sets of a shipment: three different states that add up to its sets.
+// A set counts as complete only when the piece counts are verified and nothing says it is incomplete or damaged.
+function setCondition(lines, costing) {
+  const q = quantityFacts(lines, costing);
+  const affected = Math.min(q.saleable_sets, q.incomplete_sets + q.undocumented_damaged_units);
+  return {
+    verified: q.components_verified,
+    sets: q.saleable_sets,
+    complete: q.components_verified ? q.saleable_sets - affected : 0,
+    incomplete_or_damaged: affected,
+    not_verified: q.components_verified ? 0 : q.saleable_sets - affected,
+    damaged_in_inventory: q.damaged_units,
+    pieces_missing_or_damaged: q.missing_components,
   };
 }
 
@@ -181,6 +218,7 @@ function computeLandedCost({ lines, costing, expenses }) {
     warn('DECLARED_QUANTITY_DIFFERS', `Documentation exception: the shipment documents declare ${q.declared_merchandise_quantity} merchandise pieces; the ${q.components_verified ? 'verified' : 'recorded'} physical pieces are ${q.components}. This is not treated as missing inventory; record the explanation for review.`);
   }
   if (lines.some((l) => l.incomplete_sets > 0 || l.missing_components > 0)) warn('INCOMPLETE_SETS', 'Incomplete or damaged sets are recorded. They are not complete saleable artworks, and no cost per set is shown for their lines until resolved.');
+  if (q.undocumented_damaged_units > 0) warn('DAMAGE_NOT_DOCUMENTED', `Physical inventory records ${q.damaged_units} damaged unit(s) that the packing record does not describe. Record them as incomplete or damaged sets on their lines.`);
 
   let usdTotal = 0; let usdMissing = false;
   const out = lines.map((l) => {
@@ -223,12 +261,14 @@ function computeLandedCost({ lines, costing, expenses }) {
     financial: unique.some((w) => financialBlocking.has(w.code)) ? 'INCOMPLETE' : 'RECONCILED',
     quantities: !q.components_recorded || !q.components_verified ? 'INCOMPLETE'
       : q.declared_merchandise_quantity && q.declared_merchandise_quantity !== q.components ? 'EXCEPTION' : 'RECONCILED',
-    sets: q.incomplete_sets > 0 || lines.some((l) => l.missing_components > 0) ? 'INCOMPLETE' : 'COMPLETE',
+    // Blank or unverified piece counts are "not verified", never "complete".
+    sets: q.incomplete_sets > 0 || q.missing_components > 0 || q.damaged_units > 0 ? 'INCOMPLETE' : q.components_verified ? 'COMPLETE' : 'NOT_VERIFIED',
   };
   const reconciled = statuses.financial === 'RECONCILED' && statuses.quantities === 'RECONCILED' && statuses.sets === 'COMPLETE';
   return {
     lines: out,
     quantities: q,
+    set_condition: setCondition(lines, costing),
     statuses,
     totals: {
       purchase: money(totals.purchase), freight: money(totals.freight), other: money(totals.other), landed: money(shipmentTotal),
@@ -240,4 +280,4 @@ function computeLandedCost({ lines, costing, expenses }) {
   };
 }
 
-module.exports = { computeLandedCost, engineLines, expenseStatus, componentsBasis, quantityFacts, ALLOCATABLE };
+module.exports = { computeLandedCost, engineLines, expenseStatus, componentsBasis, quantityFacts, setCondition, damageByArtwork, ALLOCATABLE };
