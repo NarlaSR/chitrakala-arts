@@ -67,6 +67,13 @@ Maintained by the owner (Sanjay Narla). Decisions recorded 2026-11-27 and 2026-1
   6. Landed cost is internal valuation only. Supplier costs are never shown to the public.
   7. Release (migration, staging, production) needs separate approval. Guide: `docs/inventory-operations/ARCH-INV-11-admin-invoice-guide.md`.
 
+- **2026-12-07 — ARCH-INV-11 pre-PR corrections (owner, in writing, after the independent review).** Refines the entry above.
+  1. **Four quantities are kept apart and never equated or overwritten:** shipping packages (parcels on the waybill), merchandise quantity declared in the shipment or customs documents, verified physical artwork pieces, and complete saleable artworks/sets. A difference between declared and verified quantity is a **documentation reconciliation exception** for owner review, not missing inventory.
+  2. **Invoice provenance:** a document prepared by the buyer is identified as a buyer-prepared record and never implies supplier authorization or customs acceptance. A supplier-issued or supplier-authorized invoice requires the recorded authorization. Customs use requires the supplier's authorization and complete customs details (HS / HTS code and country of origin per line, packages, gross weight, Incoterms). HS codes are never inferred from artwork categories.
+  3. **Invoice numbers:** once issued, a number is never reused for an unrelated invoice, even if voided. Corrections are revisions linked to the original under the same number. Issued and voided documents are preserved. Voiding a revision does not reactivate or invalidate another version.
+  4. Amounts are never relabelled into another currency, and an allocated expense is corrected only through an explicit, reasoned correction that withdraws its allocation.
+  5. Cost per saleable set is not presented for incomplete sets; the actual costs incurred are preserved.
+
 ## 3. Details and conventions
 
 ### D1 / D1-Q

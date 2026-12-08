@@ -60,19 +60,36 @@ Landed cost per set = purchase cost + its share of every expense marked *paid se
 | Verification | New suites were not in the CI manifest: an inline `node -e` edit had silently done nothing under the local Node shim | Registered; classification guard passes |
 | Scan before commit | One real fee amount in a unit test | Replaced with a synthetic value |
 
+## 2026-12-07 — independent review and pre-PR corrections
+
+Independent review verdict: PASS WITH CONDITIONS, no critical finding. The owner approved the corrections below. The migration had not been applied anywhere, so it was revised in place rather than followed by a second migration. Against `main` the expected schema is still purely additive (258 objects added, 0 removed or changed).
+
+| Finding | Correction | Regression tests |
+|---|---|---|
+| Waybill "pieces" were compared with artwork pieces | Four separate quantities: shipping packages, merchandise quantity declared in the documents (with source), verified physical pieces, saleable sets. Verification is tied to exactly what was checked (each line, quantity and pieces) and lapses when any of them changes. A declared-versus-verified difference is a documentation exception with an explanation field, never missing inventory. Nothing copies one number into another. | engine: quantities, verification lapse; database: synthetic courier case (1 parcel, 8 declared, 11 pieces, 7 sets); frontend; browser |
+| H1: no issuer on an invoice | `issuer_type` (buyer-prepared record, or issued with the supplier's authorization) and `intended_use` (internal record, customs). Supplier authorization needs its reference; customs use needs supplier authorization (checked on issue and by database constraints). A revision's issuer follows from its type. A buyer-prepared PDF is titled "BUYER-PREPARED RECORD - NOT ISSUED BY THE SELLER", says it is not issued, signed or authorized by the seller and is not a customs or shipping document, and is signed "Prepared by (buyer)". External invoices record who issued them. | engine, database, browser |
+| H2: customs details missing | Per line HS / HTS code (6 to 10 digits, never derived from a category) and country of origin; on the invoice shipping packages, gross weight and unit, Incoterms 2020 and named place. Packages and gross weight are prefilled only from the shipment's recorded values. Missing details are a notice on an internal record and a blocker for customs use. | engine, database |
+| M2: allocated expense could be relabelled | Changing an allocated expense's amount, currency, type or treatment needs a reason and withdraws the allocation (kept in history with reason, admin and time); the expense must be allocated again. Landed cost counts an allocation only in the currency it was made in. | engine, database, browser |
+| M3: "Reconciled" with open points | Three statuses (costs, quantities, sets); the shipment is reconciled only when all three are. A line with incomplete sets shows no cost per set, only the money spent. | engine, database, frontend, browser |
+| L4: preview integrity | Saving an allocation requires the previewed amounts. Issuing requires the reviewed total and currency, recomputed by the server; any difference is refused. | database |
+| L5: currency relabelling | A draft's currency changes only while it holds no amounts. | database, browser |
+| M4: number policy (owner decision) | Numbers are never reused, even when void. A revision keeps its invoice's number. When the latest issued version is voided, the only correction is a further revision of that series under the same number; voiding a revision never reactivates or alters another version. The void is recorded with whether the series still has a valid version. | database, browser |
+| L3 | The void reason of a void invoice is protected by the trigger. | database (trigger) |
+
 ## Verification
 
-Local, disposable PostgreSQL on loopback, databases `chitrakala_scratch_*`, removed afterwards.
+Local, disposable PostgreSQL on loopback, databases `chitrakala_scratch_*`, removed afterwards. Figures below are after the pre-PR corrections.
 
 | Check | Result |
 |---|---|
 | Repository guards (self-test, classification, tracked files, secrets, syntax, migrations) | Pass |
-| Backend suites without database | 74/74 (includes 21 ARCH-INV-11) |
-| Backend database suites, profile `current` | 406/406 in 19 suites (includes 26 ARCH-INV-11) |
-| Backend database suites, profile `pre_inv10` | 406/406 in 19 suites |
-| Frontend, process in UTC, America/New_York, Asia/Kolkata | 140/140 each |
+| Backend suites without database | 80/80 (includes 27 ARCH-INV-11) |
+| Backend database suites, profile `current` | 408/408 in 19 suites (includes 28 ARCH-INV-11) |
+| Backend database suites, profile `pre_inv10` | 408/408 in 19 suites |
+| Frontend, process in UTC, America/New_York, Asia/Kolkata | 141/141 each (includes 5 ARCH-INV-11) |
 | Production build with `CI=true` | Compiled successfully |
-| Browser acceptance, all 11 suites, commit `e4f2ea3` | 161/161, none skipped (includes 9 ARCH-INV-11) |
+| Browser acceptance, all 11 suites, commit `58af33b` | 161/161, none skipped (includes 9 ARCH-INV-11) |
+| Expected schema against `main` | Purely additive: 258 objects added, 0 removed or changed, both profiles |
 
 **Nothing else changes:** row counts and hashes of artworks, sizes, categories, pricing settings, shipments, items, physical inventory, movements, order requests and order lines were identical before and after the invoicing suite (evidence file `fingerprints_before_after.json` in the artifact folder).
 
@@ -86,7 +103,7 @@ Not covered: no run against staging or production data; PostgreSQL 17 (the produ
 2. Merge with approval. Promote the commit to staging by the existing "Promote to staging" workflow. The code runs safely before the migration.
 3. Take and verify a staging backup. Apply `migrate_arch_inv11_invoicing.sql` to staging; run it a second time to confirm it is a no-op; compare the schema with `expected-schema/current.json`.
 4. Admin acceptance on staging with synthetic data: pieces, expenses, allocation, issue, download, revise, void, history, phone width.
-5. Production, separately approved: confirm the backup procedure covers the new tables including stored file contents and that a restore of them is verified; back up; apply the migration; release backend then frontend; read-only smoke checks. Enter no real invoice until the owner chooses to.
+5. Production, separately approved: apply the migration and its rollback to a PostgreSQL 17 scratch restore of the latest production backup (staging runs 18, so staging cannot prove 17); confirm the backup procedure covers the new tables including stored file contents and that a restore of them is verified; back up; apply the migration; release backend then frontend; read-only smoke checks. Enter no real invoice until the owner chooses to.
 
 ## Rollback plan
 
@@ -100,5 +117,8 @@ Not covered: no run against staging or production data; PostgreSQL 17 (the produ
 * An attached external invoice cannot be revised: void it and attach again.
 * A draft with unresolved lines cannot be issued.
 * Files are stored in the database, which grows the backups.
-* One administrator role; no HS code or country-of-origin fields.
+* One administrator role.
 * Wide tables scroll sideways on phones.
+* The schema probe remembers that the tables exist: after a database rollback, restart the backend.
+* A new frontend against an old backend shows a load error on the card instead of hiding it (release backend first).
+* No currency conversion workflow for drafts: to change currency, clear the amounts or start a new draft.
