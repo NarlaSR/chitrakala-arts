@@ -166,8 +166,28 @@ const COLUMNS = [
 /**
  * model: { invoice_number, issue_date, currency, revision, revision_type, supplier_approval_reference, header,
  *          lines: [{description, sku, size_label, quantity, components_per_set, total_components, unit_value, line_total, unresolved, unresolved_note}],
- *          totals: {merchandise, charges: {...}, total, sets, pieces}, shipment_departed }
+ *          totals: {merchandise, charges: {...}, total, sets, pieces}, shipment_departed, issuer_type, intended_use }
  */
+// What a document may claim. A buyer-prepared record says so on every page and never looks like the seller's own invoice.
+function provenance(model) {
+  const h = model.header || {};
+  if (model.issuer_type === 'SUPPLIER_AUTHORIZED') {
+    return {
+      subtitle: null,
+      footer: '',
+      statement: model.revision > 0 ? null : `Issued with the seller's authorization. Authorization reference: ${model.supplier_approval_reference || '(missing)'}.`,
+      signature: 'Authorised signature',
+    };
+  }
+  const buyer = h.buyer && h.buyer.name ? `, ${h.buyer.name},` : '';
+  return {
+    subtitle: 'BUYER-PREPARED RECORD - NOT ISSUED BY THE SELLER',
+    footer: 'Buyer-prepared record  ·  ',
+    statement: `Prepared by the buyer${buyer} as an internal record from information supplied by the seller. It is not issued, signed or authorized by the seller, and it is not a customs or shipping document.`,
+    signature: 'Prepared by (buyer)',
+  };
+}
+
 function renderInvoicePdf(model, { draft = false } = {}) {
   const h = model.header || {};
   const cur = model.currency;
@@ -188,8 +208,10 @@ function renderInvoicePdf(model, { draft = false } = {}) {
     }
   };
 
+  const origin = provenance(model);
   const top = doc.y;
   doc.text('COMMERCIAL INVOICE', PAGE.margin, top - 8, { size: 17, bold: true });
+  if (origin.subtitle) doc.text(origin.subtitle, PAGE.margin, top - 26, { size: 9, bold: true });
   const meta = [
     ['Invoice number', model.invoice_number || '(not assigned)'],
     ['Issue date', model.issue_date || '(not set)'],
@@ -200,7 +222,7 @@ function renderInvoicePdf(model, { draft = false } = {}) {
     doc.text(`${k}:`, right - 160, top - 4 - i * 13, { size: 9, gray: 0.35 });
     doc.text(v, right, top - 4 - i * 13, { size: 9, bold: true, align: 'right' });
   });
-  doc.y = top - 16 - meta.length * 13;
+  doc.y = Math.min(top - 16 - meta.length * 13, top - 36);
   doc.rule(PAGE.margin, doc.y, right, 1);
   doc.y -= 16;
 
@@ -227,6 +249,9 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   const facts = [
     ['Shipment reference', s.reference], ['Carrier', s.carrier], ['Tracking / AWB', s.tracking], ['Shipment date', s.shipment_date],
     ['Delivery date', s.delivery_date], ['Origin', s.origin], ['Destination', s.destination], ['Payment terms', h.payment_terms],
+    ['Delivery terms', h.incoterms ? `${h.incoterms}${h.incoterms_place ? ` ${h.incoterms_place}` : ''} (Incoterms 2020)` : null],
+    ['Shipping packages', h.packages ? String(h.packages) : null],
+    ['Gross weight', h.gross_weight ? `${h.gross_weight} ${h.gross_weight_unit || ''}`.trim() : null],
   ].filter(([, v]) => v);
   if (facts.length) {
     need(facts.length * 12 + 10);
@@ -252,7 +277,9 @@ function renderInvoicePdf(model, { draft = false } = {}) {
     ? [{ description: h.aggregate_description || '', quantity: model.totals.sets, total_components: model.totals.pieces, line_total: model.totals.merchandise }]
     : model.lines;
   rows.forEach((line, i) => {
-    const description = line.unresolved ? `${line.description || ''}\nUNRESOLVED: ${line.unresolved_note || 'details to be confirmed'}` : line.description || '';
+    const customs = [line.hs_code ? `HS ${line.hs_code}` : null, line.country_of_origin ? `Origin: ${line.country_of_origin}` : null].filter(Boolean).join('  ·  ');
+    const description = [line.description || '', customs || null, line.unresolved ? `UNRESOLVED: ${line.unresolved_note || 'details to be confirmed'}` : null]
+      .filter((x) => x !== null).join('\n');
     const cells = {
       no: [String(i + 1)],
       description: wrap(description, 8.5, COLUMNS[1].w),
@@ -302,6 +329,7 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   }
 
   const statements = [];
+  if (origin.statement) statements.push(origin.statement);
   if (model.revision > 0) statements.push(`Revision ${model.revision} of invoice ${model.invoice_number || ''}; it replaces the earlier version.`);
   if (model.revision_type === 'INTERNAL_CORRECTION') statements.push('Internal accounting correction by the buyer. This is not a supplier-issued amendment.');
   if (model.revision_type === 'SUPPLIER_AMENDMENT') statements.push(`Amendment approved by the supplier. Approval reference: ${model.supplier_approval_reference || '(missing)'}.`);
@@ -312,12 +340,12 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   need(80);
   doc.y -= 40;
   doc.rule(360, doc.y, right);
-  doc.text('Authorised signature', 360, doc.y - 11, { size: 8, gray: 0.35 });
+  doc.text(origin.signature, 360, doc.y - 11, { size: 8, gray: 0.35 });
   [sign.name, sign.title, sign.date ? `Date: ${sign.date}` : null].filter(Boolean)
     .forEach((v, i) => doc.text(v, 360, doc.y - 23 - i * 11, { size: 9 }));
 
   doc.footer((page, count) => {
-    doc.text(`${draft ? 'DRAFT — NOT ISSUED  ·  ' : ''}Invoice ${model.invoice_number || '(not assigned)'}${model.revision > 0 ? ` rev ${model.revision}` : ''}`, PAGE.margin, 34, { size: 8, gray: 0.35 });
+    doc.text(`${draft ? 'DRAFT — NOT ISSUED  ·  ' : ''}${origin.footer}Invoice ${model.invoice_number || '(not assigned)'}${model.revision > 0 ? ` rev ${model.revision}` : ''}`, PAGE.margin, 34, { size: 8, gray: 0.35 });
     doc.text(`Page ${page} of ${count}`, right, 34, { size: 8, gray: 0.35, align: 'right' });
   });
   return doc.build(`Commercial Invoice ${model.invoice_number || 'draft'}`);

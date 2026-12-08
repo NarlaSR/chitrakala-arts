@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { invoicingAPI } from '../../services/api';
-import { money, trimDecimals, useAction } from './invoicingUtils';
+import { money, trimDecimals, dateTime, useAction } from './invoicingUtils';
 import { Field, Notices, Table } from './shared';
 
 const unitsText = (units) => Object.entries(units || {}).map(([s, n]) => `${n} ${s.toLowerCase().replace(/_/g, ' ')}`).join(', ') || '—';
@@ -29,19 +29,22 @@ export function ContentsSection({ view }) {
   );
 }
 
-const SettingsForm = ({ shipmentId, costing, refresh }) => {
+const settingsForm = (costing) => trimDecimals(costing, 'purchase_inr_per_usd', 'gross_weight');
+
+const SettingsForm = ({ shipmentId, costing, allRecorded, refresh }) => {
   const action = useAction();
-  const [form, setForm] = useState(() => trimDecimals(costing, 'purchase_inr_per_usd'));
-  useEffect(() => setForm(trimDecimals(costing, 'purchase_inr_per_usd')), [costing]);
+  const [form, setForm] = useState(() => settingsForm(costing));
+  useEffect(() => setForm(settingsForm(costing)), [costing]);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const submit = async (e) => {
     e.preventDefault();
-    const done = await action.run(() => invoicingAPI.saveCostingSettings(shipmentId, form), 'Shipment cost settings saved.');
+    const body = { ...form, gross_weight_unit: form.gross_weight ? form.gross_weight_unit || 'kg' : null };
+    const done = await action.run(() => invoicingAPI.saveCostingSettings(shipmentId, body), 'Shipment settings saved.');
     if (done) refresh();
   };
   return (
-    <form className="sinv-box" onSubmit={submit}>
-      <h4 className="sinv-subtitle">Shipment cost settings</h4>
+    <form className="sinv-box" onSubmit={submit} data-testid="sinv-settings-form">
+      <h4 className="sinv-subtitle">Shipment costs and documents</h4>
       <Notices action={action} />
       <div className="sinv-grid">
         <Field label="Purchase costs are in">
@@ -53,13 +56,39 @@ const SettingsForm = ({ shipmentId, costing, refresh }) => {
         <Field label="Exchange rate used (INR for 1 USD)" hint="Only for the USD view. Leave blank if not known.">
           <input className="asd-input" inputMode="decimal" value={form.purchase_inr_per_usd ?? ''} onChange={set('purchase_inr_per_usd')} />
         </Field>
-        <Field label="Piece count in the shipment documents" hint="As written on the waybill or packing list.">
-          <input className="asd-input" inputMode="numeric" value={form.documented_component_count ?? ''} onChange={set('documented_component_count')} />
+        <Field label="Shipping packages (parcels)" hint="As on the waybill. A parcel can hold several artworks.">
+          <input className="asd-input" inputMode="numeric" value={form.package_count ?? ''} onChange={set('package_count')} />
         </Field>
-        <Field label="Where that count comes from">
-          <input className="asd-input" maxLength={255} value={form.documented_count_source ?? ''} onChange={set('documented_count_source')} />
+        <Field label="Gross shipment weight">
+          <span className="sinv-pair">
+            <input className="asd-input" inputMode="decimal" aria-label="Gross shipment weight" value={form.gross_weight ?? ''} onChange={set('gross_weight')} />
+            <select className="asd-select" aria-label="Gross weight unit" value={form.gross_weight_unit || 'kg'} onChange={set('gross_weight_unit')}>
+              <option value="kg">kg</option>
+              <option value="lb">lb</option>
+            </select>
+          </span>
+        </Field>
+        <Field label="Merchandise quantity declared in the documents" hint="For example the quantity on the courier's proforma invoice.">
+          <input className="asd-input" inputMode="numeric" value={form.declared_merchandise_quantity ?? ''} onChange={set('declared_merchandise_quantity')} />
+        </Field>
+        <Field label="Which document declares it">
+          <input className="asd-input" maxLength={255} value={form.declared_quantity_source ?? ''} onChange={set('declared_quantity_source')} />
+        </Field>
+        <Field label="Explanation of any quantity difference (for review)" wide>
+          <input className="asd-input" maxLength={1000} value={form.quantity_exception_note ?? ''} onChange={set('quantity_exception_note')} />
         </Field>
       </div>
+      <label className="sinv-ack">
+        <input type="checkbox" checked={!!form.components_verified} disabled={!allRecorded}
+          onChange={(e) => setForm((f) => ({ ...f, components_verified: e.target.checked }))} />
+        <span>
+          I have checked the physical pieces of every line against the packing list.
+          {!allRecorded && <span className="sinv-muted">Record the pieces of every line first.</span>}
+          {costing.components_verified && costing.components_verified_by && (
+            <span className="sinv-muted">Confirmed by {costing.components_verified_by}, {dateTime(costing.components_verified_at)}.</span>
+          )}
+        </span>
+      </label>
       <button type="submit" className="btn-primary" disabled={action.busy}>{action.busy ? 'Saving…' : 'Save settings'}</button>
     </form>
   );
@@ -118,20 +147,19 @@ const LineForm = ({ shipmentId, line, currency, refresh }) => {
 
 // 2. Pieces, weight, purchase cost and exceptions per line.
 export function SetsSection({ shipmentId, view, refresh }) {
-  const sets = view.lines.reduce((a, l) => a + l.quantity, 0);
-  const known = view.lines.every((l) => l.components_per_set);
-  const pieces = view.lines.reduce((a, l) => a + (l.total_components || 0), 0);
-  const incomplete = view.lines.reduce((a, l) => a + l.incomplete_sets, 0);
-  const documented = view.costing.documented_component_count;
+  const q = view.summary.quantities;
   return (
     <>
       <p className="sinv-total" data-testid="sinv-piece-totals">
-        Saleable artworks / sets: <strong>{sets}</strong> · Physical pieces: <strong>{known ? pieces : `${pieces} recorded so far`}</strong>
-        {documented ? <> · Documents state: <strong>{documented}</strong></> : null}
-        {incomplete ? <> · Incomplete sets: <strong>{incomplete}</strong></> : null}
+        Saleable artworks / sets: <strong>{q.saleable_sets}</strong>
+        {' · '}Physical pieces: <strong>{q.components_recorded ? q.components : `${q.components_recorded_so_far} recorded so far`}</strong>
+        {q.components_recorded && <span className={q.components_verified ? '' : 'sinv-missing'}>{q.components_verified ? ' (verified)' : ' (not verified)'}</span>}
+        {' · '}Declared in documents: <strong>{q.declared_merchandise_quantity ?? 'not entered'}</strong>
+        {' · '}Shipping packages: <strong>{q.package_count ?? 'not entered'}</strong>
+        {q.incomplete_sets ? <> · Incomplete sets: <strong>{q.incomplete_sets}</strong></> : null}
       </p>
-      <p className="sinv-note">Saving here records cost and packing information only. It does not change the shipment or inventory.</p>
-      <SettingsForm shipmentId={shipmentId} costing={view.costing} refresh={refresh} />
+      <p className="sinv-note">These four numbers are kept apart and never copied into one another. Saving here records cost, packing and document information only. It does not change the shipment or inventory.</p>
+      <SettingsForm shipmentId={shipmentId} costing={view.costing} allRecorded={q.components_recorded} refresh={refresh} />
       {view.lines.map((l) => (
         <LineForm key={l.shipment_item_id} shipmentId={shipmentId} line={l} currency={view.costing.purchase_currency} refresh={refresh} />
       ))}

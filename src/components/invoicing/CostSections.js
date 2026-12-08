@@ -1,19 +1,28 @@
 import React, { useState, useEffect } from 'react';
 import { invoicingAPI } from '../../services/api';
 import {
-  CATEGORY_LABELS, TREATMENT_LABELS, METHOD_LABELS, STATE_LABELS, money, moneyMap, perSet, perSetMap, dateTime, trimDecimals, useAction, saveBlob,
+  CATEGORY_LABELS, TREATMENT_LABELS, METHOD_LABELS, STATE_LABELS, RECONCILIATION_LABELS, money, moneyMap, perSet, perSetMap, dateTime, trimDecimals,
+  toMinor, useAction, saveBlob,
 } from './invoicingUtils';
 import { Amounts, Field, Notices, Table, WarningList } from './shared';
 
 const EMPTY_EXPENSE = { category: 'FREIGHT', description: '', amount: '', currency: 'INR', treatment: 'UNCONFIRMED', inr_per_usd: '', payment_date: '', paid_by: '', reference: '' };
 
+// The parts of an expense an allocation is calculated from.
+const materialChanges = (expense, form) => (expense && expense.allocation && expense.allocation.withdrawn_at == null
+  ? [toMinor(expense.amount) !== toMinor(form.amount) && 'amount', expense.currency !== form.currency && 'currency',
+    expense.category !== form.category && 'type', expense.treatment !== form.treatment && 'included or separate'].filter(Boolean)
+  : []);
+
 const ExpenseForm = ({ shipmentId, expense, onDone, onCancel }) => {
   const action = useAction();
   const [form, setForm] = useState(() => (expense ? trimDecimals(expense, 'inr_per_usd') : EMPTY_EXPENSE));
+  const [correction, setCorrection] = useState('');
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const supplier = form.category === 'SUPPLIER_PURCHASE';
+  const material = materialChanges(expense, form);
   const save = async (confirmDuplicate) => {
-    const body = { ...form, confirm_duplicate: confirmDuplicate };
+    const body = { ...form, confirm_duplicate: confirmDuplicate, allocation_correction_reason: material.length ? correction : undefined };
     const done = await action.run(() => (expense ? invoicingAPI.updateExpense(expense.id, body) : invoicingAPI.addExpense(shipmentId, body)));
     if (!done) return;
     setForm(EMPTY_EXPENSE);
@@ -54,8 +63,17 @@ const ExpenseForm = ({ shipmentId, expense, onDone, onCancel }) => {
         <Field label="Receipt / reference number"><input className="asd-input" maxLength={255} value={form.reference ?? ''} onChange={set('reference')} /></Field>
         <Field label="Description" wide><input className="asd-input" maxLength={500} value={form.description ?? ''} onChange={set('description')} /></Field>
       </div>
+      {material.length > 0 && (
+        <div className="sinv-box sinv-box--confirm" data-testid="sinv-expense-correction">
+          <p className="sinv-note">
+            This expense is allocated to the artworks. Changing its {material.join(', ')} withdraws that allocation (it stays in the history);
+            you then allocate the corrected expense again.
+          </p>
+          <Field label="Reason for the correction (required)" wide><input className="asd-input" value={correction} onChange={(e) => setCorrection(e.target.value)} /></Field>
+        </div>
+      )}
       <div className="sinv-actions">
-        <button type="submit" className="btn-primary" disabled={action.busy}>{action.busy ? 'Saving…' : expense ? 'Save changes' : 'Record expense'}</button>
+        <button type="submit" className="btn-primary" disabled={action.busy || (material.length > 0 && !correction.trim())}>{action.busy ? 'Saving…' : expense ? 'Save changes' : 'Record expense'}</button>
         {onCancel && <button type="button" className="btn-secondary" onClick={onCancel}>Close</button>}
       </div>
     </form>
@@ -280,8 +298,12 @@ export function LandedCostSection({ view }) {
   const { summary } = view;
   return (
     <>
+      <p className="sinv-actions" data-testid="sinv-statuses">
+        {Object.entries(RECONCILIATION_LABELS).map(([k, labels]) => (
+          <span key={k} className={`sinv-badge sinv-badge--${summary.statuses[k].toLowerCase()}`}>{labels[summary.statuses[k]]}</span>
+        ))}
+      </p>
       <p className="sinv-total">
-        <span className={`sinv-badge sinv-badge--${summary.status.toLowerCase()}`}>{summary.status === 'RECONCILED' ? 'Reconciled' : 'Incomplete'}</span>{' '}
         Landed total: <strong>{moneyMap(summary.totals.landed)}</strong>
         {summary.totals.landed_usd !== null && <> · in USD: <strong>{money(summary.totals.landed_usd, 'USD')}</strong></>}
       </p>
@@ -294,11 +316,17 @@ export function LandedCostSection({ view }) {
               <td>{l.title}{l.size_label ? ` (${l.size_label})` : ''}</td>
               <td className="asd-td-center">{l.quantity}</td>
               <td className="sinv-nowrap">{l.purchase_unit_cost === null ? <span className="sinv-missing">Missing</span> : money(l.purchase_unit_cost, l.purchase_currency)}</td>
-              <td><Amounts text={perSetMap(l.per_set.freight)} /></td>
-              <td><Amounts text={perSetMap(l.per_set.other)} /></td>
-              <td><strong><Amounts text={l.complete ? perSetMap(l.per_set.total) : 'Incomplete'} /></strong></td>
+              {l.per_set_withheld ? (
+                <td colSpan={3} className="sinv-missing">No cost per set: {l.per_set_withheld}. The line total is the money spent.</td>
+              ) : (
+                <>
+                  <td><Amounts text={perSetMap(l.per_set.freight)} /></td>
+                  <td><Amounts text={perSetMap(l.per_set.other)} /></td>
+                  <td><strong><Amounts text={l.complete ? perSetMap(l.per_set.total) : 'Incomplete'} /></strong></td>
+                </>
+              )}
               <td><Amounts text={moneyMap(l.line_total)} /></td>
-              <td><Amounts text={perSet(l.per_set_usd, 'USD')} /></td>
+              <td><Amounts text={l.per_set_withheld ? '—' : perSet(l.per_set_usd, 'USD')} /></td>
             </tr>
           ))}
           <tr className="sinv-total-row">

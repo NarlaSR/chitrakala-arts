@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { invoicingAPI } from '../../services/api';
-import { INVOICE_STATUS_LABELS, money, moneyMap, errorBody } from './invoicingUtils';
+import { INVOICE_STATUS_LABELS, RECONCILIATION_LABELS, money, moneyMap, errorBody } from './invoicingUtils';
 import { WarningList } from './shared';
 import { ContentsSection, SetsSection } from './ContentsSections';
 import { ExpensesSection, AllocationSection, LandedCostSection } from './CostSections';
@@ -74,9 +74,14 @@ export default function ShipmentInvoicing({ shipmentId, shipmentStatus, manifest
               </span>
               {current && <span className="sinv-muted">{INVOICE_STATUS_LABELS[current.status]}{current.invoice_number ? ` · ${current.invoice_number}` : ''}</span>}
             </div>
-            <div>
-              <span className="asd-meta-label">Cost reconciliation</span>
-              <span className="sinv-summary-value">{view.summary.status === 'RECONCILED' ? 'Reconciled' : 'Incomplete'}</span>
+            <div data-testid="sinv-reconciliation">
+              <span className="asd-meta-label">Reconciliation</span>
+              <span className="sinv-summary-value">{view.summary.status === 'RECONCILED' ? 'Reconciled' : 'Not reconciled'}</span>
+              {Object.entries(RECONCILIATION_LABELS).map(([k, labels]) => (
+                <span key={k} className={`sinv-muted${['RECONCILED', 'COMPLETE'].includes(view.summary.statuses[k]) ? '' : ' sinv-missing'}`}>
+                  {labels[view.summary.statuses[k]]}
+                </span>
+              ))}
               <span className="sinv-muted">{view.summary.warnings.length ? `${view.summary.warnings.length} point(s) to check` : 'Nothing to check'}</span>
             </div>
             <div>

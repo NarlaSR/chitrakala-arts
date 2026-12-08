@@ -120,7 +120,8 @@ label.sinv-link { position: relative; display: inline-block; }
   background: #f1f5f9;
   color: #334155;
 }
-.sinv-badge--issued, .sinv-badge--allocated, .sinv-badge--reconciled { background: #dcfce7; color: #166534; }
+.sinv-badge--issued, .sinv-badge--allocated, .sinv-badge--reconciled, .sinv-badge--complete { background: #dcfce7; color: #166534; }
+.sinv-badge--exception { background: #fee2e2; color: #991b1b; }
 .sinv-badge--draft, .sinv-badge--partial, .sinv-badge--stale, .sinv-badge--incomplete, .sinv-badge--not_allocated, .sinv-badge--unconfirmed { background: #fef3c7; color: #92400e; }
 .sinv-badge--void { background: #fee2e2; color: #991b1b; }
 

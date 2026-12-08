@@ -2551,6 +2551,48 @@
       "precision": null
     },
     {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "expense_allocation_runs",
+      "column": "withdrawn_reason",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "expense_allocation_runs",
+      "column": "withdrawn_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "expense_allocation_runs",
+      "column": "withdrawn_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "int4",
       "type": "integer",
       "scale": 0,
@@ -2667,7 +2709,7 @@
       "type": "integer",
       "scale": 0,
       "table": "shipment_costing",
-      "column": "documented_component_count",
+      "column": "package_count",
       "length": null,
       "default": null,
       "identity": "NO",
@@ -2677,16 +2719,114 @@
       "precision": 32
     },
     {
-      "udt": "varchar",
-      "type": "character varying",
-      "scale": null,
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 3,
       "table": "shipment_costing",
-      "column": "documented_count_source",
-      "length": 255,
+      "column": "gross_weight",
+      "length": null,
       "default": null,
       "identity": "NO",
       "nullable": "YES",
       "position": 5,
+      "generated": "NEVER",
+      "precision": 12
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "shipment_costing",
+      "column": "gross_weight_unit",
+      "length": 2,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "shipment_costing",
+      "column": "declared_merchandise_quantity",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "shipment_costing",
+      "column": "declared_quantity_source",
+      "length": 255,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "shipment_costing",
+      "column": "quantity_exception_note",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "text",
+      "type": "text",
+      "scale": null,
+      "table": "shipment_costing",
+      "column": "components_verified_basis",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "shipment_costing",
+      "column": "components_verified_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "shipment_costing",
+      "column": "components_verified_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
       "generated": "NEVER",
       "precision": null
     },
@@ -2700,7 +2840,7 @@
       "default": "1",
       "identity": "NO",
       "nullable": "NO",
-      "position": 6,
+      "position": 13,
       "generated": "NEVER",
       "precision": 32
     },
@@ -2714,7 +2854,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 7,
+      "position": 14,
       "generated": "NEVER",
       "precision": null
     },
@@ -2728,7 +2868,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 8,
+      "position": 15,
       "generated": "NEVER",
       "precision": null
     },
@@ -3293,6 +3433,34 @@
       "precision": null
     },
     {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "shipment_invoice_lines",
+      "column": "hs_code",
+      "length": 20,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "shipment_invoice_lines",
+      "column": "country_of_origin",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "int4",
       "type": "integer",
       "scale": 0,
@@ -3302,7 +3470,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 9,
+      "position": 11,
       "generated": "NEVER",
       "precision": 32
     },
@@ -3316,7 +3484,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 10,
+      "position": 12,
       "generated": "NEVER",
       "precision": 32
     },
@@ -3330,7 +3498,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 11,
+      "position": 13,
       "generated": "NEVER",
       "precision": 32
     },
@@ -3344,7 +3512,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 12,
+      "position": 14,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3358,7 +3526,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 13,
+      "position": 15,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3372,7 +3540,7 @@
       "default": "false",
       "identity": "NO",
       "nullable": "NO",
-      "position": 14,
+      "position": 16,
       "generated": "NEVER",
       "precision": null
     },
@@ -3386,7 +3554,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 15,
+      "position": 17,
       "generated": "NEVER",
       "precision": null
     },
@@ -3521,12 +3689,40 @@
       "type": "character varying",
       "scale": null,
       "table": "shipment_invoices",
+      "column": "issuer_type",
+      "length": 25,
+      "default": "'BUYER_PREPARED'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "shipment_invoices",
+      "column": "intended_use",
+      "length": 20,
+      "default": "'INTERNAL_RECORD'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "shipment_invoices",
       "column": "invoice_number",
       "length": 100,
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 7,
+      "position": 9,
       "generated": "NEVER",
       "precision": null
     },
@@ -3540,7 +3736,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 8,
+      "position": 10,
       "generated": "NEVER",
       "precision": null
     },
@@ -3554,7 +3750,7 @@
       "default": "'INR'::character varying",
       "identity": "NO",
       "nullable": "NO",
-      "position": 9,
+      "position": 11,
       "generated": "NEVER",
       "precision": null
     },
@@ -3568,7 +3764,7 @@
       "default": "'{}'::jsonb",
       "identity": "NO",
       "nullable": "NO",
-      "position": 10,
+      "position": 12,
       "generated": "NEVER",
       "precision": null
     },
@@ -3582,7 +3778,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 11,
+      "position": 13,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3596,7 +3792,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 12,
+      "position": 14,
       "generated": "NEVER",
       "precision": null
     },
@@ -3610,7 +3806,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 13,
+      "position": 15,
       "generated": "NEVER",
       "precision": null
     },
@@ -3624,7 +3820,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 14,
+      "position": 16,
       "generated": "NEVER",
       "precision": null
     },
@@ -3638,7 +3834,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 15,
+      "position": 17,
       "generated": "NEVER",
       "precision": null
     },
@@ -3652,7 +3848,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 16,
+      "position": 18,
       "generated": "NEVER",
       "precision": null
     },
@@ -3666,7 +3862,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 17,
+      "position": 19,
       "generated": "NEVER",
       "precision": null
     },
@@ -3680,7 +3876,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 18,
+      "position": 20,
       "generated": "NEVER",
       "precision": null
     },
@@ -3694,7 +3890,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 19,
+      "position": 21,
       "generated": "NEVER",
       "precision": null
     },
@@ -3708,7 +3904,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 20,
+      "position": 22,
       "generated": "NEVER",
       "precision": null
     },
@@ -3722,7 +3918,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 21,
+      "position": 23,
       "generated": "NEVER",
       "precision": null
     },
@@ -3736,7 +3932,7 @@
       "default": "1",
       "identity": "NO",
       "nullable": "NO",
-      "position": 22,
+      "position": 24,
       "generated": "NEVER",
       "precision": 32
     },
@@ -3750,7 +3946,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 23,
+      "position": 25,
       "generated": "NEVER",
       "precision": null
     },
@@ -3764,7 +3960,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 24,
+      "position": 26,
       "generated": "NEVER",
       "precision": null
     },
@@ -3778,7 +3974,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 25,
+      "position": 27,
       "generated": "NEVER",
       "precision": null
     },
@@ -3792,7 +3988,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 26,
+      "position": 28,
       "generated": "NEVER",
       "precision": null
     },
@@ -4421,7 +4617,7 @@
     },
     {
       "name": "inv11_guard_invoice",
-      "body_md5": "7fe72800532e21d01c319d0e0cafc32f",
+      "body_md5": "cb78815515ca8b047a51134bee00af7a",
       "arguments": ""
     },
     {
@@ -4863,10 +5059,34 @@
       "definition": "PRIMARY KEY (id)"
     },
     {
-      "name": "shipment_costing_documented_component_count_check",
+      "name": "ck_sc_gross_weight_pair",
       "type": "c",
       "table": "shipment_costing",
-      "definition": "CHECK ((documented_component_count > 0))"
+      "definition": "CHECK (((gross_weight IS NULL) = (gross_weight_unit IS NULL)))"
+    },
+    {
+      "name": "shipment_costing_declared_merchandise_quantity_check",
+      "type": "c",
+      "table": "shipment_costing",
+      "definition": "CHECK ((declared_merchandise_quantity > 0))"
+    },
+    {
+      "name": "shipment_costing_gross_weight_check",
+      "type": "c",
+      "table": "shipment_costing",
+      "definition": "CHECK ((gross_weight > (0)::numeric))"
+    },
+    {
+      "name": "shipment_costing_gross_weight_unit_check",
+      "type": "c",
+      "table": "shipment_costing",
+      "definition": "CHECK (((gross_weight_unit)::text = ANY ((ARRAY['kg'::character varying, 'lb'::character varying])::text[])))"
+    },
+    {
+      "name": "shipment_costing_package_count_check",
+      "type": "c",
+      "table": "shipment_costing",
+      "definition": "CHECK ((package_count > 0))"
     },
     {
       "name": "shipment_costing_pkey",
@@ -5037,10 +5257,34 @@
       "definition": "FOREIGN KEY (series_id) REFERENCES shipment_invoices(id)"
     },
     {
+      "name": "ck_si_customs_needs_supplier",
+      "type": "c",
+      "table": "shipment_invoices",
+      "definition": "CHECK ((((status)::text = 'DRAFT'::text) OR ((intended_use)::text = 'INTERNAL_RECORD'::text) OR ((issuer_type)::text = 'SUPPLIER_AUTHORIZED'::text)))"
+    },
+    {
+      "name": "ck_si_supplier_authorization",
+      "type": "c",
+      "table": "shipment_invoices",
+      "definition": "CHECK ((((status)::text = 'DRAFT'::text) OR ((source)::text = 'EXTERNAL'::text) OR ((issuer_type)::text = 'BUYER_PREPARED'::text) OR (supplier_approval_reference IS NOT NULL)))"
+    },
+    {
       "name": "shipment_invoices_currency_check",
       "type": "c",
       "table": "shipment_invoices",
       "definition": "CHECK (((currency)::text = ANY ((ARRAY['INR'::character varying, 'USD'::character varying])::text[])))"
+    },
+    {
+      "name": "shipment_invoices_intended_use_check",
+      "type": "c",
+      "table": "shipment_invoices",
+      "definition": "CHECK (((intended_use)::text = ANY ((ARRAY['INTERNAL_RECORD'::character varying, 'CUSTOMS'::character varying])::text[])))"
+    },
+    {
+      "name": "shipment_invoices_issuer_type_check",
+      "type": "c",
+      "table": "shipment_invoices",
+      "definition": "CHECK (((issuer_type)::text = ANY ((ARRAY['BUYER_PREPARED'::character varying, 'SUPPLIER_AUTHORIZED'::character varying])::text[])))"
     },
     {
       "name": "shipment_invoices_pkey",

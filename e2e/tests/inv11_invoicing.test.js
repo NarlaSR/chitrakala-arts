@@ -74,7 +74,8 @@ describe('ARCH-INV-11 invoices and landed cost on a completed shipment', () => {
     assert.equal(await root().locator('.sinv-section-head[aria-expanded="true"]').count(), 0);
     const summary = await textOf(root().locator('[data-testid="sinv-summary"]'));
     assert.match(summary, /No invoice yet/);
-    assert.match(summary, /Incomplete/);
+    assert.match(summary, /Not reconciled/);
+    assert.match(summary, /Quantities not verified/);
     const contents = await open(1);
     assert.match(await textOf(contents), /Not recorded/);
     await shot(page, GROUP, '01-closed-shipment-start');
@@ -83,7 +84,9 @@ describe('ARCH-INV-11 invoices and landed cost on a completed shipment', () => {
   it('2. pieces and supplier costs are recorded per line; the piece mismatch is shown, not corrected', async () => {
     const sets = await open(2);
     await field(sets, 'Exchange rate used (INR for 1 USD)').fill('80');
-    await field(sets, 'Piece count in the shipment documents').fill('8');
+    await field(sets, 'Shipping packages (parcels)').fill('1');
+    await field(sets, 'Merchandise quantity declared in the documents').fill('8');
+    await field(sets, 'Which document declares it').fill('Synthetic courier proforma');
     await press(sets, 'Save settings');
     assert.equal(await field(sets, 'Exchange rate used (INR for 1 USD)').inputValue(), '80'); // not 80.000000
     for (const [art, pieces, cost] of [[S.set, '4', '800'], [S.single, '1', '500']]) {
@@ -93,7 +96,14 @@ describe('ARCH-INV-11 invoices and landed cost on a completed shipment', () => {
       await press(form, 'Save line');
       assert.match(await textOf(form), /Saved\./);
     }
-    assert.match(await textOf(sets.locator('[data-testid="sinv-piece-totals"]')), /Saleable artworks \/ sets: 3 · Physical pieces: 9 · Documents state: 8/);
+    const totals = sets.locator('[data-testid="sinv-piece-totals"]');
+    assert.match(await textOf(totals), /Saleable artworks \/ sets: 3 · Physical pieces: 9 \(not verified\) · Declared in documents: 8 · Shipping packages: 1/);
+    // the admin confirms the piece counts were checked against the packing list; nothing is copied between the numbers
+    const settings = sets.locator('[data-testid="sinv-settings-form"]');
+    await settings.locator('input[type=checkbox]').check();
+    await press(settings, 'Save settings');
+    assert.match(await textOf(totals), /Physical pieces: 9 \(verified\) · Declared in documents: 8 · Shipping packages: 1/);
+    assert.match(await textOf(settings), /Confirmed by admin/);
     assert.match(await textOf(sets), /Supplier purchase total on the lines: INR 2,100\.00/);
     await shot(page, GROUP, '02-pieces-and-costs');
   });
@@ -135,16 +145,28 @@ describe('ARCH-INV-11 invoices and landed cost on a completed shipment', () => {
     await choose('Freight / shipping', 'PIECES', [/INR 800\.00 INR 400\.00/, /INR 100\.00 INR 100\.00/, /Allocated INR 900\.00 of INR 900\.00/]);
     await choose('Customs duty', 'UNITS', [/USD 6\.00 USD 3\.00/, /Allocated USD 9\.00 of USD 9\.00/]);
     await shot(page, GROUP, '04-allocation');
+    // correcting an allocated expense asks for a reason and says the allocation will be withdrawn; nothing is saved here
+    const expenses = await open(4);
+    await press(expenses.locator('tr', { hasText: 'Freight / shipping' }), 'Edit');
+    const edit = expenses.locator('[data-testid="sinv-expense-form"]').first();
+    await field(edit, 'Amount').fill('950');
+    const box = edit.locator('[data-testid="sinv-expense-correction"]');
+    assert.match(await textOf(box), /Changing its amount withdraws that allocation/);
+    assert.equal(await edit.getByRole('button', { name: 'Save changes' }).isDisabled(), true);
+    await press(edit, 'Close');
   });
 
   it('5. landed cost per saleable set is shown with both currencies and no double counting', async () => {
     const landed = await open(6);
     const text = await textOf(landed);
-    assert.match(text, /reconciled/i);
+    const statuses = await textOf(landed.locator('[data-testid="sinv-statuses"]'));
+    assert.match(statuses, /costs reconciled/i);
+    assert.match(statuses, /documentation exception/i); // 8 declared, 9 verified: never shown as reconciled
+    assert.match(statuses, /all sets complete/i);
     assert.match(text, /Landed total: INR 3,000\.00 \+ USD 9\.00 · in USD: USD 46\.50/);
     assert.match(text, /INR 1,200\.00 \+ USD 3\.00/); // per set of the four-piece artwork
     assert.match(text, /INR 600\.00 \+ USD 3\.00/); // the single panel
-    assert.match(text, /documents state 8 physical pieces; the lines add up to 9/);
+    assert.match(text, /declare 8 merchandise pieces; the verified physical pieces are 9\. This is not treated as missing inventory/);
     // every column of the landed cost table is on screen without scrolling inside the card
     const hidden = await landed.locator('.asd-table-wrap').evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(hidden <= 1, `landed cost table hides ${hidden}px`);
@@ -161,6 +183,9 @@ describe('ARCH-INV-11 invoices and landed cost on a completed shipment', () => {
     assert.equal(await editor.locator('[data-testid="sinv-invoice-line"]').count(), 2);
     assert.match(await textOf(editor.locator('[data-testid="sinv-invoice-total"]')), /Invoice total INR 2,100\.00/); // supplier cost, not the 5000 website price
     assert.match(await textOf(editor), /Not ready to issue/);
+    assert.match(await textOf(editor.locator('[data-testid="sinv-issuer-note"]')), /buyer-prepared record: it states that it is not issued or authorized by the supplier/);
+    assert.equal(await field(editor, 'Currency').isDisabled(), true); // amounts exist: never relabelled
+    assert.match(await textOf(editor), /For information.*Not complete for customs use/);
     assert.equal(await editor.getByRole('button', { name: 'Issue invoice…' }).isDisabled(), true);
     await field(editor, 'Invoice number').fill(`E2E-${S.run}`);
     await field(editor, 'Actual issue date').fill('2030-01-20');
@@ -172,6 +197,7 @@ describe('ARCH-INV-11 invoices and landed cost on a completed shipment', () => {
     await shot(page, GROUP, '06-draft-ready');
     await press(editor, 'Issue invoice…');
     const confirm = editor.locator('[data-testid="sinv-issue-confirm"]');
+    assert.match(await textOf(confirm), /It will be issued as: Buyer-prepared record · Internal record · total INR 2,100\.00/);
     const boxes = confirm.locator('input[type=checkbox]');
     assert.ok((await boxes.count()) >= 1, 'the piece-count warning must be acknowledged');
     assert.equal(await confirm.getByRole('button', { name: 'Issue now' }).isDisabled(), true);
@@ -216,10 +242,13 @@ describe('ARCH-INV-11 invoices and landed cost on a completed shipment', () => {
 
     await press(invoice.locator('[data-testid="sinv-invoice-row"]'), 'Void');
     const voidPanel = invoice.locator('[data-testid="sinv-void"]');
+    assert.match(await textOf(voidPanel), /Voiding revision 1 does not bring back revision 0/);
     await field(voidPanel, 'Reason (required)').fill('Synthetic void');
     await press(voidPanel, 'Void invoice');
     assert.match(await textOf(invoice), /No draft or issued invoice now. Earlier invoices are listed in section 7./);
     assert.match(await textOf(root().locator('[data-testid="sinv-summary"]')), /No current invoice/);
+    // the voided invoice can be corrected only as a further revision under its own number
+    assert.match(await textOf(invoice.locator('[data-testid="sinv-without-valid"]')), /revision 1 Void Create revised invoice/i);
     assert.match(await textOf(history), /Invoice voided: Synthetic void/); // the open activity list refreshed itself
     assert.equal(await rows.count(), 2);
     assert.match(await textOf(rows.nth(1)), /Void: Synthetic void/);

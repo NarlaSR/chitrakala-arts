@@ -28,16 +28,27 @@ CREATE TABLE IF NOT EXISTS invoicing_settings (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Per shipment costing settings.
+-- Per shipment costing settings and shipping-document facts. Four quantities are kept apart and never equated:
+--   shipping packages (parcels on the waybill), merchandise quantity DECLARED in the shipment/customs documents,
+--   VERIFIED physical artwork pieces (sum of the line details, confirmed by an admin), and saleable artworks/sets
+--   (the manifest quantity). A difference between declared and verified is a documentation exception, not missing stock.
 CREATE TABLE IF NOT EXISTS shipment_costing (
-  shipment_id                INTEGER PRIMARY KEY REFERENCES shipments(id),
-  purchase_currency          VARCHAR(3) NOT NULL DEFAULT 'INR' CHECK (purchase_currency IN ('INR', 'USD')),
-  purchase_inr_per_usd       NUMERIC(14,6) CHECK (purchase_inr_per_usd > 0),
-  documented_component_count INTEGER CHECK (documented_component_count > 0),
-  documented_count_source    VARCHAR(255),
-  version                    INTEGER NOT NULL DEFAULT 1,
-  updated_by                 VARCHAR(100),
-  updated_at                 TIMESTAMPTZ NOT NULL DEFAULT now()
+  shipment_id                    INTEGER PRIMARY KEY REFERENCES shipments(id),
+  purchase_currency              VARCHAR(3) NOT NULL DEFAULT 'INR' CHECK (purchase_currency IN ('INR', 'USD')),
+  purchase_inr_per_usd           NUMERIC(14,6) CHECK (purchase_inr_per_usd > 0),
+  package_count                  INTEGER CHECK (package_count > 0),
+  gross_weight                   NUMERIC(12,3) CHECK (gross_weight > 0),
+  gross_weight_unit              VARCHAR(2) CHECK (gross_weight_unit IN ('kg', 'lb')),
+  declared_merchandise_quantity  INTEGER CHECK (declared_merchandise_quantity > 0),
+  declared_quantity_source       VARCHAR(255),
+  quantity_exception_note        VARCHAR(1000),
+  components_verified_basis      TEXT,
+  components_verified_by         VARCHAR(100),
+  components_verified_at         TIMESTAMPTZ,
+  version                        INTEGER NOT NULL DEFAULT 1,
+  updated_by                     VARCHAR(100),
+  updated_at                     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT ck_sc_gross_weight_pair CHECK ((gross_weight IS NULL) = (gross_weight_unit IS NULL))
 );
 
 -- Per manifest line: physical components of ONE saleable artwork/set, weight, supplier purchase cost and exceptions.
@@ -100,6 +111,10 @@ CREATE TABLE IF NOT EXISTS expense_allocation_runs (
   reason            VARCHAR(1000),
   created_by        VARCHAR(100),
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- set when a material correction of the expense withdrew this allocation (it then has to be allocated again)
+  withdrawn_reason  VARCHAR(1000),
+  withdrawn_by      VARCHAR(100),
+  withdrawn_at      TIMESTAMPTZ,
   CONSTRAINT uq_ear_run UNIQUE (expense_id, run_no)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ear_current ON expense_allocation_runs(expense_id) WHERE is_current;
@@ -129,6 +144,10 @@ CREATE TABLE IF NOT EXISTS shipment_invoices (
   revision                     INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
   source                       VARCHAR(10) NOT NULL DEFAULT 'GENERATED' CHECK (source IN ('GENERATED', 'EXTERNAL')),
   status                       VARCHAR(12) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'ISSUED', 'SUPERSEDED', 'VOID')),
+  -- Provenance: a record prepared by the buyer, or a document issued with the supplier's authorization
+  -- (supplier_approval_reference holds that authorization). Customs use needs the supplier's authorization.
+  issuer_type                  VARCHAR(25) NOT NULL DEFAULT 'BUYER_PREPARED' CHECK (issuer_type IN ('BUYER_PREPARED', 'SUPPLIER_AUTHORIZED')),
+  intended_use                 VARCHAR(20) NOT NULL DEFAULT 'INTERNAL_RECORD' CHECK (intended_use IN ('INTERNAL_RECORD', 'CUSTOMS')),
   invoice_number               VARCHAR(100),
   issue_date                   DATE,
   currency                     VARCHAR(3) NOT NULL DEFAULT 'INR' CHECK (currency IN ('INR', 'USD')),
@@ -149,7 +168,9 @@ CREATE TABLE IF NOT EXISTS shipment_invoices (
   created_at                   TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_by                   VARCHAR(100),
   updated_at                   TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT uq_si_series_revision UNIQUE (series_id, revision)
+  CONSTRAINT uq_si_series_revision UNIQUE (series_id, revision),
+  CONSTRAINT ck_si_customs_needs_supplier CHECK (status = 'DRAFT' OR intended_use = 'INTERNAL_RECORD' OR issuer_type = 'SUPPLIER_AUTHORIZED'),
+  CONSTRAINT ck_si_supplier_authorization CHECK (status = 'DRAFT' OR source = 'EXTERNAL' OR issuer_type = 'BUYER_PREPARED' OR supplier_approval_reference IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS idx_shipment_invoices_shipment ON shipment_invoices(shipment_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_si_one_draft ON shipment_invoices(series_id) WHERE status = 'DRAFT';
@@ -164,6 +185,8 @@ CREATE TABLE IF NOT EXISTS shipment_invoice_lines (
   sku                 VARCHAR(100),
   description         VARCHAR(500) NOT NULL DEFAULT '',
   size_label          VARCHAR(255),
+  hs_code             VARCHAR(20),
+  country_of_origin   VARCHAR(100),
   quantity            INTEGER CHECK (quantity > 0),
   components_per_set  INTEGER CHECK (components_per_set > 0),
   total_components    INTEGER CHECK (total_components > 0),
@@ -213,7 +236,7 @@ CREATE TABLE IF NOT EXISTS shipment_invoicing_audit (
 CREATE INDEX IF NOT EXISTS idx_sia_shipment ON shipment_invoicing_audit(shipment_id);
 
 -- Database-level protection of the immutable records (the application enforces the same rules).
-CREATE OR REPLACE FUNCTION inv11_guard_invoice() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'INV11: invoices are never deleted; void them instead' USING ERRCODE = '23514'; END IF; IF OLD.status <> 'DRAFT' AND ROW(NEW.shipment_id, NEW.series_id, NEW.revision, NEW.source, NEW.invoice_number, NEW.issue_date, NEW.currency, NEW.header, NEW.total_amount, NEW.revision_type, NEW.revision_reason, NEW.supplier_approval_reference, NEW.issued_snapshot, NEW.issued_at, NEW.issued_by) IS DISTINCT FROM ROW(OLD.shipment_id, OLD.series_id, OLD.revision, OLD.source, OLD.invoice_number, OLD.issue_date, OLD.currency, OLD.header, OLD.total_amount, OLD.revision_type, OLD.revision_reason, OLD.supplier_approval_reference, OLD.issued_snapshot, OLD.issued_at, OLD.issued_by) THEN RAISE EXCEPTION 'INV11: an issued invoice cannot be changed' USING ERRCODE = '23514'; END IF; IF (OLD.status IN ('VOID', 'SUPERSEDED') AND NEW.status <> OLD.status) OR (OLD.status = 'ISSUED' AND NEW.status = 'DRAFT') THEN RAISE EXCEPTION 'INV11: this invoice status change is not allowed' USING ERRCODE = '23514'; END IF; RETURN NEW; END $$;
+CREATE OR REPLACE FUNCTION inv11_guard_invoice() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'INV11: invoices are never deleted; void them instead' USING ERRCODE = '23514'; END IF; IF OLD.status <> 'DRAFT' AND ROW(NEW.shipment_id, NEW.series_id, NEW.revision, NEW.source, NEW.issuer_type, NEW.intended_use, NEW.invoice_number, NEW.issue_date, NEW.currency, NEW.header, NEW.total_amount, NEW.revision_type, NEW.revision_reason, NEW.supplier_approval_reference, NEW.additional_reason, NEW.issued_snapshot, NEW.issued_at, NEW.issued_by) IS DISTINCT FROM ROW(OLD.shipment_id, OLD.series_id, OLD.revision, OLD.source, OLD.issuer_type, OLD.intended_use, OLD.invoice_number, OLD.issue_date, OLD.currency, OLD.header, OLD.total_amount, OLD.revision_type, OLD.revision_reason, OLD.supplier_approval_reference, OLD.additional_reason, OLD.issued_snapshot, OLD.issued_at, OLD.issued_by) THEN RAISE EXCEPTION 'INV11: an issued invoice cannot be changed' USING ERRCODE = '23514'; END IF; IF OLD.status = 'VOID' AND ROW(NEW.void_reason, NEW.voided_by, NEW.voided_at) IS DISTINCT FROM ROW(OLD.void_reason, OLD.voided_by, OLD.voided_at) THEN RAISE EXCEPTION 'INV11: an issued invoice cannot be changed' USING ERRCODE = '23514'; END IF; IF (OLD.status IN ('VOID', 'SUPERSEDED') AND NEW.status <> OLD.status) OR (OLD.status = 'ISSUED' AND NEW.status = 'DRAFT') THEN RAISE EXCEPTION 'INV11: this invoice status change is not allowed' USING ERRCODE = '23514'; END IF; RETURN NEW; END $$;
 CREATE OR REPLACE TRIGGER trg_inv11_guard_invoice BEFORE UPDATE OR DELETE ON shipment_invoices FOR EACH ROW EXECUTE FUNCTION inv11_guard_invoice();
 
 CREATE OR REPLACE FUNCTION inv11_guard_invoice_line() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF TG_OP <> 'INSERT' AND EXISTS (SELECT 1 FROM shipment_invoices i WHERE i.id = OLD.invoice_id AND i.status <> 'DRAFT') THEN RAISE EXCEPTION 'INV11: the lines of an issued invoice cannot be changed' USING ERRCODE = '23514'; END IF; IF TG_OP <> 'DELETE' AND EXISTS (SELECT 1 FROM shipment_invoices i WHERE i.id = NEW.invoice_id AND i.status <> 'DRAFT') THEN RAISE EXCEPTION 'INV11: the lines of an issued invoice cannot be changed' USING ERRCODE = '23514'; END IF; IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$;

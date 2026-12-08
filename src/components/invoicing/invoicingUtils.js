@@ -31,7 +31,18 @@ export const STATE_LABELS = {
   CONTROL_TOTAL: 'Checked against line costs',
   VOID: 'Voided',
 };
-export const INVOICE_STATUS_LABELS = { DRAFT: 'Draft', ISSUED: 'Issued', SUPERSEDED: 'Replaced by a revision', VOID: 'Void' };
+export const RECONCILIATION_LABELS = {
+  financial: { RECONCILED: 'Costs reconciled', INCOMPLETE: 'Costs incomplete' },
+  quantities: { RECONCILED: 'Quantities verified', INCOMPLETE: 'Quantities not verified', EXCEPTION: 'Documentation exception' },
+  sets: { COMPLETE: 'All sets complete', INCOMPLETE: 'Incomplete sets' },
+};
+export const ISSUER_LABELS = {
+  BUYER_PREPARED: 'Buyer-prepared record',
+  SUPPLIER_AUTHORIZED: "Issued with the supplier's authorization",
+};
+export const USE_LABELS = { INTERNAL_RECORD: 'Internal record', CUSTOMS: 'Customs documentation' };
+export const INCOTERMS = ['EXW', 'FCA', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP', 'FAS', 'FOB', 'CFR', 'CIF'];
+export const INVOICE_STATUS_LABELS ={ DRAFT: 'Draft', ISSUED: 'Issued', SUPERSEDED: 'Replaced by a revision', VOID: 'Void' };
 
 // "1234.5" -> 123450; blank or not a plain amount -> null.
 export function toMinor(value) {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { invoicingAPI } from '../../services/api';
-import { money, toMinor, fromMinor, useAction } from './invoicingUtils';
+import { money, toMinor, fromMinor, useAction, ISSUER_LABELS, USE_LABELS, INCOTERMS } from './invoicingUtils';
 import { Field, Notices, WarningList } from './shared';
 
 const PARTIES = [
@@ -37,7 +37,10 @@ const fromView = (view) => ({
   lines: view.lines,
   revision_type: view.invoice.revision_type,
   supplier_approval_reference: view.invoice.supplier_approval_reference || '',
+  issuer_type: view.invoice.issuer_type || 'BUYER_PREPARED',
+  intended_use: view.invoice.intended_use || 'INTERNAL_RECORD',
 });
+const blank = (v) => v === null || v === undefined || String(v).trim() === '';
 
 const lineAmount = (l) => {
   const unit = toMinor(l.unit_value);
@@ -67,6 +70,9 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
   const charges = ['packaging', 'shipping', 'insurance', 'other'].reduce((a, k) => a + (toMinor(header.charges?.[k]) || 0), 0);
   const complete = form.lines.length > 0 && form.lines.every((l) => lineAmount(l) !== null);
   const isRevision = view.invoice.revision > 0;
+  // Amounts are never relabelled: the currency can change only while the draft holds no amount.
+  const hasAmounts = form.lines.some((l) => !blank(l.unit_value)) || ['packaging', 'shipping', 'insurance', 'other'].some((k) => !blank(header.charges?.[k]));
+  const issuer = isRevision ? (form.revision_type === 'SUPPLIER_AMENDMENT' ? 'SUPPLIER_AUTHORIZED' : 'BUYER_PREPARED') : form.issuer_type;
 
   const save = async () => {
     const result = await action.run(() => invoicingAPI.saveDraft(view.invoice.id, { ...form, lock_version: view.invoice.lock_version }), 'Draft saved.');
@@ -75,6 +81,8 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
   const issue = async () => {
     const result = await action.run(() => invoicingAPI.issue(view.invoice.id, {
       lock_version: view.invoice.lock_version,
+      expected_total: view.totals.total,
+      expected_currency: view.invoice.currency,
       acknowledge_warnings: view.warnings.filter((w) => ack[w.code]).map((w) => w.code),
     }), 'Invoice issued.');
     if (result) onChanged(result);
@@ -94,15 +102,34 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
       <Notices action={action} />
 
       <div className="sinv-grid">
-        <Field label="Invoice number"><input className="asd-input" value={form.invoice_number} onChange={(e) => change({ invoice_number: e.target.value })} /></Field>
+        <Field label="Invoice number" hint={isRevision ? 'A revision keeps the number of the invoice it revises.' : undefined}>
+          <input className="asd-input" value={form.invoice_number} disabled={isRevision} onChange={(e) => change({ invoice_number: e.target.value })} />
+        </Field>
         <Field label="Actual issue date"><input className="asd-input" type="date" value={form.issue_date} onChange={(e) => change({ issue_date: e.target.value })} /></Field>
-        <Field label="Currency">
-          <select className="asd-select" value={form.currency} onChange={(e) => change({ currency: e.target.value })}>
+        <Field label="Currency" hint={hasAmounts ? 'Clear every amount to change the currency. Amounts are never converted or relabelled.' : undefined}>
+          <select className="asd-select" value={form.currency} disabled={hasAmounts} onChange={(e) => change({ currency: e.target.value })}>
             <option value="INR">INR</option>
             <option value="USD">USD</option>
           </select>
         </Field>
         <Field label="Payment terms"><input className="asd-input" value={header.payment_terms || ''} onChange={(e) => setHeader({ payment_terms: e.target.value })} /></Field>
+        {!isRevision && (
+          <Field label="Who stands behind this invoice">
+            <select className="asd-select" value={form.issuer_type} onChange={(e) => change({ issuer_type: e.target.value })}>
+              {Object.entries(ISSUER_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </Field>
+        )}
+        {!isRevision && form.issuer_type === 'SUPPLIER_AUTHORIZED' && (
+          <Field label="Supplier's authorization reference" hint="For example their signed invoice number or approval e-mail.">
+            <input className="asd-input" value={form.supplier_approval_reference} onChange={(e) => change({ supplier_approval_reference: e.target.value })} />
+          </Field>
+        )}
+        <Field label="Intended use">
+          <select className="asd-select" value={form.intended_use} onChange={(e) => change({ intended_use: e.target.value })}>
+            {Object.entries(USE_LABELS).map(([k, v]) => <option key={k} value={k} disabled={k === 'CUSTOMS' && issuer !== 'SUPPLIER_AUTHORIZED'}>{v}</option>)}
+          </select>
+        </Field>
         {isRevision && (
           <>
             <Field label="Type of correction">
@@ -117,6 +144,12 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
           </>
         )}
       </div>
+
+      <p className="sinv-note" data-testid="sinv-issuer-note">
+        {issuer === 'BUYER_PREPARED'
+          ? 'Printed as a buyer-prepared record: it states that it is not issued or authorized by the supplier and is not a customs document.'
+          : "Printed as issued with the supplier's authorization, with the reference above."}
+      </p>
 
       <h5 className="sinv-subtitle">Parties</h5>
       {PARTIES.map(([key, title]) => <PartyFields key={key} title={title} party={header[key]} onChange={(p) => setHeader({ [key]: p })} />)}
@@ -133,6 +166,27 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
         </div>
       </details>
 
+      <h5 className="sinv-subtitle">Shipping and customs details</h5>
+      <div className="sinv-grid">
+        <Field label="Shipping packages"><input className="asd-input" inputMode="numeric" value={header.packages ?? ''} onChange={(e) => setHeader({ packages: e.target.value })} /></Field>
+        <Field label="Gross weight">
+          <span className="sinv-pair">
+            <input className="asd-input" inputMode="decimal" aria-label="Gross weight" value={header.gross_weight ?? ''} onChange={(e) => setHeader({ gross_weight: e.target.value, gross_weight_unit: header.gross_weight_unit || 'kg' })} />
+            <select className="asd-select" aria-label="Gross weight unit" value={header.gross_weight_unit || 'kg'} onChange={(e) => setHeader({ gross_weight_unit: e.target.value })}>
+              <option value="kg">kg</option>
+              <option value="lb">lb</option>
+            </select>
+          </span>
+        </Field>
+        <Field label="Delivery terms (Incoterms 2020)">
+          <select className="asd-select" value={header.incoterms || ''} onChange={(e) => setHeader({ incoterms: e.target.value || null })}>
+            <option value="">Not stated</option>
+            {INCOTERMS.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </Field>
+        <Field label="Named place for the delivery terms"><input className="asd-input" value={header.incoterms_place || ''} onChange={(e) => setHeader({ incoterms_place: e.target.value })} /></Field>
+      </div>
+
       <h5 className="sinv-subtitle">Items</h5>
       {form.lines.map((l, i) => (
         <div className={`sinv-line${l.unresolved ? ' sinv-line--unresolved' : ''}`} key={i} data-testid="sinv-invoice-line">
@@ -140,6 +194,10 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
             <Field label={`Line ${i + 1} description`} wide><input className="asd-input" value={l.description || ''} onChange={(e) => setLine(i, { description: e.target.value })} /></Field>
             <Field label="SKU"><input className="asd-input" value={l.sku || ''} onChange={(e) => setLine(i, { sku: e.target.value })} /></Field>
             <Field label="Size"><input className="asd-input" value={l.size_label || ''} onChange={(e) => setLine(i, { size_label: e.target.value })} /></Field>
+            <Field label="HS / HTS code" hint="As given by the supplier or customs broker. Never guessed.">
+              <input className="asd-input" value={l.hs_code || ''} onChange={(e) => setLine(i, { hs_code: e.target.value })} />
+            </Field>
+            <Field label="Country of origin"><input className="asd-input" value={l.country_of_origin || ''} onChange={(e) => setLine(i, { country_of_origin: e.target.value })} /></Field>
             <Field label="Quantity (sets)"><input className="asd-input" inputMode="numeric" value={l.quantity ?? ''} onChange={(e) => setLine(i, { quantity: e.target.value })} /></Field>
             <Field label="Pieces per set"><input className="asd-input" inputMode="numeric" value={l.components_per_set ?? ''} onChange={(e) => setLine(i, { components_per_set: e.target.value, total_components: null })} /></Field>
             <Field label="Total pieces">
@@ -194,6 +252,7 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
 
       {!dirty && <WarningList title="Not ready to issue" items={view.blockers} tone="block" />}
       {!dirty && !confirming && <WarningList title="Check before issuing" items={view.warnings} />}
+      {!dirty && <WarningList title="For information" items={view.notices} />}
 
       <div className="sinv-actions">
         <button type="button" className="btn-primary" onClick={save} disabled={action.busy}>{action.busy ? 'Working…' : 'Save draft'}</button>
@@ -207,6 +266,10 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
         <div className="sinv-box sinv-box--confirm" data-testid="sinv-issue-confirm">
           <h5 className="sinv-subtitle">Issue invoice {view.invoice.invoice_number}</h5>
           <p className="sinv-note">An issued invoice can never be edited. A correction needs a revised invoice.</p>
+          <p className="sinv-note">
+            It will be issued as: <strong>{ISSUER_LABELS[view.invoice.issuer_type]}</strong> · {USE_LABELS[view.invoice.intended_use]} · total{' '}
+            <strong>{view.totals.total === null ? 'incomplete' : money(view.totals.total, view.invoice.currency)}</strong>
+          </p>
           {view.warnings.map((w) => (
             <label key={w.code} className="sinv-ack">
               <input type="checkbox" checked={!!ack[w.code]} onChange={(e) => setAck((a) => ({ ...a, [w.code]: e.target.checked }))} />

@@ -128,7 +128,8 @@ const draftBody = (view, changes = {}) => ({
   currency: view.invoice.currency, header: view.invoice.header, lines: view.lines, ...changes,
 });
 const saveDraft = (view, changes) => ok('PUT', `/api/admin/invoices/${view.invoice.id}`, draftBody(view, changes));
-const issue = (view) => ok('POST', `/api/admin/invoices/${view.invoice.id}/issue`, { lock_version: view.invoice.lock_version, acknowledge_warnings: view.warnings.map((w) => w.code) });
+const reviewed = (view) => ({ lock_version: view.invoice.lock_version, expected_total: view.totals.total, expected_currency: view.invoice.currency });
+const issue = (view) => ok('POST', `/api/admin/invoices/${view.invoice.id}/issue`, { ...reviewed(view), acknowledge_warnings: view.warnings.map((w) => w.code) });
 const pdfOf = (id) => ok('GET', `/api/admin/invoices/${id}/preview.pdf`);
 const fileForm = (fields, content, filename) => {
   const form = new FormData();
@@ -183,6 +184,16 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     S.open = await mkShipment('OPEN');
     S.openItem = await addItem(S.open, S.three, 1);
 
+    // A completed courier shipment shaped like the historical case: 7 saleable artworks holding 2+2+3+1+1+1+1 = 11
+    // physical pieces, sent as 1 parcel, with 8 merchandise pieces declared on the courier's proforma. All synthetic.
+    S.courierPieces = [2, 2, 3, 1, 1, 1, 1];
+    S.courierArt = [];
+    for (let i = 0; i < 7; i += 1) S.courierArt.push(await mkArtwork(`Courier artwork ${i + 1}`));
+    S.courier = await mkShipment('COURIER');
+    S.courierItems = [];
+    for (const art of S.courierArt) S.courierItems.push(await addItem(S.courier, art, 1));
+    await move(S.courier, 'READY_TO_SHIP', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS', 'DELIVERED', 'CLOSED');
+
     S.before = await fingerprint();
   });
 
@@ -222,12 +233,15 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     for (let i = 0; i < 6; i += 1) {
       await saveLine(S.ship, S.items[i], { components_per_set: pieces[i], purchase_unit_cost: costs[i], packed_weight: kg[i], weight_unit: 'kg' });
     }
-    await ok('PUT', `/api/admin/shipments/${S.ship}/costing/settings`, { version: null, purchase_currency: 'INR', purchase_inr_per_usd: '80', documented_component_count: 17, documented_count_source: 'synthetic packing list' });
+    await ok('PUT', `/api/admin/shipments/${S.ship}/costing/settings`, { version: null, purchase_currency: 'INR', purchase_inr_per_usd: '80', declared_merchandise_quantity: 17, declared_quantity_source: 'synthetic packing list', components_verified: true });
     view = await costing(S.ship);
     assert.deepEqual(view.lines.map((l) => l.total_components), [1, 2, 3, 8, 1, 2]);
     assert.equal((await q('SELECT count(*)::int n FROM physical_inventory WHERE shipment_id=$1', [S.ship]))[0].n, 7); // 7 sets, 17 pieces
     assert.equal(view.summary.totals.purchase.INR, '5600.00');
-    assert.ok(!view.summary.warnings.some((w) => w.code === 'COMPONENT_COUNT_MISMATCH'));
+    assert.ok(!view.summary.warnings.some((w) => w.code === 'DECLARED_QUANTITY_DIFFERS'));
+    assert.equal(view.costing.components_verified, true);
+    assert.equal(view.costing.components_verified_by, 'admin');
+    assert.equal(view.summary.statuses.quantities, 'RECONCILED');
   });
 
   it('piece counts, weights and incomplete sets are validated; complete and incomplete sets stay distinct', async () => {
@@ -244,14 +258,17 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     await saveLine(S.ship, S.items[3], { incomplete_sets: 1, missing_components: 1, condition_note: 'one panel cracked (synthetic)' });
     let now = await costing(S.ship);
     assert.ok(now.summary.warnings.some((w) => w.code === 'INCOMPLETE_SETS'));
+    assert.equal(now.summary.statuses.sets, 'INCOMPLETE');
+    assert.equal(lineOf(now.summary, S.items[3]).per_set, null); // an incomplete set is never costed as a complete one
     assert.equal(lineOf(now, S.items[3]).quantity, 2);
     await saveLine(S.ship, S.items[3], { incomplete_sets: 0, missing_components: 0, condition_note: null });
     await refused(409, 'PURCHASE_CURRENCY_LOCKED', 'PUT', `/api/admin/shipments/${S.ship}/costing/settings`, { ...now.costing, purchase_currency: 'USD' });
     now = await costing(S.ship);
-    await ok('PUT', `/api/admin/shipments/${S.ship}/costing/settings`, { ...now.costing, documented_component_count: 8 });
+    await ok('PUT', `/api/admin/shipments/${S.ship}/costing/settings`, { ...now.costing, declared_merchandise_quantity: 8 });
     now = await costing(S.ship);
-    assert.ok(now.summary.warnings.some((w) => w.code === 'COMPONENT_COUNT_MISMATCH'));
-    await ok('PUT', `/api/admin/shipments/${S.ship}/costing/settings`, { ...now.costing, documented_component_count: 17 });
+    assert.ok(now.summary.warnings.some((w) => w.code === 'DECLARED_QUANTITY_DIFFERS'));
+    assert.equal(now.summary.statuses.quantities, 'EXCEPTION');
+    await ok('PUT', `/api/admin/shipments/${S.ship}/costing/settings`, { ...now.costing, declared_merchandise_quantity: 17 });
   });
 
   it('allocates by pieces, weight, saleable units, purchase value and by hand, reconciling exactly', async () => {
@@ -302,6 +319,7 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     await refused(400, 'INVALID_INPUT', 'POST', url, base); // replacing an allocation needs a reason
     await refused(409, 'STALE_VERSION', 'POST', url, { ...base, expected_run_no: null, reason: 'x' });
     await refused(409, 'PREVIEW_OUT_OF_DATE', 'POST', url, { ...base, expected: { ...expected, [S.items[1]]: '0' }, reason: 'x' });
+    await refused(400, 'INVALID_INPUT', 'POST', url, { ...base, expected: undefined, reason: 'x' }); // saving needs the previewed amounts
     assert.equal(await count(), runs);
   });
 
@@ -342,6 +360,36 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     await ok('POST', `/api/admin/expenses/${unconfirmed.id}/void`, { version: 1, reason: 'synthetic duplicate' });
   });
 
+  it('an allocated expense is corrected explicitly: its allocation is withdrawn with a reason, never relabelled', async () => {
+    const extra = await addExpense(S.ship, { category: 'OTHER', description: 'synthetic correction case', amount: '70', inr_per_usd: '80' });
+    await allocate(extra, 'UNITS');
+    let view = await costing(S.ship);
+    assert.equal(view.summary.totals.landed.INR, '9270.00');
+    const current = view.expenses.find((e) => e.id === extra.id);
+    const url = `/api/admin/expenses/${extra.id}`;
+    const body = { ...current, version: current.version };
+    // a change of payer or reference keeps the allocation
+    const renamed = await ok('PUT', url, { ...body, paid_by: 'Synthetic payer' });
+    assert.equal((await costing(S.ship)).expenses.find((e) => e.id === extra.id).state, 'ALLOCATED');
+    // amount, currency, type or treatment: refused without a reason, so nothing is silently relabelled
+    for (const change of [{ amount: '80' }, { currency: 'USD' }, { category: 'PACKAGING' }, { treatment: 'INCLUDED_IN_SUPPLIER_PRICE' }]) {
+      await refused(409, 'ALLOCATED_EXPENSE', 'PUT', url, { ...body, version: renamed.version, ...change });
+    }
+    await ok('PUT', url, { ...body, version: renamed.version, currency: 'USD', amount: '1', allocation_correction_reason: 'synthetic: paid in USD, not INR' });
+    view = await costing(S.ship);
+    const corrected = view.expenses.find((e) => e.id === extra.id);
+    assert.equal(corrected.state, 'NOT_ALLOCATED');
+    assert.equal(view.summary.totals.landed.INR, '9200.00'); // the INR allocation no longer counts
+    assert.equal(view.summary.totals.landed.USD, '66.00'); // and was not re-read as USD
+    assert.equal(view.summary.statuses.financial, 'INCOMPLETE');
+    const [run] = await ok('GET', `/api/admin/expenses/${extra.id}/allocation/history`);
+    assert.deepEqual([run.is_current, run.withdrawn_reason, run.withdrawn_by, run.currency], [false, 'synthetic: paid in USD, not INR', 'admin', 'INR']);
+    const trail = await ok('GET', `/api/admin/shipments/${S.ship}/invoice-audit`);
+    assert.equal(trail.find((a) => a.expense_id === extra.id && a.action === 'EXPENSE_CHANGED' && a.details.allocation_withdrawn).details.allocation_withdrawn.run_no, 1);
+    await ok('POST', `/api/admin/expenses/${extra.id}/void`, { version: corrected.version, reason: 'synthetic: correction case done' });
+    assert.equal((await costing(S.ship)).summary.statuses.financial, 'RECONCILED');
+  });
+
   it('receipts are checked by content and downloaded only through the authenticated route', async () => {
     const url = `/api/admin/expenses/${S.freight.id}/documents`;
     await refused(400, 'INVALID_INPUT', 'POST', url, fileForm({}, 'MZ not a document', 'receipt.pdf'));
@@ -374,11 +422,21 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     assert.equal(S.draft.totals.sets, 7);
     assert.equal(S.draft.totals.pieces, 17);
     assert.deepEqual(S.draft.blockers.map((b) => b.code).sort(), ['MISSING_ISSUE_DATE', 'MISSING_NUMBER']);
+    assert.deepEqual([S.draft.invoice.issuer_type, S.draft.invoice.intended_use], ['BUYER_PREPARED', 'INTERNAL_RECORD']);
+    assert.ok(S.draft.notices.some((n) => n.code === 'CUSTOMS_DETAILS_MISSING'));
+    assert.equal(S.draft.lines.every((l) => l.hs_code === null && l.country_of_origin === null), true); // never guessed
     // a draft in another currency gets no values at all: nothing is converted or guessed
     const usd = await ok('POST', `/api/admin/shipments/${S.ship}/invoices`, { currency: 'USD', additional_reason: 'synthetic currency check' }, 201);
     assert.equal(usd.lines.every((l) => l.unit_value === null), true);
     assert.equal(usd.totals.total, null);
-    await ok('POST', `/api/admin/invoices/${usd.invoice.id}/void`, { lock_version: 1, reason: 'synthetic' });
+    // a currency change never relabels amounts: allowed only while the draft holds none
+    const inr = await saveDraft(usd, { currency: 'INR' });
+    assert.equal(inr.invoice.currency, 'INR');
+    await refused(409, 'CURRENCY_CHANGE_WITH_AMOUNTS', 'PUT', `/api/admin/invoices/${usd.invoice.id}`,
+      draftBody(inr, { currency: 'USD', lines: inr.lines.map((l, i) => (i === 0 ? { ...l, unit_value: '5' } : l)) }));
+    await refused(409, 'CURRENCY_CHANGE_WITH_AMOUNTS', 'PUT', `/api/admin/invoices/${usd.invoice.id}`,
+      draftBody(inr, { currency: 'USD', header: { ...inr.invoice.header, charges: { shipping: '1' } } }));
+    await ok('POST', `/api/admin/invoices/${usd.invoice.id}/void`, { lock_version: inr.invoice.lock_version, reason: 'synthetic' });
     await refused(409, 'ACTIVE_INVOICE_EXISTS', 'POST', `/api/admin/shipments/${S.ship}/invoices`, {});
   });
 
@@ -404,9 +462,14 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
 
   it('issuing needs warnings acknowledged and produces an immutable, stored PDF', async () => {
     assert.ok(S.draft.warnings.some((w) => w.code === 'SHIPPING_ON_INVOICE_AND_EXPENSE'));
-    await refused(409, 'WARNINGS_NOT_ACKNOWLEDGED', 'POST', `/api/admin/invoices/${S.draft.invoice.id}/issue`, { lock_version: S.draft.invoice.lock_version });
+    const issueUrl = `/api/admin/invoices/${S.draft.invoice.id}/issue`;
+    const acknowledged = S.draft.warnings.map((w) => w.code);
+    await refused(400, 'INVALID_INPUT', 'POST', issueUrl, { lock_version: S.draft.invoice.lock_version, acknowledge_warnings: acknowledged }); // no reviewed total
+    await refused(409, 'PREVIEW_OUT_OF_DATE', 'POST', issueUrl, { ...reviewed(S.draft), expected_total: '5949.99', acknowledge_warnings: acknowledged });
+    await refused(409, 'PREVIEW_OUT_OF_DATE', 'POST', issueUrl, { ...reviewed(S.draft), expected_currency: 'USD', acknowledge_warnings: acknowledged });
+    await refused(409, 'WARNINGS_NOT_ACKNOWLEDGED', 'POST', issueUrl, reviewed(S.draft));
     const [a, b] = await Promise.all([1, 2].map(() => api('POST', `/api/admin/invoices/${S.draft.invoice.id}/issue`,
-      { lock_version: S.draft.invoice.lock_version, acknowledge_warnings: S.draft.warnings.map((w) => w.code) })));
+      { ...reviewed(S.draft), acknowledge_warnings: S.draft.warnings.map((w) => w.code) })));
     assert.deepEqual([a.status, b.status].sort(), [200, 409]);
     S.issued = await ok('GET', `/api/admin/invoices/${S.draft.invoice.id}`);
     assert.equal(S.issued.invoice.status, 'ISSUED');
@@ -415,7 +478,7 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     assert.equal(crypto.createHash('sha256').update(S.pdf).digest('hex'), S.issued.documents[0].sha256);
     const text = S.pdf.toString('latin1');
     assert.equal(text.startsWith('%PDF-1.4'), true);
-    for (const part of [`${TAG}-INV-1`, '5,950.00', 'COMMERCIAL INVOICE', 'Chitrakala Sanskriti', 'Synthetic Recipient', 'Physical pieces: 17', 'does not by itself amend any customs filing']) {
+    for (const part of [`${TAG}-INV-1`, '5,950.00', 'COMMERCIAL INVOICE', 'BUYER-PREPARED RECORD - NOT ISSUED BY THE SELLER', 'not a customs or shipping document', 'Chitrakala Sanskriti', 'Synthetic Recipient', 'Physical pieces: 17', 'does not by itself amend any customs filing']) {
       assert.ok(text.includes(part), `PDF is missing ${part}`);
     }
     assert.ok(!text.includes('DRAFT'));
@@ -423,6 +486,7 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     await refused(409, 'NOT_DRAFT', 'POST', `/api/admin/invoices/${S.issued.invoice.id}/issue`, { lock_version: S.issued.invoice.lock_version });
     const id = S.issued.invoice.id;
     await assert.rejects(q("UPDATE shipment_invoices SET total_amount = 1 WHERE id=$1", [id]), /cannot be changed/);
+    await assert.rejects(q("UPDATE shipment_invoices SET issuer_type = 'SUPPLIER_AUTHORIZED' WHERE id=$1", [id]), /cannot be changed/);
     await assert.rejects(q("UPDATE shipment_invoices SET status = 'DRAFT' WHERE id=$1", [id]), /not allowed/);
     await assert.rejects(q('DELETE FROM shipment_invoices WHERE id=$1', [id]), /never deleted/);
     await assert.rejects(q('UPDATE shipment_invoice_lines SET unit_value = 1 WHERE invoice_id=$1', [id]), /cannot be changed/);
@@ -482,6 +546,23 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     await refused(409, 'NOT_READY_TO_ISSUE', 'POST', `/api/admin/invoices/${next.invoice.id}/issue`, { lock_version: next.invoice.lock_version });
     await ok('POST', `/api/admin/invoices/${next.invoice.id}/void`, { lock_version: next.invoice.lock_version, reason: 'synthetic' });
     await refused(409, 'NO_DOCUMENT', 'GET', `/api/admin/invoices/${next.invoice.id}/preview.pdf`);
+
+    // The invoice has no valid version now; voiding the revision did not bring back revision 0.
+    const original = await ok('GET', `/api/admin/invoices/${S.issued.invoice.id}`);
+    assert.deepEqual(original.versions.map((v) => [v.revision, v.status]), [[0, 'SUPERSEDED'], [1, 'VOID']]);
+    const trail = await ok('GET', `/api/admin/shipments/${S.ship}/invoice-audit`);
+    assert.equal(trail.find((a) => a.invoice_id === S.revision.invoice.id && a.action === 'VOIDED').details.series_has_valid_version, false);
+    // Only its latest version can be revised; the correction keeps the number, with the next revision number.
+    await refused(409, 'NOT_ISSUED', 'POST', `/api/admin/invoices/${S.issued.invoice.id}/revise`, { lock_version: original.invoice.lock_version, revision_type: 'INTERNAL_CORRECTION', reason: 'x' });
+    let rev2 = await ok('POST', `/api/admin/invoices/${S.revision.invoice.id}/revise`, { lock_version: done.invoice.lock_version, revision_type: 'INTERNAL_CORRECTION', reason: 'synthetic: re-issue after the void' }, 201);
+    assert.deepEqual([rev2.invoice.revision, rev2.invoice.invoice_number, rev2.invoice.issuer_type], [2, `${TAG}-INV-1`, 'BUYER_PREPARED']);
+    await refused(409, 'REVISION_NUMBER_FIXED', 'PUT', `/api/admin/invoices/${rev2.invoice.id}`, draftBody(rev2, { invoice_number: `${TAG}-INV-OTHER` }));
+    rev2 = await saveDraft(rev2, { issue_date: '2030-02-05' });
+    await issue(rev2);
+    const series = await ok('GET', `/api/admin/invoices/${rev2.invoice.id}`);
+    assert.deepEqual(series.versions.map((v) => [v.revision, v.status]), [[0, 'SUPERSEDED'], [1, 'VOID'], [2, 'ISSUED']]);
+    assert.deepEqual(await pdfOf(S.revision.invoice.id), pdf); // the voided version's PDF is unchanged
+    await ok('POST', `/api/admin/invoices/${rev2.invoice.id}/void`, { lock_version: series.invoice.lock_version, reason: 'synthetic: end of the number policy check' });
   });
 
   it('two requests at once create only one invoice', async () => {
@@ -510,15 +591,64 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     S.unknownDraft = draft;
   });
 
+  it('historical courier case (synthetic): parcels, declared merchandise, verified pieces and saleable sets stay apart', async () => {
+    for (let i = 0; i < 7; i += 1) await saveLine(S.courier, S.courierItems[i], { components_per_set: S.courierPieces[i], purchase_unit_cost: '100' });
+    const url = `/api/admin/shipments/${S.courier}/costing/settings`;
+    await refused(400, 'INVALID_INPUT', 'PUT', url, { version: null, components_verified: true, gross_weight: '12.5' }); // a weight needs its unit
+    await ok('PUT', url, { version: null, package_count: 1, gross_weight: '12.5', gross_weight_unit: 'kg', declared_merchandise_quantity: 8, declared_quantity_source: 'synthetic courier proforma', components_verified: true, quantity_exception_note: 'synthetic: to be reviewed by the owner' });
+    let view = await costing(S.courier);
+    const qn = view.summary.quantities;
+    assert.deepEqual([qn.package_count, qn.declared_merchandise_quantity, qn.components, qn.saleable_sets, qn.components_verified], [1, 8, 11, 7, true]);
+    assert.equal(view.summary.statuses.quantities, 'EXCEPTION'); // a documentation exception ...
+    assert.equal(view.summary.status, 'INCOMPLETE');
+    assert.match(view.summary.warnings.find((w) => w.code === 'DECLARED_QUANTITY_DIFFERS').message, /not treated as missing inventory/);
+    assert.equal(view.costing.quantity_exception_note, 'synthetic: to be reviewed by the owner');
+    // ... never missing inventory: the 7 units, their statuses and the closed shipment are as they were
+    assert.deepEqual(await q('SELECT status, count(*)::int n FROM physical_inventory WHERE shipment_id=$1 GROUP BY status', [S.courier]), [{ status: 'RECEIVED', n: 7 }]);
+    assert.equal((await q('SELECT status FROM shipments WHERE id=$1', [S.courier]))[0].status, 'CLOSED');
+    // verification lapses if a piece count is changed afterwards
+    await saveLine(S.courier, S.courierItems[6], { components_per_set: 2 });
+    view = await costing(S.courier);
+    assert.deepEqual([view.costing.components_verified, view.summary.statuses.quantities], [false, 'INCOMPLETE']);
+    await saveLine(S.courier, S.courierItems[6], { components_per_set: 1 });
+    assert.equal((await costing(S.courier)).costing.components_verified, true); // the same verified basis again
+
+    // the invoice: buyer-prepared by default; customs use needs the supplier's authorization and complete details
+    let draft = await ok('POST', `/api/admin/shipments/${S.courier}/invoices`, {}, 201);
+    assert.deepEqual([draft.invoice.header.packages, draft.invoice.header.gross_weight, draft.invoice.header.gross_weight_unit], [1, '12.5', 'kg']);
+    draft = await saveDraft(draft, { invoice_number: `${TAG}-COURIER-1`, issue_date: '2030-04-01', intended_use: 'CUSTOMS' });
+    assert.ok(draft.warnings.some((w) => w.code === 'DECLARED_QUANTITY_DIFFERS'));
+    assert.deepEqual(draft.blockers.map((b) => b.code).sort(), ['CUSTOMS_DETAILS_MISSING', 'CUSTOMS_NEEDS_SUPPLIER_AUTHORIZATION']);
+    await assert.rejects(q("UPDATE shipment_invoices SET status = 'ISSUED' WHERE id=$1", [draft.invoice.id]), /ck_si_customs_needs_supplier/);
+    draft = await saveDraft(draft, { issuer_type: 'SUPPLIER_AUTHORIZED' });
+    assert.ok(draft.blockers.some((b) => b.code === 'MISSING_SUPPLIER_AUTHORIZATION'));
+    await refused(400, 'INVALID_INPUT', 'PUT', `/api/admin/invoices/${draft.invoice.id}`, draftBody(draft, { lines: draft.lines.map((l) => ({ ...l, hs_code: 'wall art' })) }));
+    draft = await saveDraft(draft, {
+      supplier_approval_reference: 'SYN-SUPPLIER-APPROVAL-1',
+      header: { ...draft.invoice.header, incoterms: 'DAP', incoterms_place: 'Synthetic City' },
+      lines: draft.lines.map((l) => ({ ...l, hs_code: '9701.10', country_of_origin: 'Synthetic Country' })),
+    });
+    assert.deepEqual(draft.blockers, []);
+    assert.deepEqual(draft.notices, []);
+    await issue(draft);
+    const text = (await pdfOf(draft.invoice.id)).toString('latin1');
+    for (const part of ["Issued with the seller's authorization. Authorization reference: SYN-SUPPLIER-APPROVAL-1.", 'HS 9701.10', 'Origin: Synthetic Country', 'Shipping packages:', 'Physical pieces: 11']) {
+      assert.ok(text.includes(part), part);
+    }
+    assert.ok(!text.includes('BUYER-PREPARED'));
+  });
+
   it('an existing external invoice can be attached and cannot be edited', async () => {
     const url = `/api/admin/shipments/${S.unknown}/invoices/external`;
-    const fields = { invoice_number: `${TAG}-EXT-1`, issue_date: '2029-11-03', currency: 'INR', total_amount: '1234.50', additional_reason: 'supplier paper invoice (synthetic)' };
+    const fields = { invoice_number: `${TAG}-EXT-1`, issue_date: '2029-11-03', currency: 'INR', total_amount: '1234.50', additional_reason: 'supplier paper invoice (synthetic)', issuer_type: 'SUPPLIER_AUTHORIZED' };
     await refused(409, 'ACTIVE_INVOICE_EXISTS', 'POST', url, fileForm({ ...fields, additional_reason: '' }, '%PDF-1.4 x', 'a.pdf'));
     await refused(400, 'INVALID_INPUT', 'POST', url, fileForm(fields, 'plain text', 'a.pdf'));
     await refused(400, 'INVALID_INPUT', 'POST', url, fileForm({ ...fields, invoice_number: '' }, '%PDF-1.4 x', 'a.pdf'));
+    await refused(400, 'INVALID_INPUT', 'POST', url, fileForm({ ...fields, issuer_type: '' }, '%PDF-1.4 x', 'a.pdf')); // who issued it must be stated
     const view = await ok('POST', url, fileForm(fields, '%PDF-1.4 synthetic external', 'supplier invoice.pdf'), 201);
     assert.equal(view.invoice.source, 'EXTERNAL');
     assert.equal(view.invoice.status, 'ISSUED');
+    assert.equal(view.invoice.issuer_type, 'SUPPLIER_AUTHORIZED');
     assert.equal((await pdfOf(view.invoice.id)).toString(), '%PDF-1.4 synthetic external');
     await refused(409, 'NOT_DRAFT', 'PUT', `/api/admin/invoices/${view.invoice.id}`, { lock_version: 1, header: {}, lines: [] });
     await refused(409, 'EXTERNAL_INVOICE', 'POST', `/api/admin/invoices/${view.invoice.id}/revise`, { lock_version: 1, revision_type: 'INTERNAL_CORRECTION', reason: 'x' });

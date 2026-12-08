@@ -29,6 +29,29 @@ function engineLines(lines) {
   }));
 }
 
+// What the admin confirmed when verifying the physical pieces: every line, its quantity and its pieces per set.
+// Any later change to the manifest or to a piece count makes the stored basis differ, so the verification lapses.
+const componentsBasis = (lines) => [...lines].sort((a, b) => a.shipment_item_id - b.shipment_item_id)
+  .map((l) => `${l.shipment_item_id}:${l.quantity}:${l.components_per_set || ''}`).join(',');
+
+// The four quantities of a shipment, kept apart (never equated or overwritten).
+function quantityFacts(lines, costing) {
+  const recorded = lines.length > 0 && lines.every((l) => l.components_per_set);
+  const components = lines.reduce((a, l) => a + (l.components_per_set ? l.quantity * l.components_per_set : 0), 0);
+  return {
+    saleable_sets: lines.reduce((a, l) => a + l.quantity, 0),
+    incomplete_sets: lines.reduce((a, l) => a + (l.incomplete_sets || 0), 0),
+    components: recorded ? components : null,
+    components_recorded_so_far: components,
+    components_recorded: recorded,
+    components_verified: recorded && !!costing.components_verified_basis && costing.components_verified_basis === componentsBasis(lines),
+    components_verified_by: costing.components_verified_by || null,
+    components_verified_at: costing.components_verified_at || null,
+    declared_merchandise_quantity: costing.declared_merchandise_quantity || null,
+    package_count: costing.package_count || null,
+  };
+}
+
 // Why a saved allocation no longer matches the shipment (empty list = still current).
 function stalenessReasons(expense, run, lines) {
   const reasons = [];
@@ -63,7 +86,7 @@ function expenseStatus(expense, lines) {
 /**
  * lines:    [{ shipment_item_id, title, sku, size_label, quantity, components_per_set, packed_weight, weight_unit,
  *              purchase_unit_cost, incomplete_sets, missing_components, item_created_at }]
- * costing:  { purchase_currency, purchase_inr_per_usd, documented_component_count }
+ * costing:  { purchase_currency, purchase_inr_per_usd, declared_merchandise_quantity, package_count, components_verified_basis, ... }
  * expenses: [{ id, category, amount, currency, treatment, inr_per_usd, status,
  *              allocation: { method, expense_amount, currency, allocated_amount, created_at, lines: [...] } | null }]
  */
@@ -100,16 +123,19 @@ function computeLandedCost({ lines, costing, expenses }) {
     const status = expenseStatus(e, lines);
     const amount = toMinor(e.amount);
     let allocated = 0;
-    if (ALLOCATABLE(e) && e.allocation) {
+    // An allocation is counted only in the currency it was made in, and only while that is still the expense's currency:
+    // an amount is never re-read as another currency.
+    if (ALLOCATABLE(e) && e.allocation && e.allocation.currency === e.currency) {
       const rows = e.allocation.lines.filter((r) => perLine.has(r.shipment_item_id));
       allocated = rows.reduce((a, r) => a + toMinor(r.amount), 0);
       const bucket = e.category === 'FREIGHT' ? 'freight' : 'other';
+      const cur = e.allocation.currency;
       for (const r of rows) {
         const p = perLine.get(r.shipment_item_id);
-        addTo(p[bucket], e.currency, toMinor(r.amount));
-        addTo(p.categories[e.category] || (p.categories[e.category] = {}), e.currency, toMinor(r.amount));
+        addTo(p[bucket], cur, toMinor(r.amount));
+        addTo(p.categories[e.category] || (p.categories[e.category] = {}), cur, toMinor(r.amount));
       }
-      addTo(totals[bucket], e.currency, allocated);
+      addTo(totals[bucket], cur, allocated);
       if (allocated > 0) {
         const usd = toUsdMinor(allocated, e.currency, e.inr_per_usd);
         const paid = rows.filter((r) => toMinor(r.amount) > 0);
@@ -145,11 +171,16 @@ function computeLandedCost({ lines, costing, expenses }) {
       if (paid !== purchaseTotal) warn('PURCHASE_TOTAL_MISMATCH', `Line purchase costs add up to ${currency} ${fromMinor(purchaseTotal)}, but the recorded supplier payment is ${currency} ${fromMinor(paid)}.`);
     }
   }
-  const components = lines.reduce((a, l) => a + (l.components_per_set ? l.quantity * l.components_per_set : 0), 0);
-  if (costing.documented_component_count && !lines.some((l) => !l.components_per_set) && costing.documented_component_count !== components) {
-    warn('COMPONENT_COUNT_MISMATCH', `The shipment documents state ${costing.documented_component_count} physical pieces; the lines add up to ${components}.`);
+  const q = quantityFacts(lines, costing);
+  if (q.components_recorded && !q.components_verified) {
+    warn('COMPONENTS_NOT_VERIFIED', costing.components_verified_basis
+      ? 'The physical pieces or quantities changed after they were verified. Check them against the packing list and confirm again.'
+      : 'The physical piece counts have not been confirmed as verified against the packing list.');
   }
-  if (lines.some((l) => l.incomplete_sets > 0 || l.missing_components > 0)) warn('INCOMPLETE_SETS', 'Incomplete or damaged sets are recorded. They are not complete saleable artworks until resolved.');
+  if (q.declared_merchandise_quantity && q.components !== null && q.declared_merchandise_quantity !== q.components) {
+    warn('DECLARED_QUANTITY_DIFFERS', `Documentation exception: the shipment documents declare ${q.declared_merchandise_quantity} merchandise pieces; the ${q.components_verified ? 'verified' : 'recorded'} physical pieces are ${q.components}. This is not treated as missing inventory; record the explanation for review.`);
+  }
+  if (lines.some((l) => l.incomplete_sets > 0 || l.missing_components > 0)) warn('INCOMPLETE_SETS', 'Incomplete or damaged sets are recorded. They are not complete saleable artworks, and no cost per set is shown for their lines until resolved.');
 
   let usdTotal = 0; let usdMissing = false;
   const out = lines.map((l) => {
@@ -161,6 +192,10 @@ function computeLandedCost({ lines, costing, expenses }) {
     const split = (minor) => perSetSplit(minor, l.quantity).map((s) => ({ amount: fromMinor(s.amountMinor), sets: s.sets }));
     const splitBy = (byCurrency) => Object.fromEntries(Object.entries(byCurrency).map(([c, v]) => [c, split(v)]));
     const complete = p.purchase !== null;
+    // A cost per set is shown only when every set on the line is a complete saleable artwork. The line total (the money
+    // actually spent) is always shown.
+    const incomplete = (l.incomplete_sets || 0) > 0 || (l.missing_components || 0) > 0;
+    const withheld = incomplete ? `${l.incomplete_sets || 0} incomplete set(s) on this line` : null;
     return {
       shipment_item_id: l.shipment_item_id,
       title: l.title, sku: l.sku, size_label: l.size_label, quantity: l.quantity,
@@ -171,27 +206,38 @@ function computeLandedCost({ lines, costing, expenses }) {
       allocated_other: money(p.other),
       allocated_by_category: Object.fromEntries(Object.entries(p.categories).map(([k, v]) => [k, money(v)])),
       line_total: money(total),
-      per_set: { freight: splitBy(p.freight), other: splitBy(p.other), total: splitBy(total) },
+      per_set: withheld ? null : { freight: splitBy(p.freight), other: splitBy(p.other), total: splitBy(total) },
+      per_set_withheld: withheld,
       line_total_usd: p.usdMissing || !complete ? null : fromMinor(p.usd),
-      per_set_usd: p.usdMissing || !complete ? null : split(p.usd),
+      per_set_usd: p.usdMissing || !complete || withheld ? null : split(p.usd),
       complete,
     };
   });
 
   const shipmentTotal = {};
   for (const bucket of [totals.purchase, totals.freight, totals.other]) for (const [c, v] of Object.entries(bucket)) addTo(shipmentTotal, c, v);
-  const blocking = new Set(['NO_LINES', 'MISSING_PURCHASE_VALUES', 'EXPENSES_NOT_RECONCILED', 'TREATMENT_UNCONFIRMED', 'PURCHASE_TOTAL_MISMATCH', 'PURCHASE_CURRENCY_DIFFERS']);
+  const financialBlocking = new Set(['NO_LINES', 'MISSING_PURCHASE_VALUES', 'EXPENSES_NOT_RECONCILED', 'TREATMENT_UNCONFIRMED', 'PURCHASE_TOTAL_MISMATCH', 'PURCHASE_CURRENCY_DIFFERS']);
   const unique = [...new Map(warnings.map((w) => [`${w.code}|${w.message}`, w])).values()];
+  // Three separate questions; the shipment is reconciled only when all three are.
+  const statuses = {
+    financial: unique.some((w) => financialBlocking.has(w.code)) ? 'INCOMPLETE' : 'RECONCILED',
+    quantities: !q.components_recorded || !q.components_verified ? 'INCOMPLETE'
+      : q.declared_merchandise_quantity && q.declared_merchandise_quantity !== q.components ? 'EXCEPTION' : 'RECONCILED',
+    sets: q.incomplete_sets > 0 || lines.some((l) => l.missing_components > 0) ? 'INCOMPLETE' : 'COMPLETE',
+  };
+  const reconciled = statuses.financial === 'RECONCILED' && statuses.quantities === 'RECONCILED' && statuses.sets === 'COMPLETE';
   return {
     lines: out,
+    quantities: q,
+    statuses,
     totals: {
       purchase: money(totals.purchase), freight: money(totals.freight), other: money(totals.other), landed: money(shipmentTotal),
       landed_usd: usdMissing || !lines.length || withPurchase.length < lines.length ? null : fromMinor(usdTotal),
     },
     expenses: expenseViews,
-    status: unique.some((w) => blocking.has(w.code)) ? 'INCOMPLETE' : 'RECONCILED',
+    status: reconciled ? 'RECONCILED' : 'INCOMPLETE',
     warnings: unique,
   };
 }
 
-module.exports = { computeLandedCost, engineLines, expenseStatus, ALLOCATABLE };
+module.exports = { computeLandedCost, engineLines, expenseStatus, componentsBasis, quantityFacts, ALLOCATABLE };

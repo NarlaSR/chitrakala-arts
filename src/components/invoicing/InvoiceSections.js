@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { invoicingAPI } from '../../services/api';
-import { INVOICE_STATUS_LABELS, money, dateTime, useAction, saveBlob } from './invoicingUtils';
+import { INVOICE_STATUS_LABELS, ISSUER_LABELS, money, dateTime, useAction, saveBlob } from './invoicingUtils';
 import { Field, Notices, Table } from './shared';
 import InvoiceEditor, { PartyFields } from './InvoiceEditor';
 
@@ -47,7 +47,7 @@ const BusinessDetails = () => {
 
 const ExternalForm = ({ shipmentId, hasActive, onDone }) => {
   const action = useAction();
-  const empty = { invoice_number: '', issue_date: '', currency: 'INR', total_amount: '', additional_reason: '', notes: '' };
+  const empty = { invoice_number: '', issue_date: '', currency: 'INR', total_amount: '', additional_reason: '', notes: '', issuer_type: '', supplier_approval_reference: '' };
   const [form, setForm] = useState(empty);
   const [file, setFile] = useState(null);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -77,10 +77,18 @@ const ExternalForm = ({ shipmentId, hasActive, onDone }) => {
             <select className="asd-select" value={form.currency} onChange={set('currency')}><option value="INR">INR</option><option value="USD">USD</option></select>
           </Field>
           <Field label="Its total (optional)"><input className="asd-input" inputMode="decimal" value={form.total_amount} onChange={set('total_amount')} /></Field>
+          <Field label="Who issued this document">
+            <select className="asd-select" value={form.issuer_type} onChange={set('issuer_type')}>
+              <option value="">Choose…</option>
+              <option value="SUPPLIER_AUTHORIZED">The supplier (or with their authorization)</option>
+              <option value="BUYER_PREPARED">Prepared by us, the buyer</option>
+            </select>
+          </Field>
+          {form.issuer_type === 'SUPPLIER_AUTHORIZED' && <Field label="Supplier's reference (optional)"><input className="asd-input" value={form.supplier_approval_reference} onChange={set('supplier_approval_reference')} /></Field>}
           {hasActive && <Field label="Why this is needed in addition to the other invoice" wide><input className="asd-input" value={form.additional_reason} onChange={set('additional_reason')} /></Field>}
           <Field label="File (PDF, PNG or JPEG, up to 10 MB)" wide><input type="file" accept="application/pdf,image/png,image/jpeg" onChange={(e) => setFile(e.target.files[0] || null)} /></Field>
         </div>
-        <button type="submit" className="btn-secondary" disabled={action.busy || !file}>Attach invoice</button>
+        <button type="submit" className="btn-secondary" disabled={action.busy || !file || !form.issuer_type}>Attach invoice</button>
       </form>
     </details>
   );
@@ -110,6 +118,11 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
   useEffect(() => closePreview, [closePreview]);
 
   const active = invoices.filter((i) => i.status === 'DRAFT' || i.status === 'ISSUED');
+  const latestOf = (seriesId) => invoices.filter((i) => i.series_id === seriesId).reduce((a, i) => (a && a.revision > i.revision ? a : i), null);
+  const withoutValid = [...new Set(invoices.map((i) => i.series_id))]
+    .filter((s) => !invoices.some((i) => i.series_id === s && ['DRAFT', 'ISSUED'].includes(i.status)))
+    .map(latestOf)
+    .filter((i) => i.source === 'GENERATED' && i.issued_at);
 
   const openInvoice = async (id) => {
     setPanel(null);
@@ -174,7 +187,7 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
         <Table head={['Invoice', 'Status', 'Date', 'Total', 'Actions']}>
           {active.map((i) => (
             <tr key={i.id} data-testid="sinv-invoice-row">
-              <td>{title(i)}</td>
+              <td>{title(i)}<span className="sinv-muted">{ISSUER_LABELS[i.issuer_type]}</span></td>
               <td><StatusBadge invoice={i} /></td>
               <td className="sinv-nowrap">{i.issue_date || '—'}</td>
               <td className="sinv-nowrap">{i.total_amount === null ? 'incomplete' : money(i.total_amount, i.currency)}</td>
@@ -191,10 +204,30 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
         </Table>
       )}
 
+      {withoutValid.length > 0 && (
+        <div className="sinv-box" data-testid="sinv-without-valid">
+          <h5 className="sinv-subtitle">Voided invoices with no valid version</h5>
+          <p className="sinv-note">Their numbers are never used for another invoice. To correct one, create a revision of it: it keeps the number with the next revision number.</p>
+          <Table head={['Invoice', 'Status', 'Actions']}>
+            {withoutValid.map((i) => (
+              <tr key={i.id}>
+                <td>{title(i)}</td>
+                <td><StatusBadge invoice={i} /></td>
+                <td><button type="button" className="sinv-link" onClick={() => { setPanel({ type: 'revise', invoice: i }); setOpen(null); }}>Create revised invoice</button></td>
+              </tr>
+            ))}
+          </Table>
+        </div>
+      )}
+
       {panel?.type === 'revise' && (
         <div className="sinv-box sinv-box--confirm" data-testid="sinv-revise">
           <h4 className="sinv-subtitle">Revise {title(panel.invoice)}</h4>
-          <p className="sinv-note">You are revising an issued invoice. The original and its PDF are kept.</p>
+          <p className="sinv-note">
+            {panel.invoice.status === 'ISSUED'
+              ? 'You are revising an issued invoice. The original and its PDF are kept.'
+              : 'This invoice was voided and has no valid version. The revision keeps its number; the voided versions and their PDFs stay as they are.'}
+          </p>
           <div className="sinv-grid">
             <Field label="Type of correction">
               <select className="asd-select" value={revise.revision_type} onChange={(e) => setRevise((r) => ({ ...r, revision_type: e.target.value }))}>
@@ -214,7 +247,13 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, refresh }
       {panel?.type === 'void' && (
         <div className="sinv-box sinv-box--danger" data-testid="sinv-void">
           <h4 className="sinv-subtitle">Void {title(panel.invoice)}</h4>
-          <p className="sinv-note">The record and any PDF are kept and marked void. This cannot be undone.</p>
+          <p className="sinv-note">The record and any PDF are kept and marked void. This cannot be undone. The number is never used for another invoice.</p>
+          {panel.invoice.status === 'ISSUED' && panel.invoice.revision > 0 && (
+            <p className="sinv-note sinv-missing">
+              Voiding revision {panel.invoice.revision} does not bring back revision {panel.invoice.revision - 1}, which stays replaced. The invoice then has no
+              valid version until you issue a new revision of it.
+            </p>
+          )}
           <Field label="Reason (required)" wide><input className="asd-input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           <div className="sinv-actions">
             <button type="button" className="btn-primary" onClick={doVoid} disabled={action.busy || !reason.trim()}>Void invoice</button>

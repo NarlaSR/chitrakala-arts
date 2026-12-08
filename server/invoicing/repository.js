@@ -9,7 +9,7 @@ const M = require('./invoiceModel');
 const { InvError } = V;
 const { toMinor, fromMinor } = require('./money');
 const { allocate, perSetSplit, METHODS } = require('./allocation');
-const { computeLandedCost, engineLines, ALLOCATABLE } = require('./landedCost');
+const { computeLandedCost, engineLines, componentsBasis, ALLOCATABLE } = require('./landedCost');
 const { renderInvoicePdf } = require('./pdf');
 
 const CATEGORIES = ['SUPPLIER_PURCHASE', 'FREIGHT', 'PACKAGING', 'INSURANCE', 'CUSTOMS_DUTY', 'BROKERAGE', 'OTHER'];
@@ -58,10 +58,12 @@ function createRepository(pool) {
      WHERE si.shipment_id = $1
      ORDER BY si.id`, [shipmentId]);
 
+  const COSTING_FIELDS = ['purchase_currency', 'purchase_inr_per_usd', 'package_count', 'gross_weight', 'gross_weight_unit',
+    'declared_merchandise_quantity', 'declared_quantity_source', 'quantity_exception_note',
+    'components_verified_basis', 'components_verified_by', 'components_verified_at', 'version'];
   const costingOf = async (q, shipmentId) => (await one(q,
-    `SELECT purchase_currency, purchase_inr_per_usd, documented_component_count, documented_count_source, version
-       FROM shipment_costing WHERE shipment_id = $1`, [shipmentId]))
-    || { purchase_currency: 'INR', purchase_inr_per_usd: null, documented_component_count: null, documented_count_source: null, version: null };
+    `SELECT ${COSTING_FIELDS.join(', ')} FROM shipment_costing WHERE shipment_id = $1`, [shipmentId]))
+    || { ...Object.fromEntries(COSTING_FIELDS.map((f) => [f, null])), purchase_currency: 'INR' };
 
   async function expensesOf(q, shipmentId) {
     const expenses = await many(q, 'SELECT * FROM shipment_expenses WHERE shipment_id = $1 ORDER BY id', [shipmentId]);
@@ -93,7 +95,7 @@ function createRepository(pool) {
     const documents = await many(pool, `SELECT ${DOCUMENT_COLUMNS} FROM shipment_documents WHERE shipment_id = $1 AND expense_id IS NOT NULL ORDER BY id`, [shipmentId]);
     return {
       shipment: c.shipment,
-      costing: c.costing,
+      costing: { ...c.costing, components_verified: summary.quantities.components_verified },
       lines: c.manifest.map((m) => ({
         ...m,
         total_components: m.components_per_set ? m.components_per_set * m.quantity : null,
@@ -106,7 +108,7 @@ function createRepository(pool) {
         const view = summary.expenses.find((x) => x.id === e.id);
         return { ...e, state: view.state, state_reasons: view.reasons, allocated: view.allocated, unallocated: view.unallocated, documents: documents.filter((d) => d.expense_id === e.id) };
       }),
-      summary: { lines: summary.lines, totals: summary.totals, status: summary.status, warnings: summary.warnings },
+      summary: { lines: summary.lines, totals: summary.totals, status: summary.status, statuses: summary.statuses, quantities: summary.quantities, warnings: summary.warnings },
     };
   }
 
@@ -156,11 +158,32 @@ function createRepository(pool) {
       const next = {
         purchase_currency: V.currency(body.purchase_currency || 'INR', 'Purchase currency'),
         purchase_inr_per_usd: V.rate(body.purchase_inr_per_usd),
-        documented_component_count: V.whole(body.documented_component_count, 'Piece count in the shipment documents', 1, 10000000),
-        documented_count_source: V.text(body.documented_count_source, 'Where that count comes from', 255),
+        package_count: V.whole(body.package_count, 'Number of shipping packages', 1, 100000),
+        gross_weight: V.weight(body.gross_weight, 'Gross shipment weight'),
+        gross_weight_unit: V.oneOf(body.gross_weight_unit, 'Gross weight unit', ['kg', 'lb'], { required: false }),
+        declared_merchandise_quantity: V.whole(body.declared_merchandise_quantity, 'Merchandise quantity declared in the shipment documents', 1, 10000000),
+        declared_quantity_source: V.text(body.declared_quantity_source, 'Which document declares it', 255),
+        quantity_exception_note: V.text(body.quantity_exception_note, 'Explanation of a quantity difference', 1000),
       };
+      if (!next.gross_weight) next.gross_weight_unit = null;
+      else if (!next.gross_weight_unit) throw V.invalid('Choose the unit of the gross weight.', 'gross_weight_unit');
       const before = await one(q, 'SELECT * FROM shipment_costing WHERE shipment_id = $1 FOR UPDATE', [shipmentId]);
       V.assertVersion(body.version, before ? before.version : null);
+      // "Verified" records that an admin checked the piece count of every line against the packing list. It is tied to
+      // exactly what was checked, so any later change to the lines makes it lapse.
+      let verified = { basis: null, by: null, at: null };
+      if (body.components_verified === true) {
+        const manifest = await manifestOf(q, shipmentId);
+        if (!manifest.length || manifest.some((m) => !m.components_per_set)) {
+          throw V.invalid('Record the physical pieces of every line before confirming that they are verified.', 'components_verified');
+        }
+        const basis = componentsBasis(manifest);
+        verified = before && before.components_verified_basis === basis
+          ? { basis, by: before.components_verified_by, at: before.components_verified_at }
+          : { basis, by: actor, at: new Date() };
+      } else if (body.components_verified !== false && before) {
+        verified = { basis: before.components_verified_basis, by: before.components_verified_by, at: before.components_verified_at };
+      }
       const currentCurrency = before ? before.purchase_currency : 'INR';
       if (next.purchase_currency !== currentCurrency) {
         const priced = await one(q, 'SELECT COUNT(*)::int AS n FROM shipment_line_details WHERE shipment_id = $1 AND purchase_unit_cost IS NOT NULL', [shipmentId]);
@@ -168,13 +191,18 @@ function createRepository(pool) {
           throw new InvError(409, 'PURCHASE_CURRENCY_LOCKED', `Line purchase costs are already recorded in ${currentCurrency}. Clear them first: an amount is never re-read as another currency.`);
         }
       }
-      const values = [next.purchase_currency, next.purchase_inr_per_usd, next.documented_component_count, next.documented_count_source, actor, shipmentId];
+      const values = [next.purchase_currency, next.purchase_inr_per_usd, next.package_count, next.gross_weight, next.gross_weight_unit,
+        next.declared_merchandise_quantity, next.declared_quantity_source, next.quantity_exception_note, verified.basis, verified.by, verified.at, actor, shipmentId];
       if (before) {
-        await q.query(`UPDATE shipment_costing SET purchase_currency=$1, purchase_inr_per_usd=$2, documented_component_count=$3,
-                         documented_count_source=$4, updated_by=$5, updated_at=now(), version=version+1 WHERE shipment_id=$6`, values);
+        await q.query(`UPDATE shipment_costing SET purchase_currency=$1, purchase_inr_per_usd=$2, package_count=$3, gross_weight=$4,
+                         gross_weight_unit=$5, declared_merchandise_quantity=$6, declared_quantity_source=$7, quantity_exception_note=$8,
+                         components_verified_basis=$9, components_verified_by=$10, components_verified_at=$11, updated_by=$12,
+                         updated_at=now(), version=version+1 WHERE shipment_id=$13`, values);
       } else {
-        await q.query(`INSERT INTO shipment_costing (purchase_currency, purchase_inr_per_usd, documented_component_count,
-                         documented_count_source, updated_by, shipment_id) VALUES ($1,$2,$3,$4,$5,$6)`, values);
+        await q.query(`INSERT INTO shipment_costing (purchase_currency, purchase_inr_per_usd, package_count, gross_weight, gross_weight_unit,
+                         declared_merchandise_quantity, declared_quantity_source, quantity_exception_note, components_verified_basis,
+                         components_verified_by, components_verified_at, updated_by, shipment_id)
+                       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, values);
       }
       const after = await one(q, 'SELECT * FROM shipment_costing WHERE shipment_id = $1', [shipmentId]);
       await audit(q, { shipmentId, action: 'COSTING_SETTINGS_SAVED', actor, details: { before, after } });
@@ -241,10 +269,28 @@ function createRepository(pool) {
       await shipmentLock(q, before.shipment_id);
       const next = readExpense(body);
       await assertNotDuplicate(q, before.shipment_id, next, expenseId, body.confirm_duplicate);
+      // What the allocation was calculated from. Changing it silently would leave artworks carrying amounts in the wrong
+      // currency or of the wrong size, so the current allocation is withdrawn, with a reason, and must be made again.
+      const material = [
+        toMinor(before.amount) !== toMinor(next.amount) && 'amount',
+        before.currency !== next.currency && 'currency',
+        before.category !== next.category && 'type',
+        before.treatment !== next.treatment && 'included or separate',
+      ].filter(Boolean);
+      const run = await one(q, 'SELECT id, run_no FROM expense_allocation_runs WHERE expense_id = $1 AND is_current FOR UPDATE', [expenseId]);
+      let withdrawn = null;
+      if (run && material.length) {
+        const reason = V.text(body.allocation_correction_reason, 'Reason for correcting an allocated expense', 1000);
+        if (!reason) {
+          throw new InvError(409, 'ALLOCATED_EXPENSE', `This expense is allocated to the artworks. Changing its ${material.join(', ')} withdraws that allocation: give a reason, then allocate the corrected expense again.`, { changed: material, run_no: run.run_no });
+        }
+        await q.query('UPDATE expense_allocation_runs SET is_current = false, withdrawn_reason = $1, withdrawn_by = $2, withdrawn_at = now() WHERE id = $3', [reason, actor, run.id]);
+        withdrawn = { run_no: run.run_no, reason, changed: material };
+      }
       const after = await one(q, `UPDATE shipment_expenses SET category=$1, description=$2, amount=$3, currency=$4, treatment=$5, inr_per_usd=$6,
                                     payment_date=$7, paid_by=$8, reference=$9, updated_by=$10, updated_at=now(), version=version+1
                                   WHERE id=$11 RETURNING *`, [...expenseValues(next), actor, expenseId]);
-      await audit(q, { shipmentId: before.shipment_id, expenseId, action: 'EXPENSE_CHANGED', actor, details: { before, after } });
+      await audit(q, { shipmentId: before.shipment_id, expenseId, action: 'EXPENSE_CHANGED', actor, details: { before, after, allocation_withdrawn: withdrawn } });
       return after;
     });
   }
@@ -321,7 +367,10 @@ function createRepository(pool) {
       V.assertVersion(body.expected_run_no, current ? current.run_no : null);
       const result = await computeAllocation(q, expense, body);
       if (!result.ok) throw new InvError(400, result.errors[0].code, result.errors[0].message, { item_ids: result.errors[0].itemIds });
-      if (body.expected) {
+      if (!body.expected || typeof body.expected !== 'object' || Array.isArray(body.expected)) {
+        throw V.invalid('Preview the allocation first: the previewed amounts are required to save it.', 'expected');
+      }
+      {
         const differs = result.lines.some((l) => toMinor(body.expected[String(l.shipment_item_id)]) !== toMinor(l.amount))
           || Object.keys(body.expected).length !== result.lines.length;
         if (differs) throw new InvError(409, 'PREVIEW_OUT_OF_DATE', 'The shipment details changed since the preview. Preview the allocation again.');
@@ -397,16 +446,17 @@ function createRepository(pool) {
   }
 
   // ---- invoices ------------------------------------------------------------------------------------------------
-  const linesOf = (q, invoiceId) => many(q, `SELECT line_no, shipment_item_id, artwork_id, sku, description, size_label, quantity,
+  const linesOf = (q, invoiceId) => many(q, `SELECT line_no, shipment_item_id, artwork_id, sku, description, size_label, hs_code, country_of_origin, quantity,
                                               components_per_set, total_components, unit_value, line_total, unresolved, unresolved_note
                                          FROM shipment_invoice_lines WHERE invoice_id = $1 ORDER BY line_no`, [invoiceId]);
 
   async function insertLines(q, invoiceId, lines) {
     for (const l of lines) {
       await q.query(`INSERT INTO shipment_invoice_lines (invoice_id, line_no, shipment_item_id, artwork_id, sku, description, size_label,
-                       quantity, components_per_set, total_components, unit_value, line_total, unresolved, unresolved_note)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-        [invoiceId, l.line_no, l.shipment_item_id, l.artwork_id, l.sku, l.description, l.size_label, l.quantity, l.components_per_set, l.total_components, l.unit_value, l.line_total, l.unresolved, l.unresolved_note]);
+                       hs_code, country_of_origin, quantity, components_per_set, total_components, unit_value, line_total, unresolved, unresolved_note)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [invoiceId, l.line_no, l.shipment_item_id, l.artwork_id, l.sku, l.description, l.size_label, l.hs_code || null, l.country_of_origin || null,
+          l.quantity, l.components_per_set, l.total_components, l.unit_value, l.line_total, l.unresolved, l.unresolved_note]);
     }
   }
 
@@ -437,6 +487,7 @@ function createRepository(pool) {
   const pdfModel = (invoice, lines, totals, shipment) => ({
     invoice_number: invoice.invoice_number, issue_date: invoice.issue_date, currency: invoice.currency, revision: invoice.revision,
     revision_type: invoice.revision_type, supplier_approval_reference: invoice.supplier_approval_reference, header: invoice.header,
+    issuer_type: invoice.issuer_type, intended_use: invoice.intended_use,
     lines, totals, shipment_departed: M.DEPARTED.includes(shipment.status),
   });
 
@@ -450,16 +501,16 @@ function createRepository(pool) {
     if (invoice.status === 'DRAFT') {
       const c = await context(q, invoice.shipment_id);
       const checks = await checksFor(q, invoice, lines, c);
-      return { invoice: record, lines, totals: checks.totals, blockers: checks.blockers, warnings: checks.warnings, documents, versions };
+      return { invoice: record, lines, totals: checks.totals, blockers: checks.blockers, warnings: checks.warnings, notices: checks.notices, documents, versions };
     }
     // An issued version is shown exactly as it was issued, whatever has changed since.
-    return { invoice: record, lines, totals: snapshot?.totals || null, blockers: [], warnings: [], documents, versions };
+    return { invoice: record, lines, totals: snapshot?.totals || null, blockers: [], warnings: [], notices: [], documents, versions };
   }
   const getInvoice = (invoiceId) => invoiceView(pool, invoiceId);
 
   async function listInvoices(shipmentId) {
     await shipmentOf(pool, shipmentId);
-    const rows = await many(pool, `SELECT id, shipment_id, series_id, revision, source, status, invoice_number, issue_date, currency, total_amount,
+    const rows = await many(pool, `SELECT id, shipment_id, series_id, revision, source, status, issuer_type, intended_use, invoice_number, issue_date, currency, total_amount,
                                           revision_type, revision_reason, additional_reason, void_reason, lock_version, created_by, created_at,
                                           issued_by, issued_at, voided_by, voided_at
                                      FROM shipment_invoices WHERE shipment_id = $1 ORDER BY series_id, revision`, [shipmentId]);
@@ -527,18 +578,34 @@ function createRepository(pool) {
       const lines = M.cleanLines(body.lines, manifest);
       const totals = M.totalsOf(header, lines);
       const revision = readRevisionFields(body, invoice);
+      const issuer = M.readIssuer({ ...body, revision_type: revision.revision_type }, invoice);
       const next = {
         invoice_number: V.text(body.invoice_number, 'Invoice number', 100),
         issue_date: V.date(body.issue_date, 'Issue date'),
         currency: V.currency(body.currency || invoice.currency),
       };
-      const before = { header: invoice.header, lines: await linesOf(q, invoiceId), invoice_number: invoice.invoice_number, issue_date: invoice.issue_date, currency: invoice.currency, total_amount: invoice.total_amount };
+      // A revision keeps the number of the invoice it revises: the revision number is what tells them apart.
+      if (invoice.revision > 0 && M.numberKey(next.invoice_number || '') !== M.numberKey(invoice.invoice_number || '')) {
+        throw new InvError(409, 'REVISION_NUMBER_FIXED', `A revision keeps the invoice number ${invoice.invoice_number}. To use another number, void this invoice and create a new one.`);
+      }
+      // Amounts are never relabelled: the currency changes only while the draft holds no amount at all.
+      if (next.currency !== invoice.currency) {
+        const amounts = lines.some((l) => l.unit_value !== null) || M.CHARGES.some((c) => header.charges[c] !== null);
+        if (amounts) {
+          throw new InvError(409, 'CURRENCY_CHANGE_WITH_AMOUNTS', `The amounts on this draft are in ${invoice.currency}. They are never relabelled or converted automatically: clear every unit value and charge before changing the currency, or create the invoice in ${next.currency} from the start.`);
+        }
+      }
+      const before = { header: invoice.header, lines: await linesOf(q, invoiceId), invoice_number: invoice.invoice_number, issue_date: invoice.issue_date, currency: invoice.currency, total_amount: invoice.total_amount, issuer_type: invoice.issuer_type, intended_use: invoice.intended_use };
+      const reference = invoice.revision > 0 ? revision.supplier_approval_reference
+        : V.text(body.supplier_approval_reference === undefined ? invoice.supplier_approval_reference : body.supplier_approval_reference, "Supplier's authorization reference", 255);
       await q.query(`UPDATE shipment_invoices SET invoice_number=$1, issue_date=$2, currency=$3, header=$4, total_amount=$5, revision_type=$6,
-                       revision_reason=$7, supplier_approval_reference=$8, updated_by=$9, updated_at=now(), lock_version=lock_version+1 WHERE id=$10`,
-        [next.invoice_number, next.issue_date, next.currency, JSON.stringify(header), totals.total, revision.revision_type, revision.revision_reason, revision.supplier_approval_reference, actor, invoiceId]);
+                       revision_reason=$7, supplier_approval_reference=$8, issuer_type=$9, intended_use=$10, updated_by=$11, updated_at=now(),
+                       lock_version=lock_version+1 WHERE id=$12`,
+        [next.invoice_number, next.issue_date, next.currency, JSON.stringify(header), totals.total, revision.revision_type, revision.revision_reason,
+          reference, issuer.issuer_type, issuer.intended_use, actor, invoiceId]);
       await q.query('DELETE FROM shipment_invoice_lines WHERE invoice_id = $1', [invoiceId]);
       await insertLines(q, invoiceId, lines);
-      await audit(q, { shipmentId: invoice.shipment_id, invoiceId, action: 'DRAFT_SAVED', actor, details: { before, after: { header, lines, ...next, total_amount: totals.total } } });
+      await audit(q, { shipmentId: invoice.shipment_id, invoiceId, action: 'DRAFT_SAVED', actor, details: { before, after: { header, lines, ...next, ...issuer, total_amount: totals.total } } });
       return invoiceView(q, invoiceId);
     });
   }
@@ -563,6 +630,16 @@ function createRepository(pool) {
       const c = await context(q, invoice.shipment_id);
       const checks = await checksFor(q, invoice, lines, c);
       if (checks.blockers.length) throw new InvError(409, 'NOT_READY_TO_ISSUE', 'The draft is not ready to be issued.', { blockers: checks.blockers });
+      // The admin confirms the total and currency they reviewed (and previewed); the server recomputes both and refuses if
+      // anything changed since.
+      if (!Object.prototype.hasOwnProperty.call(body, 'expected_total') || !body.expected_currency) {
+        throw V.invalid('Confirm the total and currency you reviewed before issuing.', 'expected_total');
+      }
+      const expected = body.expected_total === null || body.expected_total === '' ? null : toMinor(body.expected_total);
+      const actual = checks.totals.total === null ? null : toMinor(checks.totals.total);
+      if (expected !== actual || body.expected_currency !== invoice.currency) {
+        throw new InvError(409, 'PREVIEW_OUT_OF_DATE', 'The invoice total or currency differs from what you reviewed. Reload, check the draft and preview again before issuing.', { total: checks.totals.total, currency: invoice.currency });
+      }
       const acknowledged = new Set(Array.isArray(body.acknowledge_warnings) ? body.acknowledge_warnings : []);
       const open = checks.warnings.filter((w) => !acknowledged.has(w.code));
       if (open.length) throw new InvError(409, 'WARNINGS_NOT_ACKNOWLEDGED', 'Review and confirm each warning before issuing.', { warnings: checks.warnings });
@@ -594,8 +671,16 @@ function createRepository(pool) {
       const found = await loadInvoice(q, invoiceId);
       await shipmentLock(q, found.shipment_id);
       const invoice = await loadInvoice(q, invoiceId, { lock: true });
-      if (invoice.status !== 'ISSUED') throw new InvError(409, 'NOT_ISSUED', 'Only the current issued version can be revised.');
       if (invoice.source === 'EXTERNAL') throw new InvError(409, 'EXTERNAL_INVOICE', 'An attached external invoice cannot be edited. Void it and attach the corrected file.');
+      // The current issued version is revised. When a series has no valid version left (its latest issued version was
+      // voided), that latest version may be revised, so the correction keeps the invoice's own number. Nothing else in
+      // the series changes: a voided or replaced version is never reactivated.
+      const series = await many(q, 'SELECT id, revision, status, issued_at FROM shipment_invoices WHERE series_id = $1 ORDER BY revision DESC', [invoice.series_id]);
+      const live = series.some((s) => s.status === 'ISSUED');
+      const restart = !live && series[0].id === invoice.id && ['VOID', 'SUPERSEDED'].includes(invoice.status) && invoice.issued_at;
+      if (invoice.status !== 'ISSUED' && !restart) {
+        throw new InvError(409, 'NOT_ISSUED', 'Only the current issued version, or the latest issued version of an invoice that has no valid version, can be revised.');
+      }
       V.assertVersion(body.lock_version, invoice.lock_version);
       await assertInvoiceable(q, invoice.shipment_id);
       const type = V.oneOf(body.revision_type, 'Type of correction', ['INTERNAL_CORRECTION', 'SUPPLIER_AMENDMENT']);
@@ -604,12 +689,14 @@ function createRepository(pool) {
       const draft = await one(q, "SELECT id FROM shipment_invoices WHERE series_id = $1 AND status = 'DRAFT'", [invoice.series_id]);
       if (draft) throw new InvError(409, 'DRAFT_EXISTS', 'A revision of this invoice is already being prepared.', { invoice_id: draft.id });
       const last = await one(q, 'SELECT MAX(revision) AS n FROM shipment_invoices WHERE series_id = $1', [invoice.series_id]);
+      const issuer = M.readIssuer({ revision_type: type }, { revision: last.n + 1, intended_use: invoice.intended_use });
       const next = await one(q, `INSERT INTO shipment_invoices (shipment_id, series_id, revision, currency, header, total_amount, invoice_number,
-                                   issue_date, revision_type, revision_reason, supplier_approval_reference, created_by, updated_by)
-                                 VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,$8,$9,$10,$11,$11) RETURNING id`,
-        [invoice.shipment_id, invoice.series_id, last.n + 1, invoice.currency, JSON.stringify(invoice.header), invoice.total_amount, invoice.invoice_number, type, reason, approval, actor]);
+                                   issue_date, revision_type, revision_reason, supplier_approval_reference, issuer_type, intended_use, created_by, updated_by)
+                                 VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,$8,$9,$10,$11,$12,$13,$13) RETURNING id`,
+        [invoice.shipment_id, invoice.series_id, last.n + 1, invoice.currency, JSON.stringify(invoice.header), invoice.total_amount, invoice.invoice_number,
+          type, reason, approval, issuer.issuer_type, issuer.intended_use, actor]);
       await insertLines(q, next.id, await linesOf(q, invoiceId));
-      await audit(q, { shipmentId: invoice.shipment_id, invoiceId: next.id, action: 'REVISION_STARTED', actor, details: { from_invoice_id: invoiceId, revision: last.n + 1, revision_type: type, reason } });
+      await audit(q, { shipmentId: invoice.shipment_id, invoiceId: next.id, action: 'REVISION_STARTED', actor, details: { from_invoice_id: invoiceId, from_status: invoice.status, revision: last.n + 1, revision_type: type, reason } });
       return invoiceView(q, next.id);
     });
   }
@@ -628,7 +715,8 @@ function createRepository(pool) {
       }
       await q.query(`UPDATE shipment_invoices SET status='VOID', void_reason=$1, voided_by=$2, voided_at=now(), updated_by=$2,
                        updated_at=now(), lock_version=lock_version+1 WHERE id=$3`, [reason, actor, invoiceId]);
-      await audit(q, { shipmentId: invoice.shipment_id, invoiceId, action: 'VOIDED', actor, details: { reason, previous_status: invoice.status } });
+      const remaining = await one(q, "SELECT COUNT(*)::int AS n FROM shipment_invoices WHERE series_id = $1 AND status = 'ISSUED'", [invoice.series_id]);
+      await audit(q, { shipmentId: invoice.shipment_id, invoiceId, action: 'VOIDED', actor, details: { reason, previous_status: invoice.status, revision: invoice.revision, series_has_valid_version: remaining.n > 0 } });
       return invoiceView(q, invoiceId);
     });
   }
@@ -640,13 +728,15 @@ function createRepository(pool) {
     const currency = V.currency(body.currency || 'INR');
     const total = V.amount(body.total_amount, 'Invoice total');
     const notes = V.text(body.notes, 'Notes', 2000);
+    const issuerType = V.oneOf(body.issuer_type, 'Who issued this document', M.ISSUER_TYPES);
+    const reference = V.text(body.supplier_approval_reference, "Supplier's authorization reference", 255);
     return tx(async (q) => {
       await shipmentLock(q, shipmentId);
       await assertInvoiceable(q, shipmentId);
       const reason = await assertNoUnexplainedDuplicate(q, shipmentId, V.text(body.additional_reason, 'Reason for an additional invoice', 1000));
       const header = { external: true, notes };
       const invoice = await insertInvoice(q, {
-        shipment_id: shipmentId, source: 'EXTERNAL', status: 'ISSUED', invoice_number: number, issue_date: issueDate, currency,
+        shipment_id: shipmentId, source: 'EXTERNAL', status: 'ISSUED', issuer_type: issuerType, supplier_approval_reference: reference, invoice_number: number, issue_date: issueDate, currency,
         header: JSON.stringify(header), total_amount: total, additional_reason: reason, issued_by: actor, issued_at: new Date(),
         issued_snapshot: JSON.stringify({ external: true, filename: file.filename, totals: null }), created_by: actor, updated_by: actor,
       });

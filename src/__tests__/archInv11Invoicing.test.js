@@ -15,10 +15,32 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20
 
 const costingView = {
   shipment: { id: 1, status: 'CLOSED' },
-  costing: { purchase_currency: 'INR', purchase_inr_per_usd: null, documented_component_count: 8, documented_count_source: null, version: 1 },
+  costing: { purchase_currency: 'INR', purchase_inr_per_usd: null, package_count: 1, declared_merchandise_quantity: 8, declared_quantity_source: null, components_verified: false, version: 1 },
   lines: [{ shipment_item_id: 5, title: 'Synthetic panel set', sku: 'SYN-1', size_label: null, quantity: 2, components_per_set: null, total_components: null, purchase_unit_cost: null, incomplete_sets: 0, inventory_units: { AVAILABLE: 2 } }],
   expenses: [],
-  summary: { status: 'INCOMPLETE', lines: [], warnings: [{ code: 'GROUPING_UNRESOLVED', message: 'The number of physical pieces per artwork/set is not recorded for every line.' }], totals: { landed: { INR: '9200.00', USD: '66.00' }, landed_usd: null, purchase: {}, freight: {}, other: {} } },
+  summary: {
+    status: 'INCOMPLETE',
+    statuses: { financial: 'RECONCILED', quantities: 'INCOMPLETE', sets: 'COMPLETE' },
+    quantities: { saleable_sets: 2, incomplete_sets: 0, components: null, components_recorded_so_far: 0, components_recorded: false, components_verified: false, declared_merchandise_quantity: 8, package_count: 1 },
+    lines: [],
+    warnings: [{ code: 'GROUPING_UNRESOLVED', message: 'The number of physical pieces per artwork/set is not recorded for every line.' }],
+    totals: { landed: { INR: '9200.00', USD: '66.00' }, landed_usd: null, purchase: {}, freight: {}, other: {} },
+  },
+};
+// The same shipment once its pieces are recorded: the documents declare 8, the lines hold 11, one set is incomplete.
+const exceptionView = {
+  ...costingView,
+  costing: { ...costingView.costing, components_verified: true },
+  summary: {
+    ...costingView.summary,
+    statuses: { financial: 'RECONCILED', quantities: 'EXCEPTION', sets: 'INCOMPLETE' },
+    quantities: { ...costingView.summary.quantities, components: 11, components_recorded_so_far: 11, components_recorded: true, components_verified: true, incomplete_sets: 1 },
+    lines: [{
+      shipment_item_id: 5, title: 'Synthetic panel set', size_label: null, quantity: 2, purchase_unit_cost: '100.00', purchase_currency: 'INR', complete: true,
+      per_set: null, per_set_withheld: '1 incomplete set(s) on this line', per_set_usd: null, line_total: { INR: '300.00' },
+    }],
+    totals: { landed: { INR: '300.00' }, landed_usd: null, purchase: { INR: '200.00' }, freight: { INR: '100.00' }, other: {} },
+  },
 };
 
 let container; let root;
@@ -57,7 +79,7 @@ test('totals and open points are visible; the seven sections start closed', asyn
   invoicingAPI.listInvoices.mockResolvedValue([{ id: 3, status: 'DRAFT', total_amount: null, currency: 'INR', invoice_number: null, documents: [] }]);
   await render();
   expect(text()).toContain('Invoice totalincompleteDraft');
-  expect(text()).toContain('Incomplete1 point(s) to check');
+  expect(text()).toContain('Not reconciledCosts reconciledQuantities not verifiedAll sets complete1 point(s) to check');
   expect(text()).toContain('INR 9,200.00 + USD 66.00');
   const heads = [...container.querySelectorAll('.sinv-section-head')];
   expect(heads.map((h) => h.textContent.replace(/[+−]$/, ''))).toEqual([
@@ -70,6 +92,21 @@ test('totals and open points are visible; the seven sections start closed', asyn
   expect(text()).toContain('Synthetic panel set');
   expect(text()).toContain('Not recorded'); // pieces are never assumed
   expect(text()).toContain('2 available');
+});
+
+test('the four quantities stay apart; a declared-quantity difference is an exception, never "Reconciled"', async () => {
+  invoicingAPI.getCosting.mockResolvedValue(exceptionView);
+  invoicingAPI.listInvoices.mockResolvedValue([]);
+  await render();
+  expect(text()).toContain('Not reconciled');
+  expect(text()).toContain('Documentation exception');
+  expect(text()).toContain('Incomplete sets');
+  await click(button('2. Physical pieces and saleable sets'));
+  expect(text()).toContain('Saleable artworks / sets: 2 · Physical pieces: 11 (verified) · Declared in documents: 8 · Shipping packages: 1 · Incomplete sets: 1');
+  await click(button('6. Landed cost summary'));
+  expect(text()).toContain('No cost per set: 1 incomplete set(s) on this line. The line total is the money spent.');
+  expect(text()).toContain('INR 300.00');
+  expect(text()).not.toMatch(/INR 150\.00/); // 300 is never shown as a cost per set over 2 sets when one is incomplete
 });
 
 test('a cancelled shipment offers no new invoice', async () => {

@@ -88,7 +88,7 @@
     },
     {
       "file": "server/dbMigration/migrate_arch_inv11_invoicing.sql",
-      "sha256": "ca29c9c252fd61c4d205980e05cb3db6b6ae75cc5dcbff089e4f5db4fa361194",
+      "sha256": "ad5bbc3526eecb3108ef0afd05e9c8476326feafccd1865cb06fd1ce03c822ea",
       "operations": [
         "ON DELETE CASCADE x1"
       ],
