@@ -31,7 +31,8 @@ export const SetCondition = ({ condition }) => (condition ? (
     {' · '}Not verified: <strong>{condition.not_verified}</strong>
     {' '}of <strong>{condition.sets}</strong>
     {condition.pieces_missing_or_damaged > 0 && <> · Pieces missing or damaged: <strong>{condition.pieces_missing_or_damaged}</strong></>}
-    {condition.damaged_in_inventory > 0 && <> · Units marked damaged in inventory: <strong>{condition.damaged_in_inventory}</strong></>}
+    {condition.damaged_at_receipt > 0 && <> · Units damaged after arrival, before they were made available: <strong>{condition.damaged_at_receipt}</strong> (condition when shipped not established)</>}
+    {condition.damaged_in_inventory > 0 && <> · Units marked damaged in inventory now: <strong>{condition.damaged_in_inventory}</strong></>}
   </p>
 ) : null);
 

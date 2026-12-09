@@ -94,7 +94,7 @@ const SettingsForm = ({ shipmentId, costing, allRecorded, refresh }) => {
         <input type="checkbox" checked={!!form.components_verified} disabled={!allRecorded}
           onChange={(e) => { setRecheck(false); edit({ components_verified: e.target.checked }); }} />
         <span>
-          I have checked the pieces of every line, and anything missing or damaged, against the packing list.
+          I have checked the pieces of every line, and anything missing or damaged, against the packing list. Where inventory shows damage after arrival, this is my statement of the condition when shipped.
           {!allRecorded && <span className="sinv-muted">Record the pieces of every line first. Until then the sets are not verified.</span>}
           {recheck && <span className="sinv-muted sinv-missing">The lines changed: check them again before confirming.</span>}
           {costing.components_verified && costing.components_verified_by && (
@@ -150,7 +150,7 @@ const LineForm = ({ shipmentId, line, currency, refresh }) => {
         <Field label="Incomplete or damaged sets" hint="They are not complete saleable artworks.">
           <input className="asd-input" inputMode="numeric" value={form.incomplete_sets ?? 0} onChange={set('incomplete_sets')} />
         </Field>
-        <Field label="Missing or damaged pieces">
+        <Field label="Missing or damaged pieces" hint="Counted together, because the record cannot yet show which were shipped. A customs invoice is not possible while this is above 0.">
           <input className="asd-input" inputMode="numeric" value={form.missing_components ?? 0} onChange={set('missing_components')} />
         </Field>
         <Field label="What is incomplete or damaged" wide>

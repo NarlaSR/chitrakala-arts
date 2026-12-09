@@ -6,7 +6,7 @@
 const crypto = require('crypto');
 const V = require('./validate');
 const { toMinor, fromMinor } = require('./money');
-const { componentsBasis, setCondition, damageByArtwork } = require('./landedCost');
+const { componentsBasis, setCondition } = require('./landedCost');
 const { unprintable, codePoint } = require('./pdf');
 const { isCountry } = require('./countries');
 
@@ -228,8 +228,6 @@ function conditionOf(lines, manifest, costing) {
   const items = new Map(manifest.map((m) => [m.shipment_item_id, m]));
   const invoiced = new Map();
   for (const l of lines) if (items.has(l.shipment_item_id)) invoiced.set(l.shipment_item_id, (invoiced.get(l.shipment_item_id) || 0) + (l.quantity || 0));
-  const gaps = new Set();
-  for (const g of damageByArtwork(manifest)) if (g.damaged > g.documented) g.numbers.forEach((n) => gaps.add(manifest[n - 1].shipment_item_id));
 
   const notes = [];
   let affectedSets = 0;
@@ -240,22 +238,29 @@ function conditionOf(lines, manifest, costing) {
     const m = items.get(id);
     const incomplete = m.incomplete_sets || 0;
     const missing = m.missing_components || 0;
-    if (!incomplete && !missing && !gaps.has(id)) continue;
-    flagged = true;
-    if (quantity !== m.quantity || gaps.has(id)) exact = false;
-    affectedSets += incomplete;
-    missingPieces += missing;
+    // B5: damage recorded in inventory after arrival does not show the condition when shipped. Until the packing record has
+    // been verified again, the PDF says so instead of claiming the sets are complete.
+    const unknown = !verified && (m.receipt_damage_units || 0) > 0;
+    if (!incomplete && !missing && !unknown) continue;
+    if (incomplete || missing) {
+      flagged = true;
+      if (quantity !== m.quantity) exact = false;
+      affectedSets += incomplete;
+      missingPieces += missing;
+    }
     const index = lines.findIndex((l) => l.shipment_item_id === id);
     const parts = [];
-    if (incomplete || missing) parts.push(`${incomplete} of ${m.quantity} artwork(s)/set(s) incomplete or damaged; ${missing} piece(s) missing or damaged.`);
+    // B4: missing pieces were never shipped and damaged pieces were; the packing record counts them together, so the PDF
+    // never states either number as shipped.
+    if (incomplete || missing) parts.push(`${incomplete} of ${m.quantity} artwork(s)/set(s) incomplete or damaged; ${missing} piece(s) recorded as missing or damaged. The record does not show how many of those pieces were shipped damaged and how many were not shipped.`);
     if (m.condition_note) parts.push(m.condition_note);
-    if (gaps.has(id)) parts.push('A damaged unit is recorded in inventory; its condition is not yet described.');
+    if (unknown) parts.push('Inventory recorded damage after arrival; the condition when shipped has not been verified.');
     notes.push({ line_no: index + 1, description: lines[index].description || m.title || '', text: parts.join(' ') });
   }
   const comparable = lines.length > 0 && lines.every((l) => items.has(l.shipment_item_id) && l.quantity && !piecesDiffer(l, items.get(l.shipment_item_id)))
     && [...invoiced].every(([id, quantity]) => quantity <= items.get(id).quantity);
   const completeness = flagged ? 'INCOMPLETE' : verified && comparable ? 'COMPLETE' : 'NOT_VERIFIED';
-  const facts = [verified, componentsBasis(manifest), manifest.map((m) => [m.shipment_item_id, m.damaged_units || 0, m.condition_note || ''])];
+  const facts = [verified, componentsBasis(manifest), manifest.map((m) => [m.shipment_item_id, m.condition_note || ''])];
   return {
     completeness,
     verified,
@@ -268,24 +273,34 @@ function conditionOf(lines, manifest, costing) {
 // D2 / D4: what the shipment's piece, damage and set records allow. For customs use anything unresolved or inconsistent
 // blocks issue; for an internal record it is a warning the administrator must acknowledge. Documented incomplete or damaged
 // sets do not block: the goods stay on the invoice and the PDF states their condition.
-function checkSets({ customs, lines, manifest, costing, block, warn }) {
+function checkSets({ customs, lines, manifest, costing, block, warn, notice }) {
   const strict = customs ? block : warn;
   const facts = setCondition(manifest, costing);
+  // B5: only the packing record describes the condition at shipment. Damage that inventory recorded after arrival (before
+  // the unit was first made available) does not, so it requires an explicit verification; later storage damage is ignored.
+  const receipt = indexesWhere(manifest, (m) => (m.receipt_damage_units || 0) > 0);
   if (manifest.length && !facts.verified) {
     const blank = indexesWhere(manifest, (m) => !m.components_per_set);
     const why = blank.length ? `the number of pieces is not recorded on ${lineNames(manifest, blank)}`
       : costing.components_verified_basis ? 'quantities, piece counts or damage records changed after they were verified'
         : 'the piece counts have not been confirmed against the packing list';
-    strict('SETS_NOT_VERIFIED', `Sets not verified: ${why}. ${customs ? 'Record and verify them in section 2 before issuing for customs use.' : 'The invoice will not state that the sets are complete.'}`);
+    const unknown = receipt.length ? ` Inventory recorded damage after arrival on ${lineNames(manifest, receipt)}. That does not show the condition when shipped: check the packing record and confirm it again.` : '';
+    strict('SETS_NOT_VERIFIED', `Sets not verified: ${why}.${unknown} ${customs ? 'Record and verify them in section 2 before issuing for customs use.' : 'The invoice will not state that the sets are complete.'}`);
+  } else if (receipt.length) {
+    notice('RECEIPT_DAMAGE_RECORDED', `Inventory recorded damage after arrival on ${lineNames(manifest, receipt)}. The invoice states the condition of the verified packing record, not the current inventory status.`);
   }
   const inconsistent = indexesWhere(manifest, (m) => (m.missing_components || 0) < (m.incomplete_sets || 0) || ((m.missing_components || 0) > 0 && !m.incomplete_sets) || ((m.incomplete_sets || 0) > 0 && !m.condition_note));
   if (inconsistent.length) strict('SET_RECORD_INCONSISTENT', `Incomplete or damaged sets are not fully described on ${lineNames(manifest, inconsistent)}: record how many pieces are missing or damaged (at least one per affected set) and describe the condition.`);
-  const gaps = damageByArtwork(manifest).filter((g) => g.damaged > g.documented).flatMap((g) => g.numbers.map((n) => n - 1));
-  if (gaps.length) strict('DAMAGE_NOT_DOCUMENTED', `Physical inventory records damage that the packing record does not describe: ${lineNames(manifest, gaps)}. Record the incomplete or damaged sets there.`);
   const affected = indexesWhere(manifest, (m) => (m.incomplete_sets || 0) > 0 || (m.missing_components || 0) > 0);
   if (affected.length) {
-    const each = affected.map((i) => `${lineName(manifest, i)}: ${manifest[i].incomplete_sets || 0} of ${manifest[i].quantity} set(s) incomplete or damaged, ${manifest[i].missing_components || 0} piece(s) missing or damaged`);
-    warn('SETS_INCOMPLETE', `Not all sets are complete (${facts.verified ? `${facts.complete} of ${facts.sets} verified complete` : 'completeness not verified'}). Affected: ${each.join('; ')}. The goods stay on the invoice and the PDF states their condition.`);
+    const each = affected.map((i) => `${lineName(manifest, i)}: ${manifest[i].incomplete_sets || 0} of ${manifest[i].quantity} set(s) incomplete or damaged, ${manifest[i].missing_components || 0} piece(s) recorded as missing or damaged`);
+    if (customs) {
+      // B4: a missing piece was not shipped and a damaged one was, but the packing record counts them together. A customs
+      // invoice cannot say which, so it is blocked until the record can keep them apart.
+      block('SET_CONDITION_NOT_SEPARABLE', `The packing record counts missing and damaged pieces together, so it cannot show which pieces were shipped damaged and which were not shipped: ${each.join('; ')}. A customs invoice cannot state the goods accurately until they are recorded separately. Do not change the record only to get past this check. An internal record can still be issued, with the condition stated and acknowledged.`);
+    } else {
+      warn('SETS_INCOMPLETE', `Not all sets are complete (${facts.verified ? `${facts.complete} of ${facts.sets} verified complete` : 'completeness not verified'}). Affected: ${each.join('; ')}. The record does not show which of those pieces were shipped damaged and which were not shipped. The goods stay on the invoice and the PDF states their condition.`);
+    }
   }
   const items = new Map(manifest.map((m) => [m.shipment_item_id, m]));
   const differ = indexesWhere(lines, (l) => piecesDiffer(l, items.get(l.shipment_item_id)));
@@ -297,18 +312,24 @@ function checkSets({ customs, lines, manifest, costing, block, warn }) {
  * only pointed out (notices: no acknowledgement needed, e.g. customs details missing on an internal record).
  * invoice: { invoice_number, issue_date, currency, header, revision, revision_type, supplier_approval_reference, issuer_type, intended_use }
  */
-function checkInvoice({ invoice, lines, shipment, manifest, costing, expenses, today }) {
+function checkInvoice({ invoice, lines, shipment, manifest, costing, expenses, today, customsElsewhere = null }) {
   const blockers = [];
   const warnings = [];
   const notices = [];
   const block = (code, message) => blockers.push({ code, message });
   const warn = (code, message) => warnings.push({ code, message });
+  const notice = (code, message) => notices.push({ code, message });
   const h = invoice.header || {};
   const totals = totalsOf(h, lines);
 
   const customs = invoice.intended_use === 'CUSTOMS';
   if (customs && invoice.issuer_type !== 'SUPPLIER_AUTHORIZED') block('CUSTOMS_NEEDS_SUPPLIER_AUTHORIZATION', "An invoice for customs use must be issued with the supplier's authorization. A buyer-prepared record is for internal use only.");
   if (!invoice.revision && invoice.issuer_type === 'SUPPLIER_AUTHORIZED' && !invoice.supplier_approval_reference) block('MISSING_SUPPLIER_AUTHORIZATION', "Enter the reference of the supplier's authorization (for example their signed invoice or approval e-mail).");
+  // B2: one customs invoice lifecycle per shipment. A series that has issued a customs version owns it for good, so a second
+  // customs invoice cannot be started with an "additional invoice" reason; the first is corrected by revision.
+  if (customs && customsElsewhere) {
+    block('CUSTOMS_INVOICE_ALREADY_EXISTS', `This shipment already has a customs invoice (number ${customsElsewhere.invoice_number}, ${String(customsElsewhere.status).toLowerCase()}). Only one customs invoice is allowed per shipment: correct that one with a revision. This invoice can be issued as an internal record instead.`);
+  }
   const missing = missingCustomsDetails(h, lines);
   if (missing.length && customs) block('CUSTOMS_DETAILS_MISSING', `Needed for customs use: ${missing.join('; ')}.`);
   else if (missing.length) notices.push({ code: 'CUSTOMS_DETAILS_MISSING', message: `Not complete for customs use (fine for an internal record): ${missing.join('; ')}.` });
@@ -335,7 +356,7 @@ function checkInvoice({ invoice, lines, shipment, manifest, costing, expenses, t
 
   if (invoice.issue_date && today && invoice.issue_date > today) warn('ISSUE_DATE_IN_FUTURE', 'The issue date is in the future.');
   const strict = customs ? block : warn;
-  checkSets({ customs, lines, manifest, costing, block, warn });
+  checkSets({ customs, lines, manifest, costing, block, warn, notice });
   if (lines.length && totals.pieces === null) strict('PIECES_NOT_STATED', 'The number of physical pieces is not stated on every line.');
   if (costing.declared_merchandise_quantity && totals.pieces !== null && totals.pieces !== costing.declared_merchandise_quantity) {
     const message = `Documentation exception: the invoice shows ${totals.pieces} physical pieces; the shipment documents declare ${costing.declared_merchandise_quantity} merchandise pieces.`;
@@ -346,12 +367,18 @@ function checkInvoice({ invoice, lines, shipment, manifest, costing, expenses, t
   if (h.packages && costing.package_count && h.packages !== costing.package_count) {
     warn('PACKAGES_DIFFER', `The invoice states ${h.packages} shipping package(s); the shipment records ${costing.package_count}.`);
   }
+  // B1: the invoice must match the shipment's manifest exactly: nothing missing, nothing extra, no other quantity. A line
+  // that points at an item no longer on the shipment (removed after the draft was saved) is extra, like a free-standing one.
+  const onShipment = new Set(manifest.map((m) => m.shipment_item_id));
   const invoiced = new Map();
-  for (const l of lines) if (l.shipment_item_id) invoiced.set(l.shipment_item_id, (invoiced.get(l.shipment_item_id) || 0) + (l.quantity || 0));
-  const differs = manifest.some((m) => (invoiced.get(m.shipment_item_id) || 0) !== m.quantity) || lines.some((l) => !l.shipment_item_id);
-  if (lines.length && differs) {
-    const where = indexesWhere(manifest, (m) => (invoiced.get(m.shipment_item_id) || 0) !== m.quantity);
-    strict('QUANTITY_DIFFERS_FROM_SHIPMENT', `The invoice lines or quantities differ from the shipment manifest${where.length ? `: ${lineNames(manifest, where)}` : ''}.`);
+  for (const l of lines) if (onShipment.has(l.shipment_item_id)) invoiced.set(l.shipment_item_id, (invoiced.get(l.shipment_item_id) || 0) + (l.quantity || 0));
+  const extra = indexesWhere(lines, (l) => !onShipment.has(l.shipment_item_id));
+  const where = indexesWhere(manifest, (m) => (invoiced.get(m.shipment_item_id) || 0) !== m.quantity);
+  if (lines.length && (where.length || extra.length)) {
+    const parts = [];
+    if (where.length) parts.push(`lines or quantities that differ: ${lineNames(manifest, where)}`);
+    if (extra.length) parts.push(`invoice line ${extra.map((i) => i + 1).join(', ')} ${extra.length > 1 ? 'are' : 'is'} not on the shipment`);
+    strict('QUANTITY_DIFFERS_FROM_SHIPMENT', `The invoice differs from the shipment manifest (${parts.join('; ')}).${customs ? ' A customs invoice must list exactly the shipment\'s verified items and quantities.' : ''}`);
   }
   const paid = expenses.filter((e) => e.status === 'ACTIVE' && e.category === 'SUPPLIER_PURCHASE' && e.currency === invoice.currency);
   if (paid.length) {
@@ -423,10 +450,40 @@ function prefill({ settings, shipment, manifest, costing, currency }) {
   return { header, lines };
 }
 
+/**
+ * B3: how much of the shipment an invoice covers, counted from the invoice lines that point at shipment lines.
+ * FULL (exactly the shipment), PARTIAL (less, every line matched), NOT_ESTABLISHED (less, and some invoice lines match no
+ * shipment line, so the rest cannot be attributed) or DIFFERS (all of it, but also lines or quantities the shipment does not have).
+ */
+function coverageOf(lines, manifest) {
+  const items = new Map(manifest.map((m) => [m.shipment_item_id, m]));
+  const invoiced = new Map();
+  let unmatched = 0;
+  for (const l of lines) {
+    if (items.has(l.shipment_item_id)) invoiced.set(l.shipment_item_id, (invoiced.get(l.shipment_item_id) || 0) + (l.quantity || 0));
+    else unmatched += 1;
+  }
+  let setsCovered = 0;
+  let setsExtra = 0;
+  let linesFull = 0;
+  let linesPart = 0;
+  for (const m of manifest) {
+    const n = invoiced.get(m.shipment_item_id) || 0;
+    setsCovered += Math.min(n, m.quantity);
+    setsExtra += Math.max(0, n - m.quantity);
+    if (n >= m.quantity) linesFull += 1;
+    else if (n > 0) linesPart += 1;
+  }
+  const setsTotal = manifest.reduce((a, m) => a + m.quantity, 0);
+  const state = manifest.length > 0 && setsCovered === setsTotal && !unmatched && !setsExtra ? 'FULL'
+    : setsCovered < setsTotal ? (unmatched ? 'NOT_ESTABLISHED' : 'PARTIAL') : 'DIFFERS';
+  return { state, lines_total: manifest.length, lines_full: linesFull, lines_part: linesPart, sets_total: setsTotal, sets_covered: setsCovered, sets_extra: setsExtra, unmatched_lines: unmatched };
+}
+
 // "INV  7 " and "inv 7" are the same invoice number.
 const numberKey = (n) => String(n).trim().replace(/\s+/g, ' ').toLowerCase();
 
 module.exports = {
   PARTIES, CHARGES, DEPARTED, DEFAULT_SELLER, DEFAULT_BUYER, ISSUER_TYPES, INTENDED_USES, INCOTERMS,
-  cleanParty, cleanSignatory, cleanHeader, cleanLines, totalsOf, checkInvoice, conditionOf, readIssuer, missingCustomsDetails, prefill, numberKey,
+  cleanParty, cleanSignatory, cleanHeader, cleanLines, totalsOf, checkInvoice, conditionOf, coverageOf, readIssuer, missingCustomsDetails, prefill, numberKey,
 };

@@ -25,9 +25,14 @@ const key = (s) => String(s).normalize('NFD').replace(/\p{M}/gu, '').replace(/[â
 const KNOWN = new Set([...NAMES, ...ALIASES].map(key));
 const CODE_SET = new Set(CODES);
 
+// A two-letter value is accepted only as an upper-case ISO code, so "in" or "us" typed in lower case is not guessed at. The
+// one short alias is "UK" (the ISO code for the United Kingdom is GB), written with or without dots.
+const SHORT_ALIASES = new Set(['uk']);
 const isCountry = (value) => {
   const s = String(value || '').trim();
-  return CODE_SET.has(s) || (s.length > 2 && KNOWN.has(key(s)));
+  if (CODE_SET.has(s)) return true;
+  const k = key(s);
+  return s.length > 2 ? KNOWN.has(k) : SHORT_ALIASES.has(k) && s === s.toUpperCase();
 };
 
 module.exports = { isCountry, COUNTRY_NAMES: NAMES, COUNTRY_CODES: CODES };

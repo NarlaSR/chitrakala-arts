@@ -158,6 +158,7 @@ for (const width of [1440, 390]) {
       assert.doesNotMatch(text, /payment terms:/, 'Hindi and the rupee sign can be printed');
       assert.match(text, /Country of origin is not a recognised country on line 1 \("Handmade"\)/);
       assert.match(text, /Verified complete sets: 2 · Incomplete or damaged: 1/);
+      assert.match(text, /counts missing and damaged pieces together, so it cannot show which pieces were shipped damaged/, 'B4: a customs invoice cannot state the condition');
       assert.equal(await editor.getByRole('button', { name: 'Issue invoice…' }).isDisabled(), true);
       await healthy('d1-d2-customs-blockers');
     });

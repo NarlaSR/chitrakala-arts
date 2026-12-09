@@ -110,12 +110,20 @@ Three separate checks are shown: **Costs** (every payment counted once and fully
 | Situation | Customs documentation | Internal record |
 |---|---|---|
 | Pieces not verified, or not stated on a line | Blocked | Warning to confirm |
-| Incomplete or damaged sets not fully described, or inventory damage not on the packing record | Blocked | Warning to confirm |
-| Invoice quantities or pieces differ from the shipment | Blocked | Warning to confirm |
+| Incomplete, missing or damaged pieces recorded (the record counts missing and damaged pieces together) | Blocked | Warning to confirm |
+| Incomplete or damaged sets not fully described | Blocked | Warning to confirm |
+| Inventory shows damage after arrival and you have not confirmed the packing record again | Blocked | Warning to confirm |
+| Invoice lines differ from the shipment (an item that is not on the shipment, a missing item, another quantity) | Blocked | Warning to confirm |
 | Declared quantity differs, with no explanation | Blocked | Warning to confirm |
-| Incomplete or damaged sets, fully described | Warning to confirm | Warning to confirm |
+| Another customs invoice already exists for the shipment (also a voided or replaced one) | Blocked | Not applicable |
 
-Damaged goods stay on the invoice; the PDF states their condition under **Condition of goods** and never calls them complete sets. What you confirmed is kept in the activity history.
+**Customs invoice and the shipment:** a customs invoice must list exactly the verified items and quantities of the shipment, and there is one customs invoice (with its revisions) per shipment. A pre-departure invoice is allowed once the contents are verified. While a customs invoice is issued, the shipment's items, piece counts and condition records are locked (items cannot be added or removed; the line fields cannot be changed; costs, weights and notes still can). To change them, void the customs invoice first and correct it by a revision. The message names the invoice.
+
+**Missing and damaged pieces:** the packing record counts them together, so it cannot show which pieces were shipped. Until it can, a customs invoice is not possible while any piece is recorded as missing or damaged. An internal record keeps the goods on the invoice with the condition stated under **Condition of goods**, never calls them complete sets, and needs your confirmation. What you confirmed is kept in the activity history.
+
+**Damage after arrival:** the condition of an artwork in inventory now is not the condition when it was shipped. Only damage recorded after the unit arrived and before it was made available is flagged, and it must be checked against the packing record and confirmed again. Damage recorded later in storage is shown for information and does not change the shipment's condition.
+
+**Labels on the PDF:** every document that is not a customs invoice carries *INTERNAL RECORD — NOT FOR CUSTOMS USE* in its body and at the foot of every page. A document that covers only part of the shipment also carries *PARTIAL RECORD — DOES NOT COVER THE COMPLETE SHIPMENT* with the lines and artworks/sets covered out of the shipment's total.
 
 **Currency:** the currency of a draft can be changed only while it holds no amounts. Amounts are never converted or relabelled; clear them, or create the invoice in the other currency.
 
@@ -131,7 +139,7 @@ An issued invoice can never be edited.
 * **Void** — give a reason. The record and PDF stay; the number is never used for another invoice. A draft that was never issued can be voided whatever its details.
 * Voiding a revision does **not** bring back the version it replaced. The invoice then has no valid version, and it is listed under **Voided invoices with no valid version**. To correct it, use **Create revised invoice** there: the correction keeps the same number with the next revision number.
 * A revision always keeps the invoice's number.
-* A second, separate invoice for the same shipment is possible only with a written reason.
+* A second, separate invoice for the same shipment is possible only with a written reason, and only as an internal record: a shipment has one customs invoice, with its revisions, even after it was voided.
 
 ## 9. Download and look back (section 7)
 
@@ -162,6 +170,10 @@ An issued invoice can never be edited.
 | *Sets not verified…* / *…not fully described…* | Complete section 2 and confirm the check again. |
 | *The piece, damage or set records differ from what you reviewed…* | Reload, read the warnings again, preview, then issue. |
 | *This draft cannot be voided yet: a database update…* | The database migration for draft voiding is not applied yet. Follow the message, then void. |
+| *The packing record counts missing and damaged pieces together…* | A customs invoice is not possible. Issue an internal record, or wait for the record to be able to show which pieces were shipped. |
+| *This shipment already has a customs invoice…* | Revise that invoice. A shipment has one customs invoice. |
+| *Invoice line N is not on the shipment…* / *…must list exactly the shipment's verified items…* | Correct the invoice lines to the shipment's items and quantities. |
+| *This shipment has an issued customs invoice (number …). To change the shipment, void that customs invoice first…* | Void that customs invoice first, then correct the contents and revise the invoice. |
 | *There are unsaved changes in Invoices and Landed Cost…* | Stay and save, or leave and discard them. |
 
 ## 12. Limits

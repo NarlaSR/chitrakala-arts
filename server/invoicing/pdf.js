@@ -226,6 +226,26 @@ function provenance(model) {
   };
 }
 
+// B3: every generated document that is not a customs invoice says so on the page, and says how much of the shipment it
+// covers when that is not all of it. The same words go in the footer of every page.
+function useLabels(model) {
+  if (model.intended_use === 'CUSTOMS') return null;
+  const labels = [{ headline: 'INTERNAL RECORD — NOT FOR CUSTOMS USE', detail: null }];
+  const c = model.coverage;
+  if (c && c.state !== 'FULL') {
+    const extra = [
+      c.unmatched_lines ? `${c.unmatched_lines} invoice line(s) not matched to a shipment line` : null,
+      c.sets_extra ? `${c.sets_extra} artwork(s) / set(s) more than the shipment records` : null,
+    ].filter(Boolean);
+    const of = `${c.sets_covered} of ${c.sets_total} artworks / sets of the shipment`;
+    const lines = `${c.lines_full} of ${c.lines_total} shipment line(s) in full${c.lines_part ? `, ${c.lines_part} in part` : ''}`;
+    if (c.state === 'PARTIAL') labels.push({ headline: 'PARTIAL RECORD — DOES NOT COVER THE COMPLETE SHIPMENT', detail: `Covers ${lines}; ${of}.${extra.length ? ` ${extra.join('; ')}.` : ''}` });
+    else if (c.state === 'NOT_ESTABLISHED') labels.push({ headline: 'COVERAGE OF THE SHIPMENT NOT ESTABLISHED', detail: `${extra.join('; ')}. The matched lines cover ${lines}; ${of}.` });
+    else labels.push({ headline: 'QUANTITIES DIFFER FROM THE SHIPMENT', detail: `Covers ${lines}; ${of}${extra.length ? `; ${extra.join('; ')}` : ''}.` });
+  }
+  return labels;
+}
+
 function renderInvoicePdf(model, { draft = false } = {}) {
   const h = model.header || {};
   const cur = model.currency;
@@ -263,6 +283,14 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   doc.y = Math.min(top - 16 - meta.length * 13, top - 36);
   doc.rule(PAGE.margin, doc.y, right, 1);
   doc.y -= 16;
+  const labels = useLabels(model);
+  if (labels) {
+    for (const l of labels) {
+      block(l.headline, PAGE.margin, right - PAGE.margin, { size: 11, bold: true });
+      if (l.detail) block(l.detail, PAGE.margin, right - PAGE.margin, { size: 9 });
+    }
+    doc.y -= 8;
+  }
 
   const half = (right - PAGE.margin) / 2 - 8;
   const partyRow = (pairs) => {
@@ -358,12 +386,18 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   const setsNote = condition.completeness === 'NOT_VERIFIED' ? ' (completeness not verified)'
     : condition.completeness === 'INCOMPLETE' ? (condition.counts ? `, of which incomplete or damaged: ${condition.counts.sets_incomplete_or_damaged}` : ' (includes incomplete or damaged sets, see below)')
       : '';
-  const piecesNote = condition.counts ? `, of which missing or damaged: ${condition.counts.pieces_missing_or_damaged}` : condition.verified ? '' : ' (not verified)';
+  // B4: missing pieces were not shipped and damaged ones were, but the packing record counts them together. The PDF never
+  // states either number as shipped, and never calls the listed pieces "physical" once any are recorded missing or damaged.
+  const incomplete = condition.completeness === 'INCOMPLETE';
+  const piecesLabel = incomplete ? 'Pieces on the packing list' : 'Physical pieces';
+  const piecesNote = condition.counts ? `, of which recorded as missing or damaged: ${condition.counts.pieces_missing_or_damaged}`
+    : incomplete ? ' (not all confirmed as shipped, see below)' : condition.verified ? '' : ' (not verified)';
   const counts = [
     model.totals.sets ? `${setsLabel}: ${model.totals.sets}${setsNote}` : null,
-    model.totals.pieces ? `${condition.counts ? 'Pieces listed' : 'Physical pieces'}: ${model.totals.pieces}${piecesNote}` : null,
-  ].filter(Boolean).flatMap((c) => wrap(c, 9, 300));
-  counts.forEach((c, i) => doc.text(c, PAGE.margin, doc.y - 3 - i * 12, { size: 9 }));
+    model.totals.pieces ? `${piecesLabel}: ${model.totals.pieces}${piecesNote}` : null,
+  ].filter(Boolean).flatMap((c) => wrap(c, 9, right - PAGE.margin));
+  if (incomplete) counts.push('Missing and damaged pieces are counted together: the record does not show which were shipped.');
+  counts.forEach((c, i) => doc.text(c, PAGE.margin, doc.y - 3 - i * 12, { size: i === counts.length - 1 && incomplete ? 8 : 9, gray: i === counts.length - 1 && incomplete ? 0.35 : 0 }));
   doc.y -= Math.max(30, counts.length * 12 + 12);
 
   if (condition.notes.length) {
@@ -399,6 +433,7 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   doc.footer((page, count) => {
     doc.text(`${draft ? 'DRAFT — NOT ISSUED  ·  ' : ''}${origin.footer}Invoice ${model.invoice_number || '(not assigned)'}${model.revision > 0 ? ` rev ${model.revision}` : ''}`, PAGE.margin, 34, { size: 8, gray: 0.35 });
     doc.text(`Page ${page} of ${count}`, right, 34, { size: 8, gray: 0.35, align: 'right' });
+    if (labels) doc.text(labels.map((l) => l.headline).join('  ·  '), PAGE.margin, 22, { size: 8, bold: true });
   });
   for (const ch of unprintable([model.invoice_number])) doc.missing.add(ch); // also the document title
   if (!draft && doc.missing.size) throw new UnprintableTextError([...doc.missing]);

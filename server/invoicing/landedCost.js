@@ -30,38 +30,28 @@ function engineLines(lines) {
 }
 
 // What the admin confirmed when verifying the physical pieces: every line, its quantity, its pieces per set and, when any
-// are recorded, its incomplete sets and missing or damaged pieces. Any later change makes the stored basis differ, so the
-// verification lapses. Lines with nothing incomplete keep the earlier form, so their stored verification stays valid.
+// are recorded, its incomplete sets and missing or damaged pieces and, when inventory recorded damage after arrival but before
+// the unit was first made available (B5), the latest such damage record. Any later change makes the stored basis differ, so
+// the verification lapses and has to be given again. Lines with nothing of this keep the earlier form, so their stored
+// verification stays valid. Damage recorded later, in storage, is not part of the basis: it says nothing about the shipment.
 const componentsBasis = (lines) => [...lines].sort((a, b) => a.shipment_item_id - b.shipment_item_id)
   .map((l) => `${l.shipment_item_id}:${l.quantity}:${l.components_per_set || ''}`
-    + (l.incomplete_sets > 0 || l.missing_components > 0 ? `:${l.incomplete_sets || 0}:${l.missing_components || 0}` : '')).join(',');
-
-// Physical inventory units carry no shipment-line id, so damage is compared per artwork and size: the units recorded as
-// damaged against the incomplete or damaged sets the packing record documents. `lines` are numbered in manifest order.
-function damageByArtwork(lines) {
-  const groups = new Map();
-  lines.forEach((l, i) => {
-    const key = `${l.artwork_id}|${l.artwork_size_id ?? ''}`;
-    const g = groups.get(key) || { numbers: [], damaged: 0, documented: 0 };
-    g.numbers.push(i + 1);
-    g.damaged = Math.max(g.damaged, l.damaged_units || 0);
-    g.documented += l.incomplete_sets || 0;
-    groups.set(key, g);
-  });
-  return [...groups.values()];
-}
+    + (l.incomplete_sets > 0 || l.missing_components > 0 ? `:${l.incomplete_sets || 0}:${l.missing_components || 0}` : '')
+    + (l.receipt_damage_units > 0 ? `:r${l.receipt_damage_units}-${l.receipt_damage_marker || 0}` : '')).join(',');
 
 // The four quantities of a shipment, kept apart (never equated or overwritten).
 function quantityFacts(lines, costing) {
   const recorded = lines.length > 0 && lines.every((l) => l.components_per_set);
   const components = lines.reduce((a, l) => a + (l.components_per_set ? l.quantity * l.components_per_set : 0), 0);
-  const damage = damageByArtwork(lines);
   return {
     saleable_sets: lines.reduce((a, l) => a + l.quantity, 0),
     incomplete_sets: lines.reduce((a, l) => a + (l.incomplete_sets || 0), 0),
     missing_components: lines.reduce((a, l) => a + (l.missing_components || 0), 0),
-    damaged_units: damage.reduce((a, g) => a + g.damaged, 0),
-    undocumented_damaged_units: damage.reduce((a, g) => a + Math.max(0, g.damaged - g.documented), 0),
+    // What inventory says today (information only: storage damage after arrival says nothing about the shipment) ...
+    damaged_units: lines.reduce((a, l) => a + (l.damaged_units || 0), 0),
+    // ... and the units damaged after arrival and before they were first made available: the condition they were shipped in
+    // is not established by inventory records and has to be verified explicitly.
+    receipt_damage_units: lines.reduce((a, l) => a + (l.receipt_damage_units || 0), 0),
     components: recorded ? components : null,
     components_recorded_so_far: components,
     components_recorded: recorded,
@@ -74,10 +64,11 @@ function quantityFacts(lines, costing) {
 }
 
 // Complete, incomplete-or-damaged and not-verified sets of a shipment: three different states that add up to its sets.
-// A set counts as complete only when the piece counts are verified and nothing says it is incomplete or damaged.
+// A set counts as complete only when the piece counts are verified and the packing record does not say it is incomplete
+// or damaged. The current inventory status is not proof of the condition at shipment (B5).
 function setCondition(lines, costing) {
   const q = quantityFacts(lines, costing);
-  const affected = Math.min(q.saleable_sets, q.incomplete_sets + q.undocumented_damaged_units);
+  const affected = Math.min(q.saleable_sets, q.incomplete_sets);
   return {
     verified: q.components_verified,
     sets: q.saleable_sets,
@@ -85,6 +76,7 @@ function setCondition(lines, costing) {
     incomplete_or_damaged: affected,
     not_verified: q.components_verified ? 0 : q.saleable_sets - affected,
     damaged_in_inventory: q.damaged_units,
+    damaged_at_receipt: q.receipt_damage_units,
     pieces_missing_or_damaged: q.missing_components,
   };
 }
@@ -218,7 +210,9 @@ function computeLandedCost({ lines, costing, expenses }) {
     warn('DECLARED_QUANTITY_DIFFERS', `Documentation exception: the shipment documents declare ${q.declared_merchandise_quantity} merchandise pieces; the ${q.components_verified ? 'verified' : 'recorded'} physical pieces are ${q.components}. This is not treated as missing inventory; record the explanation for review.`);
   }
   if (lines.some((l) => l.incomplete_sets > 0 || l.missing_components > 0)) warn('INCOMPLETE_SETS', 'Incomplete or damaged sets are recorded. They are not complete saleable artworks, and no cost per set is shown for their lines until resolved.');
-  if (q.undocumented_damaged_units > 0) warn('DAMAGE_NOT_DOCUMENTED', `Physical inventory records ${q.damaged_units} damaged unit(s) that the packing record does not describe. Record them as incomplete or damaged sets on their lines.`);
+  if (q.receipt_damage_units > 0 && !q.components_verified) {
+    warn('RECEIPT_DAMAGE_UNVERIFIED', `Inventory recorded ${q.receipt_damage_units} unit(s) damaged after arrival, before they were made available. That does not show their condition when shipped: check the packing record and confirm it again.`);
+  }
 
   let usdTotal = 0; let usdMissing = false;
   const out = lines.map((l) => {
@@ -262,7 +256,7 @@ function computeLandedCost({ lines, costing, expenses }) {
     quantities: !q.components_recorded || !q.components_verified ? 'INCOMPLETE'
       : q.declared_merchandise_quantity && q.declared_merchandise_quantity !== q.components ? 'EXCEPTION' : 'RECONCILED',
     // Blank or unverified piece counts are "not verified", never "complete".
-    sets: q.incomplete_sets > 0 || q.missing_components > 0 || q.damaged_units > 0 ? 'INCOMPLETE' : q.components_verified ? 'COMPLETE' : 'NOT_VERIFIED',
+    sets: q.incomplete_sets > 0 || q.missing_components > 0 ? 'INCOMPLETE' : q.components_verified ? 'COMPLETE' : 'NOT_VERIFIED',
   };
   const reconciled = statuses.financial === 'RECONCILED' && statuses.quantities === 'RECONCILED' && statuses.sets === 'COMPLETE';
   return {
@@ -280,4 +274,4 @@ function computeLandedCost({ lines, costing, expenses }) {
   };
 }
 
-module.exports = { computeLandedCost, engineLines, expenseStatus, componentsBasis, quantityFacts, setCondition, damageByArtwork, ALLOCATABLE };
+module.exports = { computeLandedCost, engineLines, expenseStatus, componentsBasis, quantityFacts, setCondition, ALLOCATABLE };

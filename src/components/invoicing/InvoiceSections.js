@@ -144,11 +144,12 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, costing, 
   useEffect(() => closePreview, [closePreview]);
 
   const active = invoices.filter((i) => i.status === 'DRAFT' || i.status === 'ISSUED');
-  const latestOf = (seriesId) => invoices.filter((i) => i.series_id === seriesId).reduce((a, i) => (a && a.revision > i.revision ? a : i), null);
+  // The latest ISSUED version: a revision draft that was voided before it was issued is not the version to correct.
+  const latestOf = (seriesId) => invoices.filter((i) => i.series_id === seriesId && i.issued_at).reduce((a, i) => (a && a.revision > i.revision ? a : i), null);
   const withoutValid = [...new Set(invoices.map((i) => i.series_id))]
     .filter((s) => !invoices.some((i) => i.series_id === s && ['DRAFT', 'ISSUED'].includes(i.status)))
     .map(latestOf)
-    .filter((i) => i.source === 'GENERATED' && i.issued_at);
+    .filter((i) => i && i.source === 'GENERATED' && ['VOID', 'SUPERSEDED'].includes(i.status));
 
   const startPanel = (type, invoice) => {
     if (keepDraft()) return;

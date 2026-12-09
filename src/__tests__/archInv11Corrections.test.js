@@ -92,6 +92,17 @@ test('D4: blank or unverified counts read "not verified", and the three set stat
   expect(text()).toContain('Verified complete sets: 0 · Incomplete or damaged: 0 · Not verified: 4 of 4');
 });
 
+test('B5: damage recorded after arrival is not shown as damage in transit; storage damage is shown apart', async () => {
+  const view = baseView();
+  view.summary.set_condition = { ...view.summary.set_condition, damaged_at_receipt: 1, damaged_in_inventory: 2 };
+  await render({ current: view });
+  await section('2. Physical pieces and saleable sets');
+  expect(text()).toContain('Units damaged after arrival, before they were made available: 1 (condition when shipped not established)');
+  expect(text()).toContain('Units marked damaged in inventory now: 2');
+  expect(text()).not.toMatch(/damaged in transit|damaged in shipping/i);
+  expect(text()).toContain('Where inventory shows damage after arrival, this is my statement of the condition when shipped.');
+});
+
 test('D6: saving one line keeps the unsaved typing on the other line and in the settings', async () => {
   const view = { current: baseView() };
   await render(view);

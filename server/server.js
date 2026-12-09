@@ -2774,6 +2774,9 @@ app.delete('/api/admin/shipments/:id/items/:item_id', authenticateToken, async (
     if (!result) return res.status(404).json({ error: 'Shipment item not found' });
     res.json({ success: true });
   } catch (error) {
+    if (error.isShipmentItemValidation) {
+      return res.status(error.httpStatus).json({ error: error.message, code: error.code });
+    }
     console.error('Error removing shipment item:', error);
     res.status(500).json({ error: 'Failed to remove shipment item' });
   }

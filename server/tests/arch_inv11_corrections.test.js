@@ -85,18 +85,30 @@ async function open(databaseUrl) {
     await sleep(5); // artwork ids are art-<Date.now()>
     return ok('POST', '/api/artworks', { title: `${TAG} ${title}`, category: 'i11-test', description: 'Synthetic fixture artwork', status: 'IN_STOCK', price: '9999', sizes: [] });
   };
-  // A completed shipment with one line per [title, quantity].
-  const mkShipment = async (ref, lines) => {
+  // A shipment with one line per [title, quantity], taken forward to `stop` (DRAFT, READY_TO_SHIP or DELIVERED).
+  const mkShipment = async (ref, lines, stop = 'DELIVERED') => {
     const id = (await ok('POST', '/api/admin/shipments', { reference_number: `${TAG}-${ref}`, source_location: 'Synthetic Origin', destination_location: 'Synthetic Destination' })).id;
     const items = [];
     for (const [title, quantity] of lines) {
       const art = await mkArtwork(`${ref} ${title}`);
       items.push((await ok('POST', `/api/admin/shipments/${id}/items`, { artwork_id: art.id, quantity })).shipmentItem.id);
     }
-    for (const status of ['READY_TO_SHIP', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS', 'DELIVERED']) {
+    const path = ['READY_TO_SHIP', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS', 'DELIVERED'];
+    for (const status of stop === 'DRAFT' ? [] : path.slice(0, path.indexOf(stop) + 1)) {
       await ok('PATCH', `/api/admin/shipments/${id}`, { status, ...(status === 'SHIPPED' ? { carrier: 'Synthetic Carrier' } : {}) });
     }
     return { id, items };
+  };
+  const addItem = async (shipment, title, quantity) => {
+    const art = await mkArtwork(`added ${title}`);
+    const row = await ok('POST', `/api/admin/shipments/${shipment.id}/items`, { artwork_id: art.id, quantity });
+    shipment.items.push(row.shipmentItem.id);
+    return row.shipmentItem.id;
+  };
+  // Pieces per set on every line (one each unless given), then the verification of all of them.
+  const prepare = async (shipment, pieces = []) => {
+    for (const [i] of shipment.items.entries()) await saveLine(shipment, i, { components_per_set: pieces[i] || 1 });
+    await verify(shipment);
   };
   const costing = (shipment) => ok('GET', `/api/admin/shipments/${shipment.id}/costing`);
   const saveLine = async (shipment, index, fields) => {
@@ -138,13 +150,15 @@ async function open(databaseUrl) {
     });
   };
   return {
-    pool, q, api, ok, refused, mkShipment, costing, saveLine, saveSettings, verify, draftBody, saveDraft, view, newDraft, voidIt, issueBody, issue, pdf, readyDraft,
+    pool, q, api, ok, refused, mkShipment, addItem, prepare, base: server.base, token: () => token,
+    mkArtwork, costing, saveLine, saveSettings, verify, draftBody, saveDraft, view, newDraft, voidIt, issueBody, issue, pdf, readyDraft,
     restart: null,
     close: async () => { server.stop(); await pool.end(); },
   };
 }
 
 const codes = (list) => list.map((x) => x.code);
+const plain = (pdf) => pdf.toString('latin1').replace(/\\([()])/g, '$1'); // PDF strings escape parentheses
 const DRAFT_STATES = [];
 for (const issuer of ['BUYER_PREPARED', 'SUPPLIER_AUTHORIZED']) {
   for (const use of ['INTERNAL_RECORD', 'CUSTOMS']) {
@@ -243,26 +257,38 @@ describe('ARCH-INV-11 corrections', () => {
     costs = await s.costing(ship);
     assert.deepEqual([costs.summary.set_condition.complete, costs.summary.set_condition.incomplete_or_damaged, costs.summary.set_condition.not_verified, costs.summary.set_condition.pieces_missing_or_damaged], [3, 1, 0, 1]);
 
-    const draft = await s.readyDraft(ship, 'DAMAGED-C', true);
+    // B4: the packing record counts missing and damaged pieces together, so a customs invoice cannot state what was shipped
+    const customs = await s.readyDraft(ship, 'DAMAGED-C', true);
+    assert.deepEqual(codes(customs.blockers), ['SET_CONDITION_NOT_SEPARABLE']);
+    assert.match(customs.blockers[0].message, /counts missing and damaged pieces together.*shipment line 1 .*1 of 2 set\(s\)/);
+    await s.refused(409, 'NOT_READY_TO_ISSUE', 'POST', `/api/admin/invoices/${customs.invoice.id}/issue`, s.issueBody(customs));
+    assert.equal((await s.voidIt(customs)).status, 200);
+
+    // an internal record keeps the goods on the invoice with the condition stated, a warning and an acknowledgement
+    const draft = await s.readyDraft(ship, 'DAMAGED-I', false);
     assert.deepEqual(codes(draft.blockers), []);
     assert.deepEqual(codes(draft.warnings), ['SETS_INCOMPLETE']);
-    assert.match(draft.warnings[0].message, /3 of 4 verified complete.*shipment line 1 .*1 of 2 set\(s\)/);
+    assert.match(draft.warnings[0].message, /3 of 4 verified complete.*shipment line 1 .*1 of 2 set\(s\).*does not show which of those pieces were shipped damaged/);
     assert.equal(draft.totals.sets, 4, 'damaged goods are not removed from the invoice');
     const done = await s.issue(draft);
     const text = (await s.pdf(done.invoice.id)).toString('latin1');
-    for (const part of ['Artworks / sets: 4, of which incomplete or damaged: 1', 'Pieces listed: 8, of which missing or damaged: 1', 'Condition of goods', 'synthetic: one panel cracked']) {
+    for (const part of ['Artworks / sets: 4, of which incomplete or damaged: 1', 'Pieces on the packing list: 8, of which recorded as missing or damaged: 1', 'Missing and damaged pieces are counted together: the record does not show which were shipped.', 'Condition of goods', 'synthetic: one panel cracked']) {
       assert.ok(text.includes(part), part);
     }
-    assert.ok(!text.includes('Complete artworks'));
+    assert.ok(!text.includes('Complete artworks') && !text.includes('Physical pieces'));
+    const audit = (await s.q("SELECT details FROM shipment_invoicing_audit WHERE invoice_id=$1 AND action='ISSUED'", [done.invoice.id]))[0].details;
+    assert.ok(audit.acknowledged.some((a) => a.code === 'SETS_INCOMPLETE'), 'the acknowledgement is recorded');
     assert.equal((await s.voidIt(await s.view(done.invoice.id))).status, 200);
+    await s.saveLine(ship, 0, { incomplete_sets: 0, missing_components: 0, condition_note: null });
+    await s.verify(ship);
   });
 
   it('D2: records that are inconsistent block customs use and warn on an internal record', async () => {
     await s.saveLine(ship, 0, { incomplete_sets: 1, missing_components: 0, condition_note: 'synthetic: not yet counted' });
     await s.verify(ship);
     const customs = await s.readyDraft(ship, 'VAGUE-C', true);
-    assert.deepEqual(codes(customs.blockers), ['SET_RECORD_INCONSISTENT']);
-    assert.match(customs.blockers[0].message, /shipment line 1/);
+    assert.deepEqual(codes(customs.blockers).sort(), ['SET_CONDITION_NOT_SEPARABLE', 'SET_RECORD_INCONSISTENT']);
+    assert.match(customs.blockers.find((b) => b.code === 'SET_RECORD_INCONSISTENT').message, /shipment line 1/);
     const internal = await s.readyDraft(ship, 'VAGUE-I', false);
     assert.deepEqual(internal.blockers, []);
     assert.deepEqual(codes(internal.warnings).sort(), ['SETS_INCOMPLETE', 'SET_RECORD_INCONSISTENT']);
@@ -275,22 +301,48 @@ describe('ARCH-INV-11 corrections', () => {
     for (const d of [customs, internal]) assert.equal((await s.voidIt(await s.view(d.invoice.id))).status, 200);
   });
 
-  it('D2: a unit marked damaged in inventory must be described on the packing record', async () => {
+  it('B5: damage after arrival requires an explicit verification; damage in storage is ignored', async () => {
     await s.verify(ship);
-    const unit = (await s.q("SELECT p.id FROM physical_inventory p JOIN shipment_items si ON si.artwork_id = p.artwork_id AND si.shipment_id = p.shipment_id WHERE si.id = $1", [ship.items[1]]))[0].id;
-    await s.ok('PATCH', `/api/admin/physical-inventory/${unit}/status`, { status: 'DAMAGED', condition_notes: 'synthetic damage' });
-    const costs = await s.costing(ship);
-    assert.equal(costs.summary.statuses.sets, 'INCOMPLETE');
-    assert.deepEqual([costs.summary.set_condition.damaged_in_inventory, costs.summary.set_condition.complete, costs.summary.set_condition.incomplete_or_damaged], [1, 3, 1]);
+    const units = async (index) => (await s.q('SELECT p.id FROM physical_inventory p JOIN shipment_items si ON si.artwork_id = p.artwork_id AND si.shipment_id = p.shipment_id WHERE si.id = $1 ORDER BY p.id', [ship.items[index]])).map((r) => r.id);
+    const mark = (id, status, notes) => s.ok('PATCH', `/api/admin/physical-inventory/${id}/status`, { status, condition_notes: notes });
+    const before = await s.costing(ship);
+    assert.equal(before.summary.statuses.sets, 'COMPLETE');
+
+    // damage recorded after arrival and before the unit was ever made available: the condition when shipped is not established
+    const [unit] = await units(1);
+    await mark(unit, 'DAMAGED', 'synthetic damage');
+    let costs = await s.costing(ship);
+    assert.equal(costs.costing.components_verified, false, 'the earlier verification lapses');
+    assert.deepEqual([costs.summary.statuses.sets, costs.summary.set_condition.damaged_at_receipt, costs.summary.set_condition.incomplete_or_damaged], ['NOT_VERIFIED', 1, 0], 'not inferred as damaged in transit');
+    assert.ok(costs.summary.warnings.some((w) => w.code === 'RECEIPT_DAMAGE_UNVERIFIED'));
     const customs = await s.readyDraft(ship, 'UNIT-C', true);
-    assert.deepEqual(codes(customs.blockers), ['DAMAGE_NOT_DOCUMENTED']);
-    assert.match(customs.blockers[0].message, /shipment line 2 \(.*Single\)/);
-    assert.ok(!(await s.pdf(customs.invoice.id)).toString('latin1').includes('Complete artworks'));
-    await s.saveLine(ship, 1, { incomplete_sets: 1, missing_components: 1, condition_note: 'synthetic: frame split' });
+    assert.deepEqual(codes(customs.blockers), ['SETS_NOT_VERIFIED']);
+    assert.match(customs.blockers[0].message, /damage after arrival on shipment line 2 \(.*Single\).*condition when shipped.*confirm it again/);
+    let text = plain(await s.pdf(customs.invoice.id));
+    assert.ok(!text.includes('Complete artworks') && text.includes('(completeness not verified)'), 'not called complete');
+    assert.ok(text.includes('has not been verified'), 'the unverified condition is stated');
+
+    // the administrator checks the packing record and confirms it: nothing is inferred, the invoice states the verified record
     await s.verify(ship);
-    const documented = await s.view(customs.invoice.id);
-    assert.deepEqual([codes(documented.blockers), codes(documented.warnings)], [[], ['SETS_INCOMPLETE']]);
-    assert.equal((await s.voidIt(documented)).status, 200);
+    const verified = await s.view(customs.invoice.id);
+    assert.deepEqual([codes(verified.blockers), codes(verified.warnings), codes(verified.notices)], [[], [], ['RECEIPT_DAMAGE_RECORDED']]);
+    text = plain(await s.pdf(customs.invoice.id));
+    assert.ok(text.includes('Complete artworks / sets: 4') && !text.includes('has not been verified'));
+
+    // damage recorded in storage, after the unit was made available, says nothing about the shipment
+    const [stored] = await units(2);
+    await mark(stored, 'INSPECTED', 'synthetic inspection');
+    await mark(stored, 'AVAILABLE');
+    await mark(stored, 'DAMAGED', 'synthetic storage damage');
+    costs = await s.costing(ship);
+    assert.equal(costs.costing.components_verified, true, 'the verification is not affected');
+    assert.deepEqual([costs.summary.statuses.sets, costs.summary.set_condition.damaged_at_receipt, costs.summary.set_condition.damaged_in_inventory, costs.summary.set_condition.incomplete_or_damaged], ['COMPLETE', 1, 2, 0]);
+    const unchanged = await s.view(customs.invoice.id);
+    assert.deepEqual([codes(unchanged.blockers), codes(unchanged.warnings)], [[], []]);
+    assert.equal(unchanged.set_condition.key, verified.set_condition.key, 'the acknowledged facts are the same');
+    // inventory movements and statuses are exactly as recorded
+    assert.deepEqual((await s.q('SELECT status FROM physical_inventory WHERE id = ANY($1) ORDER BY id', [[unit, stored]])).map((r) => r.status), ['DAMAGED', 'DAMAGED']);
+    assert.equal((await s.voidIt(unchanged)).status, 200);
     assert.deepEqual(await s.pdf(issued.invoice.id), issuedPdf, 'the earlier issued PDF is byte-for-byte unchanged');
   });
 
@@ -369,6 +421,234 @@ describe('ARCH-INV-11 corrections', () => {
   });
 });
 
+const DASH = '\x97'; // the em dash in the PDF's Windows-1252 text, read back as latin1
+const label = (text) => text.replace(/ — /g, ` ${DASH} `);
+const INTERNAL = label('INTERNAL RECORD — NOT FOR CUSTOMS USE');
+const PARTIAL = label('PARTIAL RECORD — DOES NOT COVER THE COMPLETE SHIPMENT');
+const occurrences = (text, part) => text.split(part).length - 1;
+
+describe('ARCH-INV-11 B1-B6: customs invoice against the shipment manifest', () => {
+  let s;
+  before(async () => { s = await open(process.env.DATABASE_URL); });
+  after(async () => { if (s) await s.close(); });
+
+  const customsUrl = (v) => `/api/admin/invoices/${v.invoice.id}/issue`;
+  const lineRemoval = async (ship, index) => {
+    await s.ok('DELETE', `/api/admin/shipments/${ship.id}/items/${ship.items[index]}`);
+    ship.items.splice(index, 1);
+  };
+
+  it('B1: a customs invoice must list exactly the verified shipment manifest, checked by the server at issue', async () => {
+    const ship = await s.mkShipment('B1', [['Alpha', 1], ['Beta', 2]], 'DRAFT');
+    await s.prepare(ship, [1, 2]);
+    let draft = await s.readyDraft(ship, 'B1-C', true);
+    assert.deepEqual(codes(draft.blockers), []);
+    assert.equal(draft.totals.total, '300.00');
+
+    // the reviewer's scenario: an item is removed from the Draft shipment after its invoice line was saved
+    await lineRemoval(ship, 1);
+    await s.saveLine(ship, 0, { components_per_set: 1 });
+    await s.verify(ship);
+    draft = await s.view(draft.invoice.id);
+    assert.equal(draft.totals.total, '300.00', 'the stale line is still counted: the total is that of two items on a shipment of one');
+    const blocker = draft.blockers.find((b) => b.code === 'QUANTITY_DIFFERS_FROM_SHIPMENT');
+    assert.ok(blocker, JSON.stringify(draft.blockers));
+    assert.match(blocker.message, /invoice line 2 is not on the shipment/);
+    assert.match(blocker.message, /must list exactly the shipment's verified items and quantities/);
+    const body = s.issueBody(draft);
+    const refused = await s.refused(409, 'NOT_READY_TO_ISSUE', 'POST', customsUrl(draft), body);
+    assert.ok(codes(refused.blockers).includes('QUANTITY_DIFFERS_FROM_SHIPMENT'));
+    assert.equal((await s.q("SELECT count(*)::int n FROM shipment_invoices WHERE id=$1 AND status='ISSUED'", [draft.invoice.id]))[0].n, 0, 'nothing was issued');
+
+    // an item the invoice lacks, and another quantity, are refused as well
+    const gamma = await s.addItem(ship, 'Gamma', 3);
+    await s.prepare(ship, [1, 1]);
+    draft = await s.saveDraft(draft, { lines: draft.lines.filter((l) => l.line_no === 1) });
+    let b1 = draft.blockers.find((b) => b.code === 'QUANTITY_DIFFERS_FROM_SHIPMENT');
+    assert.match(b1.message, /shipment line 2 \(.*Gamma\)/);
+    assert.equal(draft.lines.length, 1);
+    const wrong = draft.lines.concat([{ ...draft.lines[0], line_no: 2, shipment_item_id: gamma, quantity: 2, total_components: 2, description: 'Gamma' }]);
+    draft = await s.saveDraft(draft, { lines: wrong });
+    assert.match(draft.blockers.find((b) => b.code === 'QUANTITY_DIFFERS_FROM_SHIPMENT').message, /shipment line 2 \(.*Gamma\)/, 'a quantity mismatch is named');
+    draft = await s.saveDraft(draft, { lines: wrong.map((l) => (l.shipment_item_id === gamma ? { ...l, quantity: 3, total_components: 3 } : l)) });
+    assert.deepEqual(codes(draft.blockers), [], JSON.stringify(draft.blockers));
+    const done = await s.issue(draft);
+    assert.equal(done.invoice.status, 'ISSUED');
+  });
+
+  it('B1: the same rule is a warning for an internal record, which then carries the partial label', async () => {
+    const ship = await s.mkShipment('B1I', [['Alpha', 1], ['Beta', 2]], 'DELIVERED');
+    await s.prepare(ship, [1, 2]);
+    const draft = await s.readyDraft(ship, 'B1I', false);
+    const part = await s.saveDraft(draft, { lines: draft.lines.slice(0, 1) });
+    assert.deepEqual(codes(part.blockers), []);
+    assert.deepEqual(codes(part.warnings), ['QUANTITY_DIFFERS_FROM_SHIPMENT']);
+  });
+
+  it('B2: one customs lifecycle per shipment; revisions allowed; extra internal records and attached documents allowed', async () => {
+    const ship = await s.mkShipment('B2', [['Alpha', 1], ['Beta', 1]]);
+    await s.prepare(ship);
+    const first = await s.issue(await s.readyDraft(ship, 'B2-C1', true));
+    assert.equal(first.invoice.intended_use, 'CUSTOMS');
+
+    // a second customs invoice cannot get in through an "additional invoice" reason
+    const second = await s.readyDraft(ship, 'B2-C2', true);
+    assert.deepEqual(codes(second.blockers), ['CUSTOMS_INVOICE_ALREADY_EXISTS']);
+    assert.match(second.blockers[0].message, /customs invoice \(number .*B2-C1, issued\).*correct that one with a revision/);
+    const refused = await s.refused(409, 'NOT_READY_TO_ISSUE', 'POST', customsUrl(second), s.issueBody(second));
+    assert.deepEqual(codes(refused.blockers), ['CUSTOMS_INVOICE_ALREADY_EXISTS']);
+
+    // as an internal record the same draft may be issued, and an external supplier document may be attached
+    const internal = await s.issue(await s.saveDraft(second, { issuer_type: 'BUYER_PREPARED', intended_use: 'INTERNAL_RECORD', supplier_approval_reference: null }));
+    assert.equal(internal.invoice.status, 'ISSUED');
+    const form = new FormData();
+    for (const [k, v] of Object.entries({ invoice_number: `${TAG}-B2-EXT`, issue_date: '2029-11-03', currency: 'INR', total_amount: '10', additional_reason: 'supplier paper invoice (synthetic)', issuer_type: 'SUPPLIER_AUTHORIZED' })) form.append(k, v);
+    form.append('file', new Blob(['%PDF-1.4 synthetic external'], { type: 'application/pdf' }), 'supplier.pdf');
+    const attached = await fetch(`${s.base}/api/admin/shipments/${ship.id}/invoices/external`, { method: 'POST', headers: { Authorization: `Bearer ${s.token()}` }, body: form });
+    assert.equal(attached.status, 201, await attached.text());
+
+    // a revision inside the lifecycle is allowed and keeps the number
+    const revision = await s.ok('POST', `/api/admin/invoices/${first.invoice.id}/revise`, { lock_version: first.invoice.lock_version, revision_type: 'SUPPLIER_AMENDMENT', reason: 'synthetic', supplier_approval_reference: 'SYN-AMEND' });
+    const rev = await s.issue(await s.saveDraft(revision, { issue_date: '2026-01-11' }));
+    assert.deepEqual([rev.invoice.revision, rev.invoice.invoice_number, rev.invoice.intended_use], [1, first.invoice.invoice_number, 'CUSTOMS']);
+    assert.deepEqual(rev.versions.map((v) => v.status), ['SUPERSEDED', 'ISSUED']);
+
+    // voiding the customs invoice does not free the lifecycle: the history stays and the number is never reused
+    assert.equal((await s.voidIt(await s.view(rev.invoice.id))).status, 200);
+    const again = await s.readyDraft(ship, 'B2-C3', true);
+    assert.deepEqual(codes(again.blockers), ['CUSTOMS_INVOICE_ALREADY_EXISTS']);
+    assert.match(again.blockers[0].message, /correct that one with a revision/);
+    assert.equal((await s.voidIt(again)).status, 200);
+    const reuse = await s.readyDraft(ship, 'B2-C1', false);
+    assert.ok(codes(reuse.blockers).includes('NUMBER_IN_USE'));
+    assert.equal((await s.voidIt(reuse)).status, 200);
+
+    // the voided series is corrected by revision, even after an unfinished revision was voided
+    const latest = await s.view(rev.invoice.id);
+    const abandoned = await s.ok('POST', `/api/admin/invoices/${latest.invoice.id}/revise`, { lock_version: latest.invoice.lock_version, revision_type: 'SUPPLIER_AMENDMENT', reason: 'synthetic', supplier_approval_reference: 'SYN-AMEND-2' });
+    assert.equal((await s.voidIt(abandoned)).status, 200);
+    const restart = await s.view(latest.invoice.id);
+    const again2 = await s.ok('POST', `/api/admin/invoices/${restart.invoice.id}/revise`, { lock_version: restart.invoice.lock_version, revision_type: 'SUPPLIER_AMENDMENT', reason: 'synthetic again', supplier_approval_reference: 'SYN-AMEND-3' });
+    assert.equal(again2.invoice.revision, 3);
+    assert.equal((await s.issue(await s.saveDraft(again2, { issue_date: '2026-01-12' }))).invoice.status, 'ISSUED');
+    assert.equal((await s.q("SELECT count(*)::int n FROM shipment_invoices WHERE shipment_id=$1 AND status='ISSUED' AND intended_use='CUSTOMS'", [ship.id]))[0].n, 1);
+  });
+
+  it('B2: concurrent issue of two customs drafts issues exactly one', async () => {
+    const ship = await s.mkShipment('B2C', [['Alpha', 1]]);
+    await s.prepare(ship);
+    const one = await s.readyDraft(ship, 'B2C-1', true);
+    const two = await s.readyDraft(ship, 'B2C-2', true);
+    const results = await Promise.all([one, two].map((d) => s.api('POST', customsUrl(d), s.issueBody(d))));
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409], JSON.stringify(results.map((r) => r.body)));
+    const loser = results.find((r) => r.status === 409);
+    assert.ok(codes(loser.body.blockers).includes('CUSTOMS_INVOICE_ALREADY_EXISTS'));
+    assert.equal((await s.q("SELECT count(*)::int n FROM shipment_invoices WHERE shipment_id=$1 AND status='ISSUED' AND intended_use='CUSTOMS'", [ship.id]))[0].n, 1);
+  });
+
+  it('B3: every internal document says so on the page; a partial one also says how much it covers', async () => {
+    const ship = await s.mkShipment('B3', [['Alpha', 2], ['Beta', 1], ['Gamma', 1]]);
+    await s.prepare(ship, [1, 1, 1]);
+    const full = await s.readyDraft(ship, 'B3-FULL', false);
+    let text = (await s.pdf(full.invoice.id)).toString('latin1');
+    assert.ok(occurrences(text, INTERNAL) >= 2, 'in the body and in the footer');
+    assert.ok(!text.includes('PARTIAL RECORD'), 'a full-coverage internal record is not called partial');
+
+    // one of three lines, and half of another: covered and total quantities and line counts
+    const partial = await s.saveDraft(full, { lines: [{ ...full.lines[0], quantity: 1, total_components: 1 }, full.lines[1]] });
+    const url = `/api/admin/invoices/${partial.invoice.id}/issue`;
+    const issuedPartial = await s.ok('POST', url, s.issueBody(partial));
+    assert.equal(issuedPartial.invoice.id, full.invoice.id);
+    const pdf = await s.pdf(issuedPartial.invoice.id);
+    text = plain(pdf);
+    assert.ok(occurrences(text, INTERNAL) >= 2 && occurrences(text, PARTIAL) >= 2, 'both labels, in the body and the footer');
+    assert.ok(text.includes('Covers 1 of 3 shipment line(s) in full, 1 in part; 2 of 4 artworks / sets of the shipment.'), 'covered and total quantities');
+    assert.equal(issuedPartial.documents[0].sha256, sha(pdf));
+    assert.deepEqual(await s.pdf(issuedPartial.invoice.id), pdf, 'the stored file is served unchanged');
+
+    // a line that matches no shipment line: coverage cannot be established, and it is not called complete
+    const loose = await s.saveDraft(await s.readyDraft(ship, 'B3-LOOSE', false), { lines: [{ ...full.lines[0], shipment_item_id: null, artwork_id: null, quantity: 4, total_components: 4 }] });
+    text = plain(await s.pdf(loose.invoice.id));
+    assert.ok(text.includes('COVERAGE OF THE SHIPMENT NOT ESTABLISHED') && text.includes('1 invoice line(s) not matched to a shipment line'));
+    assert.ok(!text.includes('PARTIAL RECORD'));
+    assert.equal((await s.voidIt(loose)).status, 200);
+  });
+
+  it('B3: a customs invoice carries no internal label', async () => {
+    const ship = await s.mkShipment('B3C', [['Alpha', 1]]);
+    await s.prepare(ship);
+    const done = await s.issue(await s.readyDraft(ship, 'B3C', true));
+    const text = (await s.pdf(done.invoice.id)).toString('latin1');
+    assert.ok(!text.includes('INTERNAL RECORD') && !text.includes('PARTIAL RECORD'));
+  });
+
+  it('B6: an issued customs invoice protects the manifest; voiding it releases the protection', async () => {
+    const ship = await s.mkShipment('B6', [['Alpha', 1], ['Beta', 2]], 'DRAFT');
+    await s.prepare(ship, [1, 2]);
+    const done = await s.issue(await s.readyDraft(ship, 'B6-C', true)); // a pre-departure invoice for a verified manifest
+    assert.equal(done.invoice.status, 'ISSUED');
+    const before = await s.q('SELECT count(*)::int n FROM shipment_items WHERE shipment_id=$1', [ship.id]);
+    const pieces = await s.q('SELECT count(*)::int n FROM physical_inventory WHERE shipment_id=$1', [ship.id]);
+
+    const art = await s.mkArtwork('B6 late');
+    await s.refused(409, 'MANIFEST_LOCKED_BY_CUSTOMS_INVOICE', 'POST', `/api/admin/shipments/${ship.id}/items`, { artwork_id: art.id, quantity: 1 });
+    const removal = await s.refused(409, 'MANIFEST_LOCKED_BY_CUSTOMS_INVOICE', 'DELETE', `/api/admin/shipments/${ship.id}/items/${ship.items[1]}`);
+    assert.match(removal.error, /issued customs invoice \(number .*B6-C\).*void that customs invoice first/);
+    const current = (await s.costing(ship)).lines[0];
+    for (const change of [{ components_per_set: 2 }, { incomplete_sets: 1, missing_components: 1, condition_note: 'x' }]) {
+      await s.refused(409, 'MANIFEST_LOCKED_BY_CUSTOMS_INVOICE', 'PUT', `/api/admin/shipments/${ship.id}/costing/lines/${ship.items[0]}`, { ...current, ...change });
+    }
+    // what an issued customs invoice does not state stays editable
+    await s.ok('PUT', `/api/admin/shipments/${ship.id}/costing/lines/${ship.items[0]}`, { ...current, packed_weight: '2', weight_unit: 'kg', purchase_unit_cost: '55' });
+    assert.deepEqual([await s.q('SELECT count(*)::int n FROM shipment_items WHERE shipment_id=$1', [ship.id]), await s.q('SELECT count(*)::int n FROM physical_inventory WHERE shipment_id=$1', [ship.id])], [before, pieces], 'no item, unit or movement changed');
+
+    // a revision draft does not release it; voiding the issued invoice does, and the correction is a revision of the same series
+    const revision = await s.ok('POST', `/api/admin/invoices/${done.invoice.id}/revise`, { lock_version: done.invoice.lock_version, revision_type: 'SUPPLIER_AMENDMENT', reason: 'synthetic', supplier_approval_reference: 'SYN-AMEND' });
+    await s.refused(409, 'MANIFEST_LOCKED_BY_CUSTOMS_INVOICE', 'DELETE', `/api/admin/shipments/${ship.id}/items/${ship.items[1]}`);
+    assert.equal((await s.voidIt(revision)).status, 200);
+    assert.equal((await s.voidIt(await s.view(done.invoice.id))).status, 200);
+    await lineRemoval(ship, 1);
+    assert.equal((await s.q('SELECT count(*)::int n FROM shipment_items WHERE shipment_id=$1', [ship.id]))[0].n, 1);
+    assert.equal((await s.q("SELECT status FROM shipment_invoices WHERE id=$1", [done.invoice.id]))[0].status, 'VOID');
+    const issuedPdf = await s.pdf(done.invoice.id);
+    assert.ok(issuedPdf.length > 1000, 'the voided invoice keeps its PDF');
+  });
+
+  it('B6: a Ready-to-ship manifest is protected too; an internal record does not protect it', async () => {
+    const ship = await s.mkShipment('B6R', [['Alpha', 1]], 'READY_TO_SHIP');
+    await s.prepare(ship);
+    const internal = await s.issue(await s.readyDraft(ship, 'B6R-I', false));
+    const art = await s.mkArtwork('B6R extra');
+    await s.ok('POST', `/api/admin/shipments/${ship.id}/items`, { artwork_id: art.id, quantity: 1 });
+    assert.equal(internal.invoice.status, 'ISSUED');
+    const other = await s.mkShipment('B6S', [['Alpha', 1]], 'READY_TO_SHIP');
+    await s.prepare(other);
+    await s.issue(await s.readyDraft(other, 'B6S-C', true));
+    const art2 = await s.mkArtwork('B6S extra');
+    await s.refused(409, 'MANIFEST_LOCKED_BY_CUSTOMS_INVOICE', 'POST', `/api/admin/shipments/${other.id}/items`, { artwork_id: art2.id, quantity: 1 });
+    // another shipment is not affected
+    await s.ok('POST', `/api/admin/shipments/${ship.id}/items`, { artwork_id: (await s.mkArtwork('B6R more')).id, quantity: 1 });
+  });
+
+  it('B6: adding an item while the invoice is issued never leaves an issued invoice that disagrees with the manifest', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const ship = await s.mkShipment(`B6X${round}`, [['Alpha', 1]], 'READY_TO_SHIP');
+      await s.prepare(ship);
+      const draft = await s.readyDraft(ship, `B6X${round}`, true);
+      const art = await s.mkArtwork(`B6X${round} extra`);
+      const [issueResult, addResult] = await Promise.all([
+        s.api('POST', customsUrl(draft), s.issueBody(draft)),
+        s.api('POST', `/api/admin/shipments/${ship.id}/items`, { artwork_id: art.id, quantity: 1 }),
+      ]);
+      const items = (await s.q('SELECT count(*)::int n FROM shipment_items WHERE shipment_id=$1', [ship.id]))[0].n;
+      const issued = (await s.q("SELECT count(*)::int n FROM shipment_invoices WHERE shipment_id=$1 AND status='ISSUED'", [ship.id]))[0].n;
+      // either the item was added first (the invoice is then refused) or the invoice was issued first (the item is refused)
+      assert.ok(!(issued === 1 && items === 2), `issue ${issueResult.status}, add ${addResult.status}`);
+      assert.ok((issueResult.status === 200 && addResult.status === 409) || (issueResult.status === 409 && addResult.status === 201), `issue ${issueResult.status}, add ${addResult.status}`);
+    }
+  });
+});
+
 describe('ARCH-INV-11 draft-void migration: accurate refusal without it; apply, protected rollback, re-apply', () => {
   const name = `${BASE_DB}_m_inv11d3`;
   const url = (() => { const u = new URL(process.env.DATABASE_URL); u.pathname = `/${name}`; return u.toString(); })();
@@ -426,8 +706,13 @@ describe('ARCH-INV-11 draft-void migration: accurate refusal without it; apply, 
     assert.equal((await s.voidIt(draft)).status, 200);
     const before = await records();
     const migrated = await schemaNow();
-    await assert.rejects(s.pool.query(sqlOf(ROLLBACK)), /Rollback refused: 1 voided draft invoice\(s\)/);
-    await s.pool.query('ROLLBACK');
+    const client = await s.pool.connect();
+    try {
+      await assert.rejects(client.query(sqlOf(ROLLBACK)), /Rollback refused: 1 voided draft invoice\(s\)/);
+    } finally {
+      await client.query('ROLLBACK').catch(() => {}); // the refused script leaves its transaction aborted
+      client.release();
+    }
     assert.deepEqual(await records(), before, 'no record was removed or changed');
     assert.ok(compare(await schemaNow(), migrated).same, 'the schema is unchanged');
   });
