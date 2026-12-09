@@ -683,3 +683,15 @@ Apply the migration and its rollback to a PostgreSQL 17 scratch restore of the l
 * The schema probe remembers that the tables exist: after a database rollback, restart the backend.
 * A new frontend against an old backend shows a load error on the card instead of hiding it (release backend first).
 * No currency conversion workflow for drafts: to change currency, clear the amounts or start a new draft.
+
+
+## 2026-12-09 — PR #44 merged (tooling and staging acceptance records)
+
+PR #44 (head `5f4c536`, one commit, 8 files: the staging runner `apply-draft-void` mode, its 15 unit tests in the CI manifest, the rehearsal script, the earlier-release schema file, this tracker and journal) was merged by the owner-approved merge through the protected GitHub workflow as merge commit `fb0e3a9665ff23ee86007c826d7aa57e1c55c126`; all five required checks and the PR checks were green before the merge. Merge safety: the changes are not referenced by any workflow, package script or startup path; the only workflow that ran on `main` is CI (no deployment step); promotion to staging is a manual workflow; migrations are manual SQL. Afterwards, read-only: staging `/api/version` still `5573fd1`, production `3796267`, remote `staging` branch `5573fd1`; no restart of either. Post-merge CI on `fb0e3a9`: repository guards, backend, frontend and PostgreSQL 17 database tests passed; browser acceptance tests were still running when this was written (result in the closing report). No database operation, deployment, migration or inventory change.
+
+**Plan for the next checkpoint (production PostgreSQL 17 backup, isolated restore, rehearsal of both migrations; nothing hosted written):**
+1. Restrict permissions on the private ARCH-INV-11 `Backups` folder first (local, no hosted contact).
+2. Production backup (read-only on production): reuse the established backup procedure with the production pins (PostgreSQL 17; a new owner-run wrapper modelled on the staging one, using `PGPASSWORD` and individual variables, never `DATABASE_URL` as `-d`), fresh and verified, with SHA-256.
+3. Isolated restore on a throwaway local PostgreSQL 17 cluster with row-count and fingerprint proof.
+4. On that restored copy only: rehearse `migrate_arch_inv11_invoicing.sql` then `migrate_arch_inv11_draft_void.sql` twice each, the schema comparisons against the expected schemas, and both rollback scripts; confirm production records are identical to the backup.
+5. Report, and stop for approval of the production migration plan. Production is not written in this checkpoint; the production runner counterpart for the real migration is a later, separately approved step.
