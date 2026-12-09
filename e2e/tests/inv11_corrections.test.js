@@ -138,7 +138,7 @@ for (const width of [1440, 390]) {
       await healthy('d2-incomplete-set');
     });
 
-    it('D1 and D2: customs blockers name what to correct; non-Latin text is refused, never turned into "?"', async () => {
+    it('D1 and D2: customs blockers name what to correct; unsupported text is refused, never turned into "?"; Hindi is accepted', async () => {
       const invoice = await open(3);
       await press(invoice, 'Generate Commercial Invoice');
       const editor = invoice.locator('[data-testid="sinv-editor"]');
@@ -147,13 +147,15 @@ for (const width of [1440, 390]) {
       await field(editor, 'Who stands behind this invoice').selectOption('SUPPLIER_AUTHORIZED'); // no reference yet
       await field(editor, 'Intended use').selectOption('CUSTOMS');
       await field(editor, 'Invoice number').fill(`E2E-FIX-${S.run}`);
-      await field(editor, 'Notes printed on the invoice').fill('हिन्दी');
+      await field(editor, 'Notes printed on the invoice').fill('తెలుగు');
+      await field(editor, 'Payment terms').fill('अग्रिम भुगतान ₹500');
       const origin = editor.locator('[data-testid="sinv-invoice-line"]').first();
       await field(origin, 'Country of origin').fill('Handmade');
       await press(editor, 'Save draft');
       const text = await textOf(editor);
       assert.match(text, /Not ready to issue/);
-      assert.match(text, /cannot be printed on the PDF.*notes: .*\(U\+0939\)/);
+      assert.match(text, /cannot be printed on the PDF.*notes: .*\(U\+0C24\)/);
+      assert.doesNotMatch(text, /payment terms:/, 'Hindi and the rupee sign can be printed');
       assert.match(text, /Country of origin is not a recognised country on line 1 \("Handmade"\)/);
       assert.match(text, /Verified complete sets: 2 · Incomplete or damaged: 1/);
       assert.equal(await editor.getByRole('button', { name: 'Issue invoice…' }).isDisabled(), true);

@@ -450,7 +450,7 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     assert.equal(S.draft.totals.total, '5950.00');
     await refused(400, 'INVALID_INPUT', 'PUT', `/api/admin/invoices/${S.draft.invoice.id}`, draftBody(S.draft, { lines: [{ shipment_item_id: S.openItem, quantity: 1 }] }));
     await refused(400, 'INVALID_INPUT', 'PUT', `/api/admin/invoices/${S.draft.invoice.id}`, draftBody(S.draft, { issue_date: '2030-13-01' }));
-    S.draft = await saveDraft(S.draft, { header: { ...S.draft.invoice.header, notes: 'Price in ₹' } });
+    S.draft = await saveDraft(S.draft, { header: { ...S.draft.invoice.header, notes: 'ధర' } }); // Telugu: no font for it
     assert.ok(S.draft.blockers.some((x) => x.code === 'UNPRINTABLE_CHARACTERS'));
     const blocked = await refused(409, 'NOT_READY_TO_ISSUE', 'POST', `/api/admin/invoices/${S.draft.invoice.id}/issue`, { lock_version: S.draft.invoice.lock_version });
     assert.equal(blocked.blockers.length, 1);

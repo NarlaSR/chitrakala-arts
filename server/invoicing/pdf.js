@@ -1,23 +1,10 @@
 'use strict';
-// ARCH-INV-11: a small PDF writer for the commercial invoice. No third-party package: the standard Helvetica fonts with
-// WinAnsi (Windows-1252) text only. Characters outside that set (for example Devanagari or the rupee sign) cannot be
-// printed: issuing is blocked while an invoice contains them, and this writer refuses to produce a final document with one.
-// Nothing is ever silently replaced.
+// ARCH-INV-11: a small PDF writer for the commercial invoice. Western European (Windows-1252) text uses the standard
+// Helvetica fonts. Further Latin, Greek, Cyrillic, Devanagari and the rupee sign are printed with embedded fonts (see
+// pdfFonts.js). Any other character cannot be printed: issuing is blocked while an invoice contains one, and this writer
+// refuses to produce a final document with it. Nothing is ever silently replaced.
 // The output depends only on the data passed in, so the same snapshot always produces the same bytes.
-
-// Unicode -> Windows-1252 byte for the 0x80-0x9F range (Latin-1 0xA0-0xFF maps to itself).
-const CP1252 = new Map([
-  [0x20AC, 0x80], [0x201A, 0x82], [0x0192, 0x83], [0x201E, 0x84], [0x2026, 0x85], [0x2020, 0x86], [0x2021, 0x87],
-  [0x02C6, 0x88], [0x2030, 0x89], [0x0160, 0x8A], [0x2039, 0x8B], [0x0152, 0x8C], [0x017D, 0x8E], [0x2018, 0x91],
-  [0x2019, 0x92], [0x201C, 0x93], [0x201D, 0x94], [0x2022, 0x95], [0x2013, 0x96], [0x2014, 0x97], [0x02DC, 0x98],
-  [0x2122, 0x99], [0x0161, 0x9A], [0x203A, 0x9B], [0x0153, 0x9C], [0x017E, 0x9E], [0x0178, 0x9F],
-]);
-
-const byteOf = (code) => {
-  if (code >= 0x20 && code <= 0x7E) return code;
-  if (code >= 0xA0 && code <= 0xFF) return code;
-  return CP1252.get(code) ?? null;
-};
+const { byteOf, scriptOf, runsOf, shape, utf16, createEmbeddedFonts } = require('./pdfFonts');
 
 // The distinct characters of `strings` that the PDF cannot print.
 function unprintable(strings) {
@@ -26,7 +13,7 @@ function unprintable(strings) {
     if (typeof s !== 'string') continue;
     for (const ch of s) {
       if (ch === '\n' || ch === '\r' || ch === '\t') continue;
-      if (byteOf(ch.codePointAt(0)) === null) bad.add(ch);
+      if (scriptOf(ch) === null) bad.add(ch);
     }
   }
   return [...bad];
@@ -34,15 +21,13 @@ function unprintable(strings) {
 
 const codePoint = (ch) => `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
 
-// An unprintable character can only reach the page on a DRAFT preview, where it shows as its code, for example [U+0915].
-function encode(s) {
-  let out = '';
-  for (const ch of String(s)) {
-    const b = ch === '\t' || ch === '\n' || ch === '\r' ? 0x20 : byteOf(ch.codePointAt(0));
-    out += b === null ? `[${codePoint(ch)}]` : String.fromCharCode(b);
-  }
-  return out;
-}
+// What is actually set on the page. An unprintable character can only reach it on a DRAFT preview, where it shows as its
+// code, for example [U+0C15].
+const printable = (s) => [...String(s)].map((ch) => (ch === '\t' || ch === '\n' || ch === '\r' ? ' ' : scriptOf(ch) === null ? `[${codePoint(ch)}]` : ch)).join('');
+
+// Helvetica (WinAnsi) bytes of text already known to be Western European.
+const encode = (s) => [...s].map((ch) => String.fromCharCode(byteOf(ch.codePointAt(0)))).join('');
+const isBuiltin = (s) => [...s].every((ch) => byteOf(ch.codePointAt(0)) !== null);
 
 class UnprintableTextError extends Error {
   constructor(characters) {
@@ -56,7 +41,7 @@ class UnprintableTextError extends Error {
 const REGULAR = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];
 const BOLD = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584];
 
-const widthOf = (s, size, bold) => {
+const builtinWidth = (s, size, bold) => {
   const table = bold ? BOLD : REGULAR;
   let w = 0;
   for (const ch of encode(s)) {
@@ -65,6 +50,15 @@ const widthOf = (s, size, bold) => {
   }
   return (w * size) / 1000;
 };
+
+const widthOf = (s, size, bold) => {
+  const t = printable(s);
+  if (isBuiltin(t)) return builtinWidth(t, size, bold);
+  return runsOf(t).reduce((a, r) => a + (r.script === 'builtin' ? builtinWidth(r.text, size, bold) : (shape(r.script, bold, r.text).width * size) / 1000), 0);
+};
+
+// A word is only ever broken between whole characters as a reader sees them (never inside a Devanagari syllable).
+const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
 // Greedy wrap to `max` points; a word longer than a whole line is broken.
 function wrap(s, size, max, bold) {
@@ -76,13 +70,14 @@ function wrap(s, size, max, bold) {
       if (widthOf(candidate, size, bold) <= max) { line = candidate; continue; }
       if (line) out.push(line);
       line = '';
-      while (widthOf(word, size, bold) > max && word.length > 1) {
-        let n = word.length - 1;
-        while (n > 1 && widthOf(word.slice(0, n), size, bold) > max) n -= 1;
-        out.push(word.slice(0, n));
-        word = word.slice(n);
+      let parts = [...segmenter.segment(word)].map((x) => x.segment);
+      while (widthOf(parts.join(''), size, bold) > max && parts.length > 1) {
+        let n = parts.length - 1;
+        while (n > 1 && widthOf(parts.slice(0, n).join(''), size, bold) > max) n -= 1;
+        out.push(parts.slice(0, n).join(''));
+        parts = parts.slice(n);
       }
-      line = word;
+      line = parts.join('');
     }
     out.push(line);
   }
@@ -93,11 +88,36 @@ function wrap(s, size, max, bold) {
 const PAGE = { w: 595.28, h: 841.89, margin: 40 };
 const num = (n) => (Math.round(n * 100) / 100).toString();
 const literal = (s) => `(${encode(s).replace(/[\\()]/g, '\\$&')})`;
+const textString = (s) => (isBuiltin(s) ? literal(s) : `<FEFF${utf16(s)}>`);
 
 function createDocument({ watermark }) {
   const pages = [];
   let ops = null;
   const missing = new Set(); // every character, in any text drawn, that the fonts cannot print
+  const fonts = createEmbeddedFonts();
+  // One line of text that needs an embedded font: shaped glyphs placed one by one, marked with the text they stand for.
+  const mixedText = (t, left, y, size, bold, gray) => {
+    let x = left;
+    for (const r of runsOf(t)) {
+      if (r.script === 'builtin') {
+        ops.push(`BT ${num(gray)} g /${bold ? 'F2' : 'F1'} ${size} Tf ${num(x)} ${num(y)} Td ${literal(r.text)} Tj ET`);
+        x += builtinWidth(r.text, size, bold);
+        continue;
+      }
+      const shaped = shape(r.script, bold, r.text);
+      const { name, codes } = fonts.encode(r.script, bold, shaped.glyphs);
+      const scale = (shaped.unit * size) / 1000;
+      let pen = x;
+      const placed = codes.map((code, i) => {
+        const p = shaped.positions[i];
+        const at = `1 0 0 1 ${num(pen + p.xOffset * scale)} ${num(y + p.yOffset * scale)} Tm <${code}> Tj`;
+        pen += p.xAdvance * scale;
+        return at;
+      });
+      ops.push(`/Span << /ActualText <FEFF${utf16(r.text)}> >> BDC BT ${num(gray)} g /${name} ${size} Tf ${placed.join(' ')} ET EMC`);
+      x += (shaped.width * size) / 1000;
+    }
+  };
   const doc = {
     y: 0,
     pages,
@@ -115,7 +135,9 @@ function createDocument({ watermark }) {
       for (const ch of unprintable([String(s)])) missing.add(ch);
       const w = widthOf(s, size, bold);
       const left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
-      ops.push(`BT ${num(gray)} g /${bold ? 'F2' : 'F1'} ${size} Tf ${num(left)} ${num(y)} Td ${literal(s)} Tj ET`);
+      const t = printable(s);
+      if (!isBuiltin(t)) mixedText(t, left, y, size, bold, gray);
+      else ops.push(`BT ${num(gray)} g /${bold ? 'F2' : 'F1'} ${size} Tf ${num(left)} ${num(y)} Td ${literal(t)} Tj ET`);
     },
     rule(x1, y, x2, weight = 0.5) {
       ops.push(`${num(weight)} w 0.4 G ${num(x1)} ${num(y)} m ${num(x2)} ${num(y)} l S`);
@@ -133,14 +155,15 @@ function createDocument({ watermark }) {
         null,
         '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
         '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
-        `<< /Title ${literal(title)} /Producer (Chitrakala Arts) >>`,
+        `<< /Title ${textString(printable(title))} /Producer (Chitrakala Arts) >>`,
       ];
+      const embedded = fonts.build(objects);
       const kids = [];
       for (const page of pages) {
         const stream = page.join('\n');
         const contentId = objects.length + 2;
         kids.push(`${objects.length + 1} 0 R`);
-        objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.w} ${PAGE.h}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>`);
+        objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.w} ${PAGE.h}] /Resources << /Font << ${['/F1 3 0 R /F2 4 0 R', ...embedded].join(' ')} >> >> /Contents ${contentId} 0 R >>`);
         objects.push(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`);
       }
       objects[1] = `<< /Type /Pages /Count ${pages.length} /Kids [${kids.join(' ')}] >>`;

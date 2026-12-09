@@ -402,56 +402,86 @@ function textFields(data) {
   const fixed = /(^|\.)(issuer_type|intended_use|currency|gross_weight|gross_weight_unit|incoterms|presentation|unit_value|line_total|other)$|^invoice\.header\.charges|^invoice\.issue_date$/;
   return out.filter((p) => !fixed.test(p.join('.')));
 }
-const withBad = (data, at) => {
+const withText = (data, at, extra) => {
   const copy = structuredClone(data);
   let node = copy;
   for (const k of at.slice(0, -1)) node = node[k];
-  node[at[at.length - 1]] += 'क';
+  node[at[at.length - 1]] += extra;
   return copy;
 };
+// The text an embedded-font run stands for, as the PDF records it.
+const actualText = (pdf) => [...pdf.toString('latin1').matchAll(/\/ActualText <FEFF([0-9A-F]*)>/g)].map((m) => Buffer.from(m[1], 'hex').swap16().toString('utf16le'));
+const allFields = () => ({ invoice: fullInvoice(), lines: [fullLine()], notes: [{ line_no: 1, description: 'COND1', text: 'COND2' }] });
+const render = (data, options) => renderInvoicePdf(fullModel(data.invoice, data.lines, data.notes), options);
 
-test('D1: every printable field is checked, and no final PDF can be produced with a character it would lose', () => {
-  const data = { invoice: fullInvoice(), lines: [fullLine()], notes: [{ line_no: 1, description: 'COND1', text: 'COND2' }] };
-  const good = renderInvoicePdf(fullModel(data.invoice, data.lines, data.notes)).toString('latin1');
+test('D1: Hindi is preserved in every printable field', () => {
+  const data = allFields();
   const fields = textFields(data);
   assert.ok(fields.length > 50, `${fields.length} fields`);
   for (const at of fields) {
     const name = at.join('.');
-    const original = at.reduce((node, k) => node[k], data);
-    assert.ok(good.includes(original), `${name} is printed`);
-    const bad = withBad(data, at);
-    assert.throws(() => renderInvoicePdf(fullModel(bad.invoice, bad.lines, bad.notes)), { name: 'UnprintableTextError' }, name);
+    const hindi = withText(data, at, ' हिन्दी');
+    assert.ok(actualText(render(hindi)).some((t) => t.includes('हिन्दी')), `${name} prints the Hindi text`);
+    assert.ok(!check(hindi.invoice, hindi.lines).blockers.some((b) => b.code === 'UNPRINTABLE_CHARACTERS'), name);
+  }
+});
+
+test('D1: every printable field is checked, and no final PDF can be produced with a character it would lose', () => {
+  const data = allFields();
+  const good = render(data).toString('latin1');
+  for (const at of textFields(data)) {
+    const name = at.join('.');
+    assert.ok(good.includes(at.reduce((node, k) => node[k], data)), `${name} is printed`);
+    const bad = withText(data, at, 'క'); // Telugu: no font for it
+    assert.throws(() => render(bad), { name: 'UnprintableTextError' }, name);
     if (at[0] !== 'notes') {
       const blocker = check(bad.invoice, bad.lines).blockers.find((b) => b.code === 'UNPRINTABLE_CHARACTERS');
       assert.ok(blocker, `${name} is reported`);
-      assert.match(blocker.message, /क \(U\+0915\)/, name);
+      assert.match(blocker.message, /క \(U\+0C15\)/, name);
     }
   }
   // a condition note comes from the packing record
-  const manifest = [{ shipment_item_id: 1, title: 'Synthetic', quantity: 1, components_per_set: 2, incomplete_sets: 1, missing_components: 1, condition_note: 'टूटा हुआ' }];
+  const manifest = [{ shipment_item_id: 1, title: 'Synthetic', quantity: 1, components_per_set: 2, incomplete_sets: 1, missing_components: 1, condition_note: 'విరిగింది' }];
   const r = M.checkInvoice({ invoice: draftInvoice(), lines: [invoiceLine({ shipment_item_id: 1 })], shipment: { status: 'CLOSED' }, manifest, costing: {}, expenses: [], today: '2030-06-01' });
   assert.match(r.blockers.find((b) => b.code === 'UNPRINTABLE_CHARACTERS').message, /condition note \(packing record, section 2\)/);
   // the summary description replaces the lines
   const summary = fullInvoice();
   summary.header.presentation = 'AGGREGATED';
-  summary.header.aggregate_description = 'SUMMARY क';
+  summary.header.aggregate_description = 'SUMMARY క';
   assert.match(check(summary, [fullLine()]).blockers.find((b) => b.code === 'UNPRINTABLE_CHARACTERS').message, /aggregate description/);
 });
 
-test('D1: Western European text is preserved exactly; a draft preview shows a code, never "?", for anything else', () => {
-  const data = { ...fullInvoice() };
-  data.header.notes = 'Crème brûlée, Zürich, señor, façade, Øresund, Straße, Škoda – €5';
-  assert.deepEqual(check(data, [invoiceLine()]).blockers, []);
-  const pdf = renderInvoicePdf(fullModel(data, [fullLine()])).toString('latin1');
-  assert.ok(pdf.includes('Crème brûlée, Zürich, señor, façade, Øresund, Straße, \x8Akoda \x96 \x805'));
-  for (const text of ['हिन्दी', '₹500', 'తెలుగు', 'Łódź', '中文', '🎨']) {
-    data.header.notes = text;
-    assert.ok(check(data, [invoiceLine()]).blockers.some((b) => b.code === 'UNPRINTABLE_CHARACTERS'), text);
-    assert.throws(() => renderInvoicePdf(fullModel(data, [fullLine()])), { name: 'UnprintableTextError' }, text);
+test('D1: international text is preserved; the same invoice always gives the same bytes', () => {
+  const data = allFields();
+  data.invoice.header.notes = 'Crème brûlée, Zürich, señor, Straße, Škoda – €5';
+  const western = render(data).toString('latin1');
+  assert.ok(western.includes('Crème brûlée, Zürich, señor, Straße, \x8Akoda \x96 \x805'));
+  assert.ok(!western.includes('/Type0'), 'Western European text needs no embedded font');
+  for (const text of ['कीमत ₹500 है।', 'क्षत्रज्ञ श्री र्क ड़ ऑ', 'Łódź', 'Ελληνικά', 'Москва', 'Tiếng Việt', '₹']) {
+    data.invoice.header.notes = text;
+    assert.deepEqual(check(data.invoice, [invoiceLine()]).blockers, [], text);
+    const pdf = render(data);
+    const shown = actualText(pdf).join(' ');
+    for (const word of text.split(' ').filter((w) => /[^\x20-\xFF]/.test(w))) assert.ok(shown.includes(word), `${text}: ${word}`);
+    assert.ok(pdf.toString('latin1').includes('/Subtype /CIDFontType2'), text);
+    assert.ok(!pdf.toString('latin1').includes('(?) Tj'), text);
+    assert.deepEqual(render(structuredClone(data)), pdf, `${text}: deterministic`);
   }
-  data.header.notes = 'क';
-  const preview = renderInvoicePdf(fullModel(data, [fullLine()]), { draft: true }).toString('latin1');
-  assert.ok(preview.includes('([U+0915]) Tj'));
+  // Hindi in the invoice number reaches the document title too
+  data.invoice.invoice_number = 'चित्र-1';
+  assert.ok(render(data).toString('latin1').includes(`/Title <FEFF${Buffer.from('Commercial Invoice चित्र-1', 'utf16le').swap16().toString('hex').toUpperCase()}>`));
+});
+
+test('D1: other scripts, emoji and invisible direction controls are refused; a draft preview shows their codes', () => {
+  const data = allFields();
+  for (const text of ['తెలుగు', 'தமிழ்', 'ಕನ್ನಡ', 'বাংলা', 'العربية', 'עברית', '中文', '🎨', 'abc\u202Edef', 'a\u200Bb', 'x\u0007y']) {
+    data.invoice.header.notes = text;
+    assert.ok(check(data.invoice, [invoiceLine()]).blockers.some((b) => b.code === 'UNPRINTABLE_CHARACTERS'), text);
+    assert.throws(() => render(data), { name: 'UnprintableTextError' }, text);
+  }
+  data.invoice.header.notes = 'క';
+  const preview = render(data, { draft: true }).toString('latin1');
+  assert.ok(preview.includes('([U+0C15]) Tj'));
   assert.ok(!preview.includes('(?) Tj'));
 });
 

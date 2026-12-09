@@ -294,6 +294,25 @@ describe('ARCH-INV-11 corrections', () => {
     assert.deepEqual(await s.pdf(issued.invoice.id), issuedPdf, 'the earlier issued PDF is byte-for-byte unchanged');
   });
 
+  it('D1: a Hindi invoice is stored in the database, issued and served unchanged', async () => {
+    let draft = await s.readyDraft(ship, 'HINDI', false);
+    draft = await s.saveDraft(draft, {
+      header: { ...draft.invoice.header, seller: { ...draft.invoice.header.seller, name: 'चित्रकला संस्कृति' }, notes: 'कीमत ₹500 है।' },
+      lines: draft.lines.map((l, i) => (i === 0 ? { ...l, description: 'डॉट मंडला का जोड़ा' } : l)),
+    });
+    assert.deepEqual([draft.invoice.header.notes, draft.lines[0].description], ['कीमत ₹500 है।', 'डॉट मंडला का जोड़ा'], 'stored exactly');
+    assert.ok(!codes(draft.blockers).includes('UNPRINTABLE_CHARACTERS'));
+    const done = await s.issue(draft);
+    const file = await s.pdf(done.invoice.id);
+    const printed = [...file.toString('latin1').matchAll(/\/ActualText <FEFF([0-9A-F]*)>/g)].map((m) => Buffer.from(m[1], 'hex').swap16().toString('utf16le')).join(' ');
+    for (const part of ['चित्रकला', 'कीमत', '₹500', 'मंडला']) assert.ok(printed.includes(part), part);
+    assert.equal(done.documents[0].sha256, sha(file));
+    assert.deepEqual(await s.pdf(done.invoice.id), file);
+    assert.equal((await s.voidIt(await s.view(done.invoice.id))).status, 200);
+    assert.deepEqual(await s.pdf(done.invoice.id), file, 'voiding does not touch the stored file');
+    assert.deepEqual(await s.pdf(issued.invoice.id), issuedPdf, 'earlier issued files are unchanged');
+  });
+
   it('D3: every kind of draft can be voided; a voided draft keeps no number, document or issue mark', async () => {
     for (const [i, state] of DRAFT_STATES.entries()) {
       let draft = await s.newDraft(ship);

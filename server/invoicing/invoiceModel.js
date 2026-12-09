@@ -177,7 +177,7 @@ function unprintableMessage(fields) {
     if (bad.length) found.push(`${where}: ${bad.slice(0, 6).map((c) => `${c} (${codePoint(c)})`).join(' ')}`);
   }
   if (!found.length) return null;
-  return `These characters cannot be printed on the PDF and would be lost, so the invoice cannot be issued. ${found.slice(0, 8).join('; ')}${found.length > 8 ? `; and ${found.length - 8} more field(s)` : ''}. The PDF prints English and Western European characters only: rewrite those fields (write rupee amounts as INR).`;
+  return `These characters cannot be printed on the PDF and would be lost, so the invoice cannot be issued. ${found.slice(0, 8).join('; ')}${found.length > 8 ? `; and ${found.length - 8} more field(s)` : ''}. The PDF prints Latin, Greek and Cyrillic letters, Devanagari (Hindi) and the rupee sign: rewrite those fields.`;
 }
 
 // Who stands behind an invoice. A revision's issuer follows from its type: an internal correction is the buyer's,
