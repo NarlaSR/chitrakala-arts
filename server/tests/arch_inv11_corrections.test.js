@@ -626,8 +626,17 @@ describe('ARCH-INV-11 B1-B6: customs invoice against the shipment manifest', () 
     await s.issue(await s.readyDraft(other, 'B6S-C', true));
     const art2 = await s.mkArtwork('B6S extra');
     await s.refused(409, 'MANIFEST_LOCKED_BY_CUSTOMS_INVOICE', 'POST', `/api/admin/shipments/${other.id}/items`, { artwork_id: art2.id, quantity: 1 });
-    // another shipment is not affected
+    // cancelling cannot silently invalidate the issued customs invoice: void it first, then the cancellation goes through
+    const cancel = { status: 'CANCELLED', cancellation_reason: 'synthetic' };
+    const blocked = await s.refused(409, 'MANIFEST_LOCKED_BY_CUSTOMS_INVOICE', 'PATCH', `/api/admin/shipments/${other.id}`, cancel);
+    assert.match(blocked.error, /cancelling the shipment is refused.*void that customs invoice first/);
+    assert.equal((await s.q('SELECT status FROM shipments WHERE id=$1', [other.id]))[0].status, 'READY_TO_SHIP', 'nothing changed');
+    const customsOf = (await s.q("SELECT id FROM shipment_invoices WHERE shipment_id=$1 AND intended_use='CUSTOMS'", [other.id]))[0].id;
+    assert.equal((await s.voidIt(await s.view(customsOf))).status, 200);
+    await s.ok('PATCH', `/api/admin/shipments/${other.id}`, cancel);
+    // another shipment is not affected, and an internal record does not stop a cancellation
     await s.ok('POST', `/api/admin/shipments/${ship.id}/items`, { artwork_id: (await s.mkArtwork('B6R more')).id, quantity: 1 });
+    await s.ok('PATCH', `/api/admin/shipments/${ship.id}`, cancel);
   });
 
   it('B6: adding an item while the invoice is issued never leaves an issued invoice that disagrees with the manifest', async () => {

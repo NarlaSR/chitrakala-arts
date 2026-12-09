@@ -1721,6 +1721,10 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
             delivered_date, cancellation_reason, shipped_date_unknown } = fields;
     let notes = fields.notes;
 
+    // ARCH-INV-11: a shipment with an issued customs invoice is not cancelled under it. The shipment lock is taken first
+    // (as everywhere else); void the customs invoice first, which keeps its number and PDF in the history.
+    if (status === 'CANCELLED' && currentStatus !== 'CANCELLED') await assertManifestOpen(client, id, 'cancelling the shipment');
+
     // Lock the shipment row and re-check its status inside the transaction: the route validated the
     // transition against an earlier read, and a concurrent change must never be overwritten.
     const locked = await client.query('SELECT status, notes, shipped_date, delivered_date FROM shipments WHERE id = $1 FOR UPDATE', [id]);
