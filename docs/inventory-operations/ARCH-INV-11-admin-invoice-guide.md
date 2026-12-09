@@ -2,7 +2,7 @@
 
 For the administrator. This covers the **Invoices and Landed Cost** card at the bottom of a shipment page.
 
-**Status: not yet deployed.** The feature works only after the application is released and its database migration has been applied, each with the owner's approval. Until then the card is absent (old release) or says *"Invoicing is not set up on this database yet. Shipments and inventory work as usual."*
+**Status: not yet released to production.** This text describes the corrected version of 2026-12-08, which is on a local branch and not yet on staging either. The feature works only after the application is released and its database migrations have been applied, each with the owner's approval. Until then the card is absent (old release) or says *"Invoicing is not set up on this database yet. Shipments and inventory work as usual."*
 
 ## 1. What the card does and does not do
 
@@ -38,7 +38,13 @@ Saleable sets, physical pieces, declared quantity and shipping packages are four
    * optionally the **total packed weight of the line** (needed only to allocate by weight) and packing notes;
    * any **incomplete or damaged sets** and missing pieces, with a description.
 5. Press **Save line** on each line.
-6. When every line is checked against the packing list, tick **I have checked the physical pieces of every line against the packing list** and **Save settings**. The card records who confirmed it and when. If a line or a piece count changes afterwards, the confirmation lapses and has to be given again.
+6. When every line is checked against the packing list, tick **I have checked the pieces of every line, and anything missing or damaged, against the packing list** and **Save settings**. The card records who confirmed it and when. If a quantity, piece count, incomplete set or missing piece changes afterwards, the confirmation lapses and has to be given again.
+
+**Sets are "not verified" until that confirmation is given.** A blank piece count never means complete. The card shows verified complete sets, incomplete or damaged sets and unverified sets separately.
+
+For every incomplete or damaged set, record at least one missing or damaged piece and describe the condition. A unit marked **Damaged** in physical inventory must also be recorded on its packing line.
+
+**Unsaved typing:** each form is saved on its own. Saving one does not discard what you typed in another; an unsaved form says **Unsaved changes**. Leaving the page, reloading or logging out asks first.
 
 If the declared quantity differs from the verified pieces, the card shows a **documentation exception**. That is a question about the documents, not missing stock. Check the packing list, write what you find in **Explanation of any quantity difference**, and do not change a count just to make the numbers match.
 
@@ -74,7 +80,7 @@ Only expenses marked *Paid separately* are shared over the artworks.
 3. Press **Preview allocation**. Nothing is saved yet. The amounts add up to the expense exactly, to the last paisa or cent.
 4. Press **Save this allocation**.
 
-**To correct an allocation:** choose the same expense, change the method or amounts, preview, give a **reason**, save. **Show earlier allocations** lists every previous version.
+**To correct an allocation:** choose the same expense, change the method or amounts, preview, give a **reason**, save. **Show earlier allocations** lists every previous version. A withdrawn allocation shows its version, amount, who withdrew it, when and why; if no reason was recorded it says so.
 
 If a quantity, piece count, weight or expense amount changes later, the allocation shows **Out of date: allocate again**.
 
@@ -82,7 +88,7 @@ If a quantity, piece count, weight or expense amount changes later, the allocati
 
 Cost per saleable artwork or set, per line and for the shipment, in the original currencies, with a USD column where rates were entered. When an amount does not divide evenly over several sets the exact split is shown. These figures do not change website prices.
 
-Three separate checks are shown: **Costs** (every payment counted once and fully allocated), **Quantities** (pieces verified, and equal to any declared quantity, otherwise a documentation exception) and **Sets** (no incomplete or damaged set). The shipment is **Reconciled** only when all three are. A line with an incomplete set shows no cost per set; its line total is the money actually spent.
+Three separate checks are shown: **Costs** (every payment counted once and fully allocated), **Quantities** (pieces verified, and equal to any declared quantity, otherwise a documentation exception) and **Sets** (*All sets verified complete*, *Incomplete or damaged sets*, or *Sets not verified*). The shipment is **Reconciled** only when all three are. A line with an incomplete set shows no cost per set; its line total is the money actually spent.
 
 ## 7. Generate, check and issue the invoice (section 3)
 
@@ -92,16 +98,28 @@ Three separate checks are shown: **Costs** (every payment counted once and fully
    * **Buyer-prepared record** (the default) — our own record of the supplier's invoice. The PDF says so in its title and states that it is not issued or authorized by the supplier and is not a customs document.
    * **Issued with the supplier's authorization** — only when the supplier has authorized it. Enter their reference (for example their signed invoice number or approval e-mail).
    Choose **Intended use**: *Internal record*, or *Customs documentation*, which requires the supplier's authorization.
-4. **Shipping and customs details:** shipping packages and gross weight come from the shipment's recorded values; enter the **delivery terms (Incoterms)** and, per line, the **HS / HTS code** and **country of origin** exactly as the supplier or customs broker gives them. Never guess an HS code from the type of artwork. Missing details are only pointed out on an internal record, but block an invoice for customs use.
+4. **Shipping and customs details:** shipping packages and gross weight come from the shipment's recorded values; enter the **delivery terms (Incoterms)** and, per line, the **HS / HTS code** and **country of origin** exactly as the supplier or customs broker gives them. Never guess an HS code from the type of artwork. Missing details are only pointed out on an internal record, but block an invoice for customs use. For customs use the country of origin must be a country: its English name (for example *India*) or its two-letter ISO code.
 5. Keep the parties apart: **supplier / exporter**, **buyer / bill to**, **ship to** (who actually receives it), **consignee** (only if different) and **importer of record** (only if you know it).
 6. **How items are printed:** one row per line, or one summary row.
 7. A line whose pieces are not recorded is marked **Details still unresolved**. You can save such a draft but not issue it.
 8. **Save draft**, then **Preview PDF**. A draft PDF is watermarked *DRAFT — NOT ISSUED*.
 9. **Issue invoice…**: check who stands behind it, its use and its total, tick each point you have checked, **Issue now**. If anything changed since you checked it, issuing is refused: reload and check again.
 
+**What the goods records allow:**
+
+| Situation | Customs documentation | Internal record |
+|---|---|---|
+| Pieces not verified, or not stated on a line | Blocked | Warning to confirm |
+| Incomplete or damaged sets not fully described, or inventory damage not on the packing record | Blocked | Warning to confirm |
+| Invoice quantities or pieces differ from the shipment | Blocked | Warning to confirm |
+| Declared quantity differs, with no explanation | Blocked | Warning to confirm |
+| Incomplete or damaged sets, fully described | Warning to confirm | Warning to confirm |
+
+Damaged goods stay on the invoice; the PDF states their condition under **Condition of goods** and never calls them complete sets. What you confirmed is kept in the activity history.
+
 **Currency:** the currency of a draft can be changed only while it holds no amounts. Amounts are never converted or relabelled; clear them, or create the invoice in the other currency.
 
-The PDF prints English letters and common punctuation only. Write amounts as **INR**, not the rupee sign.
+**Languages on the PDF:** Latin, Greek and Cyrillic letters, Devanagari (Hindi) and the rupee sign are printed as typed. Other scripts (for example Telugu, Tamil, Bengali, Arabic, Chinese) and emoji cannot be printed: issuing is blocked and the message names the field and character. A draft preview shows such a character as its code, for example [U+0C15].
 
 **Business details used for new invoices** (same section) stores addresses, tax identifiers, default recipient, payment terms and signatory so they do not need retyping. Only the two business names are built in; nothing else is filled in until you enter it.
 
@@ -110,7 +128,7 @@ The PDF prints English letters and common punctuation only. Write amounts as **I
 An issued invoice can never be edited.
 
 * **Create revised invoice** — choose *Internal accounting correction* or *Amendment approved by the supplier* (needs the supplier's approval reference), give a reason, edit and issue. The original and its PDF stay, marked *Replaced by a revision*.
-* **Void** — give a reason. The record and PDF stay; the number is never used for another invoice.
+* **Void** — give a reason. The record and PDF stay; the number is never used for another invoice. A draft that was never issued can be voided whatever its details.
 * Voiding a revision does **not** bring back the version it replaced. The invoice then has no valid version, and it is listed under **Voided invoices with no valid version**. To correct it, use **Create revised invoice** there: the correction keeps the same number with the next revision number.
 * A revision always keeps the invoice's number.
 * A second, separate invoice for the same shipment is possible only with a written reason.
@@ -139,7 +157,12 @@ An issued invoice can never be edited.
 | *This expense is allocated to the artworks. Changing its …* | Give the reason for the correction; allocate the expense again afterwards. |
 | *The amounts on this draft are in …* | Clear every amount before changing the currency, or start a draft in the other currency. |
 | *A revision keeps the invoice number …* | The number cannot change. Void the invoice and create a new one if a different number is really needed. |
-| *These characters cannot be printed on the PDF…* | Replace them (for example write INR instead of the rupee sign). |
+| *These characters cannot be printed on the PDF…* | Rewrite the named field in a supported language. |
+| *Country of origin is not a recognised country…* | Enter the country's English name or two-letter code. |
+| *Sets not verified…* / *…not fully described…* | Complete section 2 and confirm the check again. |
+| *The piece, damage or set records differ from what you reviewed…* | Reload, read the warnings again, preview, then issue. |
+| *This draft cannot be voided yet: a database update…* | The database migration for draft voiding is not applied yet. Follow the message, then void. |
+| *There are unsaved changes in Invoices and Landed Cost…* | Stay and save, or leave and discard them. |
 
 ## 12. Limits
 

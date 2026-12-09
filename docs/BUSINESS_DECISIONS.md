@@ -20,6 +20,7 @@ Maintained by the owner (Sanjay Narla). Decisions recorded 2026-11-27 and 2026-1
 | D5 | About and Contact | Customer-facing launch requirement: complete, approved About content and real, approved Contact details with a working inquiry form. No placeholder or invented content; no raw technical errors. | Approved; **code done, content open (launch blocker)** |
 | D6 | Inventory-aware availability | Public availability reflects eligible physical inventory for the selected artwork and exact size: In Stock (an AVAILABLE unit exists), Made to Order, or Currently Unavailable. | Approved, implemented |
 | D6-R | Request Availability | For a currently unavailable artwork or size the customer can submit a clearly labelled availability inquiry. It is not a reservation, changes no inventory, does not imply stock or delivery, and is distinguishable by administrators. | Approved 2026-11-28, implemented |
+| I11 | Supplier invoices: condition of goods and PDF text (ARCH-INV-11) | Customs use is blocked while piece, damage or set records are unresolved; internal records need an explicit, audited acknowledgement; blank piece counts are "Not verified"; unprintable text blocks issue and is never replaced. | Approved 2026-12-08, implemented locally, not released |
 
 ## 2. Decision history
 
@@ -73,6 +74,14 @@ Maintained by the owner (Sanjay Narla). Decisions recorded 2026-11-27 and 2026-1
   3. **Invoice numbers:** once issued, a number is never reused for an unrelated invoice, even if voided. Corrections are revisions linked to the original under the same number. Issued and voided documents are preserved. Voiding a revision does not reactivate or invalidate another version.
   4. Amounts are never relabelled into another currency, and an allocated expense is corrected only through an explicit, reasoned correction that withdraws its allocation.
   5. Cost per saleable set is not presented for incomplete sets; the actual costs incurred are preserved.
+
+- **2026-12-08 — ARCH-INV-11 corrections after staging acceptance (owner, in writing).** Condition of goods, languages, voiding drafts. Implemented locally; not released. Details: `docs/inventory-operations/ARCH-INV-11-admin-invoice-guide.md`.
+  1. **Customs-use invoices** are not issued while piece counts, damage status or complete-set reconciliation is unresolved or inconsistent; the lines to correct are named. Damaged or incomplete sets are never described as complete. Physically shipped goods are not removed from an invoice because they are damaged: quantities and condition must be documented.
+  2. **Internal or buyer-prepared records** may continue only with a clear warning and the administrator's explicit acknowledgement, showing complete, damaged, incomplete and unresolved quantities. The acknowledgement is kept in the audit history.
+  3. **Blank piece counts mean "Not verified".** Verification is required again when the relevant quantities change.
+  4. **PDF text** is preserved for supported languages and never replaced by "?". Content that cannot be printed blocks issue. Supported: Latin, Greek, Cyrillic, Devanagari and the rupee sign. Customs use needs a recognised country of origin.
+  5. **A draft that was never issued can be voided.** Issued numbers, versions, files and history are preserved.
+  6. A withdrawn allocation shows its recorded reason, administrator and time; missing reasons are not filled in afterwards.
 
 ## 3. Details and conventions
 
