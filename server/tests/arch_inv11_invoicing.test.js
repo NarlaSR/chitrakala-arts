@@ -129,7 +129,7 @@ const draftBody = (view, changes = {}) => ({
 });
 const saveDraft = (view, changes) => ok('PUT', `/api/admin/invoices/${view.invoice.id}`, draftBody(view, changes));
 const reviewed = (view) => ({ lock_version: view.invoice.lock_version, expected_total: view.totals.total, expected_currency: view.invoice.currency });
-const issue = (view) => ok('POST', `/api/admin/invoices/${view.invoice.id}/issue`, { ...reviewed(view), acknowledge_warnings: view.warnings.map((w) => w.code) });
+const issue = (view) => ok('POST', `/api/admin/invoices/${view.invoice.id}/issue`, { ...reviewed(view), acknowledge_warnings: view.warnings.map((w) => w.code), expected_condition: view.set_condition.key });
 const pdfOf = (id) => ok('GET', `/api/admin/invoices/${id}/preview.pdf`);
 const fileForm = (fields, content, filename) => {
   const form = new FormData();
@@ -450,7 +450,7 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     assert.equal(S.draft.totals.total, '5950.00');
     await refused(400, 'INVALID_INPUT', 'PUT', `/api/admin/invoices/${S.draft.invoice.id}`, draftBody(S.draft, { lines: [{ shipment_item_id: S.openItem, quantity: 1 }] }));
     await refused(400, 'INVALID_INPUT', 'PUT', `/api/admin/invoices/${S.draft.invoice.id}`, draftBody(S.draft, { issue_date: '2030-13-01' }));
-    S.draft = await saveDraft(S.draft, { header: { ...S.draft.invoice.header, notes: 'Price in ₹' } });
+    S.draft = await saveDraft(S.draft, { header: { ...S.draft.invoice.header, notes: 'ధర' } }); // Telugu: no font for it
     assert.ok(S.draft.blockers.some((x) => x.code === 'UNPRINTABLE_CHARACTERS'));
     const blocked = await refused(409, 'NOT_READY_TO_ISSUE', 'POST', `/api/admin/invoices/${S.draft.invoice.id}/issue`, { lock_version: S.draft.invoice.lock_version });
     assert.equal(blocked.blockers.length, 1);
@@ -626,13 +626,13 @@ describe('ARCH-INV-11 shipment invoices and landed cost', () => {
     draft = await saveDraft(draft, {
       supplier_approval_reference: 'SYN-SUPPLIER-APPROVAL-1',
       header: { ...draft.invoice.header, incoterms: 'DAP', incoterms_place: 'Synthetic City' },
-      lines: draft.lines.map((l) => ({ ...l, hs_code: '9701.10', country_of_origin: 'Synthetic Country' })),
+      lines: draft.lines.map((l) => ({ ...l, hs_code: '9701.10', country_of_origin: 'India' })),
     });
     assert.deepEqual(draft.blockers, []);
     assert.deepEqual(draft.notices, []);
     await issue(draft);
     const text = (await pdfOf(draft.invoice.id)).toString('latin1');
-    for (const part of ["Issued with the seller's authorization. Authorization reference: SYN-SUPPLIER-APPROVAL-1.", 'HS 9701.10', 'Origin: Synthetic Country', 'Shipping packages:', 'Physical pieces: 11']) {
+    for (const part of ["Issued with the seller's authorization. Authorization reference: SYN-SUPPLIER-APPROVAL-1.", 'HS 9701.10', 'Origin: India', 'Shipping packages:', 'Physical pieces: 11']) {
       assert.ok(text.includes(part), part);
     }
     assert.ok(!text.includes('BUYER-PREPARED'));
@@ -731,7 +731,7 @@ describe('ARCH-INV-11 migration: the site works without it; rollback and re-appl
   before(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inv11-'));
     const manifest = JSON.parse(sql('.github/ci/db/schema-build.json'));
-    manifest.profiles = { without_inv11: { exclude: [MIGRATION] } };
+    manifest.profiles = { without_inv11: { exclude: [MIGRATION, 'server/dbMigration/migrate_arch_inv11_draft_void.sql'] } };
     const file = path.join(dir, 'schema-build.json');
     fs.writeFileSync(file, JSON.stringify(manifest));
     const r = runBuilder(['--profile', 'without_inv11', '--manifest', file]);

@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { invoicingAPI } from '../../services/api';
 import {
   CATEGORY_LABELS, TREATMENT_LABELS, METHOD_LABELS, STATE_LABELS, RECONCILIATION_LABELS, money, moneyMap, perSet, perSetMap, dateTime, trimDecimals,
   toMinor, useAction, saveBlob,
 } from './invoicingUtils';
 import { Amounts, Field, Notices, Table, WarningList } from './shared';
+import { confirmDiscard, useUnsaved } from './unsaved';
 
 const EMPTY_EXPENSE = { category: 'FREIGHT', description: '', amount: '', currency: 'INR', treatment: 'UNCONFIRMED', inr_per_usd: '', payment_date: '', paid_by: '', reference: '' };
 
@@ -14,22 +15,37 @@ const materialChanges = (expense, form) => (expense && expense.allocation && exp
     expense.category !== form.category && 'type', expense.treatment !== form.treatment && 'included or separate'].filter(Boolean)
   : []);
 
-const ExpenseForm = ({ shipmentId, expense, onDone, onCancel }) => {
+// What happened to a withdrawn allocation, exactly as recorded.
+const Withdrawal = ({ withdrawal }) => (
+  <>
+    Allocation version {withdrawal.run_no} ({METHOD_LABELS[withdrawal.method]?.toLowerCase() || withdrawal.method}, {money(withdrawal.allocated_amount, withdrawal.currency)})
+    {' '}was withdrawn by {withdrawal.by || 'not recorded'} on {dateTime(withdrawal.at)}. Reason: {withdrawal.reason || 'not recorded'}
+  </>
+);
+
+const ExpenseForm = ({ shipmentId, expense, hidden, onDone, onCancel, onDirty }) => {
   const action = useAction();
-  const [form, setForm] = useState(() => (expense ? trimDecimals(expense, 'inr_per_usd') : EMPTY_EXPENSE));
+  const [initial] = useState(() => (expense ? trimDecimals(expense, 'inr_per_usd') : EMPTY_EXPENSE));
+  const [form, setForm] = useState(initial);
   const [correction, setCorrection] = useState('');
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const [recorded, setRecorded] = useState(false);
+  const dirty = !recorded && (!!correction || Object.keys(EMPTY_EXPENSE).some((k) => String(form[k] ?? '') !== String(initial[k] ?? '')));
+  useUnsaved(dirty);
+  useEffect(() => { if (onDirty) onDirty(dirty); }, [dirty, onDirty]);
+  const set = (k) => (e) => { setRecorded(false); setForm((f) => ({ ...f, [k]: e.target.value })); };
   const supplier = form.category === 'SUPPLIER_PURCHASE';
   const material = materialChanges(expense, form);
   const save = async (confirmDuplicate) => {
     const body = { ...form, confirm_duplicate: confirmDuplicate, allocation_correction_reason: material.length ? correction : undefined };
     const done = await action.run(() => (expense ? invoicingAPI.updateExpense(expense.id, body) : invoicingAPI.addExpense(shipmentId, body)));
     if (!done) return;
+    setRecorded(true);
     setForm(EMPTY_EXPENSE);
+    setCorrection('');
     onDone(expense ? 'Expense updated.' : 'Expense recorded.');
   };
   return (
-    <form className="sinv-box" onSubmit={(e) => { e.preventDefault(); save(false); }} data-testid="sinv-expense-form">
+    <form className="sinv-box" hidden={hidden} onSubmit={(e) => { e.preventDefault(); save(false); }} data-testid={hidden ? 'sinv-expense-form-waiting' : 'sinv-expense-form'}>
       <h4 className="sinv-subtitle">{expense ? `Edit expense: ${CATEGORY_LABELS[expense.category]}` : 'Record a payment'}</h4>
       <Notices action={action} />
       {action.error?.code === 'DUPLICATE_EXPENSE' && (
@@ -86,7 +102,12 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
   const [editing, setEditing] = useState(null);
   const [voiding, setVoiding] = useState(null);
   const [reason, setReason] = useState('');
-  const done = () => { setEditing(null); setVoiding(null); setReason(''); refresh(); };
+  const editDirty = useRef(false);
+  const onEditDirty = useCallback((dirty) => { editDirty.current = dirty; }, []);
+  useUnsaved(!!reason);
+  const keepEdit = () => editDirty.current && !confirmDiscard('The expense being edited has unsaved changes. Discard them?');
+  const closeEdit = () => { editDirty.current = false; setEditing(null); };
+  const edit = (e) => { if (editing?.id === e.id || keepEdit()) return; editDirty.current = false; setEditing(e); setVoiding(null); };
 
   const attach = async (expense, file) => {
     if (!file) return;
@@ -94,7 +115,10 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
   };
   const download = (d) => action.run(async () => saveBlob(await invoicingAPI.getDocument(d.id), d.filename));
   const voidIt = async () => {
-    if (await action.run(() => invoicingAPI.voidExpense(voiding.id, { version: voiding.version, reason }), 'Expense voided.')) done();
+    if (!(await action.run(() => invoicingAPI.voidExpense(voiding.id, { version: voiding.version, reason }), 'Expense voided.'))) return;
+    setVoiding(null);
+    setReason('');
+    refresh();
   };
 
   return (
@@ -112,6 +136,7 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
                 {e.state_reasons.length > 0 && <div className="sinv-muted">Because {e.state_reasons.join('; ')}.</div>}
                 {e.state === 'PARTIAL' && <div className="sinv-muted">{money(e.unallocated, e.currency)} not allocated.</div>}
                 {e.status === 'VOID' && <div className="sinv-muted">{e.void_reason}</div>}
+                {!e.allocation && e.last_withdrawal && <div className="sinv-muted" data-testid="sinv-withdrawal"><Withdrawal withdrawal={e.last_withdrawal} /></div>}
               </td>
               <td>{e.payment_date || '—'}{e.paid_by ? <div className="sinv-muted">{e.paid_by}</div> : null}</td>
               <td>{e.reference || '—'}</td>
@@ -127,8 +152,8 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
               <td>
                 {e.status === 'ACTIVE' && (
                   <div className="sinv-actions">
-                    <button type="button" className="sinv-link" onClick={() => { setEditing(e); setVoiding(null); }}>Edit</button>
-                    <button type="button" className="sinv-link sinv-link--danger" onClick={() => { setVoiding(e); setEditing(null); }}>Void</button>
+                    <button type="button" className="sinv-link" onClick={() => edit(e)}>Edit</button>
+                    <button type="button" className="sinv-link sinv-link--danger" onClick={() => { if (keepEdit()) return; closeEdit(); setVoiding(e); }}>Void</button>
                   </div>
                 )}
               </td>
@@ -143,13 +168,16 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
           <Field label="Reason (required)" wide><input className="asd-input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           <div className="sinv-actions">
             <button type="button" className="btn-primary" disabled={action.busy || !reason.trim()} onClick={voidIt}>Void expense</button>
-            <button type="button" className="btn-secondary" onClick={() => setVoiding(null)}>Keep it</button>
+            <button type="button" className="btn-secondary" onClick={() => { setVoiding(null); setReason(''); }}>Keep it</button>
           </div>
         </div>
       )}
-      {editing
-        ? <ExpenseForm key={editing.id} shipmentId={shipmentId} expense={editing} onDone={done} onCancel={() => setEditing(null)} />
-        : <ExpenseForm shipmentId={shipmentId} onDone={done} />}
+      {editing && (
+        <ExpenseForm key={editing.id} shipmentId={shipmentId} expense={editing} onDirty={onEditDirty}
+          onDone={() => { closeEdit(); refresh(); }} onCancel={() => { if (!keepEdit()) closeEdit(); }} />
+      )}
+      {/* kept mounted while another expense is edited, so a half-typed payment is not lost */}
+      <ExpenseForm shipmentId={shipmentId} hidden={!!editing} onDone={() => refresh()} />
     </>
   );
 }
@@ -169,8 +197,13 @@ export function AllocationSection({ view, refresh }) {
 
   // Anything that changes the inputs makes the preview obsolete.
   useEffect(() => { setPreview(null); }, [expenseId, method, excluded, amounts, view]);
+  useEffect(() => { setHistory(null); }, [view]);
+  const typed = Object.values(amounts).some((v) => String(v).trim() !== '') || !!reason;
+  useUnsaved(typed);
+  const keepTyped = () => typed && !confirmDiscard('The allocation has unsaved amounts. Discard them?');
 
   const choose = (id) => {
+    if (keepTyped()) return;
     setExpenseId(id);
     const e = eligible.find((x) => String(x.id) === String(id));
     setMethod(e?.allocation?.method || 'PIECES');
@@ -222,7 +255,7 @@ export function AllocationSection({ view, refresh }) {
           </select>
         </Field>
         <Field label="Method">
-          <select className="asd-select" value={method} onChange={(e) => { setMethod(e.target.value); setAmounts({}); }} disabled={!expense}>
+          <select className="asd-select" value={method} onChange={(e) => { if (keepTyped()) return; setMethod(e.target.value); setAmounts({}); setReason(''); }} disabled={!expense}>
             {Object.entries(METHOD_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </Field>
@@ -231,9 +264,12 @@ export function AllocationSection({ view, refresh }) {
         <>
           {expense.allocation && (
             <p className="sinv-note">
-              Current allocation: {METHOD_LABELS[expense.allocation.method].toLowerCase()}, {money(expense.allocation.allocated_amount, expense.currency)} of {money(expense.amount, expense.currency)}, saved {dateTime(expense.allocation.created_at)}.{' '}
-              <button type="button" className="sinv-link" onClick={showHistory}>Show earlier allocations</button>
+              Current allocation: {METHOD_LABELS[expense.allocation.method].toLowerCase()}, {money(expense.allocation.allocated_amount, expense.currency)} of {money(expense.amount, expense.currency)}, saved {dateTime(expense.allocation.created_at)}.
             </p>
+          )}
+          {!expense.allocation && expense.last_withdrawal && <p className="sinv-note sinv-missing" data-testid="sinv-withdrawal"><Withdrawal withdrawal={expense.last_withdrawal} /></p>}
+          {(expense.allocation_versions > 0 || expense.allocation) && (
+            <p className="sinv-note"><button type="button" className="sinv-link" onClick={showHistory}>Show earlier allocations</button></p>
           )}
           <Table head={['Apply to', 'Artwork', 'Sets', 'Pieces per set', method === 'MANUAL' ? 'Amount' : 'Fixed amount (optional)']}>
             {view.lines.map((l) => (
@@ -277,14 +313,24 @@ export function AllocationSection({ view, refresh }) {
         </div>
       )}
       {history && (
-        <Table head={['Version', 'Method', 'Allocated', 'Reason', 'Saved']}>
+        <Table head={['Version', 'Method and shares', 'Allocated', 'Reason for this version', 'Saved', 'Withdrawn or replaced']}>
           {history.map((r) => (
-            <tr key={r.id}>
+            <tr key={r.id} data-testid="sinv-allocation-version">
               <td>{r.run_no}{r.is_current ? ' (current)' : ''}</td>
-              <td>{METHOD_LABELS[r.method]}</td>
+              <td>
+                {METHOD_LABELS[r.method]}
+                {(r.lines || []).map((l) => (
+                  <span key={l.shipment_item_id} className="sinv-muted">{l.title}{l.size_label ? ` (${l.size_label})` : ''}: {money(l.amount, r.currency)}</span>
+                ))}
+              </td>
               <td className="sinv-nowrap">{money(r.allocated_amount, r.currency)} of {money(r.expense_amount, r.currency)}</td>
               <td>{r.reason || '—'}</td>
               <td>{dateTime(r.created_at)} · {r.created_by}</td>
+              <td>
+                {r.withdrawn_at
+                  ? <>Withdrawn {dateTime(r.withdrawn_at)} · {r.withdrawn_by || 'not recorded'}<span className="sinv-muted">Reason: {r.withdrawn_reason || 'not recorded'}</span></>
+                  : r.is_current ? '—' : history.some((x) => x.run_no === r.run_no + 1) ? `Replaced by version ${r.run_no + 1}` : 'Not current'}
+              </td>
             </tr>
           ))}
         </Table>

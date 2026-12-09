@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
 import ArtworkSearchSelect from '../components/ArtworkSearchSelect';
 import ShipmentInvoicing from '../components/invoicing/ShipmentInvoicing';
+import { confirmLeave } from '../components/invoicing/unsaved';
 import { isTerminalShipment, getShipmentStatusOptions, describeShipmentDate, getShipmentLockedMessage, READY_TO_SHIP_MANIFEST_NOTE, buildShipmentStatusFields } from '../utils/shipmentStatus';
 import { getPiTransitions } from '../utils/physicalInventoryTransitions';
 import '../styles/AdminShipmentDetail.css';
@@ -252,7 +253,8 @@ const AdminShipmentDetail = () => {
     }
   };
 
-  const handleLogout = () => { logout(); navigate('/ckk-secure-admin'); };
+  // ARCH-INV-11: unsaved invoicing entries are confirmed before signing out, not after.
+  const handleLogout = () => { if (!confirmLeave()) return; logout(); navigate('/ckk-secure-admin'); };
 
   const canAddItems = shipment && ['DRAFT', 'READY_TO_SHIP'].includes(shipment.status);
   const isDraft = shipment?.status === 'DRAFT';
@@ -295,7 +297,8 @@ const AdminShipmentDetail = () => {
     </div>
   );
 
-  if (loading) {
+  // A reload of the shipment already on screen keeps the page (and any unsaved invoicing entries) in place.
+  if (loading && String(shipment?.id) !== String(id)) {
     return (
       <div className="admin-shipment-detail">
         {header}

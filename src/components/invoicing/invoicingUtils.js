@@ -34,7 +34,7 @@ export const STATE_LABELS = {
 export const RECONCILIATION_LABELS = {
   financial: { RECONCILED: 'Costs reconciled', INCOMPLETE: 'Costs incomplete' },
   quantities: { RECONCILED: 'Quantities verified', INCOMPLETE: 'Quantities not verified', EXCEPTION: 'Documentation exception' },
-  sets: { COMPLETE: 'All sets complete', INCOMPLETE: 'Incomplete sets' },
+  sets: { COMPLETE: 'All sets verified complete', INCOMPLETE: 'Incomplete or damaged sets', NOT_VERIFIED: 'Sets not verified' },
 };
 export const ISSUER_LABELS = {
   BUYER_PREPARED: 'Buyer-prepared record',

@@ -162,7 +162,7 @@ describe('ARCH-INV-11 invoices and landed cost on a completed shipment', () => {
     const statuses = await textOf(landed.locator('[data-testid="sinv-statuses"]'));
     assert.match(statuses, /costs reconciled/i);
     assert.match(statuses, /documentation exception/i); // 8 declared, 9 verified: never shown as reconciled
-    assert.match(statuses, /all sets complete/i);
+    assert.match(statuses, /all sets verified complete/i);
     assert.match(text, /Landed total: INR 3,000\.00 \+ USD 9\.00 · in USD: USD 46\.50/);
     assert.match(text, /INR 1,200\.00 \+ USD 3\.00/); // per set of the four-piece artwork
     assert.match(text, /INR 600\.00 \+ USD 3\.00/); // the single panel

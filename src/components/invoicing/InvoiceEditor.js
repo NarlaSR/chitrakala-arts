@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { invoicingAPI } from '../../services/api';
 import { money, toMinor, fromMinor, useAction, ISSUER_LABELS, USE_LABELS, INCOTERMS } from './invoicingUtils';
-import { Field, Notices, WarningList } from './shared';
+import { Field, Notices, SetCondition, UnsavedNote, WarningList } from './shared';
+import { useRecordForm } from './unsaved';
 
 const PARTIES = [
   ['seller', 'Supplier / exporter'],
@@ -30,6 +31,7 @@ export const PartyFields = ({ title, party, onChange, open }) => {
 };
 
 const fromView = (view) => ({
+  lock_version: view.invoice.lock_version,
   invoice_number: view.invoice.invoice_number || '',
   issue_date: view.invoice.issue_date || '',
   currency: view.invoice.currency,
@@ -48,15 +50,20 @@ const lineAmount = (l) => {
   return unit === null || !Number.isInteger(qty) || qty < 1 ? null : unit * qty;
 };
 
-export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
+const stampOf = (view) => `${view.invoice.id}:${view.invoice.lock_version}`;
+
+export default function InvoiceEditor({ view, onChanged, onPreview, onClose, onDirty, onStale }) {
   const action = useAction();
-  const [form, setForm] = useState(() => fromView(view));
-  const [dirty, setDirty] = useState(false);
+  const { form, dirty, edit, saved, discard } = useRecordForm(view, fromView, stampOf);
   const [confirming, setConfirming] = useState(false);
   const [ack, setAck] = useState({});
-  useEffect(() => { setForm(fromView(view)); setDirty(false); setConfirming(false); setAck({}); }, [view]);
+  // An acknowledgement applies to exactly what was shown: it is withdrawn when the draft, a warning or the records change.
+  const checked = `${stampOf(view)}|${view.set_condition?.key || ''}|${view.warnings.map((w) => w.message).join('|')}`;
+  useEffect(() => { setConfirming(false); setAck({}); }, [checked]);
+  useEffect(() => { if (onDirty) onDirty(dirty); }, [dirty, onDirty]);
+  useEffect(() => () => { if (onDirty) onDirty(false); }, [onDirty]);
 
-  const change = (patch) => { setForm((f) => ({ ...f, ...patch })); setDirty(true); setConfirming(false); };
+  const change = (patch) => { edit(patch); setConfirming(false); };
   const header = form.header;
   const setHeader = (patch) => change({ header: { ...header, ...patch } });
   const setShipment = (k) => (e) => setHeader({ shipment: { ...header.shipment, [k]: e.target.value } });
@@ -75,8 +82,10 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
   const issuer = isRevision ? (form.revision_type === 'SUPPLIER_AMENDMENT' ? 'SUPPLIER_AUTHORIZED' : 'BUYER_PREPARED') : form.issuer_type;
 
   const save = async () => {
-    const result = await action.run(() => invoicingAPI.saveDraft(view.invoice.id, { ...form, lock_version: view.invoice.lock_version }), 'Draft saved.');
-    if (result) onChanged(result);
+    const result = await action.run(() => invoicingAPI.saveDraft(view.invoice.id, form), 'Draft saved.');
+    if (!result) return;
+    saved(form);
+    onChanged(result);
   };
   const issue = async () => {
     const result = await action.run(() => invoicingAPI.issue(view.invoice.id, {
@@ -84,8 +93,10 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
       expected_total: view.totals.total,
       expected_currency: view.invoice.currency,
       acknowledge_warnings: view.warnings.filter((w) => ack[w.code]).map((w) => w.code),
+      expected_condition: view.set_condition?.key,
     }), 'Invoice issued.');
     if (result) onChanged(result);
+    else if (onStale) onStale(); // refused: show the current checks
   };
   const allAcknowledged = view.warnings.every((w) => ack[w.code]);
 
@@ -100,6 +111,7 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
         </div>
       )}
       <Notices action={action} />
+      <UnsavedNote dirty={dirty} changedElsewhere={dirty && form.lock_version !== view.invoice.lock_version} onDiscard={discard} />
 
       <div className="sinv-grid">
         <Field label="Invoice number" hint={isRevision ? 'A revision keeps the number of the invoice it revises.' : undefined}>
@@ -188,6 +200,9 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
       </div>
 
       <h5 className="sinv-subtitle">Items</h5>
+      <datalist id="sinv-countries">
+        {(view.country_names || []).map((name) => <option key={name} value={name} />)}
+      </datalist>
       {form.lines.map((l, i) => (
         <div className={`sinv-line${l.unresolved ? ' sinv-line--unresolved' : ''}`} key={i} data-testid="sinv-invoice-line">
           <div className="sinv-grid">
@@ -197,7 +212,7 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
             <Field label="HS / HTS code" hint="As given by the supplier or customs broker. Never guessed.">
               <input className="asd-input" value={l.hs_code || ''} onChange={(e) => setLine(i, { hs_code: e.target.value })} />
             </Field>
-            <Field label="Country of origin"><input className="asd-input" value={l.country_of_origin || ''} onChange={(e) => setLine(i, { country_of_origin: e.target.value })} /></Field>
+            <Field label="Country of origin"><input className="asd-input" list="sinv-countries" value={l.country_of_origin || ''} onChange={(e) => setLine(i, { country_of_origin: e.target.value })} /></Field>
             <Field label="Quantity (sets)"><input className="asd-input" inputMode="numeric" value={l.quantity ?? ''} onChange={(e) => setLine(i, { quantity: e.target.value })} /></Field>
             <Field label="Pieces per set"><input className="asd-input" inputMode="numeric" value={l.components_per_set ?? ''} onChange={(e) => setLine(i, { components_per_set: e.target.value, total_components: null })} /></Field>
             <Field label="Total pieces">
@@ -250,6 +265,7 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose }) {
         {dirty && <span className="sinv-missing"> — not saved</span>}
       </p>
 
+      <SetCondition condition={view.set_condition} />
       {!dirty && <WarningList title="Not ready to issue" items={view.blockers} tone="block" />}
       {!dirty && !confirming && <WarningList title="Check before issuing" items={view.warnings} />}
       {!dirty && <WarningList title="For information" items={view.notices} />}

@@ -10,11 +10,18 @@ const { InvError } = V;
 const { toMinor, fromMinor } = require('./money');
 const { allocate, perSetSplit, METHODS } = require('./allocation');
 const { computeLandedCost, engineLines, componentsBasis, ALLOCATABLE } = require('./landedCost');
-const { renderInvoicePdf } = require('./pdf');
+const { renderInvoicePdf, UnprintableTextError } = require('./pdf');
+const { COUNTRY_NAMES } = require('./countries');
+const { lockShipment, issuedCustomsInvoice, lockedMessage } = require('./manifestLock');
 
 const CATEGORIES = ['SUPPLIER_PURCHASE', 'FREIGHT', 'PACKAGING', 'INSURANCE', 'CUSTOMS_DUTY', 'BROKERAGE', 'OTHER'];
 const TREATMENTS = ['SEPARATE', 'INCLUDED_IN_SUPPLIER_PRICE', 'UNCONFIRMED'];
 const DOCUMENT_COLUMNS = 'id, shipment_id, invoice_id, expense_id, kind, filename, mime_type, byte_size, sha256, uploaded_by, created_at';
+const SET_WARNINGS = ['SETS_NOT_VERIFIED', 'SETS_INCOMPLETE', 'SET_RECORD_INCONSISTENT', 'INVOICE_PIECES_DIFFER', 'PIECES_NOT_STATED'];
+const DRAFT_VOID_WORKAROUND = {
+  ck_si_customs_needs_supplier: 'set "Intended use" to Internal record',
+  ck_si_supplier_authorization: "enter the supplier's authorization reference",
+};
 
 function createRepository(pool) {
   async function tx(work) {
@@ -50,11 +57,37 @@ function createRepository(pool) {
            si.created_at::timestamptz AS item_created_at, a.title, a.sku, z.size_label,
            d.components_per_set, d.packed_weight, d.weight_unit, d.purchase_unit_cost,
            COALESCE(d.incomplete_sets, 0) AS incomplete_sets, COALESCE(d.missing_components, 0) AS missing_components,
-           d.condition_note, d.component_notes, d.version
+           d.condition_note, d.component_notes, d.version,
+           -- B5: units damaged AFTER ARRIVAL BUT BEFORE THEY WERE FIRST MADE AVAILABLE: inventory cannot show whether they were
+           -- damaged in transit or earlier or later, so the condition when shipped must be verified explicitly. Damage recorded after
+           -- a unit became available (storage) says nothing about the shipment and is ignored. The marker changes with new damage.
+           COALESCE(r.units, 0) AS receipt_damage_units, COALESCE(r.marker, 0) AS receipt_damage_marker,
+           -- units of this artwork and size from this shipment that are damaged now, or whose latest damage has had no new inspection (information only)
+           (SELECT COUNT(*)::int FROM physical_inventory p
+             WHERE p.shipment_id = si.shipment_id AND p.artwork_id = si.artwork_id
+               AND p.artwork_size_id IS NOT DISTINCT FROM si.artwork_size_id
+               AND (p.status = 'DAMAGED' OR EXISTS (
+                     SELECT 1 FROM inventory_movements m WHERE m.physical_inventory_id = p.id AND m.movement_type = 'DAMAGED'
+                        AND NOT EXISTS (SELECT 1 FROM inventory_movements n
+                                         WHERE n.physical_inventory_id = p.id AND n.movement_type = 'INSPECTED' AND n.id > m.id)))) AS damaged_units
       FROM shipment_items si
       JOIN artworks a ON a.id = si.artwork_id
       LEFT JOIN artwork_sizes z ON z.id = si.artwork_size_id
       LEFT JOIN shipment_line_details d ON d.shipment_item_id = si.id
+      LEFT JOIN LATERAL (
+        SELECT COUNT(*)::int AS units, COALESCE(MAX(x.last_damage), 0)::int AS marker
+          FROM (SELECT p.id, p.status,
+                       (SELECT MAX(m.id) FROM inventory_movements m
+                         WHERE m.physical_inventory_id = p.id AND m.movement_type = 'DAMAGED'
+                           AND NOT EXISTS (SELECT 1 FROM inventory_movements a
+                                            WHERE a.physical_inventory_id = p.id AND a.id < m.id AND a.movement_type = 'ADJUSTED'
+                                              AND a.notes LIKE 'Status changed from % to AVAILABLE%')) AS last_damage
+                  FROM physical_inventory p
+                 WHERE p.shipment_id = si.shipment_id AND p.artwork_id = si.artwork_id
+                   AND p.artwork_size_id IS NOT DISTINCT FROM si.artwork_size_id) x
+         WHERE x.last_damage IS NOT NULL
+            OR (x.status = 'DAMAGED' AND NOT EXISTS (SELECT 1 FROM inventory_movements m2 WHERE m2.physical_inventory_id = x.id AND m2.movement_type = 'DAMAGED'))
+      ) r ON true
      WHERE si.shipment_id = $1
      ORDER BY si.id`, [shipmentId]);
 
@@ -67,14 +100,26 @@ function createRepository(pool) {
 
   async function expensesOf(q, shipmentId) {
     const expenses = await many(q, 'SELECT * FROM shipment_expenses WHERE shipment_id = $1 ORDER BY id', [shipmentId]);
-    const runs = await many(q, `SELECT r.* FROM expense_allocation_runs r JOIN shipment_expenses e ON e.id = r.expense_id
-                                 WHERE e.shipment_id = $1 AND r.is_current`, [shipmentId]);
+    const all = await many(q, `SELECT r.* FROM expense_allocation_runs r JOIN shipment_expenses e ON e.id = r.expense_id
+                                 WHERE e.shipment_id = $1 ORDER BY r.expense_id, r.run_no`, [shipmentId]);
+    const runs = all.filter((r) => r.is_current);
     const lines = runs.length
       ? await many(q, 'SELECT * FROM expense_allocation_lines WHERE run_id = ANY($1::int[]) ORDER BY shipment_item_id', [runs.map((r) => r.id)])
       : [];
     return expenses.map((e) => {
       const run = runs.find((r) => r.expense_id === e.id);
-      return { ...e, allocation: run ? { ...run, lines: lines.filter((l) => l.run_id === run.id) } : null };
+      // Withdrawals are reported exactly as recorded, so they stay visible when no current allocation remains.
+      const mine = all.filter((r) => r.expense_id === e.id);
+      const withdrawn = mine.filter((r) => r.withdrawn_at).pop();
+      return {
+        ...e,
+        allocation: run ? { ...run, lines: lines.filter((l) => l.run_id === run.id) } : null,
+        allocation_versions: mine.length,
+        last_withdrawal: withdrawn ? {
+          run_no: withdrawn.run_no, method: withdrawn.method, allocated_amount: withdrawn.allocated_amount, currency: withdrawn.currency,
+          reason: withdrawn.withdrawn_reason, by: withdrawn.withdrawn_by, at: withdrawn.withdrawn_at,
+        } : null,
+      };
     });
   }
 
@@ -95,7 +140,8 @@ function createRepository(pool) {
     const documents = await many(pool, `SELECT ${DOCUMENT_COLUMNS} FROM shipment_documents WHERE shipment_id = $1 AND expense_id IS NOT NULL ORDER BY id`, [shipmentId]);
     return {
       shipment: c.shipment,
-      costing: { ...c.costing, components_verified: summary.quantities.components_verified },
+      // `components_basis` is what a verification would cover now; saving it back proves the admin saw these records.
+      costing: { ...c.costing, components_verified: summary.quantities.components_verified, components_basis: componentsBasis(c.manifest) },
       lines: c.manifest.map((m) => ({
         ...m,
         total_components: m.components_per_set ? m.components_per_set * m.quantity : null,
@@ -108,13 +154,14 @@ function createRepository(pool) {
         const view = summary.expenses.find((x) => x.id === e.id);
         return { ...e, state: view.state, state_reasons: view.reasons, allocated: view.allocated, unallocated: view.unallocated, documents: documents.filter((d) => d.expense_id === e.id) };
       }),
-      summary: { lines: summary.lines, totals: summary.totals, status: summary.status, statuses: summary.statuses, quantities: summary.quantities, warnings: summary.warnings },
+      summary: { lines: summary.lines, totals: summary.totals, status: summary.status, statuses: summary.statuses, quantities: summary.quantities, set_condition: summary.set_condition, warnings: summary.warnings },
     };
   }
 
   async function saveLineDetails(shipmentId, itemId, body, actor) {
     return tx(async (q) => {
       await shipmentOf(q, shipmentId);
+      await lockShipment(q, shipmentId);
       const item = await one(q, 'SELECT id, quantity FROM shipment_items WHERE id = $1 AND shipment_id = $2', [itemId, shipmentId]);
       if (!item) throw new InvError(404, 'LINE_NOT_FOUND', 'That line is not on this shipment.');
       const next = {
@@ -136,6 +183,14 @@ function createRepository(pool) {
 
       const before = await one(q, 'SELECT * FROM shipment_line_details WHERE shipment_item_id = $1 FOR UPDATE', [itemId]);
       V.assertVersion(body.version, before ? before.version : null);
+      // B6: the pieces and the condition are what an issued customs invoice states. Cost, weight and notes stay editable.
+      const guarded = ['components_per_set', 'incomplete_sets', 'missing_components', 'condition_note'];
+      const blank = (k) => (k === 'incomplete_sets' || k === 'missing_components' ? 0 : null);
+      const unchanged = (k) => ((before ? before[k] : null) ?? blank(k)) === next[k];
+      if (guarded.some((k) => !unchanged(k))) {
+        const customs = await issuedCustomsInvoice(q, shipmentId);
+        if (customs) throw new InvError(409, 'MANIFEST_LOCKED_BY_CUSTOMS_INVOICE', lockedMessage(customs, 'changing the pieces or the condition of a line'), { invoice_number: customs.invoice_number });
+      }
       const values = [next.components_per_set, next.packed_weight, next.weight_unit, next.purchase_unit_cost, next.incomplete_sets, next.missing_components, next.condition_note, next.component_notes, actor, itemId];
       if (before) {
         await q.query(`UPDATE shipment_line_details SET components_per_set=$1, packed_weight=$2, weight_unit=$3, purchase_unit_cost=$4,
@@ -155,6 +210,7 @@ function createRepository(pool) {
   async function saveCostingSettings(shipmentId, body, actor) {
     return tx(async (q) => {
       await shipmentOf(q, shipmentId);
+      await lockShipment(q, shipmentId);
       const next = {
         purchase_currency: V.currency(body.purchase_currency || 'INR', 'Purchase currency'),
         purchase_inr_per_usd: V.rate(body.purchase_inr_per_usd),
@@ -178,6 +234,9 @@ function createRepository(pool) {
           throw V.invalid('Record the physical pieces of every line before confirming that they are verified.', 'components_verified');
         }
         const basis = componentsBasis(manifest);
+        if (body.components_basis !== undefined && body.components_basis !== basis) {
+          throw new InvError(409, 'PREVIEW_OUT_OF_DATE', 'The lines changed since you opened them. Check the piece counts and damage records again, then confirm.');
+        }
         verified = before && before.components_verified_basis === basis
           ? { basis, by: before.components_verified_by, at: before.components_verified_at }
           : { basis, by: actor, at: new Date() };
@@ -238,7 +297,7 @@ function createRepository(pool) {
     if (same) throw new InvError(409, 'DUPLICATE_EXPENSE', 'An expense with the same category, amount, currency and reference is already recorded. Confirm only if it was really paid twice.', { existing_id: same.id });
   }
 
-  const shipmentLock = (q, shipmentId) => q.query('SELECT pg_advisory_xact_lock(1111, $1)', [shipmentId]);
+  const shipmentLock = (q, shipmentId) => lockShipment(q, shipmentId);
 
   async function addExpense(shipmentId, body, actor) {
     return tx(async (q) => {
@@ -475,8 +534,17 @@ function createRepository(pool) {
 
   const today = () => new Date().toISOString().slice(0, 10);
 
+  // B2: the customs invoice lifecycle of a shipment belongs to the first series that issued a customs version, even after
+  // that version was replaced or voided (a voided one is corrected by revising it). Another series cannot issue one.
+  const customsElsewhereOf = (q, invoice) => (invoice.intended_use === 'CUSTOMS'
+    ? one(q, `SELECT invoice_number, status FROM shipment_invoices
+               WHERE shipment_id = $1 AND series_id <> $2 AND intended_use = 'CUSTOMS' AND issued_at IS NOT NULL
+               ORDER BY (status = 'ISSUED') DESC, id LIMIT 1`, [invoice.shipment_id, invoice.series_id])
+    : null);
+
   async function checksFor(q, invoice, lines, c) {
-    const checks = M.checkInvoice({ invoice, lines, shipment: c.shipment, manifest: c.manifest, costing: c.costing, expenses: c.expenses, today: today() });
+    const customsElsewhere = await customsElsewhereOf(q, invoice);
+    const checks = M.checkInvoice({ invoice, lines, shipment: c.shipment, manifest: c.manifest, costing: c.costing, expenses: c.expenses, today: today(), customsElsewhere });
     if (invoice.invoice_number) {
       const owner = await one(q, 'SELECT series_id FROM shipment_invoice_numbers WHERE number_key = $1', [M.numberKey(invoice.invoice_number)]);
       if (owner && owner.series_id !== invoice.series_id) checks.blockers.push({ code: 'NUMBER_IN_USE', message: 'This invoice number already belongs to another invoice. Numbers are never reused.' });
@@ -484,11 +552,15 @@ function createRepository(pool) {
     return checks;
   }
 
-  const pdfModel = (invoice, lines, totals, shipment) => ({
+  // `condition` is what the PDF may say about the goods; it is stored with the issued version like everything else.
+  // `coverage` (B3) is how much of the shipment the lines cover; an internal record prints it, with its covered and total quantities.
+  const pdfModel = (invoice, lines, totals, shipment, condition, manifest) => ({
     invoice_number: invoice.invoice_number, issue_date: invoice.issue_date, currency: invoice.currency, revision: invoice.revision,
     revision_type: invoice.revision_type, supplier_approval_reference: invoice.supplier_approval_reference, header: invoice.header,
     issuer_type: invoice.issuer_type, intended_use: invoice.intended_use,
+    coverage: M.coverageOf(lines, manifest),
     lines, totals, shipment_departed: M.DEPARTED.includes(shipment.status),
+    condition: { completeness: condition.completeness, verified: condition.verified, counts: condition.counts, notes: condition.notes },
   });
 
   async function invoiceView(q, invoiceId) {
@@ -501,7 +573,7 @@ function createRepository(pool) {
     if (invoice.status === 'DRAFT') {
       const c = await context(q, invoice.shipment_id);
       const checks = await checksFor(q, invoice, lines, c);
-      return { invoice: record, lines, totals: checks.totals, blockers: checks.blockers, warnings: checks.warnings, notices: checks.notices, documents, versions };
+      return { invoice: record, lines, totals: checks.totals, blockers: checks.blockers, warnings: checks.warnings, notices: checks.notices, set_condition: checks.set_condition, country_names: COUNTRY_NAMES, documents, versions };
     }
     // An issued version is shown exactly as it was issued, whatever has changed since.
     return { invoice: record, lines, totals: snapshot?.totals || null, blockers: [], warnings: [], notices: [], documents, versions };
@@ -586,7 +658,7 @@ function createRepository(pool) {
       };
       // A revision keeps the number of the invoice it revises: the revision number is what tells them apart.
       if (invoice.revision > 0 && M.numberKey(next.invoice_number || '') !== M.numberKey(invoice.invoice_number || '')) {
-        throw new InvError(409, 'REVISION_NUMBER_FIXED', `A revision keeps the invoice number ${invoice.invoice_number}. To use another number, void this invoice and create a new one.`);
+        throw new InvError(409, 'REVISION_NUMBER_FIXED', `A revision keeps the invoice number ${invoice.invoice_number}. ${invoice.intended_use === 'CUSTOMS' ? 'A shipment has one customs invoice, so its number is kept for good: correct this one rather than start another.' : 'To use another number, void this invoice and create a new one.'}`);
       }
       // Amounts are never relabelled: the currency changes only while the draft holds no amount at all.
       if (next.currency !== invoice.currency) {
@@ -643,10 +715,21 @@ function createRepository(pool) {
       const acknowledged = new Set(Array.isArray(body.acknowledge_warnings) ? body.acknowledge_warnings : []);
       const open = checks.warnings.filter((w) => !acknowledged.has(w.code));
       if (open.length) throw new InvError(409, 'WARNINGS_NOT_ACKNOWLEDGED', 'Review and confirm each warning before issuing.', { warnings: checks.warnings });
+      // An acknowledgement of unverified, incomplete or damaged sets applies only to the records the admin was shown.
+      if (checks.warnings.some((w) => SET_WARNINGS.includes(w.code)) && body.expected_condition !== checks.set_condition.key) {
+        throw new InvError(409, 'PREVIEW_OUT_OF_DATE', 'The piece, damage or set records differ from what you reviewed. Reload, check the warnings and preview again before issuing.', { warnings: checks.warnings });
+      }
       await registerNumber(q, invoice.invoice_number, invoice.series_id);
 
-      const model = pdfModel(invoice, lines, checks.totals, c.shipment);
-      const pdf = renderInvoicePdf(model);
+      const model = pdfModel(invoice, lines, checks.totals, c.shipment, checks.condition, c.manifest);
+      let pdf;
+      try {
+        pdf = renderInvoicePdf(model);
+      } catch (error) {
+        // The last safeguard behind the field-by-field check: no final document ever has lost characters.
+        if (!(error instanceof UnprintableTextError)) throw error;
+        throw new InvError(409, 'NOT_READY_TO_ISSUE', 'The draft is not ready to be issued.', { blockers: [{ code: 'UNPRINTABLE_CHARACTERS', message: error.message }] });
+      }
       // The earlier version steps down first: a series never has two issued versions.
       const previous = await many(q, `UPDATE shipment_invoices SET status='SUPERSEDED', updated_by=$1, updated_at=now(), lock_version=lock_version+1
                                         WHERE series_id=$2 AND status='ISSUED' RETURNING id, revision`, [actor, invoice.series_id]);
@@ -660,7 +743,13 @@ function createRepository(pool) {
       });
       await audit(q, {
         shipmentId: invoice.shipment_id, invoiceId, action: 'ISSUED', actor,
-        details: { invoice_number: invoice.invoice_number, revision: invoice.revision, total: checks.totals.total, pdf_sha256: doc.sha256, superseded: previous, acknowledged_warnings: checks.warnings.map((w) => w.code) },
+        details: {
+          invoice_number: invoice.invoice_number, revision: invoice.revision, intended_use: invoice.intended_use, total: checks.totals.total, pdf_sha256: doc.sha256, superseded: previous,
+          acknowledged_warnings: checks.warnings.map((w) => w.code),
+          // what the administrator confirmed, in the words they were shown, and the set quantities at that moment
+          acknowledged: checks.warnings.map((w) => ({ code: w.code, message: w.message })),
+          set_condition: checks.set_condition,
+        },
       });
       return invoiceView(q, invoiceId);
     });
@@ -677,7 +766,10 @@ function createRepository(pool) {
       // the series changes: a voided or replaced version is never reactivated.
       const series = await many(q, 'SELECT id, revision, status, issued_at FROM shipment_invoices WHERE series_id = $1 ORDER BY revision DESC', [invoice.series_id]);
       const live = series.some((s) => s.status === 'ISSUED');
-      const restart = !live && series[0].id === invoice.id && ['VOID', 'SUPERSEDED'].includes(invoice.status) && invoice.issued_at;
+      // "Latest" means the latest ISSUED version: a draft revision that was voided before it was issued does not count, or a
+      // customs invoice could never be corrected again after one abandoned revision (and its number is never reused).
+      const latestIssued = series.find((s) => s.issued_at);
+      const restart = !live && !!latestIssued && latestIssued.id === invoice.id && ['VOID', 'SUPERSEDED'].includes(invoice.status);
       if (invoice.status !== 'ISSUED' && !restart) {
         throw new InvError(409, 'NOT_ISSUED', 'Only the current issued version, or the latest issued version of an invoice that has no valid version, can be revised.');
       }
@@ -713,8 +805,16 @@ function createRepository(pool) {
         const draft = await one(q, "SELECT id FROM shipment_invoices WHERE series_id = $1 AND status = 'DRAFT'", [invoice.series_id]);
         if (draft) throw new InvError(409, 'DRAFT_EXISTS', 'Void the unfinished revision first.', { invoice_id: draft.id });
       }
-      await q.query(`UPDATE shipment_invoices SET status='VOID', void_reason=$1, voided_by=$2, voided_at=now(), updated_by=$2,
-                       updated_at=now(), lock_version=lock_version+1 WHERE id=$3`, [reason, actor, invoiceId]);
+      try {
+        await q.query(`UPDATE shipment_invoices SET status='VOID', void_reason=$1, voided_by=$2, voided_at=now(), updated_by=$2,
+                         updated_at=now(), lock_version=lock_version+1 WHERE id=$3`, [reason, actor, invoiceId]);
+      } catch (error) {
+        // Without migrate_arch_inv11_draft_void.sql the original checks refuse to void some unfinished drafts. Say why and
+        // what to do instead of reporting a conflict.
+        const workaround = invoice.status === 'DRAFT' && error.code === '23514' ? DRAFT_VOID_WORKAROUND[error.constraint] : null;
+        if (!workaround) throw error;
+        throw new InvError(409, 'DRAFT_VOID_NEEDS_DATABASE_UPDATE', `This draft cannot be voided yet: a database update for this correction has not been applied. To void it now, ${workaround}, save the draft, then void it. Nothing was changed.`);
+      }
       const remaining = await one(q, "SELECT COUNT(*)::int AS n FROM shipment_invoices WHERE series_id = $1 AND status = 'ISSUED'", [invoice.series_id]);
       await audit(q, { shipmentId: invoice.shipment_id, invoiceId, action: 'VOIDED', actor, details: { reason, previous_status: invoice.status, revision: invoice.revision, series_has_valid_version: remaining.n > 0 } });
       return invoiceView(q, invoiceId);
@@ -752,8 +852,9 @@ function createRepository(pool) {
     const invoice = await loadInvoice(pool, invoiceId);
     if (invoice.status === 'DRAFT') {
       const lines = await linesOf(pool, invoiceId);
-      const shipment = await shipmentOf(pool, invoice.shipment_id);
-      return { filename: `DRAFT_invoice_${invoice.id}.pdf`, mime_type: 'application/pdf', data: renderInvoicePdf(pdfModel(invoice, lines, M.totalsOf(invoice.header, lines), shipment), { draft: true }) };
+      const c = await context(pool, invoice.shipment_id);
+      const model = pdfModel(invoice, lines, M.totalsOf(invoice.header, lines), c.shipment, M.conditionOf(lines, c.manifest, c.costing), c.manifest);
+      return { filename: `DRAFT_invoice_${invoice.id}.pdf`, mime_type: 'application/pdf', data: renderInvoicePdf(model, { draft: true }) };
     }
     const doc = await one(pool, "SELECT * FROM shipment_documents WHERE invoice_id = $1 AND kind IN ('ISSUED_PDF', 'EXTERNAL_INVOICE') ORDER BY id LIMIT 1", [invoiceId]);
     if (!doc) throw new InvError(409, 'NO_DOCUMENT', 'This invoice was voided while still a draft, so it has no document.');

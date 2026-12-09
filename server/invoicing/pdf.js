@@ -1,22 +1,10 @@
 'use strict';
-// ARCH-INV-11: a small PDF writer for the commercial invoice. No third-party package: the standard Helvetica fonts with
-// WinAnsi (Windows-1252) text only. Characters outside that set (for example Devanagari or the rupee sign) cannot be
-// printed; issuing is blocked while an invoice contains them (nothing is ever silently replaced).
+// ARCH-INV-11: a small PDF writer for the commercial invoice. Western European (Windows-1252) text uses the standard
+// Helvetica fonts. Further Latin, Greek, Cyrillic, Devanagari and the rupee sign are printed with embedded fonts (see
+// pdfFonts.js). Any other character cannot be printed: issuing is blocked while an invoice contains one, and this writer
+// refuses to produce a final document with it. Nothing is ever silently replaced.
 // The output depends only on the data passed in, so the same snapshot always produces the same bytes.
-
-// Unicode -> Windows-1252 byte for the 0x80-0x9F range (Latin-1 0xA0-0xFF maps to itself).
-const CP1252 = new Map([
-  [0x20AC, 0x80], [0x201A, 0x82], [0x0192, 0x83], [0x201E, 0x84], [0x2026, 0x85], [0x2020, 0x86], [0x2021, 0x87],
-  [0x02C6, 0x88], [0x2030, 0x89], [0x0160, 0x8A], [0x2039, 0x8B], [0x0152, 0x8C], [0x017D, 0x8E], [0x2018, 0x91],
-  [0x2019, 0x92], [0x201C, 0x93], [0x201D, 0x94], [0x2022, 0x95], [0x2013, 0x96], [0x2014, 0x97], [0x02DC, 0x98],
-  [0x2122, 0x99], [0x0161, 0x9A], [0x203A, 0x9B], [0x0153, 0x9C], [0x017E, 0x9E], [0x0178, 0x9F],
-]);
-
-const byteOf = (code) => {
-  if (code >= 0x20 && code <= 0x7E) return code;
-  if (code >= 0xA0 && code <= 0xFF) return code;
-  return CP1252.get(code) ?? null;
-};
+const { byteOf, scriptOf, runsOf, shape, utf16, createEmbeddedFonts } = require('./pdfFonts');
 
 // The distinct characters of `strings` that the PDF cannot print.
 function unprintable(strings) {
@@ -25,27 +13,35 @@ function unprintable(strings) {
     if (typeof s !== 'string') continue;
     for (const ch of s) {
       if (ch === '\n' || ch === '\r' || ch === '\t') continue;
-      if (byteOf(ch.codePointAt(0)) === null) bad.add(ch);
+      if (scriptOf(ch) === null) bad.add(ch);
     }
   }
   return [...bad];
 }
 
-// Only for the DRAFT preview: an unprintable character shows as "?" (the screen already lists it as a blocker).
-function encode(s) {
-  let out = '';
-  for (const ch of String(s)) {
-    const b = ch === '\t' || ch === '\n' || ch === '\r' ? 0x20 : byteOf(ch.codePointAt(0));
-    out += String.fromCharCode(b === null ? 0x3F : b);
+const codePoint = (ch) => `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+
+// What is actually set on the page. An unprintable character can only reach it on a DRAFT preview, where it shows as its
+// code, for example [U+0C15].
+const printable = (s) => [...String(s)].map((ch) => (ch === '\t' || ch === '\n' || ch === '\r' ? ' ' : scriptOf(ch) === null ? `[${codePoint(ch)}]` : ch)).join('');
+
+// Helvetica (WinAnsi) bytes of text already known to be Western European.
+const encode = (s) => [...s].map((ch) => String.fromCharCode(byteOf(ch.codePointAt(0)))).join('');
+const isBuiltin = (s) => [...s].every((ch) => byteOf(ch.codePointAt(0)) !== null);
+
+class UnprintableTextError extends Error {
+  constructor(characters) {
+    super(`These characters cannot be printed on the PDF: ${characters.map((c) => `${c} (${codePoint(c)})`).join(', ')}.`);
+    this.name = 'UnprintableTextError';
+    this.characters = characters;
   }
-  return out;
 }
 
 // Advance widths (1/1000 em) for ASCII 32..126, from the Adobe core font metrics.
 const REGULAR = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];
 const BOLD = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584];
 
-const widthOf = (s, size, bold) => {
+const builtinWidth = (s, size, bold) => {
   const table = bold ? BOLD : REGULAR;
   let w = 0;
   for (const ch of encode(s)) {
@@ -54,6 +50,15 @@ const widthOf = (s, size, bold) => {
   }
   return (w * size) / 1000;
 };
+
+const widthOf = (s, size, bold) => {
+  const t = printable(s);
+  if (isBuiltin(t)) return builtinWidth(t, size, bold);
+  return runsOf(t).reduce((a, r) => a + (r.script === 'builtin' ? builtinWidth(r.text, size, bold) : (shape(r.script, bold, r.text).width * size) / 1000), 0);
+};
+
+// A word is only ever broken between whole characters as a reader sees them (never inside a Devanagari syllable).
+const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
 // Greedy wrap to `max` points; a word longer than a whole line is broken.
 function wrap(s, size, max, bold) {
@@ -65,13 +70,14 @@ function wrap(s, size, max, bold) {
       if (widthOf(candidate, size, bold) <= max) { line = candidate; continue; }
       if (line) out.push(line);
       line = '';
-      while (widthOf(word, size, bold) > max && word.length > 1) {
-        let n = word.length - 1;
-        while (n > 1 && widthOf(word.slice(0, n), size, bold) > max) n -= 1;
-        out.push(word.slice(0, n));
-        word = word.slice(n);
+      let parts = [...segmenter.segment(word)].map((x) => x.segment);
+      while (widthOf(parts.join(''), size, bold) > max && parts.length > 1) {
+        let n = parts.length - 1;
+        while (n > 1 && widthOf(parts.slice(0, n).join(''), size, bold) > max) n -= 1;
+        out.push(parts.slice(0, n).join(''));
+        parts = parts.slice(n);
       }
-      line = word;
+      line = parts.join('');
     }
     out.push(line);
   }
@@ -82,13 +88,40 @@ function wrap(s, size, max, bold) {
 const PAGE = { w: 595.28, h: 841.89, margin: 40 };
 const num = (n) => (Math.round(n * 100) / 100).toString();
 const literal = (s) => `(${encode(s).replace(/[\\()]/g, '\\$&')})`;
+const textString = (s) => (isBuiltin(s) ? literal(s) : `<FEFF${utf16(s)}>`);
 
 function createDocument({ watermark }) {
   const pages = [];
   let ops = null;
+  const missing = new Set(); // every character, in any text drawn, that the fonts cannot print
+  const fonts = createEmbeddedFonts();
+  // One line of text that needs an embedded font: shaped glyphs placed one by one, marked with the text they stand for.
+  const mixedText = (t, left, y, size, bold, gray) => {
+    let x = left;
+    for (const r of runsOf(t)) {
+      if (r.script === 'builtin') {
+        ops.push(`BT ${num(gray)} g /${bold ? 'F2' : 'F1'} ${size} Tf ${num(x)} ${num(y)} Td ${literal(r.text)} Tj ET`);
+        x += builtinWidth(r.text, size, bold);
+        continue;
+      }
+      const shaped = shape(r.script, bold, r.text);
+      const { name, codes } = fonts.encode(r.script, bold, shaped.glyphs);
+      const scale = (shaped.unit * size) / 1000;
+      let pen = x;
+      const placed = codes.map((code, i) => {
+        const p = shaped.positions[i];
+        const at = `1 0 0 1 ${num(pen + p.xOffset * scale)} ${num(y + p.yOffset * scale)} Tm <${code}> Tj`;
+        pen += p.xAdvance * scale;
+        return at;
+      });
+      ops.push(`/Span << /ActualText <FEFF${utf16(r.text)}> >> BDC BT ${num(gray)} g /${name} ${size} Tf ${placed.join(' ')} ET EMC`);
+      x += (shaped.width * size) / 1000;
+    }
+  };
   const doc = {
     y: 0,
     pages,
+    missing,
     newPage() {
       ops = [];
       pages.push(ops);
@@ -99,9 +132,12 @@ function createDocument({ watermark }) {
     },
     text(s, x, y, { size = 9, bold = false, align = 'left', gray = 0 } = {}) {
       if (s === null || s === undefined || s === '') return;
+      for (const ch of unprintable([String(s)])) missing.add(ch);
       const w = widthOf(s, size, bold);
       const left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
-      ops.push(`BT ${num(gray)} g /${bold ? 'F2' : 'F1'} ${size} Tf ${num(left)} ${num(y)} Td ${literal(s)} Tj ET`);
+      const t = printable(s);
+      if (!isBuiltin(t)) mixedText(t, left, y, size, bold, gray);
+      else ops.push(`BT ${num(gray)} g /${bold ? 'F2' : 'F1'} ${size} Tf ${num(left)} ${num(y)} Td ${literal(t)} Tj ET`);
     },
     rule(x1, y, x2, weight = 0.5) {
       ops.push(`${num(weight)} w 0.4 G ${num(x1)} ${num(y)} m ${num(x2)} ${num(y)} l S`);
@@ -119,14 +155,15 @@ function createDocument({ watermark }) {
         null,
         '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
         '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
-        `<< /Title ${literal(title)} /Producer (Chitrakala Arts) >>`,
+        `<< /Title ${textString(printable(title))} /Producer (Chitrakala Arts) >>`,
       ];
+      const embedded = fonts.build(objects);
       const kids = [];
       for (const page of pages) {
         const stream = page.join('\n');
         const contentId = objects.length + 2;
         kids.push(`${objects.length + 1} 0 R`);
-        objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.w} ${PAGE.h}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>`);
+        objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.w} ${PAGE.h}] /Resources << /Font << ${['/F1 3 0 R /F2 4 0 R', ...embedded].join(' ')} >> >> /Contents ${contentId} 0 R >>`);
         objects.push(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`);
       }
       objects[1] = `<< /Type /Pages /Count ${pages.length} /Kids [${kids.join(' ')}] >>`;
@@ -166,7 +203,8 @@ const COLUMNS = [
 /**
  * model: { invoice_number, issue_date, currency, revision, revision_type, supplier_approval_reference, header,
  *          lines: [{description, sku, size_label, quantity, components_per_set, total_components, unit_value, line_total, unresolved, unresolved_note}],
- *          totals: {merchandise, charges: {...}, total, sets, pieces}, shipment_departed, issuer_type, intended_use }
+ *          totals: {merchandise, charges: {...}, total, sets, pieces}, shipment_departed, issuer_type, intended_use,
+ *          condition: {completeness: 'COMPLETE'|'INCOMPLETE'|'NOT_VERIFIED', verified, counts, notes} (see invoiceModel) }
  */
 // What a document may claim. A buyer-prepared record says so on every page and never looks like the seller's own invoice.
 function provenance(model) {
@@ -186,6 +224,26 @@ function provenance(model) {
     statement: `Prepared by the buyer${buyer} as an internal record from information supplied by the seller. It is not issued, signed or authorized by the seller, and it is not a customs or shipping document.`,
     signature: 'Prepared by (buyer)',
   };
+}
+
+// B3: every generated document that is not a customs invoice says so on the page, and says how much of the shipment it
+// covers when that is not all of it. The same words go in the footer of every page.
+function useLabels(model) {
+  if (model.intended_use === 'CUSTOMS') return null;
+  const labels = [{ headline: 'INTERNAL RECORD — NOT FOR CUSTOMS USE', detail: null }];
+  const c = model.coverage;
+  if (c && c.state !== 'FULL') {
+    const extra = [
+      c.unmatched_lines ? `${c.unmatched_lines} invoice line(s) not matched to a shipment line` : null,
+      c.sets_extra ? `${c.sets_extra} artwork(s) / set(s) more than the shipment records` : null,
+    ].filter(Boolean);
+    const of = `${c.sets_covered} of ${c.sets_total} artworks / sets of the shipment`;
+    const lines = `${c.lines_full} of ${c.lines_total} shipment line(s) in full${c.lines_part ? `, ${c.lines_part} in part` : ''}`;
+    if (c.state === 'PARTIAL') labels.push({ headline: 'PARTIAL RECORD — DOES NOT COVER THE COMPLETE SHIPMENT', detail: `Covers ${lines}; ${of}.${extra.length ? ` ${extra.join('; ')}.` : ''}` });
+    else if (c.state === 'NOT_ESTABLISHED') labels.push({ headline: 'COVERAGE OF THE SHIPMENT NOT ESTABLISHED', detail: `${extra.join('; ')}. The matched lines cover ${lines}; ${of}.` });
+    else labels.push({ headline: 'QUANTITIES DIFFER FROM THE SHIPMENT', detail: `Covers ${lines}; ${of}${extra.length ? `; ${extra.join('; ')}` : ''}.` });
+  }
+  return labels;
 }
 
 function renderInvoicePdf(model, { draft = false } = {}) {
@@ -225,6 +283,14 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   doc.y = Math.min(top - 16 - meta.length * 13, top - 36);
   doc.rule(PAGE.margin, doc.y, right, 1);
   doc.y -= 16;
+  const labels = useLabels(model);
+  if (labels) {
+    for (const l of labels) {
+      block(l.headline, PAGE.margin, right - PAGE.margin, { size: 11, bold: true });
+      if (l.detail) block(l.detail, PAGE.margin, right - PAGE.margin, { size: 9 });
+    }
+    doc.y -= 8;
+  }
 
   const half = (right - PAGE.margin) / 2 - 8;
   const partyRow = (pairs) => {
@@ -314,12 +380,32 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   doc.rule(360, doc.y + 9, right, 1);
   doc.text(`TOTAL (${cur})`, 490, doc.y - 3, { size: 11, bold: true, align: 'right' });
   doc.text(model.totals.total === null ? 'incomplete' : grouped(model.totals.total), 555, doc.y - 3, { size: 11, bold: true, align: 'right' });
+  // "Complete" is printed only when the condition record says so; otherwise the quantities are stated without that claim.
+  const condition = model.condition || { completeness: 'NOT_VERIFIED', verified: false, counts: null, notes: [] };
+  const setsLabel = condition.completeness === 'COMPLETE' ? 'Complete artworks / sets' : 'Artworks / sets';
+  const setsNote = condition.completeness === 'NOT_VERIFIED' ? ' (completeness not verified)'
+    : condition.completeness === 'INCOMPLETE' ? (condition.counts ? `, of which incomplete or damaged: ${condition.counts.sets_incomplete_or_damaged}` : ' (includes incomplete or damaged sets, see below)')
+      : '';
+  // B4: missing pieces were not shipped and damaged ones were, but the packing record counts them together. The PDF never
+  // states either number as shipped, and never calls the listed pieces "physical" once any are recorded missing or damaged.
+  const incomplete = condition.completeness === 'INCOMPLETE';
+  const piecesLabel = incomplete ? 'Pieces on the packing list' : 'Physical pieces';
+  const piecesNote = condition.counts ? `, of which recorded as missing or damaged: ${condition.counts.pieces_missing_or_damaged}`
+    : incomplete ? ' (not all confirmed as shipped, see below)' : condition.verified ? '' : ' (not verified)';
   const counts = [
-    model.totals.sets ? `Complete artworks / sets: ${model.totals.sets}` : null,
-    model.totals.pieces ? `Physical pieces: ${model.totals.pieces}` : null,
-  ].filter(Boolean);
-  counts.forEach((c, i) => doc.text(c, PAGE.margin, doc.y - 3 - i * 12, { size: 9 }));
-  doc.y -= 30;
+    model.totals.sets ? `${setsLabel}: ${model.totals.sets}${setsNote}` : null,
+    model.totals.pieces ? `${piecesLabel}: ${model.totals.pieces}${piecesNote}` : null,
+  ].filter(Boolean).flatMap((c) => wrap(c, 9, right - PAGE.margin));
+  if (incomplete) counts.push('Missing and damaged pieces are counted together: the record does not show which were shipped.');
+  counts.forEach((c, i) => doc.text(c, PAGE.margin, doc.y - 3 - i * 12, { size: i === counts.length - 1 && incomplete ? 8 : 9, gray: i === counts.length - 1 && incomplete ? 0.35 : 0 }));
+  doc.y -= Math.max(30, counts.length * 12 + 12);
+
+  if (condition.notes.length) {
+    need(40);
+    block('Condition of goods', PAGE.margin, 300, { size: 8, bold: true, gray: 0.35 });
+    for (const n of condition.notes) block(`${aggregated ? '' : `Line ${n.line_no}, `}${n.description}: ${n.text}`, PAGE.margin, right - PAGE.margin);
+    doc.y -= 6;
+  }
 
   if (h.notes) {
     need(30);
@@ -347,8 +433,11 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   doc.footer((page, count) => {
     doc.text(`${draft ? 'DRAFT — NOT ISSUED  ·  ' : ''}${origin.footer}Invoice ${model.invoice_number || '(not assigned)'}${model.revision > 0 ? ` rev ${model.revision}` : ''}`, PAGE.margin, 34, { size: 8, gray: 0.35 });
     doc.text(`Page ${page} of ${count}`, right, 34, { size: 8, gray: 0.35, align: 'right' });
+    if (labels) doc.text(labels.map((l) => l.headline).join('  ·  '), PAGE.margin, 22, { size: 8, bold: true });
   });
+  for (const ch of unprintable([model.invoice_number])) doc.missing.add(ch); // also the document title
+  if (!draft && doc.missing.size) throw new UnprintableTextError([...doc.missing]);
   return doc.build(`Commercial Invoice ${model.invoice_number || 'draft'}`);
 }
 
-module.exports = { renderInvoicePdf, unprintable, wrap, widthOf };
+module.exports = { renderInvoicePdf, unprintable, codePoint, UnprintableTextError, wrap, widthOf };

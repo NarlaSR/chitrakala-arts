@@ -33,7 +33,8 @@
         "server/tests/gate3g_final_remediation.test.js",
         "server/tests/gate3i_first_shipment_report.test.js",
         "server/tests/cicd03_deployment_endpoints.test.js",
-        "server/tests/arch_inv11_invoicing.test.js"
+        "server/tests/arch_inv11_invoicing.test.js",
+        "server/tests/arch_inv11_corrections.test.js"
       ]
     },
     "dbExcluded": {
@@ -53,7 +54,8 @@
       "src/__tests__/gate3eAdminAvailability.test.js",
       "src/__tests__/gate3fPhysicalInventoryScreen.test.js",
       "src/__tests__/gate3hFinalRemediation.test.js",
-      "src/__tests__/archInv11Invoicing.test.js"
+      "src/__tests__/archInv11Invoicing.test.js",
+      "src/__tests__/archInv11Corrections.test.js"
     ]
   },
   "browser": {
@@ -70,6 +72,7 @@
         "e2e/tests/p0_b1_historical_arrival.test.js",
         "e2e/tests/c_orders.test.js",
         "e2e/tests/inv11_invoicing.test.js",
+        "e2e/tests/inv11_corrections.test.js",
         "e2e/tests/z_login_limit.test.js"
       ]
     },

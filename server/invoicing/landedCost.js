@@ -29,10 +29,15 @@ function engineLines(lines) {
   }));
 }
 
-// What the admin confirmed when verifying the physical pieces: every line, its quantity and its pieces per set.
-// Any later change to the manifest or to a piece count makes the stored basis differ, so the verification lapses.
+// What the admin confirmed when verifying the physical pieces: every line, its quantity, its pieces per set and, when any
+// are recorded, its incomplete sets and missing or damaged pieces and, when inventory recorded damage after arrival but before
+// the unit was first made available (B5), the latest such damage record. Any later change makes the stored basis differ, so
+// the verification lapses and has to be given again. Lines with nothing of this keep the earlier form, so their stored
+// verification stays valid. Damage recorded later, in storage, is not part of the basis: it says nothing about the shipment.
 const componentsBasis = (lines) => [...lines].sort((a, b) => a.shipment_item_id - b.shipment_item_id)
-  .map((l) => `${l.shipment_item_id}:${l.quantity}:${l.components_per_set || ''}`).join(',');
+  .map((l) => `${l.shipment_item_id}:${l.quantity}:${l.components_per_set || ''}`
+    + (l.incomplete_sets > 0 || l.missing_components > 0 ? `:${l.incomplete_sets || 0}:${l.missing_components || 0}` : '')
+    + (l.receipt_damage_units > 0 ? `:r${l.receipt_damage_units}-${l.receipt_damage_marker || 0}` : '')).join(',');
 
 // The four quantities of a shipment, kept apart (never equated or overwritten).
 function quantityFacts(lines, costing) {
@@ -41,6 +46,12 @@ function quantityFacts(lines, costing) {
   return {
     saleable_sets: lines.reduce((a, l) => a + l.quantity, 0),
     incomplete_sets: lines.reduce((a, l) => a + (l.incomplete_sets || 0), 0),
+    missing_components: lines.reduce((a, l) => a + (l.missing_components || 0), 0),
+    // What inventory says today (information only: storage damage after arrival says nothing about the shipment) ...
+    damaged_units: lines.reduce((a, l) => a + (l.damaged_units || 0), 0),
+    // ... and the units damaged after arrival and before they were first made available: the condition they were shipped in
+    // is not established by inventory records and has to be verified explicitly.
+    receipt_damage_units: lines.reduce((a, l) => a + (l.receipt_damage_units || 0), 0),
     components: recorded ? components : null,
     components_recorded_so_far: components,
     components_recorded: recorded,
@@ -49,6 +60,24 @@ function quantityFacts(lines, costing) {
     components_verified_at: costing.components_verified_at || null,
     declared_merchandise_quantity: costing.declared_merchandise_quantity || null,
     package_count: costing.package_count || null,
+  };
+}
+
+// Complete, incomplete-or-damaged and not-verified sets of a shipment: three different states that add up to its sets.
+// A set counts as complete only when the piece counts are verified and the packing record does not say it is incomplete
+// or damaged. The current inventory status is not proof of the condition at shipment (B5).
+function setCondition(lines, costing) {
+  const q = quantityFacts(lines, costing);
+  const affected = Math.min(q.saleable_sets, q.incomplete_sets);
+  return {
+    verified: q.components_verified,
+    sets: q.saleable_sets,
+    complete: q.components_verified ? q.saleable_sets - affected : 0,
+    incomplete_or_damaged: affected,
+    not_verified: q.components_verified ? 0 : q.saleable_sets - affected,
+    damaged_in_inventory: q.damaged_units,
+    damaged_at_receipt: q.receipt_damage_units,
+    pieces_missing_or_damaged: q.missing_components,
   };
 }
 
@@ -181,6 +210,9 @@ function computeLandedCost({ lines, costing, expenses }) {
     warn('DECLARED_QUANTITY_DIFFERS', `Documentation exception: the shipment documents declare ${q.declared_merchandise_quantity} merchandise pieces; the ${q.components_verified ? 'verified' : 'recorded'} physical pieces are ${q.components}. This is not treated as missing inventory; record the explanation for review.`);
   }
   if (lines.some((l) => l.incomplete_sets > 0 || l.missing_components > 0)) warn('INCOMPLETE_SETS', 'Incomplete or damaged sets are recorded. They are not complete saleable artworks, and no cost per set is shown for their lines until resolved.');
+  if (q.receipt_damage_units > 0 && !q.components_verified) {
+    warn('RECEIPT_DAMAGE_UNVERIFIED', `Inventory recorded ${q.receipt_damage_units} unit(s) damaged after arrival, before they were made available. That does not show their condition when shipped: check the packing record and confirm it again.`);
+  }
 
   let usdTotal = 0; let usdMissing = false;
   const out = lines.map((l) => {
@@ -223,12 +255,14 @@ function computeLandedCost({ lines, costing, expenses }) {
     financial: unique.some((w) => financialBlocking.has(w.code)) ? 'INCOMPLETE' : 'RECONCILED',
     quantities: !q.components_recorded || !q.components_verified ? 'INCOMPLETE'
       : q.declared_merchandise_quantity && q.declared_merchandise_quantity !== q.components ? 'EXCEPTION' : 'RECONCILED',
-    sets: q.incomplete_sets > 0 || lines.some((l) => l.missing_components > 0) ? 'INCOMPLETE' : 'COMPLETE',
+    // Blank or unverified piece counts are "not verified", never "complete".
+    sets: q.incomplete_sets > 0 || q.missing_components > 0 ? 'INCOMPLETE' : q.components_verified ? 'COMPLETE' : 'NOT_VERIFIED',
   };
   const reconciled = statuses.financial === 'RECONCILED' && statuses.quantities === 'RECONCILED' && statuses.sets === 'COMPLETE';
   return {
     lines: out,
     quantities: q,
+    set_condition: setCondition(lines, costing),
     statuses,
     totals: {
       purchase: money(totals.purchase), freight: money(totals.freight), other: money(totals.other), landed: money(shipmentTotal),
@@ -240,4 +274,4 @@ function computeLandedCost({ lines, costing, expenses }) {
   };
 }
 
-module.exports = { computeLandedCost, engineLines, expenseStatus, componentsBasis, quantityFacts, ALLOCATABLE };
+module.exports = { computeLandedCost, engineLines, expenseStatus, componentsBasis, quantityFacts, setCondition, ALLOCATABLE };

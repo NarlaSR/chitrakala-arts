@@ -2687,7 +2687,7 @@ app.patch('/api/admin/shipments/:id', authenticateToken, async (req, res) => {
     if (!shipment) return res.status(404).json({ error: 'Shipment not found' });
     res.json({ ...shipment, allowed_next_statuses: allowedNextShipmentStatuses(shipment.status) });
   } catch (error) {
-    if (error.code === 'SHIPMENT_STATE_CHANGED' || error.code === 'SHIPMENT_UNITS_PROGRESSED') {
+    if (error.code === 'SHIPMENT_STATE_CHANGED' || error.code === 'SHIPMENT_UNITS_PROGRESSED' || error.code === 'MANIFEST_LOCKED_BY_CUSTOMS_INVOICE') {
       return res.status(409).json({ error: error.message, code: error.code });
     }
     if (error.code === '23505') {
@@ -2774,6 +2774,9 @@ app.delete('/api/admin/shipments/:id/items/:item_id', authenticateToken, async (
     if (!result) return res.status(404).json({ error: 'Shipment item not found' });
     res.json({ success: true });
   } catch (error) {
+    if (error.isShipmentItemValidation) {
+      return res.status(error.httpStatus).json({ error: error.message, code: error.code });
+    }
     console.error('Error removing shipment item:', error);
     res.status(500).json({ error: 'Failed to remove shipment item' });
   }

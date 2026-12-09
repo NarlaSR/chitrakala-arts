@@ -102,6 +102,22 @@
         "DROP TABLE x11"
       ],
       "note": "ARCH-INV-11 rollback: drops only the objects that migration created, so all invoices, documents, expenses and allocations recorded since would be lost. Only after an explicit rollback decision and a verified backup. CI runs it only on disposable databases."
+    },
+    {
+      "file": "server/dbMigration/migrate_arch_inv11_draft_void.sql",
+      "sha256": "76886fcb4a87ea02290c7f8b0a1c75826203fdfc14da6f3ff716264eb374f44a",
+      "operations": [
+        "DROP CONSTRAINT x2"
+      ],
+      "note": "ARCH-INV-11 correction D3 (proposed; the owner reviews it in the pull request). Replaces ck_si_customs_needs_supplier and ck_si_supplier_authorization, in one transaction, with looser forms that also exempt a VOID row that was never issued (issued_at IS NULL). No row or column is touched; issued, superseded and voided-after-issue invoices stay bound as before."
+    },
+    {
+      "file": "server/dbMigration/rollback_arch_inv11_draft_void.sql",
+      "sha256": "fc08aa5976972f6332cd500b040cfc25ed3b21592f8d1efd06d88fd60606d628",
+      "operations": [
+        "DROP CONSTRAINT x2"
+      ],
+      "note": "ARCH-INV-11 correction D3 rollback: restores the two original checks. Deletes and changes no data; it refuses, changing nothing, while any voided draft depends on the looser checks."
     }
   ]
 }

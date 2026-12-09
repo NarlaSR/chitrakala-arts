@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { invoicingAPI } from '../../services/api';
 import { money, trimDecimals, dateTime, useAction } from './invoicingUtils';
-import { Field, Notices, Table } from './shared';
+import { Field, Notices, SetCondition, Table, UnsavedNote } from './shared';
+import { useRecordForm } from './unsaved';
 
 const unitsText = (units) => Object.entries(units || {}).map(([s, n]) => `${n} ${s.toLowerCase().replace(/_/g, ' ')}`).join(', ') || '—';
 const lineName = (l) => `${l.title}${l.size_label ? ` (${l.size_label})` : ''}`;
@@ -33,19 +34,30 @@ const settingsForm = (costing) => trimDecimals(costing, 'purchase_inr_per_usd', 
 
 const SettingsForm = ({ shipmentId, costing, allRecorded, refresh }) => {
   const action = useAction();
-  const [form, setForm] = useState(() => settingsForm(costing));
-  useEffect(() => setForm(settingsForm(costing)), [costing]);
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const { form, dirty, edit, adjust, saved, discard } = useRecordForm(costing, settingsForm);
+  const [recheck, setRecheck] = useState(false);
+  const set = (k) => (e) => edit({ [k]: e.target.value });
+  // A tick made (or carried over) before the lines changed does not cover them: it is cleared and must be given again.
+  const linesChanged = form.components_basis !== costing.components_basis;
+  useEffect(() => {
+    if (!linesChanged) return;
+    if (form.components_verified) setRecheck(true);
+    adjust({ components_verified: false, components_basis: costing.components_basis });
+  }, [linesChanged, form.components_verified, costing.components_basis, adjust]);
   const submit = async (e) => {
     e.preventDefault();
     const body = { ...form, gross_weight_unit: form.gross_weight ? form.gross_weight_unit || 'kg' : null };
     const done = await action.run(() => invoicingAPI.saveCostingSettings(shipmentId, body), 'Shipment settings saved.');
-    if (done) refresh();
+    if (!done) return;
+    saved(form, { version: done.version });
+    setRecheck(false);
+    refresh();
   };
   return (
     <form className="sinv-box" onSubmit={submit} data-testid="sinv-settings-form">
       <h4 className="sinv-subtitle">Shipment costs and documents</h4>
       <Notices action={action} />
+      <UnsavedNote dirty={dirty} changedElsewhere={dirty && form.version !== costing.version} onDiscard={() => { discard(); setRecheck(false); }} />
       <div className="sinv-grid">
         <Field label="Purchase costs are in">
           <select className="asd-select" value={form.purchase_currency} onChange={set('purchase_currency')}>
@@ -80,10 +92,11 @@ const SettingsForm = ({ shipmentId, costing, allRecorded, refresh }) => {
       </div>
       <label className="sinv-ack">
         <input type="checkbox" checked={!!form.components_verified} disabled={!allRecorded}
-          onChange={(e) => setForm((f) => ({ ...f, components_verified: e.target.checked }))} />
+          onChange={(e) => { setRecheck(false); edit({ components_verified: e.target.checked }); }} />
         <span>
-          I have checked the physical pieces of every line against the packing list.
-          {!allRecorded && <span className="sinv-muted">Record the pieces of every line first.</span>}
+          I have checked the pieces of every line, and anything missing or damaged, against the packing list. Where inventory shows damage after arrival, this is my statement of the condition when shipped.
+          {!allRecorded && <span className="sinv-muted">Record the pieces of every line first. Until then the sets are not verified.</span>}
+          {recheck && <span className="sinv-muted sinv-missing">The lines changed: check them again before confirming.</span>}
           {costing.components_verified && costing.components_verified_by && (
             <span className="sinv-muted">Confirmed by {costing.components_verified_by}, {dateTime(costing.components_verified_at)}.</span>
           )}
@@ -94,22 +107,26 @@ const SettingsForm = ({ shipmentId, costing, allRecorded, refresh }) => {
   );
 };
 
+const lineForm = (line) => trimDecimals(line, 'packed_weight');
+
 const LineForm = ({ shipmentId, line, currency, refresh }) => {
   const action = useAction();
-  const [form, setForm] = useState(() => trimDecimals(line, 'packed_weight'));
-  useEffect(() => setForm(trimDecimals(line, 'packed_weight')), [line]);
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const { form, dirty, edit, saved, discard } = useRecordForm(line, lineForm);
+  const set = (k) => (e) => edit({ [k]: e.target.value });
   const pieces = Number(form.components_per_set) > 0 ? Number(form.components_per_set) * line.quantity : null;
   const submit = async (e) => {
     e.preventDefault();
     const body = { ...form, weight_unit: form.packed_weight ? form.weight_unit || 'kg' : null };
     const done = await action.run(() => invoicingAPI.saveLine(shipmentId, line.shipment_item_id, body), 'Saved.');
-    if (done) refresh();
+    if (!done) return;
+    saved(form, { version: done.version });
+    refresh();
   };
   return (
     <form className="sinv-box" onSubmit={submit} data-testid="sinv-line-form">
       <h4 className="sinv-subtitle">{lineName(line)} <span className="sinv-muted">{line.sku || ''} · {line.quantity} saleable artwork(s)/set(s)</span></h4>
       <Notices action={action} />
+      <UnsavedNote dirty={dirty} changedElsewhere={dirty && form.version !== line.version} onDiscard={discard} />
       <div className="sinv-grid">
         <Field label="Physical pieces per artwork / set" hint={pieces ? `Total pieces on this line: ${pieces}` : 'Enter 1 for a single-piece artwork.'}>
           <input className="asd-input" inputMode="numeric" value={form.components_per_set ?? ''} onChange={set('components_per_set')} />
@@ -133,7 +150,7 @@ const LineForm = ({ shipmentId, line, currency, refresh }) => {
         <Field label="Incomplete or damaged sets" hint="They are not complete saleable artworks.">
           <input className="asd-input" inputMode="numeric" value={form.incomplete_sets ?? 0} onChange={set('incomplete_sets')} />
         </Field>
-        <Field label="Missing or damaged pieces">
+        <Field label="Missing or damaged pieces" hint="Counted together, because the record cannot yet show which were shipped. A customs invoice is not possible while this is above 0.">
           <input className="asd-input" inputMode="numeric" value={form.missing_components ?? 0} onChange={set('missing_components')} />
         </Field>
         <Field label="What is incomplete or damaged" wide>
@@ -158,6 +175,7 @@ export function SetsSection({ shipmentId, view, refresh }) {
         {' · '}Shipping packages: <strong>{q.package_count ?? 'not entered'}</strong>
         {q.incomplete_sets ? <> · Incomplete sets: <strong>{q.incomplete_sets}</strong></> : null}
       </p>
+      <SetCondition condition={view.summary.set_condition} />
       <p className="sinv-note">These four numbers are kept apart and never copied into one another. Saving here records cost, packing and document information only. It does not change the shipment or inventory.</p>
       <SettingsForm shipmentId={shipmentId} costing={view.costing} allRecorded={q.components_recorded} refresh={refresh} />
       {view.lines.map((l) => (

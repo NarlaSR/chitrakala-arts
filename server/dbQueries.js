@@ -3,6 +3,7 @@ const { calculateUsdPrice, calculateLegacyUsdPrice } = require('./priceUtils');
 const { classifyAvailability } = require('./inventoryAvailability');
 const { normalizeSizesArray, labelKey } = require('./artworkSizes');
 const { toDateOnly: dateOnly } = require('./shipmentDates');
+const manifestLock = require('./invoicing/manifestLock');
 
 // ─── Schema capability detection (migrate_arch_inv10_customer_pricing.sql) ───────────────────────
 // The customer-pricing migration is additive and may be applied before or after the code is deployed, so the
@@ -1720,6 +1721,10 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
             delivered_date, cancellation_reason, shipped_date_unknown } = fields;
     let notes = fields.notes;
 
+    // ARCH-INV-11: a shipment with an issued customs invoice is not cancelled under it. The shipment lock is taken first
+    // (as everywhere else); void the customs invoice first, which keeps its number and PDF in the history.
+    if (status === 'CANCELLED' && currentStatus !== 'CANCELLED') await assertManifestOpen(client, id, 'cancelling the shipment');
+
     // Lock the shipment row and re-check its status inside the transaction: the route validated the
     // transition against an earlier read, and a concurrent change must never be overwritten.
     const locked = await client.query('SELECT status, notes, shipped_date, delivered_date FROM shipments WHERE id = $1 FOR UPDATE', [id]);
@@ -1882,6 +1887,14 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
 
 // ─── ARCH-INV-10 CP1: shipment item artwork/size integrity ───────────────────
 
+// ARCH-INV-11 B6: while a customs invoice is issued for the shipment, its manifest is protected (see invoicing/manifestLock.js).
+// Runs in the caller's transaction, after taking the shipment lock that invoice issuing also takes.
+async function assertManifestOpen(client, shipmentId, change) {
+  await manifestLock.lockShipment(client, shipmentId);
+  const invoice = await manifestLock.issuedCustomsInvoice(client, shipmentId);
+  if (invoice) throw shipmentItemError('MANIFEST_LOCKED_BY_CUSTOMS_INVOICE', manifestLock.lockedMessage(invoice, change), 409);
+}
+
 // Builds a validation error the route layer maps to an HTTP response.
 function shipmentItemError(code, message, httpStatus = 400) {
   const err = new Error(message);
@@ -1977,6 +1990,7 @@ async function addShipmentItemAdmin(shipmentId, { artwork_id, artwork_size_id, q
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await assertManifestOpen(client, shipmentId, 'adding an item');
 
     // Authoritative artwork/size integrity check — throws before any row is written.
     await _validateShipmentItemTarget(client, artwork_id, artwork_size_id ?? null, true);
@@ -2024,6 +2038,7 @@ async function removeShipmentItemAdmin(shipmentId, itemId) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await assertManifestOpen(client, shipmentId, 'removing an item');
 
     const itemResult = await client.query(
       'SELECT * FROM shipment_items WHERE id = $1 AND shipment_id = $2',
