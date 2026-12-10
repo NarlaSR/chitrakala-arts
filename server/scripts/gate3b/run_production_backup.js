@@ -47,17 +47,8 @@ const run = (exe, a, env, extra = {}) => spawnSync(path.join(PG, exe), a, { env,
 const first = (r) => String(r.stderr || r.stdout || '').split('\n').find((l) => l.trim()) || '(no output)';
 const sha256 = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 
-// the whole baseline, as read-only SELECTs
-const body = (file) => fs.readFileSync(path.join(__dirname, file), 'utf8').split('\n').filter((l) => !/^\s*--/.test(l) && !/^\s*\\echo/.test(l) && !/^\s*(BEGIN READ ONLY|ROLLBACK);\s*$/i.test(l)).join('\n').trim().replace(/;\s*$/, '');
-const EXTRA = {
-  categories: "select count(*)::int n, md5(coalesce(string_agg(to_jsonb(x)::text, E'\\n' order by to_jsonb(x)::text), '')) h from categories x",
-  settings: "select count(*)::int n, md5(coalesce(string_agg((to_jsonb(x) - 'logo_data')::text || coalesce(md5(to_jsonb(x)->>'logo_data'), ''), E'\\n' order by (to_jsonb(x) - 'logo_data')::text), '')) h from settings x",
-  app_settings: "select count(*)::int n, md5(coalesce(string_agg(to_jsonb(x)::text, E'\\n' order by to_jsonb(x)::text), '')) h from app_settings x",
-  users: "select count(*)::int n, md5(coalesce(string_agg(to_jsonb(x)::text, E'\\n' order by to_jsonb(x)::text), '')) h from users x",
-  image_storage_references: "select count(*) filter (where image_data is not null) stored_in_database, count(*) filter (where image like '/api/images/%') api_path, count(*) filter (where image like 'http%') absolute_url, count(*) filter (where image like '%/uploads/%') filesystem_uploads_path, count(*) filter (where image is null or image = '') empty from artworks",
-  sequences: "select sequencename, last_value from pg_sequences where schemaname = 'public' order by 1",
-  identity_corroboration: "select (select story_image from about where id = 1) like '%chitrakalaarts-production%' as about_image_is_production_host, (select count(*) from shipments where reference_number like 'STAG-%')::int as staging_test_shipments, (select count(*) from order_requests)::int as order_requests, (select count(*) from artworks)::int as artworks",
-};
+// the whole baseline, as read-only SELECTs (shared with the release runner so that capture and comparison cannot drift)
+const { body, EXTRA } = require('./productionBaselineQueries');
 async function baseline(c) {
   const out = {};
   out.server_version = (await c.query('show server_version')).rows[0].server_version;
@@ -128,10 +119,13 @@ async function baseline(c) {
   const sd = spawnSync(process.execPath, [path.join(__dirname, 'schema_diff.js'), '--production', ps, '--staging', bs, '--local', bs], { encoding: 'utf8' });
   const sumLine = (sd.stdout || '').split('\n').find((l) => l.startsWith('identical=')) || '';
   const kv = Object.fromEntries(sumLine.split(' ').filter(Boolean).map((x) => x.split('=')));
-  if (!sumLine || Number(kv.expected) || Number(kv.drift) || Number(kv.localOnly)) diffs.push(`schema differs (${sumLine})`);
+  // The restore may run on a newer PostgreSQL major than production (a restore re-prints ARRAY-based CHECK text). The schema is therefore compared with the
+  // repository's version-tolerant comparison (every object, column, constraint, index, trigger, function and sequence; only that formatting is ignored).
+  const tol = require(path.join(SERVER, '..', '.github', 'ci', 'db', 'schema-snapshot.cjs')).compare(base.schema, rb.schema);
+  if (!sumLine || Number(kv.localOnly) || Number(kv.expected) || tol.onlyInA.length || tol.onlyInB.length || tol.changed.length) diffs.push(`schema differs (${sumLine}; version-tolerant: ${tol.onlyInA.length} missing, ${tol.onlyInB.length} extra, ${tol.changed.length} changed)`);
   fs.rmSync(bs, { force: true }); fs.rmSync(ps, { force: true });
   const results = { stamp, backup: path.basename(dump), sha256: sum, bytes: size, archiveEntries: entries, tableDataEntries: dataEntries, pgDumpWarnings: warnings, serverVersion: id.v, clientVersion: clientVer,
-    counts: base.counts, fingerprint: base.fingerprint, imageStorage: JSON.parse(base.image_storage_references), schemaObjectsCompared: sumLine, restoreDifferences: diffs, verdict: diffs.length ? 'FAIL' : 'PASS' };
+    counts: base.counts, fingerprint: base.fingerprint, imageStorage: JSON.parse(base.image_storage_references), schemaObjectsCompared: sumLine, schemaVersionTolerant: { missing: tol.onlyInA.length, extra: tol.onlyInB.length, changed: tol.changed.length }, restoreDifferences: diffs, verdict: diffs.length ? 'FAIL' : 'PASS' };
   fs.writeFileSync(path.join(OUT, `production_backup_${stamp}_results.json`), JSON.stringify(results, null, 1));
   if (diffs.length) stop('RESTORE VERIFICATION FAILED: ' + diffs.join(' | ') + ' (scratch database kept for inspection).');
   admin(`DROP DATABASE IF EXISTS ${SCRATCH}`);
