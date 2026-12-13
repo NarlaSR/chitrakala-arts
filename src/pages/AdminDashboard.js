@@ -311,7 +311,7 @@ const AdminDashboard = () => {
         loadArtworks();
       } catch (error) {
         console.error('Failed to delete artwork:', error);
-        alert('Failed to delete artwork');
+        alert(error.response?.data?.error || 'Failed to delete artwork');
       }
     }
   };

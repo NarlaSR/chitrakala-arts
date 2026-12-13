@@ -103,7 +103,7 @@ describe('P0 made-to-order inquiry and legacy compatibility', () => {
     // legacy: minimal pre-migration style rows inserted directly
     const [legacy] = await q(`INSERT INTO order_requests (customer_name, customer_email, status) VALUES ('E2E Legacy', 'legacy@example.invalid', 'CONFIRMED') RETURNING id`);
     await q(`INSERT INTO order_request_items (order_request_id, artwork_id, quantity, snapshot_title) VALUES ($1, 'G3R-04', 1, 'Legacy line without any snapshot')`, [legacy.id]);
-    // deleted artwork: a real order for an artwork that is then removed from the catalogue
+    // deleted artwork: records like this exist from before ARCH-POS-01, when an artwork named on an order could be deleted
     const art = (await api('POST', '/api/artworks', { title: 'E2E to be deleted', category: 'dot-mandala', description: 'Synthetic artwork that will be deleted', status: 'IN_STOCK', price: '2000', sizes: [{ size: 'Small', price: '2000' }, { size: 'Large', price: '3000' }] }, token)).body;
     await api('PUT', `/api/artworks/${art.id}`, { show_on_website: true, override_no_inventory: 'true' }, token);
     const small = (await q('SELECT id FROM artwork_sizes WHERE artwork_id = $1 AND size_label = $2', [art.id, 'Small']))[0];
@@ -114,7 +114,8 @@ describe('P0 made-to-order inquiry and legacy compatibility', () => {
     await api('PATCH', `/api/admin/order-requests/${deletedOrder}/status`, { status: 'CONFIRMED' }, token);
     await q('DELETE FROM physical_inventory WHERE artwork_id = $1', [art.id]);                // an artwork with units cannot be deleted
     const del = await api('DELETE', `/api/artworks/${art.id}`, undefined, token);
-    assert.ok([200, 204].includes(del.status), `artwork deleted: ${del.status}`);
+    assert.deepEqual([del.status, del.body.code], [409, 'ARTWORK_HAS_HISTORY'], 'the application no longer deletes it');
+    await q('DELETE FROM artworks WHERE id = $1', [art.id]);                                  // recreate the legacy state
     const [orphan] = await q('SELECT artwork_id, artwork_size_id, snapshot_title, snapshot_size_label FROM order_request_items WHERE order_request_id = $1', [deletedOrder]);
     assert.equal(orphan.artwork_id, null); assert.equal(orphan.artwork_size_id, null);
     assert.ok(orphan.snapshot_title && orphan.snapshot_size_label === 'Small', 'the snapshot still says what was requested');

@@ -492,8 +492,48 @@ async function updateArtworkSku(id, sku) {
   return result.rows[0] || null;
 }
 
+// ARCH-POS-01 (POS-1): an artwork that appears in any business record is never deleted. Deleting it would blank the
+// artwork on website requests (ON DELETE SET NULL) and break inventory, shipment and invoice history.
+const ARTWORK_HISTORY = [
+  ['physical_inventory', 'inventory unit'],
+  ['shipment_items', 'shipment line'],
+  ['order_request_items', 'website request line'],
+  ['inventory_movements', 'inventory movement'],
+  ['shipment_invoice_lines', 'supplier invoice line'],
+  ['expense_allocation_lines', 'cost allocation line'],
+];
+
 async function deleteArtwork(id) {
-  await pool.query('DELETE FROM artworks WHERE id = $1', [id]);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Blocks a concurrent insert that references this artwork until the decision is made.
+    await client.query('SELECT id FROM artworks WHERE id = $1 FOR UPDATE', [id]);
+    const history = [];
+    for (const [table, label] of ARTWORK_HISTORY) {
+      // Some of these tables do not exist before their migration has been applied.
+      const exists = await client.query('SELECT to_regclass($1) IS NOT NULL AS present', [`public.${table}`]);
+      if (!exists.rows[0].present) continue;
+      const used = await client.query(`SELECT COUNT(*)::int AS n FROM ${table} WHERE artwork_id = $1`, [id]);
+      if (used.rows[0].n > 0) history.push({ record: label, count: used.rows[0].n });
+    }
+    if (history.length) {
+      const listed = history.map((h) => `${h.count} ${h.record}${h.count === 1 ? '' : 's'}`).join(', ');
+      const err = new Error(
+        `This artwork has history (${listed}) and cannot be deleted. Turn off "Show on Website" to hide it instead.`
+      );
+      err.code = 'ARTWORK_HAS_HISTORY';
+      err.history = history;
+      throw err;
+    }
+    await client.query('DELETE FROM artworks WHERE id = $1', [id]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 // ── Inventory import helpers ──────────────────────────────────────────────────

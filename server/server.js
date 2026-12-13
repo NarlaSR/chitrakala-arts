@@ -25,6 +25,8 @@ const { maybeGenerateSku } = require('./skuUtils');
 const { classifyPublicAvailability } = require('./publicAvailability');
 const { normalizeCountryCode, computeUnitQuote, lineTotal, requestQuote } = require('./quotePricing');
 const { registerInvoicingRoutes } = require('./invoicing/routes');
+const { createAccessControl, isActiveRole } = require('./accessControl');
+const { isAllowedOrigin } = require('./corsPolicy');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -39,6 +41,12 @@ if (JWT_SECRET === 'your-secret-key-change-in-production') {
     process.exit(1);
   }
 }
+
+// Access control (see accessControl.js). `authenticateToken` is OWNER ONLY, so every route that uses it is closed to
+// staff. A route staff may use must say so by using `authenticateAccount`.
+const { requireOwner: authenticateToken, requireAccount: authenticateAccount } = createAccessControl({
+  jwt, secret: JWT_SECRET, findUser: (username) => db.getUserByUsername(username),
+});
 
 // Check if using database or JSON files
 const USE_DATABASE = !!process.env.DATABASE_URL;
@@ -66,37 +74,13 @@ async function getMaintenanceMode() {
 // Trust Railway proxy to get correct IP addresses for rate limiting
 app.set('trust proxy', 1);
 
-// CORS configuration - restrict to your domains
-const allowedOrigins = [
-  'http://localhost:3000',
-  'http://localhost:3001',
-  'http://localhost:5000',
-  'https://chitrakalaarts-production.up.railway.app',
-  'https://www.chitrakala-arts.com', // Add your actual domain
-  'https://chitrakala-arts.vercel.app', // Add your actual Vercel frontend URL
-  'https://chitrakala-arts-bkclleiho-sanjays-projects-7230cec0.vercel.app', // Added preview Vercel URL
-  'https://chitrakala-arts-git-cka-6-mult-516191-sanjays-projects-7230cec0.vercel.app', // Added new preview Vercel URL
-  'https://chitrakala-arts-a1o06fflo-sanjays-projects-7230cec0.vercel.app', // Added another preview Vercel URL
-  'https://chitrakala-arts-git-wishlist-feature-sanjays-projects-7230cec0.vercel.app', // Added wishlist feature preview Vercel URL
-  process.env.FRONTEND_URL,
-  'http://localhost:3001' // Ensure local dev frontend is allowed
-].filter(Boolean);
-
+// CORS: which origins may call the API, per environment (see corsPolicy.js)
 app.use(cors({
   origin: function (origin, callback) {
-    // Debug log for CORS
-    console.log('CORS request origin:', origin);
-    // Allow requests with no origin (mobile apps, Postman, etc.)
-    if (!origin) return callback(null, true);
-    // Allow all Vercel preview deployments for this project
-    if (origin.endsWith('-sanjays-projects-7230cec0.vercel.app')) {
-      return callback(null, true);
-    }
-    if (allowedOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error('Not allowed by CORS'));
-    }
+    if (isAllowedOrigin(origin)) return callback(null, true);
+    const refused = new Error('Not allowed by CORS');
+    refused.status = 403;
+    return callback(refused);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -458,24 +442,6 @@ const compressImage = async (inputBuffer) => {
   }
 };
 
-// Middleware to verify JWT token
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-
-  if (!token) {
-    return res.status(401).json({ error: 'Access token required' });
-  }
-
-  jwt.verify(token, JWT_SECRET, (err, user) => {
-    if (err) {
-      return res.status(403).json({ error: 'Invalid or expired token' });
-    }
-    req.user = user;
-    next();
-  });
-}
-
 // Auth Routes
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
   try {
@@ -496,7 +462,8 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
     }
 
     const validPassword = await bcrypt.compare(password, user.password);
-    if (!validPassword) {
+    // Only the owner and active staff can sign in.
+    if (!validPassword || !isActiveRole(user.role)) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
@@ -520,7 +487,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
   }
 });
 
-app.get('/api/auth/verify', authenticateToken, (req, res) => {
+app.get('/api/auth/verify', authenticateAccount, (req, res) => {
   res.json({ valid: true, user: req.user });
 });
 
@@ -1004,6 +971,9 @@ app.delete('/api/artworks/:id', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'Artwork not found' });
     }
 
+    // Refused (409) when the artwork is part of any record; nothing, the image included, is touched then.
+    await db.deleteArtwork(req.params.id);
+
     // Delete associated image file
     if (artwork.image) {
       const imageUrl = artwork.image;
@@ -1022,9 +992,11 @@ app.delete('/api/artworks/:id', authenticateToken, async (req, res) => {
       }
     }
 
-    await db.deleteArtwork(req.params.id);
     res.json({ message: 'Artwork deleted successfully' });
   } catch (error) {
+    if (error.code === 'ARTWORK_HAS_HISTORY') {
+      return res.status(409).json({ error: error.message, code: error.code, history: error.history });
+    }
     console.error('Error deleting artwork:', error);
     res.status(500).json({ error: 'Failed to delete artwork' });
   }

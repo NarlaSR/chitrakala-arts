@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext';
 import { peekSessionExpired, consumeSessionExpired, SESSION_EXPIRED_MESSAGE } from '../utils/sessionExpiry';
 import '../styles/AdminLogin.css';
 
+const NO_ADMIN_ACCESS = 'This account does not have access to administration. Sales screens are not available yet.';
+
 const AdminLogin = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -12,7 +14,7 @@ const AdminLogin = () => {
   // being cleared (client redirect, then a full reload), so it is cleared when the admin signs in again.
   const [error, setError] = useState(() => (peekSessionExpired() ? SESSION_EXPIRED_MESSAGE : ''));
   const [loading, setLoading] = useState(false);
-  const { login } = useAuth();
+  const { login, logout } = useAuth();
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
@@ -22,9 +24,13 @@ const AdminLogin = () => {
 
     const result = await login(username, password);
     
-    if (result.success) {
+    if (result.success && result.user?.role === 'admin') {
       consumeSessionExpired();
       navigate('/ckk-secure-admin/dashboard');
+    } else if (result.success) {
+      // A sales-staff account: there is no screen for it yet, and administration is the owner's.
+      logout();
+      setError(NO_ADMIN_ACCESS);
     } else {
       setError(result.error);
     }
