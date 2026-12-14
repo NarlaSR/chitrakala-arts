@@ -431,6 +431,10 @@ function createRepository(pool, db) {
       const s = await lockSale(c, id);
       if (s.status === 'COMPLETED') return view(c, id);
       if (s.status !== 'OPEN') refuse(409, 'NOT_OPEN', s.status === 'DRAFT' ? 'Hold the sale before completing it.' : `This sale is ${s.status}.`);
+      // A payment the owner has not yet decided on may be money in hand.
+      if (await first(c, "SELECT 1 FROM payment_approvals WHERE sale_id = $1 AND status = 'PENDING' LIMIT 1", [id])) {
+        refuse(409, 'APPROVAL_PENDING', 'A payment on this sale is waiting for the owner to decide. It cannot be completed yet.');
+      }
       const m = await money(c, id);
       if (m.verified - m.refunded !== toMinor(s.total)) {
         refuse(409, 'PAYMENT_INCOMPLETE', 'Verified payments must equal the total before the sale can be completed.',

@@ -504,6 +504,9 @@ BEGIN
   END IF;
 
   IF NEW.status = 'COMPLETED' AND OLD.status <> 'COMPLETED' THEN
+    IF EXISTS (SELECT 1 FROM payment_approvals WHERE sale_id = OLD.id AND status = 'PENDING') THEN
+      RAISE EXCEPTION 'POS01: a payment is waiting for the owner to decide' USING ERRCODE = '23514';
+    END IF;
     SELECT count(*) AS n,
            coalesce(sum(quantity * unit_price), 0) AS subtotal,
            coalesce(sum(discount_amount), 0) AS discount,

@@ -429,6 +429,39 @@ describe('POS-4: payments', () => {
     assert.equal(is(await approve({ record_excess_as_overpayment: true }), 201).money.owed_back, '107.00');
   });
 
+  it('a sale is not completed while a possible duplicate waits for the owner', async () => {
+    const ask = async (sale) => api('POST', `/api/sales/${sale.id}/payments`, body({ duplicate_evidence: 'synthetic: the customer may have paid twice' }));
+    const reject = (s) => owner('POST', `/api/admin/payments/duplicates/${s.pending_approvals[0].id}/reject`, { note: 'synthetic' });
+    const { unit, sale } = await unitSale();
+    await paid(sale);
+    const waiting = is(await ask(sale), 202);
+    for (const token of [staffToken, ownerToken]) is(await complete(sale, undefined, token), 409, 'APPROVAL_PENDING');
+    assert.deepEqual([(await read(sale)).status, await unitStatus(unit)], ['OPEN', 'RESERVED']);
+    await assert.rejects(q("UPDATE sales SET status = 'COMPLETED' WHERE id = $1", [sale.id]), /POS01: a payment is waiting/);
+    is(await reject(waiting), 200);
+    assert.equal(is(await complete(sale), 200).status, 'COMPLETED');
+
+    // Approved instead: the money is recorded as owed back, then the sale completes.
+    const other = await held();
+    await paid(other);
+    const second = is(await ask(other), 202);
+    is(await owner('POST', `/api/admin/payments/duplicates/${second.pending_approvals[0].id}/approve`, { note: 'synthetic', record_excess_as_overpayment: true }), 201);
+    assert.equal(is(await complete(other), 200).money.owed_back, '107.00');
+
+    // At the same moment: the request is either seen by completion, or made on the sale already completed.
+    for (let round = 0; round < 6; round++) {
+      const next_ = await held();
+      await paid(next_);
+      const calls = [() => complete(next_), () => ask(next_)];
+      if (round % 2) calls.reverse();
+      const answers = await Promise.all(calls.map((c) => c()));
+      const [done, asked] = round % 2 ? answers.reverse() : answers;
+      is(asked, 202);
+      if (done.status === 200) assert.equal(asked.body.status, 'COMPLETED', asked.text);
+      else { is(done, 409, 'APPROVAL_PENDING'); assert.equal(asked.body.status, 'OPEN'); }
+    }
+  });
+
   it('money never moves a piece: it stays set aside while payment is confirmed or uncertain', async () => {
     const { unit, sale } = await unitSale();
     const claim = last(await recorded(sale, { method: 'ZELLE' }));

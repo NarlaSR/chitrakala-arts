@@ -121,7 +121,7 @@
     },
     {
       "file": "server/dbMigration/migrate_arch_pos01_sales.sql",
-      "sha256": "abb05e7b7cf54af651fc3b72512e8a28ca290575da029f23195693afebdb8113",
+      "sha256": "44c154c6886fac4967a604ec09d220e115fd0f8ad51737bb8f292231d3f178e0",
       "operations": [
         "TRUNCATE x13"
       ],
