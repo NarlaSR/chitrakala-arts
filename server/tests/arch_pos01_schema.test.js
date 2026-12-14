@@ -28,7 +28,7 @@ const ROLLBACK = 'server/dbMigration/rollback_arch_pos01_sales.sql';
 const PROFILE = process.env.CHITRAKALA_SCHEMA_PROFILE;
 const EXPECTED = require(`../../.github/ci/db/expected-schema/${PROFILE}.json`);
 const POS_TABLES = ['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters',
-  'receipts', 'tax_filings', 'finance_entries', 'sales_audit'];
+  'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals'];
 const EXISTING = ['users', 'categories', 'pricing_settings', 'artworks', 'artwork_sizes', 'shipments', 'shipment_items',
   'physical_inventory', 'inventory_movements', 'order_requests', 'order_request_items'];
 const JWT = crypto.randomBytes(24).toString('hex');

@@ -2,7 +2,7 @@
 // ARCH-POS-01: strict reading of sale requests. The server derives everything it can (titles, list prices, tax rates);
 // only what a person decides is taken from the request.
 const V = require('../invoicing/validate');
-const { toMinor } = require('../invoicing/money');
+const { toMinor, fromMinor } = require('../invoicing/money');
 
 const { InvError, invalid, blank } = V;
 const LINE_TYPES = ['UNIT', 'MADE_TO_ORDER', 'CUSTOM', 'DELIVERY'];
@@ -138,4 +138,51 @@ function historicalSale(body) {
   };
 }
 
-module.exports = { newSale, cart, historicalSale, locationId, clientRequestId };
+// Money received, and money sent back. A reference is only asked for where the method has one.
+function moneyEntry(body) {
+  const id = clientRequestId(body.client_request_id);
+  if (id.length > 56) throw invalid('client_request_id must be at most 56 characters for a payment.', 'client_request_id');
+  const method = V.oneOf(body.method, 'Payment method', ['CASH', 'ZELLE', 'CHASE']);
+  return {
+    client_request_id: id,
+    method,
+    amountMinor: cents(body.amount, 'Amount', { required: true, positive: true }),
+    reference: method === 'CASH' ? null : V.text(body.reference, 'Reference', 100),
+    note: V.text(body.note, 'Note', 1000),
+  };
+}
+// cash_tendered is what the customer handed over when change was given back; amount is what was kept.
+function payment(body) {
+  const entry = moneyEntry(body);
+  const tendered = cents(body.cash_tendered, 'Cash handed over');
+  if (tendered !== null && entry.method !== 'CASH') throw invalid('Cash handed over is only for cash payments.', 'cash_tendered');
+  if (tendered !== null && tendered < entry.amountMinor) throw invalid('Cash handed over cannot be less than the amount kept.', 'cash_tendered');
+  const evidence = V.text(body.duplicate_evidence, 'Evidence', 1000);
+  if (evidence && evidence.length < 10) throw invalid('Say what shows this is a separate payment (at least 10 characters).', 'duplicate_evidence');
+  return {
+    ...entry,
+    changeMinor: tendered === null ? 0 : tendered - entry.amountMinor,
+    received_date: V.date(body.received_date, 'Date received'),
+    recordExcess: flag(body.record_excess_as_overpayment, 'record_excess_as_overpayment'),
+    evidence,
+  };
+}
+
+// The owner's answer on a possible duplicate.
+const decision = (body) => ({
+  note: V.text(body.note, 'Note', 1000, { required: true }),
+  recordExcess: flag(body.record_excess_as_overpayment, 'record_excess_as_overpayment'),
+});
+
+function fees(body) {
+  const fee = (value, label) => {
+    const cents_ = cents(value, label);
+    if (cents_ !== null && cents_ < 0) throw invalid(`${label} cannot be negative.`, label);
+    return cents_ === null ? null : fromMinor(cents_);
+  };
+  const out = { estimated: fee(body.fee_estimated, 'Estimated fee'), actual: fee(body.fee_actual, 'Actual fee') };
+  if (out.estimated === null && out.actual === null) throw invalid('Enter the estimated fee, the actual fee, or both.', 'fee_estimated');
+  return out;
+}
+
+module.exports = { newSale, cart, historicalSale, locationId, clientRequestId, payment, moneyReturned: moneyEntry, fees, decision };

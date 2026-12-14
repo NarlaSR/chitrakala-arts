@@ -218,13 +218,16 @@ CREATE TABLE IF NOT EXISTS payments (
   void_reason          VARCHAR(1000),
   refunds_payment_id   INTEGER REFERENCES payments(id),
   refund_tax_amount    NUMERIC(14,2),
-  fee_amount           NUMERIC(14,2) CHECK (fee_amount >= 0),
+  fee_amount           NUMERIC(14,2) CHECK (fee_amount >= 0),    -- the fee actually charged
+  fee_estimated        NUMERIC(14,2) CHECK (fee_estimated >= 0), -- from the owner's fee rates, or typed by the owner
+  change_given         NUMERIC(14,2) CHECK (change_given > 0),   -- cash handed back at once; never part of amount
+  CONSTRAINT ck_payments_change CHECK (change_given IS NULL OR (method = 'CASH' AND kind <> 'REFUND')),
   bank_transaction_id  INTEGER REFERENCES bank_transactions(id),
   note                 VARCHAR(1000),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by           VARCHAR(100) NOT NULL,
   CONSTRAINT uq_payments_client_request UNIQUE (client_request_id),
-  CONSTRAINT ck_payments_not_nan CHECK ('NaN'::numeric NOT IN (amount, refund_tax_amount, fee_amount)),
+  CONSTRAINT ck_payments_not_nan CHECK ('NaN'::numeric NOT IN (amount, refund_tax_amount, fee_amount, fee_estimated, change_given)),
   CONSTRAINT ck_payments_refund CHECK (CASE WHEN kind = 'REFUND'
     THEN refunds_payment_id IS NOT NULL AND refund_tax_amount IS NOT NULL AND refund_tax_amount >= 0 AND refund_tax_amount <= amount
     ELSE refunds_payment_id IS NULL AND refund_tax_amount IS NULL END),
@@ -241,6 +244,41 @@ CREATE INDEX IF NOT EXISTS idx_payments_sale ON payments(sale_id);
 -- Receipts
 -- ============================================================
 -- Gap-free numbering: the row is locked by the transaction that takes a number, and a rollback gives the number back.
+-- The owner's processing-fee rates. No rate is built in. Entries are added, never edited.
+CREATE TABLE IF NOT EXISTS payment_fee_rates (
+  id             SERIAL PRIMARY KEY,
+  method         VARCHAR(5) NOT NULL CHECK (method IN ('CASH','ZELLE','CHASE')),
+  percent_rate   NUMERIC(7,6) NOT NULL CHECK (percent_rate >= 0 AND percent_rate <= 0.2),
+  fixed_amount   NUMERIC(14,2) NOT NULL CHECK (fixed_amount >= 0 AND fixed_amount <> 'NaN'::numeric),
+  effective_from DATE NOT NULL,
+  source_note    VARCHAR(500) NOT NULL CHECK (btrim(source_note) <> ''),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by     VARCHAR(100) NOT NULL
+);
+
+-- A payment that looks like one already recorded waits here for the owner. It is not money until approved.
+CREATE TABLE IF NOT EXISTS payment_approvals (
+  id                SERIAL PRIMARY KEY,
+  sale_id           INTEGER NOT NULL REFERENCES sales(id),
+  client_request_id VARCHAR(64) NOT NULL UNIQUE,
+  request_hash      VARCHAR(64) NOT NULL,
+  method            VARCHAR(5) NOT NULL CHECK (method IN ('CASH','ZELLE','CHASE')),
+  amount            NUMERIC(14,2) NOT NULL CHECK (amount > 0 AND amount <> 'NaN'::numeric),
+  request           JSONB NOT NULL,
+  matches           JSONB NOT NULL, -- the entries it looked like
+  evidence          VARCHAR(1000) NOT NULL CHECK (length(btrim(evidence)) >= 10),
+  status            VARCHAR(8) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','APPROVED','REJECTED')),
+  requested_by      VARCHAR(100) NOT NULL,
+  requested_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_by        VARCHAR(100),
+  decided_at        TIMESTAMPTZ,
+  decision_note     VARCHAR(1000),
+  payment_id        INTEGER REFERENCES payments(id),
+  CONSTRAINT ck_payment_approvals_decision CHECK (
+    (status = 'PENDING') = (decided_by IS NULL) AND (decided_by IS NULL) = (decided_at IS NULL) AND (status = 'APPROVED') = (payment_id IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_payment_approvals_sale ON payment_approvals(sale_id);
+
 CREATE TABLE IF NOT EXISTS receipt_counters (
   series       VARCHAR(10) PRIMARY KEY,
   last_number  INTEGER NOT NULL CHECK (last_number > 0),
@@ -331,6 +369,20 @@ CREATE OR REPLACE TRIGGER trg_pos01_keep_receipts BEFORE DELETE OR TRUNCATE ON r
 CREATE OR REPLACE TRIGGER trg_pos01_keep_tax_filings BEFORE UPDATE OR DELETE OR TRUNCATE ON tax_filings FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_finance_entries BEFORE DELETE OR TRUNCATE ON finance_entries FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_sales_audit BEFORE UPDATE OR DELETE OR TRUNCATE ON sales_audit FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_payment_fee_rates BEFORE UPDATE OR DELETE OR TRUNCATE ON payment_fee_rates FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_payment_approvals BEFORE DELETE OR TRUNCATE ON payment_approvals FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+
+-- A request is decided once, and what was asked never changes.
+CREATE OR REPLACE FUNCTION pos01_guard_payment_approval() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status <> 'PENDING'
+     OR to_jsonb(NEW) - '{status,decided_by,decided_at,decision_note,payment_id}'::text[]
+        IS DISTINCT FROM to_jsonb(OLD) - '{status,decided_by,decided_at,decision_note,payment_id}'::text[] THEN
+    RAISE EXCEPTION 'POS01: an approval request is decided once and cannot be rewritten' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_payment_approval BEFORE UPDATE ON payment_approvals FOR EACH ROW EXECUTE FUNCTION pos01_guard_payment_approval();
 
 -- Two rate periods of one location never overlap. The location row is locked so two inserts cannot both pass.
 -- A period that sales were held under keeps its rates and start; it can only be ended, never before its last sale.
@@ -408,7 +460,13 @@ BEGIN
   END IF;
   IF OLD.status = 'OPEN' AND ROW(NEW.tax_location_id, NEW.tax_rate_id, NEW.tax_date, NEW.state_rate, NEW.local_rate, NEW.county_code, NEW.tax_exempt, NEW.exempt_reference, NEW.exempt_document_ref, NEW.channel)
        IS DISTINCT FROM ROW(OLD.tax_location_id, OLD.tax_rate_id, OLD.tax_date, OLD.state_rate, OLD.local_rate, OLD.county_code, OLD.tax_exempt, OLD.exempt_reference, OLD.exempt_document_ref, OLD.channel) THEN
-    RAISE EXCEPTION 'POS01: the tax basis of a held sale cannot change' USING ERRCODE = '23514';
+    -- The one exception: the owner applying the current rate (marked for this transaction), checked like a new hold.
+    IF coalesce(current_setting('pos.reprice', true), '') <> 'on' OR NEW.status <> 'OPEN'
+       OR ROW(NEW.tax_location_id, NEW.county_code, NEW.tax_exempt, NEW.exempt_reference, NEW.exempt_document_ref, NEW.channel)
+          IS DISTINCT FROM ROW(OLD.tax_location_id, OLD.county_code, OLD.tax_exempt, OLD.exempt_reference, OLD.exempt_document_ref, OLD.channel) THEN
+      RAISE EXCEPTION 'POS01: the tax basis of a held sale cannot change' USING ERRCODE = '23514';
+    END IF;
+    PERFORM pos01_check_tax_basis(NEW);
   END IF;
 
   -- Closed sales: only the customer's contact details (and, for a completed sale, the move to REFUNDED) may change.
@@ -510,11 +568,20 @@ DECLARE
   taxback  numeric;
   against_kind text; -- kind of the payment a refund is against
 BEGIN
+  -- One Zelle or Chase reference belongs to one sale, whichever kind of entry it is. The lock makes two sales take turns.
+  IF NEW.kind <> 'REFUND' AND NEW.method <> 'CASH' AND NEW.reference IS NOT NULL AND NEW.status <> 'VOID' THEN
+    PERFORM pg_advisory_xact_lock(hashtext('pos01-ref:' || NEW.method || ':' || upper(regexp_replace(NEW.reference, '\s', '', 'g'))));
+    IF EXISTS (SELECT 1 FROM payments p WHERE p.sale_id <> NEW.sale_id AND p.kind <> 'REFUND' AND p.status <> 'VOID' AND p.method = NEW.method
+                AND upper(regexp_replace(p.reference, '\s', '', 'g')) = upper(regexp_replace(NEW.reference, '\s', '', 'g'))) THEN
+      RAISE EXCEPTION 'POS01: that payment reference is already recorded on another sale' USING ERRCODE = '23505', CONSTRAINT = 'uq_payments_reference';
+    END IF;
+  END IF;
+
   SELECT status, total, tax_total INTO s FROM sales WHERE id = NEW.sale_id FOR NO KEY UPDATE;
 
   IF TG_OP = 'UPDATE' THEN
-    IF to_jsonb(NEW) - '{status,reference,verified_by,verified_at,voided_by,voided_at,void_reason,fee_amount,bank_transaction_id,note}'::text[]
-       IS DISTINCT FROM to_jsonb(OLD) - '{status,reference,verified_by,verified_at,voided_by,voided_at,void_reason,fee_amount,bank_transaction_id,note}'::text[] THEN
+    IF to_jsonb(NEW) - '{status,reference,verified_by,verified_at,voided_by,voided_at,void_reason,fee_amount,fee_estimated,bank_transaction_id,note}'::text[]
+       IS DISTINCT FROM to_jsonb(OLD) - '{status,reference,verified_by,verified_at,voided_by,voided_at,void_reason,fee_amount,fee_estimated,bank_transaction_id,note}'::text[] THEN
       RAISE EXCEPTION 'POS01: the amount, method and details of a payment cannot change' USING ERRCODE = '23514';
     END IF;
     IF OLD.reference IS NOT NULL AND NEW.reference IS DISTINCT FROM OLD.reference THEN
@@ -583,7 +650,8 @@ BEGIN
     IF source.sale_id IS DISTINCT FROM NEW.sale_id OR source.kind = 'REFUND' OR source.status <> 'VERIFIED' THEN
       RAISE EXCEPTION 'POS01: a refund must be against a verified payment of the same sale' USING ERRCODE = '23514';
     END IF;
-    IF source.kind = 'PAYMENT' AND s.status NOT IN ('OPEN', 'COMPLETED') THEN
+    -- CANCELLED: a return recorded before cancelling was voided (it never arrived) and the money must still go back.
+    IF source.kind = 'PAYMENT' AND s.status NOT IN ('OPEN', 'COMPLETED', 'CANCELLED') THEN
       RAISE EXCEPTION 'POS01: this sale cannot take a refund' USING ERRCODE = '23514';
     END IF;
     SELECT coalesce(sum(amount), 0) INTO against FROM payments WHERE refunds_payment_id = NEW.refunds_payment_id AND status <> 'VOID';

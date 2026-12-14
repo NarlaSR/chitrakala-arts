@@ -9,6 +9,7 @@ const { adminLogin, BACK } = require('../lib/env');
 
 const SCREEN = '/ckk-secure-admin/sales-tax';
 const NAME = `POS5 synthetic venue ${process.pid}-${Date.now()}`;
+const REPRICED = `POS4 synthetic venue ${process.pid}-${Date.now()}`;
 
 describe('POS-5 screens', () => {
   let browser; let pool;
@@ -16,7 +17,7 @@ describe('POS-5 screens', () => {
   after(async () => {
     if (browser) await browser.close();
     if (pool) {
-      await pool.query('UPDATE tax_locations SET active = false WHERE name = $1', [NAME]);
+      await pool.query('UPDATE tax_locations SET active = false WHERE name IN ($1, $2)', [NAME, REPRICED]);
       await pool.end();
     }
   });
@@ -91,6 +92,52 @@ describe('POS-5 screens', () => {
       assert.match(await row.innerText(), /2025-11-02.*No sales location recorded/s);
       await shot(page, 'POS5', 'sales-tax-reconciliation');
     } finally { await context.close(); }
+  });
+
+  it('a sale completed after the current rate was applied is listed with that reason', async () => {
+    const { token } = await adminLogin();
+    const post = async (url, body) => {
+      const r = await fetch(`${BACK}${url}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const json = await r.json();
+      assert.ok(r.status === 200 || r.status === 201, `${url} ${r.status} ${JSON.stringify(json)}`);
+      return json;
+    };
+    const { today, yesterday } = (await pool.query(
+      "SELECT d::text AS today, (d - 1)::text AS yesterday FROM (SELECT (now() AT TIME ZONE 'America/New_York')::date AS d) x")).rows[0];
+    const rate = (state, local, from) => ({ state_rate_percent: state, local_rate_percent: local, effective_from: from, source_note: 'invented for testing' });
+    const place = await post('/api/admin/tax/locations', { name: REPRICED, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false });
+    const rated = await post(`/api/admin/tax/locations/${place.id}/rates`, rate('5', '2', '2020-01-01'));
+    const sale = await post('/api/sales', {
+      client_request_id: `e2e-pos4-${Date.now()}`, channel: 'EXHIBITION', tax_location_id: place.id,
+      lines: [{ line_type: 'CUSTOM', title: 'Synthetic repriced work', unit_price: '100.00' }],
+    });
+    // Set aside yesterday: the server clock cannot be moved, so the held state is written as the sales code writes it.
+    await pool.query(
+      `UPDATE sales s SET status = 'OPEN', state_rate = r.state_rate, local_rate = r.local_rate, county_code = l.county_code,
+                          tax_rate_id = r.id, tax_date = $3, version = s.version + 1
+         FROM tax_rates r JOIN tax_locations l ON l.id = r.tax_location_id WHERE s.id = $1 AND r.id = $2`, [sale.id, rated.rates[0].id, yesterday]);
+    await post(`/api/admin/tax/locations/${place.id}/rates`, rate('6', '3', today));
+    await post(`/api/sales/${sale.id}/reprice`, { reason: 'synthetic: new rate' });
+    const taken = await post(`/api/sales/${sale.id}/payments`, { client_request_id: `e2e-pos4-pay-${Date.now()}`, method: 'CASH', amount: '109.00' });
+    await post(`/api/payments/${taken.payments[0].id}/verify`, {});
+    await post(`/api/sales/${sale.id}/complete`, {});
+
+    for (const [width, height, name] of [[1280, 900, 'repriced-desktop'], [390, 844, 'repriced-phone']]) {
+      const { page, context, consoleErrors } = await newPage(browser, { width, height, admin: true });
+      try {
+        await goto(page, SCREEN);
+        const row = page.locator('section.tax-review tr', { has: page.getByRole('cell', { name: `#${sale.id}`, exact: true }) });
+        assert.match(await row.innerText(), /Current rate applied after the rate changed/);
+        assert.doesNotMatch(await page.locator('section.tax-review').innerText(), /RATE_CHANGE|undefined/);
+        const why = await row.locator('td').last().boundingBox();
+        assert.ok(why.x >= 0 && why.x + why.width <= width, `the reason is off screen at ${width}px: ${JSON.stringify(why)}`);
+        const health = await layoutHealth(page);
+        assert.equal(health.horizontalOverflow, false, JSON.stringify(health));
+        assert.deepEqual(health.overflowingElements, []);
+        assert.deepEqual(consoleErrors.filter((e) => !/favicon/i.test(e)), []);
+        await shot(page, 'POS4', name);
+      } finally { await context.close(); }
+    }
   });
 
   it('the screen fits a phone', async () => {

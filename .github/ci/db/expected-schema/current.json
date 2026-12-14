@@ -1966,6 +1966,342 @@
       "udt": "int4",
       "type": "integer",
       "scale": 0,
+      "table": "payment_approvals",
+      "column": "id",
+      "length": null,
+      "default": "nextval('payment_approvals_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "payment_approvals",
+      "column": "sale_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "method",
+      "length": 5,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "payment_approvals",
+      "column": "amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "request",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "matches",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "evidence",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "status",
+      "length": 8,
+      "default": "'PENDING'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "requested_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "requested_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "decided_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "decided_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_approvals",
+      "column": "decision_note",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 15,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "payment_approvals",
+      "column": "payment_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 16,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "payment_fee_rates",
+      "column": "id",
+      "length": null,
+      "default": "nextval('payment_fee_rates_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_fee_rates",
+      "column": "method",
+      "length": 5,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 6,
+      "table": "payment_fee_rates",
+      "column": "percent_rate",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": 7
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "payment_fee_rates",
+      "column": "fixed_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "payment_fee_rates",
+      "column": "effective_from",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_fee_rates",
+      "column": "source_note",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "payment_fee_rates",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_fee_rates",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
       "table": "payments",
       "column": "id",
       "length": null,
@@ -2215,6 +2551,34 @@
       "precision": 14
     },
     {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "payments",
+      "column": "fee_estimated",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 19,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "payments",
+      "column": "change_given",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 20,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
       "udt": "int4",
       "type": "integer",
       "scale": 0,
@@ -2224,7 +2588,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 19,
+      "position": 21,
       "generated": "NEVER",
       "precision": 32
     },
@@ -2238,7 +2602,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 20,
+      "position": 22,
       "generated": "NEVER",
       "precision": null
     },
@@ -2252,7 +2616,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 21,
+      "position": 23,
       "generated": "NEVER",
       "precision": null
     },
@@ -2266,7 +2630,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 22,
+      "position": 24,
       "generated": "NEVER",
       "precision": null
     },
@@ -6832,6 +7196,26 @@
       "definition": "CREATE UNIQUE INDEX order_requests_pkey ON public.order_requests USING btree (id)"
     },
     {
+      "name": "idx_payment_approvals_sale",
+      "table": "payment_approvals",
+      "definition": "CREATE INDEX idx_payment_approvals_sale ON public.payment_approvals USING btree (sale_id)"
+    },
+    {
+      "name": "payment_approvals_client_request_id_key",
+      "table": "payment_approvals",
+      "definition": "CREATE UNIQUE INDEX payment_approvals_client_request_id_key ON public.payment_approvals USING btree (client_request_id)"
+    },
+    {
+      "name": "payment_approvals_pkey",
+      "table": "payment_approvals",
+      "definition": "CREATE UNIQUE INDEX payment_approvals_pkey ON public.payment_approvals USING btree (id)"
+    },
+    {
+      "name": "payment_fee_rates_pkey",
+      "table": "payment_fee_rates",
+      "definition": "CREATE UNIQUE INDEX payment_fee_rates_pkey ON public.payment_fee_rates USING btree (id)"
+    },
+    {
       "name": "idx_payments_sale",
       "table": "payments",
       "definition": "CREATE INDEX idx_payments_sale ON public.payments USING btree (sale_id)"
@@ -7162,6 +7546,21 @@
       "definition": "CREATE TRIGGER trg_pos01_keep_finance_entries BEFORE DELETE OR TRUNCATE ON public.finance_entries FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     },
     {
+      "name": "trg_pos01_guard_payment_approval",
+      "table": "payment_approvals",
+      "definition": "CREATE TRIGGER trg_pos01_guard_payment_approval BEFORE UPDATE ON public.payment_approvals FOR EACH ROW EXECUTE FUNCTION pos01_guard_payment_approval()"
+    },
+    {
+      "name": "trg_pos01_keep_payment_approvals",
+      "table": "payment_approvals",
+      "definition": "CREATE TRIGGER trg_pos01_keep_payment_approvals BEFORE DELETE OR TRUNCATE ON public.payment_approvals FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_keep_payment_fee_rates",
+      "table": "payment_fee_rates",
+      "definition": "CREATE TRIGGER trg_pos01_keep_payment_fee_rates BEFORE DELETE OR UPDATE OR TRUNCATE ON public.payment_fee_rates FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
       "name": "trg_pos01_guard_payment",
       "table": "payments",
       "definition": "CREATE TRIGGER trg_pos01_guard_payment BEFORE INSERT OR UPDATE ON public.payments FOR EACH ROW EXECUTE FUNCTION pos01_guard_payment()"
@@ -7300,7 +7699,12 @@
     },
     {
       "name": "pos01_guard_payment",
-      "body_md5": "53f3a6f401e5d4ab7c4c5dd622b284df",
+      "body_md5": "1e22106ba14bf25468500d493e4c5b07",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_payment_approval",
+      "body_md5": "72b96d67acb0ccc28abf674b0b615163",
       "arguments": ""
     },
     {
@@ -7315,7 +7719,7 @@
     },
     {
       "name": "pos01_guard_sale",
-      "body_md5": "d8813757190ddefcd1ac19063c34895e",
+      "body_md5": "2e1ee69365f2807dfb17549188d3ca9b",
       "arguments": ""
     },
     {
@@ -7385,6 +7789,24 @@
       "max": 2147483647,
       "min": 1,
       "name": "order_requests_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "payment_approvals_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "payment_fee_rates_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -7837,10 +8259,100 @@
       "definition": "CHECK (((status)::text = ANY ((ARRAY['NEW'::character varying, 'REVIEWING'::character varying, 'QUOTE_SENT'::character varying, 'CONFIRMED'::character varying, 'CANCELLED'::character varying, 'FULFILLED'::character varying])::text[])))"
     },
     {
+      "name": "ck_payment_approvals_decision",
+      "type": "c",
+      "table": "payment_approvals",
+      "definition": "CHECK (((((status)::text = 'PENDING'::text) = (decided_by IS NULL)) AND ((decided_by IS NULL) = (decided_at IS NULL)) AND (((status)::text = 'APPROVED'::text) = (payment_id IS NOT NULL))))"
+    },
+    {
+      "name": "payment_approvals_amount_check",
+      "type": "c",
+      "table": "payment_approvals",
+      "definition": "CHECK (((amount > (0)::numeric) AND (amount <> 'NaN'::numeric)))"
+    },
+    {
+      "name": "payment_approvals_client_request_id_key",
+      "type": "u",
+      "table": "payment_approvals",
+      "definition": "UNIQUE (client_request_id)"
+    },
+    {
+      "name": "payment_approvals_evidence_check",
+      "type": "c",
+      "table": "payment_approvals",
+      "definition": "CHECK ((length(btrim((evidence)::text)) >= 10))"
+    },
+    {
+      "name": "payment_approvals_method_check",
+      "type": "c",
+      "table": "payment_approvals",
+      "definition": "CHECK (((method)::text = ANY ((ARRAY['CASH'::character varying, 'ZELLE'::character varying, 'CHASE'::character varying])::text[])))"
+    },
+    {
+      "name": "payment_approvals_payment_id_fkey",
+      "type": "f",
+      "table": "payment_approvals",
+      "definition": "FOREIGN KEY (payment_id) REFERENCES payments(id)"
+    },
+    {
+      "name": "payment_approvals_pkey",
+      "type": "p",
+      "table": "payment_approvals",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "payment_approvals_sale_id_fkey",
+      "type": "f",
+      "table": "payment_approvals",
+      "definition": "FOREIGN KEY (sale_id) REFERENCES sales(id)"
+    },
+    {
+      "name": "payment_approvals_status_check",
+      "type": "c",
+      "table": "payment_approvals",
+      "definition": "CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying])::text[])))"
+    },
+    {
+      "name": "payment_fee_rates_fixed_amount_check",
+      "type": "c",
+      "table": "payment_fee_rates",
+      "definition": "CHECK (((fixed_amount >= (0)::numeric) AND (fixed_amount <> 'NaN'::numeric)))"
+    },
+    {
+      "name": "payment_fee_rates_method_check",
+      "type": "c",
+      "table": "payment_fee_rates",
+      "definition": "CHECK (((method)::text = ANY ((ARRAY['CASH'::character varying, 'ZELLE'::character varying, 'CHASE'::character varying])::text[])))"
+    },
+    {
+      "name": "payment_fee_rates_percent_rate_check",
+      "type": "c",
+      "table": "payment_fee_rates",
+      "definition": "CHECK (((percent_rate >= (0)::numeric) AND (percent_rate <= 0.2)))"
+    },
+    {
+      "name": "payment_fee_rates_pkey",
+      "type": "p",
+      "table": "payment_fee_rates",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "payment_fee_rates_source_note_check",
+      "type": "c",
+      "table": "payment_fee_rates",
+      "definition": "CHECK ((btrim((source_note)::text) <> ''::text))"
+    },
+    {
+      "name": "ck_payments_change",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (((change_given IS NULL) OR (((method)::text = 'CASH'::text) AND ((kind)::text <> 'REFUND'::text))))"
+    },
+    {
       "name": "ck_payments_not_nan",
       "type": "c",
       "table": "payments",
-      "definition": "CHECK (((('NaN'::numeric <> amount) AND ('NaN'::numeric <> refund_tax_amount)) AND ('NaN'::numeric <> fee_amount)))"
+      "definition": "CHECK (((((('NaN'::numeric <> amount) AND ('NaN'::numeric <> refund_tax_amount)) AND ('NaN'::numeric <> fee_amount)) AND ('NaN'::numeric <> fee_estimated)) AND ('NaN'::numeric <> change_given)))"
     },
     {
       "name": "ck_payments_refund",
@@ -7873,6 +8385,12 @@
       "definition": "FOREIGN KEY (bank_transaction_id) REFERENCES bank_transactions(id)"
     },
     {
+      "name": "payments_change_given_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK ((change_given > (0)::numeric))"
+    },
+    {
       "name": "payments_client_request_id_check",
       "type": "c",
       "table": "payments",
@@ -7889,6 +8407,12 @@
       "type": "c",
       "table": "payments",
       "definition": "CHECK ((fee_amount >= (0)::numeric))"
+    },
+    {
+      "name": "payments_fee_estimated_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK ((fee_estimated >= (0)::numeric))"
     },
     {
       "name": "payments_kind_check",
@@ -8936,6 +9460,16 @@
       "table": "order_requests",
       "column": "id",
       "sequence": "order_requests_id_seq"
+    },
+    {
+      "table": "payment_approvals",
+      "column": "id",
+      "sequence": "payment_approvals_id_seq"
+    },
+    {
+      "table": "payment_fee_rates",
+      "column": "id",
+      "sequence": "payment_fee_rates_id_seq"
     },
     {
       "table": "payments",

@@ -10,6 +10,7 @@ const REASONS = {
   MISSING_LOCATION: 'No sales location recorded',
   MISSING_COUNTY: 'No county recorded',
   RATE_CHANGED_ACCEPTED: 'Completed at the held rate after the rate changed',
+  RATE_CHANGE_APPLIED: 'Current rate applied after the rate changed',
 };
 const NEW_LOCATION = { name: '', kind: 'VENUE', state: '', county_code: '', delivery_taxable: '', active: true };
 const NEW_RATE = { state_rate_percent: '', local_rate_percent: '', effective_from: '', effective_to: '', source_note: '' };

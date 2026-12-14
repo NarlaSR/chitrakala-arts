@@ -11,10 +11,13 @@ const { MAX_PERCENT, toPercent } = require('./tax');
 const BUSINESS_TIME_ZONE = 'America/New_York';
 // Why the accountant has to look at a finished sale. `s` needs channel, tax_location_id, county_code and rate_accepted.
 const RATE_ACCEPTED = "EXISTS (SELECT 1 FROM sales_audit a WHERE a.sale_id = s.id AND a.action = 'TAX_RATE_CHANGE_ACCEPTED')";
+const { estimateFee } = require('./fees');
+const RATE_APPLIED = "EXISTS (SELECT 1 FROM sales_audit a WHERE a.sale_id = s.id AND a.action = 'SALE_REPRICED')";
 const taxFlags = (s) => [
   s.channel === 'HISTORICAL' && !s.tax_location_id && 'MISSING_LOCATION',
   s.channel === 'HISTORICAL' && s.tax_location_id && !s.county_code && 'MISSING_COUNTY',
   s.rate_accepted && 'RATE_CHANGED_ACCEPTED',
+  s.rate_applied && 'RATE_CHANGE_APPLIED',
 ].filter(Boolean);
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
 // Discounts, price changes and exemptions are the owner's alone. The role is the one in the users table, not the request.
@@ -91,25 +94,38 @@ function createRepository(pool, db) {
   async function reconciliation() {
     const found = await rows(pool,
       `SELECT * FROM (SELECT s.id, s.channel, s.sale_date::text AS sale_date, s.total, s.tax_total, s.tax_location_id, s.county_code,
-                              ${RATE_ACCEPTED} AS rate_accepted
+                              ${RATE_ACCEPTED} AS rate_accepted, ${RATE_APPLIED} AS rate_applied
                          FROM sales s WHERE s.status IN ('COMPLETED', 'REFUNDED')) f
-        WHERE rate_accepted OR (channel = 'HISTORICAL' AND (tax_location_id IS NULL OR county_code IS NULL))
+        WHERE rate_accepted OR rate_applied OR (channel = 'HISTORICAL' AND (tax_location_id IS NULL OR county_code IS NULL))
         ORDER BY sale_date DESC, id DESC`);
     return found.map((s) => ({ id: s.id, channel: s.channel, sale_date: s.sale_date, total: s.total, tax_total: s.tax_total, reasons: taxFlags(s) }));
   }
 
   // What a screen is given. Cost fields are never included.
   async function view(executor, saleId) {
-    const s = await first(executor, `SELECT *, sale_date::text AS sale_day, tax_date::text AS tax_day, ${RATE_ACCEPTED} AS rate_accepted FROM sales s WHERE id = $1`, [saleId]);
+    const s = await first(executor, `SELECT *, sale_date::text AS sale_day, tax_date::text AS tax_day, ${RATE_ACCEPTED} AS rate_accepted, ${RATE_APPLIED} AS rate_applied FROM sales s WHERE id = $1`, [saleId]);
     if (!s) refuse(404, 'SALE_NOT_FOUND', 'Sale not found.');
     const lines = await rows(executor,
       `SELECT id, line_no, line_type, physical_inventory_id, artwork_id, artwork_size_id, sku, title, size_label, quantity,
               list_price, unit_price, discount_amount, discount_reason, taxable, tax_amount, line_total, returned_at
          FROM sale_lines WHERE sale_id = $1 AND (active OR returned_at IS NOT NULL) ORDER BY line_no`, [saleId]);
-    const payments = await rows(executor,
-      'SELECT id, kind, method, amount, status, reference, received_at, verified_by, verified_at FROM payments WHERE sale_id = $1 ORDER BY id', [saleId]);
+    const payments = (await rows(executor,
+      `SELECT id, kind, method, amount, status, reference, received_at, note, created_by, verified_by, verified_at, voided_by, voided_at,
+              void_reason, refunds_payment_id, fee_estimated, fee_amount AS fee_actual, change_given
+         FROM payments WHERE sale_id = $1 ORDER BY id`, [saleId]))
+      .map((p) => ({ ...p, self_verified: p.kind !== 'REFUND' && p.status === 'VERIFIED' && p.verified_by === p.created_by }));
     const m = await money(executor, saleId);
-    const { sale_day, sale_date, tax_day, tax_date, rate_accepted, ...sale } = s;
+    const pendingApprovals = await rows(executor,
+      `SELECT id, method, amount, request->>'reference' AS reference, evidence, requested_by, requested_at
+         FROM payment_approvals WHERE sale_id = $1 AND status = 'PENDING' ORDER BY id`, [saleId]);
+    const total = toMinor(s.total);
+    const net = m.recorded - m.returned;
+    const seen = m.verified - m.refunded;
+    let paymentState = null;
+    if (s.status === 'OPEN' || s.status === 'COMPLETED') {
+      paymentState = seen >= total ? 'PAID' : net >= total ? 'AWAITING_VERIFICATION' : net > 0 ? 'PARTIALLY_PAID' : 'UNPAID';
+    }
+    const { sale_day, sale_date, tax_day, tax_date, rate_accepted, rate_applied, ...sale } = s;
     return {
       ...sale,
       sale_date: sale_day,
@@ -119,9 +135,14 @@ function createRepository(pool, db) {
       tax_flags: taxFlags(s),
       lines,
       payments,
+      payment_state: paymentState,
+      pending_approvals: pendingApprovals,
+      // recorded: entered and not voided; verified: seen; to_collect: still to take; balance_due: not yet verified.
       money: {
-        recorded: fromMinor(m.recorded - m.returned), verified: fromMinor(m.verified - m.refunded),
-        balance_due: fromMinor(s.status === 'DRAFT' || s.status === 'OPEN' ? Math.max(toMinor(s.total) - (m.verified - m.refunded), 0) : 0), owed_back: fromMinor(m.extra),
+        recorded: fromMinor(net), verified: fromMinor(seen), unverified: fromMinor(net - seen),
+        to_collect: fromMinor(s.status === 'OPEN' ? Math.max(total - net, 0) : 0),
+        balance_due: fromMinor(s.status === 'DRAFT' || s.status === 'OPEN' ? Math.max(total - seen, 0) : 0),
+        owed_back: fromMinor(m.extra + (s.status === 'CANCELLED' ? net : 0)),
       },
     };
   }
@@ -386,6 +407,9 @@ function createRepository(pool, db) {
     return transaction(async (c) => {
       const s = await lockSale(c, id);
       if (s.status === 'CANCELLED') return view(c, id);
+      if (await first(c, "SELECT 1 FROM payment_approvals WHERE sale_id = $1 AND status = 'PENDING' LIMIT 1", [id])) {
+        refuse(409, 'PAYMENTS_HELD', 'A payment on this sale is waiting for the owner to decide. It cannot be cancelled yet.');
+      }
       if (s.status !== 'DRAFT' && s.status !== 'OPEN') refuse(409, 'SALE_CLOSED', `This sale is ${s.status}. A completed sale is reversed with a refund.`);
       const m = await money(c, id);
       if (m.recorded - m.returned !== 0 || m.extra !== 0) refuse(409, 'PAYMENTS_HELD', 'Money is recorded on this sale. The owner must refund or void it before the sale can be cancelled.');
@@ -417,7 +441,7 @@ function createRepository(pool, db) {
       const change = await rateChange(c, s);
       if (change) {
         if (!acceptHeldRate) {
-          refuse(409, 'TAX_RATE_CHANGED', 'The tax rate has changed since this sale was held. Nothing has been changed. The owner must accept the held figures, or the sale must be refunded and entered again.',
+          refuse(409, 'TAX_RATE_CHANGED', 'The tax rate has changed since this sale was held. Nothing has been changed. The owner must apply the current rate or accept the held figures.',
             { ...change, total: s.total });
         }
         if (!isOwner(actor)) refuse(403, 'OWNER_ONLY', 'Only the owner account can complete a sale after its tax rate changed.');
@@ -428,6 +452,43 @@ function createRepository(pool, db) {
       await c.query(`UPDATE sales SET status = 'COMPLETED', sale_date = (now() AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date,
                      completed_by = $2, completed_at = now(), version = version + 1 WHERE id = $1`, [id, actor.username]);
       await audit(c, 'SALE_COMPLETED', id, actor, { total: s.total, units: units.map((u) => u.id) });
+      return view(c, id);
+    });
+  }
+
+  // Owner only: the rate in force today replaces the held one on an unfinished sale. Money already received is not
+  // touched; only what is still to be collected changes. Which rate is legally due is the accountant's question.
+  async function reprice(id, reason, actor) {
+    return transaction(async (c) => {
+      const s = await lockSale(c, id);
+      if (s.status !== 'OPEN') refuse(409, 'NOT_OPEN', 'Only a held sale can take the current rate.');
+      await location(c, s.tax_location_id, { lock: true });
+      const change = await rateChange(c, s);
+      if (!change) refuse(409, 'RATE_UNCHANGED', 'The rate of this sale is the rate in force today.');
+      if (!change.current) refuse(409, 'NO_TAX_RATE', 'No tax rate is set up for this location today.');
+      const m = await money(c, id);
+      if (m.extra !== 0) refuse(409, 'OVERPAYMENT_HELD', 'Return or void the money held beyond the total first.');
+      const today = await businessDate(c);
+      const rate = await rateOn(c, s.tax_location_id, today);
+      const lines = (await activeLines(c, id)).map((l) => ({
+        id: l.id, taxable: l.taxable, quantity: l.quantity, unitMinor: toMinor(l.unit_price), discountMinor: toMinor(l.discount_amount),
+      }));
+      const t = taxedByRate(lines, { stateRate: rate.state_rate, localRate: rate.local_rate, exempt: s.tax_exempt });
+      if (t.total < m.recorded - m.returned) {
+        refuse(409, 'TOTAL_BELOW_COLLECTED', 'At the current rate the total would be less than the money already received. Return the difference first, or keep the held figures.',
+          { total_at_current_rate: fromMinor(t.total), collected: fromMinor(m.recorded - m.returned) });
+      }
+      await c.query("SET LOCAL pos.reprice = 'on'");
+      for (const l of t.lines) await c.query('UPDATE sale_lines SET tax_amount = $2 WHERE id = $1', [l.id, fromMinor(l.taxMinor)]);
+      await setTotals(c, id, t);
+      await c.query('UPDATE sales SET state_rate = $2, local_rate = $3, tax_rate_id = $4, tax_date = $5, version = version + 1 WHERE id = $1',
+        [id, rate.state_rate, rate.local_rate, rate.id, today]);
+      await audit(c, 'SALE_REPRICED', id, actor, {
+        reason,
+        before: { state_rate: s.state_rate, local_rate: s.local_rate, tax_total: s.tax_total, total: s.total, to_collect: fromMinor(Math.max(toMinor(s.total) - (m.recorded - m.returned), 0)) },
+        after: { state_rate: rate.state_rate, local_rate: rate.local_rate, tax_total: fromMinor(t.tax), total: fromMinor(t.total), to_collect: fromMinor(t.total - (m.recorded - m.returned)) },
+        collected: fromMinor(m.recorded - m.returned),
+      });
       return view(c, id);
     });
   }
@@ -471,9 +532,10 @@ function createRepository(pool, db) {
       for (const p of input.payments) {
         n += 1;
         await c.query(
-          `INSERT INTO payments (sale_id, kind, method, amount, status, reference, client_request_id, received_at, verified_by, verified_at, note, created_by)
-           VALUES ($1, 'PAYMENT', $2, $3, 'VERIFIED', $4, $5, ($6::date + time '12:00') AT TIME ZONE '${BUSINESS_TIME_ZONE}', $7, now(), 'Entered with a past sale', $7)`,
-          [id, p.method, fromMinor(p.amountMinor), p.reference, `history-${id}-${n}`, p.received_date || input.sale_date, actor.username]);
+          `INSERT INTO payments (sale_id, kind, method, amount, status, reference, client_request_id, received_at, verified_by, verified_at, note, created_by, fee_estimated)
+           VALUES ($1, 'PAYMENT', $2, $3, 'VERIFIED', $4, $5, ($6::date + time '12:00') AT TIME ZONE '${BUSINESS_TIME_ZONE}', $7, now(), 'Entered with a past sale', $7, $8)`,
+          [id, p.method, fromMinor(p.amountMinor), p.reference, `history.${id}.${n}`, p.received_date || input.sale_date, actor.username,
+            await estimateFee(c, p.method, p.amountMinor, p.received_date || input.sale_date)]);
       }
       await moveUnits(c, units, 'SOLD', 'SOLD', id, `Past sale #${id} dated ${input.sale_date}`, actor);
       await c.query("UPDATE sales SET status = 'COMPLETED', completed_by = $2, completed_at = now() WHERE id = $1", [id, actor.username]);
@@ -482,7 +544,8 @@ function createRepository(pool, db) {
     }));
   }
 
-  return { list, get: (id) => view(pool, id), createDraft, updateDraft, hold, cancel, complete, createHistorical, reconciliation, transaction, businessDate };
+  return { list, get: (id) => view(pool, id), createDraft, updateDraft, hold, cancel, complete, createHistorical, reconciliation, reprice, transaction, businessDate,
+    core: { pool, transaction, view, lockSale, money, businessDate, isOwner, timeZone: BUSINESS_TIME_ZONE } };
 }
 
 module.exports = { createRepository, BUSINESS_TIME_ZONE };

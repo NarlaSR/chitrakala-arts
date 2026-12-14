@@ -160,3 +160,41 @@
 .tax-review {
   margin-top: 1.5rem;
 }
+
+/* On a phone each sale is stacked, so the reason is readable without scrolling sideways. */
+@media (max-width: 600px) {
+  .tax-review table,
+  .tax-review tbody {
+    display: block;
+  }
+
+  .tax-review thead {
+    display: none;
+  }
+
+  .tax-review tr {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.75rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #eee;
+  }
+
+  .tax-review .tax-table-wrap td {
+    border: 0;
+    padding: 0;
+  }
+
+  .tax-review .tax-table-wrap td:nth-child(3)::before {
+    content: 'Total ';
+  }
+
+  .tax-review .tax-table-wrap td:nth-child(4)::before {
+    content: 'Tax ';
+  }
+
+  .tax-review .tax-table-wrap td:last-child {
+    flex-basis: 100%;
+    white-space: normal;
+  }
+}

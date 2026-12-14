@@ -14,7 +14,7 @@ DECLARE
   t     text;
   found boolean;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'finance_entries', 'sales_audit'] LOOP
+  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals'] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       EXECUTE format('LOCK TABLE %I IN ACCESS EXCLUSIVE MODE', t); -- nothing can be added between this check and the drop
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I)', t) INTO found;
@@ -32,6 +32,8 @@ DROP TABLE IF EXISTS finance_entries;
 DROP TABLE IF EXISTS tax_filings;
 DROP TABLE IF EXISTS receipts;
 DROP TABLE IF EXISTS receipt_counters;
+DROP TABLE IF EXISTS payment_approvals;
+DROP TABLE IF EXISTS payment_fee_rates;
 DROP TABLE IF EXISTS payments;
 DROP TABLE IF EXISTS bank_transactions;
 DROP TABLE IF EXISTS sale_lines;
@@ -45,6 +47,7 @@ DROP FUNCTION IF EXISTS pos01_guard_bank_transaction();
 DROP FUNCTION IF EXISTS pos01_guard_finance_entry();
 DROP FUNCTION IF EXISTS pos01_guard_receipt_counter();
 DROP FUNCTION IF EXISTS pos01_guard_receipt();
+DROP FUNCTION IF EXISTS pos01_guard_payment_approval();
 DROP FUNCTION IF EXISTS pos01_guard_payment();
 DROP FUNCTION IF EXISTS pos01_guard_sale_line();
 DROP FUNCTION IF EXISTS pos01_guard_sale();

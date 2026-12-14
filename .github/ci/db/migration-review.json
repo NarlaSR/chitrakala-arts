@@ -121,21 +121,21 @@
     },
     {
       "file": "server/dbMigration/migrate_arch_pos01_sales.sql",
-      "sha256": "0b790016c32e4d831e7ba1cb6e5392c3475907e9b2561d63b3d037254881b2f4",
+      "sha256": "abb05e7b7cf54af651fc3b72512e8a28ca290575da029f23195693afebdb8113",
       "operations": [
-        "TRUNCATE x11"
+        "TRUNCATE x13"
       ],
-      "note": "ARCH-POS-01 POS-2 (proposed; the owner reviews it in the pull request). The word appears only in the triggers that FORBID truncating the eleven new tables. The migration creates new objects only; its one trigger on an existing table (physical_inventory) acts only on a unit that is on an active sale line. No existing column or row changes."
+      "note": "ARCH-POS-01 POS-2 (proposed; the owner reviews it in the pull request). The word appears only in the triggers that FORBID truncating the thirteen new tables. The migration creates new objects only; its one trigger on an existing table (physical_inventory) acts only on a unit that is on an active sale line. No existing column or row changes."
     },
     {
       "file": "server/dbMigration/rollback_arch_pos01_sales.sql",
-      "sha256": "fc16085893f2ffeb0169d1e9ba6cc67deda73d17bb4e6cd9734092d418dda52f",
+      "sha256": "e814aa3018e53bed856b145033919d585c83f5f48e087a127359f9e18de0a96b",
       "operations": [
-        "DROP FUNCTION x12",
-        "DROP TABLE x11",
+        "DROP FUNCTION x13",
+        "DROP TABLE x13",
         "DROP TRIGGER x1"
       ],
-      "note": "ARCH-POS-01 rollback: refuses, changing nothing, when any of the eleven tables holds a row; on empty tables removes exactly what the migration created. No existing table, row or column is touched."
+      "note": "ARCH-POS-01 rollback: refuses, changing nothing, when any of the thirteen tables holds a row; on empty tables removes exactly what the migration created. No existing table, row or column is touched."
     }
   ]
 }

@@ -1,12 +1,14 @@
 'use strict';
-// ARCH-POS-01 (POS-3, POS-5): HTTP routes of the sales core. Owner or staff may sell; entering a past sale and setting
-// up tax locations and rates are owner only.
+// ARCH-POS-01 (POS-3, POS-4, POS-5): HTTP routes of the sales core. Owner or staff may sell, record and verify payments.
+// Approving a possible duplicate, returning money, fees and fee rates, applying a new tax rate, entering a past sale and setting up tax are owner only.
 // Every route answers 503 until migrate_arch_pos01_sales.sql has been applied.
 const V = require('../invoicing/validate');
 const input = require('./input');
 const { createRepository } = require('./repository');
 const { createSalesProbe } = require('./schema');
 const { createTaxRepository, locationInput, rateInput } = require('./tax');
+const { createPaymentRepository } = require('./payments');
+const { createFeeRates, feeRateInput } = require('./fees');
 
 const { InvError } = V;
 const STATUSES = ['DRAFT', 'OPEN', 'COMPLETED', 'CANCELLED', 'REFUNDED'];
@@ -14,6 +16,8 @@ const STATUSES = ['DRAFT', 'OPEN', 'COMPLETED', 'CANCELLED', 'REFUNDED'];
 function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db }) {
   const repo = createRepository(pool, db);
   const tax = createTaxRepository(pool, repo);
+  const pay = createPaymentRepository(repo.core);
+  const feeRates = createFeeRates(repo.core);
   const available = createSalesProbe(pool);
 
   const handle = (work) => async (req, res) => {
@@ -25,6 +29,9 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
       if (error instanceof InvError) return res.status(error.status).json({ error: error.message, code: error.code, ...error.extra });
       if (error.code === '23505' && error.constraint === 'uq_sale_lines_active_unit') {
         return res.status(409).json({ error: 'A piece on this sale has just been added to another sale.', code: 'UNIT_IN_ANOTHER_SALE' });
+      }
+      if (error.code === '23505' && error.constraint === 'uq_payments_client_request') {
+        return res.status(409).json({ error: 'That request id was already used for a different payment.', code: 'IDEMPOTENCY_CONFLICT' });
       }
       if (error.code === '23505' && error.constraint === 'uq_payments_reference') {
         return res.status(409).json({ error: 'That payment reference is already recorded.', code: 'REFERENCE_USED' });
@@ -38,12 +45,15 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   };
   const saleId = (req) => V.id(req.params.id, 'sale id');
   const version = (body) => V.whole(body.version, 'version', 1, 999999999);
-  // Where an exemption document is filed is told to the owner only.
+  // Processing fees, and where an exemption document is filed, are told to the owner only.
   const send = (res, actor, sale, status = 200) => {
-    if (actor.role !== 'admin') delete sale.exempt_document_ref;
+    if (actor.role !== 'admin') {
+      delete sale.exempt_document_ref;
+      for (const p of sale.payments) { delete p.fee_estimated; delete p.fee_actual; }
+    }
     return res.status(status).json(sale);
   };
-  const answer = (res, actor, result) => send(res, actor, result.sale, result.created ? 201 : 200);
+  const answer = (res, actor, result) => send(res, actor, result.sale, result.pending ? 202 : result.created ? 201 : 200);
   const completion = (body) => {
     const acceptHeldRate = body.accept_held_tax_rate === true;
     return { acceptHeldRate, reason: acceptHeldRate ? V.text(body.reason, 'Reason', 1000, { required: true }) : null };
@@ -52,6 +62,7 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   app.get('/api/sales', authenticateAccount, handle(async (req, res) => res.json({
     sales: await repo.list({ status: V.oneOf(req.query.status, 'status', STATUSES, { required: false }), limit: V.whole(req.query.limit, 'limit', 1, 200) || 50 }),
   })));
+  app.get('/api/sales/unfinished', authenticateAccount, handle(async (req, res) => res.json(await pay.unfinished())));
   app.get('/api/sales/:id', authenticateAccount, handle(async (req, res, { actor }) => send(res, actor, await repo.get(saleId(req)))));
   app.post('/api/sales', authenticateAccount, handle(async (req, res, { actor, body }) => answer(res, actor, await repo.createDraft(input.newSale(body), actor))));
   app.put('/api/sales/:id', authenticateAccount, handle(async (req, res, { actor, body }) =>
@@ -65,6 +76,32 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   app.post('/api/sales/historical', authenticateToken, handle(async (req, res, { actor, body }) =>
     answer(res, actor, await repo.createHistorical(input.historicalSale(body), actor))));
   app.get('/api/admin/tax/reconciliation', authenticateToken, handle(async (req, res) => res.json({ sales: await repo.reconciliation() })));
+
+  const paymentId = (req) => V.id(req.params.id, 'payment id');
+  app.post('/api/sales/:id/payments', authenticateAccount, handle(async (req, res, { actor, body }) =>
+    answer(res, actor, await pay.record(saleId(req), input.payment(body), actor))));
+  app.post('/api/payments/:id/verify', authenticateAccount, handle(async (req, res, { actor, body }) =>
+    send(res, actor, await pay.verify(paymentId(req), V.text(body.reference, 'Reference', 100), actor))));
+  app.post('/api/payments/:id/void', authenticateAccount, handle(async (req, res, { actor, body }) =>
+    send(res, actor, await pay.voidPayment(paymentId(req), V.text(body.reason, 'Reason', 1000, { required: true }), actor))));
+  app.post('/api/payments/:id/refund', authenticateToken, handle(async (req, res, { actor, body }) =>
+    answer(res, actor, await pay.refund(paymentId(req), input.moneyReturned(body), actor))));
+  app.put('/api/admin/payments/:id/fees', authenticateToken, handle(async (req, res, { actor, body }) =>
+    send(res, actor, await pay.setFees(paymentId(req), input.fees(body), actor))));
+  app.post('/api/sales/:id/reprice', authenticateToken, handle(async (req, res, { actor, body }) =>
+    send(res, actor, await repo.reprice(saleId(req), V.text(body.reason, 'Reason', 1000, { required: true }), actor))));
+  app.get('/api/admin/sales/:id/history', authenticateToken, handle(async (req, res) => res.json(await pay.history(saleId(req)))));
+  app.get('/api/admin/payments/review', authenticateToken, handle(async (req, res) => res.json(await pay.review())));
+
+  const approvalId = (req) => V.id(req.params.id, 'request id');
+  app.get('/api/admin/payments/duplicates', authenticateToken, handle(async (req, res) => res.json(await pay.approvals())));
+  app.post('/api/admin/payments/duplicates/:id/approve', authenticateToken, handle(async (req, res, { actor, body }) =>
+    answer(res, actor, await pay.approve(approvalId(req), input.decision(body), actor))));
+  app.post('/api/admin/payments/duplicates/:id/reject', authenticateToken, handle(async (req, res, { actor, body }) =>
+    send(res, actor, await pay.reject(approvalId(req), input.decision(body), actor))));
+  app.get('/api/admin/payments/fee-rates', authenticateToken, handle(async (req, res) => res.json({ rates: await feeRates.list() })));
+  app.post('/api/admin/payments/fee-rates', authenticateToken, handle(async (req, res, { actor, body }) =>
+    res.status(201).json(await feeRates.add(feeRateInput(body), actor))));
 
   app.get('/api/tax-locations', authenticateAccount, handle(async (req, res) => res.json({ locations: await tax.offered() })));
   app.get('/api/admin/tax/locations', authenticateToken, handle(async (req, res) => res.json({ locations: await tax.list() })));
