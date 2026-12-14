@@ -77,7 +77,8 @@ async function mkVenue(rate = {}) {
   return is(await owner('POST', `/api/admin/tax/locations/${place.id}/rates`, rateBody(rate)), 201);
 }
 const custom = (price) => ({ line_type: 'CUSTOM', title: 'Synthetic work', unit_price: price });
-const draft = async (lines, place = venue) => is(await api('POST', '/api/sales', { client_request_id: requestId(), channel: 'EXHIBITION', tax_location_id: place.id, lines }), 201);
+// Carts of typed custom items are the owner's to make; holding, paying and completing them is anyone's who sells.
+const draft = async (lines, place = venue) => is(await owner('POST', '/api/sales', { client_request_id: requestId(), channel: 'EXHIBITION', tax_location_id: place.id, lines }), 201);
 const held = async (lines = [custom('100.00')], place = venue) => is(await api('POST', `/api/sales/${(await draft(lines, place)).id}/hold`, {}), 200);
 const read = async (sale, token = staffToken) => is(await api('GET', `/api/sales/${sale.id}`, undefined, token), 200);
 async function mkUnit() {

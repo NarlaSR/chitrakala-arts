@@ -22,9 +22,16 @@ const taxFlags = (s) => [
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
 // Discounts, price changes and exemptions are the owner's alone. The role is the one in the users table, not the request.
 const isOwner = (actor) => actor.role === 'admin';
-// A stored line carrying a price only the owner could have given it.
+// The lines a sale shows: those on it, those returned, and for a cancelled sale those it had when it was cancelled. A
+// cancelled line stays inactive, so it holds no piece; lines replaced by an edit of the draft are older and stay hidden.
+// (All lines written together carry the same time.) `l` is the line and `s` its sale.
+const SHOWN_LINES = `(l.active OR l.returned_at IS NOT NULL OR (s.status = 'CANCELLED'
+  AND l.created_at = (SELECT max(x.created_at) FROM sale_lines x WHERE x.sale_id = l.sale_id)))`;
+
+// A stored line carrying a price or wording only the owner could have given it.
 const ownerPriced = (l) => toMinor(l.discount_amount) > 0 || (l.list_price !== null && l.unit_price !== l.list_price)
-  || (l.line_type === 'CUSTOM' && l.artwork_id !== null);
+  || l.line_type === 'CUSTOM' || (l.line_type === 'DELIVERY' && l.title !== 'Delivery')
+  || ((l.line_type === 'UNIT' || l.line_type === 'MADE_TO_ORDER') && l.list_price === null);
 
 function createRepository(pool, db) {
   async function transaction(work) {
@@ -106,9 +113,9 @@ function createRepository(pool, db) {
     const s = await first(executor, `SELECT *, sale_date::text AS sale_day, tax_date::text AS tax_day, ${RATE_ACCEPTED} AS rate_accepted, ${RATE_APPLIED} AS rate_applied FROM sales s WHERE id = $1`, [saleId]);
     if (!s) refuse(404, 'SALE_NOT_FOUND', 'Sale not found.');
     const lines = await rows(executor,
-      `SELECT id, line_no, line_type, physical_inventory_id, artwork_id, artwork_size_id, sku, title, size_label, quantity,
-              list_price, unit_price, discount_amount, discount_reason, taxable, tax_amount, line_total, returned_at
-         FROM sale_lines WHERE sale_id = $1 AND (active OR returned_at IS NOT NULL) ORDER BY line_no`, [saleId]);
+      `SELECT l.id, l.line_no, l.line_type, l.physical_inventory_id, l.artwork_id, l.artwork_size_id, l.sku, l.title, l.size_label, l.quantity,
+              l.list_price, l.unit_price, l.discount_amount, l.discount_reason, l.taxable, l.tax_amount, l.line_total, l.returned_at
+         FROM sale_lines l JOIN sales s ON s.id = l.sale_id WHERE l.sale_id = $1 AND ${SHOWN_LINES} ORDER BY l.line_no`, [saleId]);
     const payments = (await rows(executor,
       `SELECT id, kind, method, amount, status, reference, received_at, note, created_by, verified_by, verified_at, voided_by, voided_at,
               void_reason, refunds_payment_id, fee_estimated, fee_amount AS fee_actual, change_given
@@ -147,11 +154,58 @@ function createRepository(pool, db) {
     };
   }
 
-  async function list({ status, limit }) {
+  // Newest first. A search matches the sale or piece number, the customer, what was sold or a payment reference.
+  async function list({ status, limit, q = null }) {
+    const number = q && /^#?\d{1,9}$/.test(q) ? Number(q.replace('#', '')) : null;
+    const like = q ? `%${q.replace(/[\\%_]/g, '\\$&')}%` : null;
     return rows(pool,
-      `SELECT s.id, s.status, s.channel, s.sale_date::text AS sale_date, s.customer_name, s.total, s.created_by, s.created_at,
-              (SELECT count(*)::int FROM sale_lines l WHERE l.sale_id = s.id AND (l.active OR l.returned_at IS NOT NULL)) AS line_count
-         FROM sales s WHERE ($1::text IS NULL OR s.status = $1) ORDER BY s.id DESC LIMIT $2`, [status, limit]);
+      `SELECT s.id, s.status, s.channel, coalesce(s.sale_date, (s.created_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date)::text AS sale_date,
+              s.customer_name, s.total, s.created_by, s.created_at,
+              (SELECT count(*)::int FROM sale_lines l WHERE l.sale_id = s.id AND ${SHOWN_LINES}) AS line_count,
+              (SELECT string_agg(l.title, ', ' ORDER BY l.line_no) FROM sale_lines l WHERE l.sale_id = s.id AND ${SHOWN_LINES}) AS items
+         FROM sales s
+        WHERE ($1::text IS NULL OR s.status = $1)
+          AND ($3::text IS NULL OR s.id = $4::int
+               OR s.customer_name ILIKE $3 OR s.customer_email ILIKE $3 OR s.customer_phone ILIKE $3
+               OR EXISTS (SELECT 1 FROM sale_lines l WHERE l.sale_id = s.id AND ${SHOWN_LINES}
+                            AND (l.title ILIKE $3 OR l.sku ILIKE $3 OR l.physical_inventory_id = $4::int))
+               OR EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = s.id AND regexp_replace(p.reference, '\\s', '', 'g') ILIKE regexp_replace($3, '\\s', '', 'g')))
+        ORDER BY s.id DESC LIMIT $2`, [status, limit, like, number]);
+  }
+
+  // ─── what can be sold ──────────────────────────────────────────────────
+  // For the sales screen: pieces in stock and made-to-order artworks, at catalogue prices. No cost field is read.
+  async function offerings(q, limit = 40) {
+    const number = q && /^#?\d{1,9}$/.test(q) ? Number(q.replace('#', '')) : null;
+    const like = q ? `%${q.replace(/[\\%_]/g, '\\$&')}%` : null;
+    const found = await rows(pool,
+      `SELECT a.id, a.status, EXISTS (SELECT 1 FROM physical_inventory u WHERE u.artwork_id = a.id AND u.status = 'AVAILABLE') AS in_stock
+         FROM artworks a
+        WHERE (a.status = 'MADE_TO_ORDER' OR EXISTS (SELECT 1 FROM physical_inventory u WHERE u.artwork_id = a.id AND u.status = 'AVAILABLE'))
+          AND ($1::text IS NULL OR a.title ILIKE $1 OR a.sku ILIKE $1 OR a.category ILIKE $1
+               OR EXISTS (SELECT 1 FROM physical_inventory u WHERE u.artwork_id = a.id AND u.id = $2::int AND u.status = 'AVAILABLE'))
+        ORDER BY in_stock DESC, a.title, a.id LIMIT $3`, [like, number, limit + 1]);
+    const shown = found.slice(0, limit);
+    const units = await rows(pool,
+      `SELECT u.id, u.artwork_id, u.artwork_size_id, l.sale_id AS on_sale_id
+         FROM physical_inventory u LEFT JOIN sale_lines l ON l.physical_inventory_id = u.id AND l.active
+        WHERE u.status = 'AVAILABLE' AND u.artwork_id = ANY($1) ORDER BY u.id`, [shown.map((a) => a.id)]);
+    const price = (artwork, sizeId) => { const cents = listCents(artwork, sizeId); return cents === null ? null : fromMinor(cents); };
+    const artworks = [];
+    for (const row of shown) {
+      const a = await db.getArtworkById(row.id);
+      const sizes = (a.sizes || []).map((z) => ({ id: z.id, label: z.size_label, price: price(a, z.id) }));
+      artworks.push({
+        artwork_id: a.id, title: a.title, sku: a.sku || null, image: a.image || null, made_to_order: row.status === 'MADE_TO_ORDER',
+        price: sizes.length ? null : price(a, null), sizes,
+        units: units.filter((u) => u.artwork_id === a.id).map((u) => ({
+          id: u.id, size_id: u.artwork_size_id, on_sale_id: u.on_sale_id,
+          size_label: (sizes.find((z) => z.id === u.artwork_size_id) || {}).label || null,
+          price: price(a, u.artwork_size_id), size_missing: sizes.length > 0 && u.artwork_size_id === null,
+        })),
+      });
+    }
+    return { artworks, more: found.length > limit };
   }
 
   // ─── lines ─────────────────────────────────────────────────────────────
@@ -176,8 +230,10 @@ function createRepository(pool, db) {
     const line = { ...requested, sku: null, size_label: null, listMinor: null };
     if (!isOwner(actor)) {
       if (line.discountMinor > 0) refuse(403, 'DISCOUNT_OWNER_ONLY', 'Only the owner account can give a discount.');
-      // A custom line naming a catalogue artwork has no list price, so it would sell that artwork at any price.
-      if (line.line_type === 'CUSTOM' && line.artwork_id) refuse(403, 'PRICE_OVERRIDE_OWNER_ONLY', 'Only the owner account can set a price for a catalogue artwork.');
+      // A custom line is any wording at any price: it could sell a catalogue piece cheaply under another description.
+      if (line.line_type === 'CUSTOM') refuse(403, 'PRICE_OVERRIDE_OWNER_ONLY', 'Only the owner account can add a custom item with its own price.');
+      // For the same reason a seller's delivery charge is only ever called "Delivery".
+      if (line.line_type === 'DELIVERY') line.title = 'Delivery';
     }
     let artwork = null;
     if (line.line_type === 'UNIT') {
@@ -205,6 +261,11 @@ function createRepository(pool, db) {
         line.size_label = size ? size.size_label : null;
       }
       if (line.line_type !== 'CUSTOM') line.listMinor = listCents(artwork, line.artwork_size_id);
+    }
+
+    // Without a catalogue price there is nothing to hold a seller to, so only the owner sells it.
+    if (!isOwner(actor) && (line.line_type === 'UNIT' || line.line_type === 'MADE_TO_ORDER') && line.listMinor === null) {
+      refuse(403, 'PRICE_OVERRIDE_OWNER_ONLY', `"${line.title}" has no catalogue price. Only the owner account can sell it.`);
     }
 
     if (line.unitMinor === null) {
@@ -259,6 +320,9 @@ function createRepository(pool, db) {
     const rate = place ? await rateOn(executor, place.id, await businessDate(executor)) : null;
     const resolved = [];
     for (const l of input.lines) resolved.push(await resolveLine(executor, l, prices, { actor, saleId }));
+    if (!isOwner(actor) && input.lines.every((l) => l.line_type === 'DELIVERY')) {
+      refuse(403, 'PRICE_OVERRIDE_OWNER_ONLY', 'A delivery charge goes with a piece. Add the piece first.');
+    }
     const priced = withTaxable(resolved, place);
     const t = rate
       ? taxedByRate(priced, { stateRate: rate.state_rate, localRate: rate.local_rate, exempt: input.exemption.exempt })
@@ -462,7 +526,7 @@ function createRepository(pool, db) {
 
   // Owner only: the rate in force today replaces the held one on an unfinished sale. Money already received is not
   // touched; only what is still to be collected changes. Which rate is legally due is the accountant's question.
-  async function reprice(id, reason, actor) {
+  async function reprice(id, reason, actor, { preview = false } = {}) {
     return transaction(async (c) => {
       const s = await lockSale(c, id);
       if (s.status !== 'OPEN') refuse(409, 'NOT_OPEN', 'Only a held sale can take the current rate.');
@@ -478,6 +542,18 @@ function createRepository(pool, db) {
         id: l.id, taxable: l.taxable, quantity: l.quantity, unitMinor: toMinor(l.unit_price), discountMinor: toMinor(l.discount_amount),
       }));
       const t = taxedByRate(lines, { stateRate: rate.state_rate, localRate: rate.local_rate, exempt: s.tax_exempt });
+      if (preview) {
+        const collected = m.recorded - m.returned;
+        const figures = (state, local, tax, total) => ({
+          state_rate_percent: toPercent(state), local_rate_percent: toPercent(local), tax_total: tax, total,
+          to_collect: fromMinor(Math.max(toMinor(total) - collected, 0)),
+        });
+        return {
+          held: figures(s.state_rate, s.local_rate, s.tax_total, s.total),
+          current: figures(rate.state_rate, rate.local_rate, fromMinor(t.tax), fromMinor(t.total)),
+          collected: fromMinor(collected), below_collected: t.total < collected,
+        };
+      }
       if (t.total < m.recorded - m.returned) {
         refuse(409, 'TOTAL_BELOW_COLLECTED', 'At the current rate the total would be less than the money already received. Return the difference first, or keep the held figures.',
           { total_at_current_rate: fromMinor(t.total), collected: fromMinor(m.recorded - m.returned) });
@@ -548,8 +624,8 @@ function createRepository(pool, db) {
     }));
   }
 
-  return { list, get: (id) => view(pool, id), createDraft, updateDraft, hold, cancel, complete, createHistorical, reconciliation, reprice, transaction, businessDate,
-    core: { pool, transaction, view, lockSale, money, businessDate, isOwner, timeZone: BUSINESS_TIME_ZONE } };
+  return { list, get: (id) => view(pool, id), createDraft, updateDraft, hold, cancel, complete, createHistorical, reconciliation, reprice, offerings, transaction, businessDate,
+    core: { pool, transaction, view, lockSale, money, businessDate, isOwner, shownLines: SHOWN_LINES, timeZone: BUSINESS_TIME_ZONE } };
 }
 
 module.exports = { createRepository, BUSINESS_TIME_ZONE };

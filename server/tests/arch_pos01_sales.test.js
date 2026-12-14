@@ -199,13 +199,13 @@ describe('POS-3: the sales core', () => {
   it('a draft can be edited until it is held; a piece without a cost or a price list sells normally', async () => {
     const a = await mkUnit();
     const b = await mkUnit({ price: null });
-    is(await api('POST', '/api/sales', cart([unitLine(b)])), 400, 'PRICE_REQUIRED');
+    is(await owner('POST', '/api/sales', cart([unitLine(b)])), 400, 'PRICE_REQUIRED');
     const sale = await draft([unitLine(a)]);
-    const edited = is(await api('PUT', `/api/sales/${sale.id}`, { version: sale.version, tax_location_id: venue, lines: [unitLine(a), unitLine(b, { unit_price: '20.00' })] }), 200);
+    const edited = is(await owner('PUT', `/api/sales/${sale.id}`, { version: sale.version, tax_location_id: venue, lines: [unitLine(a), unitLine(b, { unit_price: '20.00' })] }), 200);
     assert.deepEqual([edited.lines.length, edited.total, edited.version], [2, '129.90', sale.version + 1]);
-    is(await api('PUT', `/api/sales/${sale.id}`, { version: sale.version, tax_location_id: venue, lines: [unitLine(a)] }), 409, 'STALE_SALE');
+    is(await owner('PUT', `/api/sales/${sale.id}`, { version: sale.version, tax_location_id: venue, lines: [unitLine(a)] }), 409, 'STALE_SALE');
     await hold(edited);
-    is(await api('PUT', `/api/sales/${sale.id}`, { version: edited.version + 1, tax_location_id: venue, lines: [unitLine(a)] }), 409, 'NOT_A_DRAFT');
+    is(await owner('PUT', `/api/sales/${sale.id}`, { version: edited.version + 1, tax_location_id: venue, lines: [unitLine(a)] }), 409, 'NOT_A_DRAFT');
   });
 
   it('staff cannot set prices or exemptions, or enter past sales; the owner can', async () => {
@@ -381,7 +381,7 @@ describe('POS-3: the sales core', () => {
     assert.equal(again.id, first.id);
     is(await api('POST', '/api/sales', { ...body, channel: 'STORE' }), 409, 'IDEMPOTENCY_CONFLICT');
 
-    const together = cart([unitLine(await mkUnit()), { line_type: 'CUSTOM', title: 'Synthetic', unit_price: '1.00' }]);
+    const together = cart([unitLine(await mkUnit()), { line_type: 'DELIVERY', unit_price: '1.00' }]);
     const before = await count('sales');
     const answers = await Promise.all([1, 2, 3, 4, 5].map(() => api('POST', '/api/sales', together)));
     assert.deepEqual(answers.map((r) => r.status).sort(), [200, 200, 200, 200, 201], answers.map((r) => r.text).join(' | '));
@@ -403,7 +403,9 @@ describe('POS-3: the sales core', () => {
     await q("UPDATE payments SET status = 'VOID', voided_by = 'owner', voided_at = now(), void_reason = 'synthetic' WHERE sale_id = $1", [sale.id]);
     const results = await Promise.all([1, 2, 3].map(() => api('POST', `/api/sales/${sale.id}/cancel`, { reason: 'synthetic customer left' })));
     assert.deepEqual(results.map((r) => r.status), [200, 200, 200], results.map((r) => r.text).join(' | '));
-    assert.deepEqual([results[0].body.status, results[0].body.lines.length, results[0].body.money.balance_due], ['CANCELLED', 0, '0.00']);
+    assert.deepEqual([results[0].body.status, results[0].body.lines.map((l) => l.physical_inventory_id), results[0].body.money.balance_due],
+      ['CANCELLED', [a.id, b.id], '0.00'], 'the items stay on record');
+    assert.equal(await count('sale_lines', 'sale_id = $1 AND active', [sale.id]), 0, 'and hold no piece');
     for (const u of [a, b]) {
       assert.equal(await unitStatus(u.id), 'AVAILABLE');
       assert.deepEqual((await movements(u.id)).map((m) => m.movement_type), ['RESERVED', 'RESERVATION_RELEASED']);

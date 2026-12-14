@@ -60,8 +60,12 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   };
 
   app.get('/api/sales', authenticateAccount, handle(async (req, res) => res.json({
-    sales: await repo.list({ status: V.oneOf(req.query.status, 'status', STATUSES, { required: false }), limit: V.whole(req.query.limit, 'limit', 1, 200) || 50 }),
+    sales: await repo.list({
+      status: V.oneOf(req.query.status, 'status', STATUSES, { required: false }), limit: V.whole(req.query.limit, 'limit', 1, 200) || 50,
+      q: V.text(req.query.q, 'Search', 100),
+    }),
   })));
+  app.get('/api/sales/catalogue', authenticateAccount, handle(async (req, res) => res.json(await repo.offerings(V.text(req.query.q, 'Search', 100)))));
   app.get('/api/sales/unfinished', authenticateAccount, handle(async (req, res) => res.json(await pay.unfinished())));
   app.get('/api/sales/:id', authenticateAccount, handle(async (req, res, { actor }) => send(res, actor, await repo.get(saleId(req)))));
   app.post('/api/sales', authenticateAccount, handle(async (req, res, { actor, body }) => answer(res, actor, await repo.createDraft(input.newSale(body), actor))));
@@ -88,8 +92,10 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
     answer(res, actor, await pay.refund(paymentId(req), input.moneyReturned(body), actor))));
   app.put('/api/admin/payments/:id/fees', authenticateToken, handle(async (req, res, { actor, body }) =>
     send(res, actor, await pay.setFees(paymentId(req), input.fees(body), actor))));
-  app.post('/api/sales/:id/reprice', authenticateToken, handle(async (req, res, { actor, body }) =>
-    send(res, actor, await repo.reprice(saleId(req), V.text(body.reason, 'Reason', 1000, { required: true }), actor))));
+  app.post('/api/sales/:id/reprice', authenticateToken, handle(async (req, res, { actor, body }) => {
+    if (body.preview === true) return res.json(await repo.reprice(saleId(req), null, actor, { preview: true }));
+    return send(res, actor, await repo.reprice(saleId(req), V.text(body.reason, 'Reason', 1000, { required: true }), actor));
+  }));
   app.get('/api/admin/sales/:id/history', authenticateToken, handle(async (req, res) => res.json(await pay.history(saleId(req)))));
   app.get('/api/admin/payments/review', authenticateToken, handle(async (req, res) => res.json(await pay.review())));
 

@@ -15,7 +15,7 @@ const fingerprint = (value) => crypto.createHash('sha256').update(JSON.stringify
 const OVER = '.over';
 const transferId = (p) => p.client_request_id.replace(/\.over$/, '');
 
-function createPaymentRepository({ pool, transaction, view, lockSale, money, businessDate, isOwner, timeZone }) {
+function createPaymentRepository({ pool, transaction, view, lockSale, money, businessDate, isOwner, shownLines, timeZone }) {
   const rows = async (executor, sql, params) => (await executor.query(sql, params)).rows;
   const first = async (executor, sql, params) => (await rows(executor, sql, params))[0];
   const audit = (executor, action, saleId, paymentId, actor, details) => executor.query(
@@ -178,12 +178,22 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
     });
   }
 
+  // With each request, the sale and the entries it looked like, so the owner can compare.
   async function approvals() {
+    const requests = await rows(pool,
+      `SELECT a.id, a.sale_id, a.method, a.amount, a.request->>'reference' AS reference, a.evidence, a.matches, a.status, a.requested_by,
+              a.requested_at, a.decided_by, a.decided_at, a.decision_note, a.payment_id,
+              s.total AS sale_total, s.status AS sale_status, s.customer_name
+         FROM payment_approvals a JOIN sales s ON s.id = a.sale_id
+        ORDER BY (a.status = 'PENDING') DESC, a.id DESC LIMIT 200`);
+    const ids = requests.flatMap((r) => r.matches.filter((m) => m.source === 'payment').map((m) => m.id));
+    const entries = ids.length
+      ? await rows(pool, 'SELECT id, method, amount, reference, status, received_at, created_by FROM payments WHERE id = ANY($1)', [ids])
+      : [];
     return {
-      requests: await rows(pool,
-        `SELECT id, sale_id, method, amount, request->>'reference' AS reference, evidence, matches, status, requested_by, requested_at,
-                decided_by, decided_at, decision_note, payment_id
-           FROM payment_approvals ORDER BY (status = 'PENDING') DESC, id DESC LIMIT 200`),
+      requests: requests.map((r) => ({
+        ...r, matched: entries.filter((e) => r.matches.some((m) => m.source === 'payment' && m.id === e.id)),
+      })),
     };
   }
 
@@ -283,6 +293,8 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
   async function unfinished(limit = 200) {
     const found = await rows(pool,
       `SELECT s.id, s.channel, s.customer_name, s.created_by, s.created_at,
+              coalesce(s.sale_date, (s.created_at AT TIME ZONE '${timeZone}')::date)::text AS sale_date,
+              (SELECT string_agg(l.title, ', ' ORDER BY l.line_no) FROM sale_lines l WHERE l.sale_id = s.id AND ${shownLines}) AS items,
               (SELECT count(*)::int FROM sale_lines l WHERE l.sale_id = s.id AND l.active AND l.physical_inventory_id IS NOT NULL) AS pieces
          FROM sales s
         WHERE s.status IN ('DRAFT', 'OPEN')

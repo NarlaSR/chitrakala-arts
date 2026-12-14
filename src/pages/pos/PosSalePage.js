@@ -1,0 +1,405 @@
+// ARCH-POS-01 (POS-6): one sale: what was sold, the money, and what can be done next. Every figure comes from the
+// server, and after any action (or a lost connection) the sale is shown as the server has it.
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { salesAPI } from '../../services/api';
+import Comparison from './Comparison';
+import {
+  POS, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller,
+  methodName, statusName,
+} from './posShared';
+
+const METHODS = ['CASH', 'ZELLE', 'CHASE'];
+const when = (value) => (value ? new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '');
+const paymentState = {
+  UNPAID: 'Not paid', PARTIALLY_PAID: 'Part paid', AWAITING_VERIFICATION: 'Waiting to be verified', PAID: 'Paid in full',
+};
+const flagName = {
+  MISSING_LOCATION: 'No tax location recorded', MISSING_COUNTY: 'No county recorded',
+  RATE_CHANGED_ACCEPTED: 'Completed at the held rate after the rate changed', RATE_CHANGE_APPLIED: 'Current rate applied after the rate changed',
+};
+const actionName = (a) => a.charAt(0) + a.slice(1).toLowerCase().replace(/_/g, ' ');
+
+function MethodPicker({ value, onChange }) {
+  return (
+    <div className="pos-methods" role="group" aria-label="Payment method">
+      {METHODS.map((m) => (
+        <button type="button" key={m} className={`pos-button${value === m ? ' selected' : ''}`} aria-pressed={value === m} onClick={() => onChange(m)}>{methodName[m]}</button>
+      ))}
+    </div>
+  );
+}
+
+function PaymentForm({ sale, busy, onRecord }) {
+  const toCollect = sale.money.to_collect;
+  const [method, setMethod] = useState('CASH');
+  const [amount, setAmount] = useState(toCollect);
+  const [tendered, setTendered] = useState('');
+  const [reference, setReference] = useState('');
+  const [seen, setSeen] = useState(false);
+  const [evidence, setEvidence] = useState('');
+  const [problem, setProblem] = useState(null);
+  const request = useRef(null);
+  useEffect(() => { setAmount(toCollect); }, [toCollect]);
+
+  const cash = method === 'CASH';
+  const change = cash && tendered !== '' ? toCents(tendered) - toCents(amount) : 0;
+
+  const reset = () => { setTendered(''); setReference(''); setSeen(false); setEvidence(''); request.current = null; };
+
+  const submit = async (extra = {}) => {
+    const body = {
+      method, amount,
+      ...(cash ? (change > 0 ? { cash_tendered: tendered } : {}) : { reference }),
+      ...extra,
+    };
+    setProblem(null);
+    const result = await onRecord({ client_request_id: requestIdFor(request, { sale: sale.id, ...body }), ...body }, cash || seen);
+    if (!result || result.unanswered) return;
+    if (result.problem) { setProblem(result.problem); return; }
+    reset();
+    if (result.waiting) setAmount(toCollect); // nothing was recorded, so what is due is unchanged
+  };
+
+  const duplicate = problem && problem.code === 'POSSIBLE_DUPLICATE';
+  const excess = problem && problem.code === 'AMOUNT_EXCEEDS_BALANCE';
+  const extra = evidence ? { duplicate_evidence: evidence } : {};
+  return (
+    <form className="pos-card" aria-label="Take payment" onSubmit={(e) => { e.preventDefault(); submit(extra); }}>
+      <h2>Take payment</h2>
+      <MethodPicker value={method} onChange={(m) => { setMethod(m); setProblem(null); }} />
+      <div className="pos-row">
+        <label className="pos-field">Amount (to collect {money(toCollect)})
+          <input type="number" min="0.01" step="0.01" inputMode="decimal" required value={amount} onChange={(e) => { setAmount(e.target.value); setProblem(null); }} />
+        </label>
+        {cash ? (
+          <label className="pos-field">Cash handed over (optional)
+            <input type="number" min="0" step="0.01" inputMode="decimal" value={tendered} onChange={(e) => setTendered(e.target.value)} />
+          </label>
+        ) : (
+          <label className="pos-field">{methodName[method]} reference
+            <input required value={reference} maxLength={100} autoCapitalize="characters" onChange={(e) => { setReference(e.target.value); setProblem(null); }} />
+          </label>
+        )}
+      </div>
+      {change > 0 && <p className="pos-change">Change to give back: <strong>{money(centsToText(change))}</strong></p>}
+      {change < 0 && <p className="pos-muted">Less cash than the amount. For a part payment, change the amount to what you were given.</p>}
+      {!cash && <label className="pos-check"><input type="checkbox" checked={seen} onChange={(e) => setSeen(e.target.checked)} /> I have seen this money in the {methodName[method]} account</label>}
+      <Notice>{problem && problem.message}</Notice>
+      {duplicate && (
+        <label className="pos-field">What shows this is a second payment?
+          <textarea rows={2} required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+        </label>
+      )}
+      {excess && (
+        <button type="button" className="pos-button wide" disabled={busy} onClick={() => submit({ ...extra, record_excess_as_overpayment: true })}>
+          Record all of it: {money(problem.excess)} is owed back to the customer
+        </button>
+      )}
+      <button type="submit" className="pos-button primary wide" disabled={busy || change < 0}>
+        {busy ? 'Working…' : duplicate ? 'Send with this evidence' : cash ? 'Cash received' : `Record ${methodName[method]} payment`}
+      </button>
+    </form>
+  );
+}
+
+// A small form that opens under a button, for actions that need a reason or a figure.
+function Ask({ label, confirm, fields = [{ name: 'reason', label: 'Reason' }], onDone, busy, kind = '' }) {
+  const [open, setOpen] = useState(false);
+  const [values, setValues] = useState({});
+  if (!open) {
+    return <button type="button" className={`pos-link ${kind}`} onClick={() => { setValues(Object.fromEntries(fields.map((f) => [f.name, f.value || '']))); setOpen(true); }}>{label}</button>;
+  }
+  return (
+    <form className="pos-ask" onSubmit={async (e) => { e.preventDefault(); if (await onDone(values)) setOpen(false); }}>
+      {fields.map((f) => (
+        <label className="pos-field" key={f.name}>{f.label}
+          {f.options
+            ? <select value={values[f.name]} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}>{f.options.map((o) => <option key={o} value={o}>{methodName[o] || o}</option>)}</select>
+            : <input type={f.type || 'text'} step={f.type === 'number' ? '0.01' : undefined} min={f.type === 'number' ? '0' : undefined} required={!f.optional} value={values[f.name]} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })} maxLength={1000} />}
+        </label>
+      ))}
+      <div className="pos-row">
+        <button type="submit" className="pos-button primary" disabled={busy}>{confirm || label}</button>
+        <button type="button" className="pos-link" onClick={() => setOpen(false)}>Back</button>
+      </div>
+    </form>
+  );
+}
+
+function Payment({ p, sale, owner, user, busy, act }) {
+  const returned = p.kind === 'REFUND';
+  const live = p.status !== 'VOID';
+  const mine = p.created_by === user.username;
+  // A payment on a completed sale is corrected with a refund, not voided.
+  const settled = p.kind === 'PAYMENT' && (sale.status === 'COMPLETED' || sale.status === 'REFUNDED');
+  const canVoid = live && !settled && (owner || (!returned && p.status === 'RECORDED' && mine));
+  const canReturn = owner && !returned && p.status === 'VERIFIED' && !(sale.status === 'COMPLETED' && p.kind === 'PAYMENT');
+  const refundRequest = useRef(null);
+  const state = p.status === 'RECORDED' ? 'Not verified' : p.status === 'VERIFIED' ? 'Verified' : 'Voided';
+  return (
+    <li className={live ? '' : 'pos-void'}>
+      <div className="pos-line-head">
+        <span>
+          {returned ? 'Money returned' : p.kind === 'OVERPAYMENT' ? 'Above the total (owed back)' : 'Payment'} · {methodName[p.method]}
+          <small>{[p.reference, state, `by ${p.created_by}`, when(p.received_at)].filter(Boolean).join(' · ')}</small>
+          {p.change_given && <small>Change given: {money(p.change_given)}</small>}
+          {p.status === 'VOID' && <small>Voided: {p.void_reason}</small>}
+          {owner && live && !returned && (p.fee_estimated || p.fee_actual) && (
+            <small>Fee: {p.fee_estimated ? `estimated ${money(p.fee_estimated)}` : 'no estimate'}{p.fee_actual ? `, actual ${money(p.fee_actual)}` : ''}</small>
+          )}
+        </span>
+        <strong>{returned ? '−' : ''}{money(p.amount)}</strong>
+      </div>
+      <div className="pos-row">
+        {p.status === 'RECORDED' && <button type="button" className="pos-button" disabled={busy} onClick={() => act(() => salesAPI.verify(p.id))}>Verify: I have the money</button>}
+        {canVoid && <Ask label="Void" confirm="Void this entry" busy={busy} onDone={({ reason }) => act(() => salesAPI.voidPayment(p.id, reason))} />}
+        {canReturn && (
+          <Ask label="Return money" confirm="Record money returned" busy={busy}
+            fields={[
+              { name: 'method', label: 'Returned by', options: METHODS, value: p.method },
+              { name: 'amount', label: 'Amount', type: 'number', value: p.amount },
+              { name: 'reference', label: 'Reference (Zelle or Chase)', optional: true },
+              { name: 'note', label: 'Note', optional: true },
+            ]}
+            onDone={(v) => act(() => salesAPI.refund(p.id, { client_request_id: requestIdFor(refundRequest, { id: p.id, ...v }), ...v }))} />
+        )}
+        {owner && live && !returned && (
+          <Ask label="Fees" confirm="Save fees" busy={busy}
+            fields={[
+              { name: 'fee_estimated', label: 'Expected fee', type: 'number', optional: true, value: p.fee_estimated || '' },
+              { name: 'fee_actual', label: 'Fee on the statement', type: 'number', optional: true, value: p.fee_actual || '' },
+            ]}
+            onDone={(v) => act(() => salesAPI.setFees(p.id, v))} />
+        )}
+      </div>
+    </li>
+  );
+}
+
+export default function PosSalePage() {
+  const { ready, owner, user } = useRequireSeller();
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const arrived = useLocation().state;
+  const [sale, setSale] = useState(null);
+  const [places, setPlaces] = useState([]);
+  const [placeId, setPlaceId] = useState('');
+  const [error, setError] = useState(arrived && arrived.problem ? arrived.problem : null);
+  const [info, setInfo] = useState(null);
+  const [history, setHistory] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [busy, run] = useAction();
+
+  const load = useCallback(async () => {
+    try {
+      setSale(await salesAPI.get(id));
+    } catch (e) {
+      setError(failure(e).message);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    if (!ready) return;
+    setSale(null); setHistory(null); setPreview(null);
+    load();
+    salesAPI.locations().then((d) => setPlaces(d.locations || [])).catch(() => {});
+  }, [ready, load]);
+
+  if (!ready) return null;
+  if (!sale) {
+    return (
+      <PosShell title={`Sale #${id}`}>
+        <Notice>{error}</Notice>
+        {error ? <button type="button" className="pos-button" onClick={() => { setError(null); load(); }}>Try again</button> : <p className="pos-muted">Loading…</p>}
+      </PosShell>
+    );
+  }
+
+  // Runs one action and shows the sale as it is afterwards, whether it worked or not.
+  const act = (work) => run(async () => {
+    setError(null); setInfo(null);
+    try {
+      await work();
+      await load();
+      setHistory(null); setPreview(null);
+      return true;
+    } catch (e) {
+      await load();
+      setError(failure(e).message);
+      return false;
+    }
+  });
+
+  const record = (body, verifyNow) => run(async () => {
+    setError(null); setInfo(null);
+    const before = new Set(sale.payments.map((p) => p.id));
+    let after;
+    try {
+      after = await salesAPI.pay(sale.id, body);
+    } catch (e) {
+      const problem = failure(e);
+      await load();
+      // Said at the top: the form may be gone if the money did arrive.
+      if (problem.code === 'NO_ANSWER') { setError(problem.message); return { unanswered: true }; }
+      return { problem };
+    }
+    if (after.pending_approvals.length > sale.pending_approvals.length) {
+      setSale(after);
+      setInfo('Sent to the owner to decide. Nothing is recorded until then.');
+      return { waiting: true };
+    }
+    const made = after.payments.find((p) => !before.has(p.id) && p.status === 'RECORDED');
+    if (made && verifyNow) {
+      try { await salesAPI.verify(made.id); } catch (e) { setError(`The payment is recorded but not verified: ${failure(e).message}`); }
+    }
+    await load();
+    return {};
+  });
+
+  const { money: m, status } = sale;
+  const held = status === 'OPEN';
+  const changed = sale.tax_rate_changed;
+  const canComplete = held && toCents(m.to_collect) === 0 && toCents(m.unverified) === 0
+    && !sale.pending_approvals.length && toCents(m.verified) >= toCents(sale.total);
+  const taxNote = sale.tax_status === 'ESTIMATE' ? 'an estimate until the sale is held'
+    : sale.tax_status === 'NOT_CONFIGURED' ? 'not worked out yet: choose a location with a tax rate' : null;
+  const place = places.find((p) => p.id === sale.tax_location_id);
+
+  return (
+    <PosShell title={`Sale #${sale.id}`}>
+      <p className="pos-badges">
+        <span className={`pos-badge ${status}`}>{statusName[status]}</span>
+        {held && sale.payment_state && <span className="pos-badge">{paymentState[sale.payment_state]}</span>}
+        <span className="pos-muted">
+          {[sale.channel === 'EXHIBITION' ? 'Exhibition' : sale.channel === 'STORE' ? 'Store' : 'Past sale', place && place.name,
+            sale.sale_date, `by ${sale.created_by}`].filter(Boolean).join(' · ')}
+        </span>
+      </p>
+      <Notice>{error}</Notice>
+      <Notice kind="info">{info}</Notice>
+      {status === 'COMPLETED' && <Notice kind="success">Sale completed. {money(sale.total)} received.</Notice>}
+      {status === 'CANCELLED' && <Notice kind="info">This sale was cancelled{sale.cancel_reason ? `: ${sale.cancel_reason}` : ''}. Its pieces are free to sell.</Notice>}
+      {toCents(m.owed_back) > 0 && <Notice kind="warning">{money(m.owed_back)} is owed back to the customer.{owner ? '' : ' The owner returns it.'}</Notice>}
+      {sale.pending_approvals.map((a) => (
+        <Notice kind="warning" key={a.id}>
+          Waiting for the owner: {money(a.amount)} {methodName[a.method]} looks like a payment already recorded ({a.requested_by}: “{a.evidence}”). The sale cannot be completed until it is decided.
+          {owner && <> <Link to={`${POS}/owner`}>Decide</Link></>}
+        </Notice>
+      ))}
+
+      <div className="pos-columns">
+        <section className="pos-card" aria-label="Items">
+          <ul className="pos-lines">
+            {sale.lines.map((l) => (
+              <li key={l.id}>
+                <div className="pos-line-head">
+                  <span>{l.title}
+                    <small>{[l.size_label, l.physical_inventory_id ? `piece #${l.physical_inventory_id}` : null, l.quantity > 1 ? `${l.quantity} × ${money(l.unit_price)}` : null, l.line_type === 'MADE_TO_ORDER' ? 'made to order' : null].filter(Boolean).join(' · ')}</small>
+                    {toCents(l.discount_amount) > 0 && <small>Discount {money(l.discount_amount)}: {l.discount_reason}</small>}
+                  </span>
+                  <strong>{money(centsToText(toCents(l.unit_price) * l.quantity - toCents(l.discount_amount)))}</strong>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <dl className="pos-totals">
+            {toCents(sale.discount_total) > 0 && <><dt>Discount included</dt><dd>{money(sale.discount_total)}</dd></>}
+            <dt>Before tax</dt><dd>{money(centsToText(toCents(sale.total) - toCents(sale.tax_total)))}</dd>
+            <dt>Sales tax{sale.tax_exempt ? ' (exempt)' : ''}</dt>
+            <dd>{sale.tax_status === 'NOT_CONFIGURED' ? '—' : money(sale.tax_total)}</dd>
+            <dt className="total">Total</dt><dd className="total">{money(sale.total)}</dd>
+            {(held || toCents(m.recorded) > 0) && <><dt>Recorded</dt><dd>{money(m.recorded)}</dd><dt>Verified</dt><dd>{money(m.verified)}</dd></>}
+            {held && <><dt>Still to collect</dt><dd>{money(m.to_collect)}</dd></>}
+          </dl>
+          {taxNote && <p className="pos-muted">Sales tax is {taxNote}.</p>}
+          {sale.customer_name || sale.customer_phone || sale.customer_email
+            ? <p className="pos-muted">Customer: {[sale.customer_name, sale.customer_phone, sale.customer_email].filter(Boolean).join(' · ')}</p> : null}
+          {sale.ship_to_state && <p className="pos-muted">Delivery to {[sale.ship_to_state, sale.ship_to_postal].filter(Boolean).join(' ')}</p>}
+          {owner && sale.tax_flags.map((f) => <p className="pos-muted" key={f}>{flagName[f] || f}</p>)}
+        </section>
+
+        <div>
+          {changed && (
+            <section className="pos-card" aria-label="Tax rate changed">
+              <h2>The tax rate changed</h2>
+              {!owner && <p>The rate changed since this sale was held. Only the owner can complete it. Payments can still be taken.</p>}
+              {owner && (
+                <>
+                  <p>Keep the figures the sale was held at, or apply today’s rate. Money already taken is not changed.</p>
+                  {!preview && <button type="button" className="pos-button" disabled={busy} onClick={() => run(async () => {
+                    try { setPreview(await salesAPI.reprice(sale.id, { preview: true })); } catch (e) { setError(failure(e).message); }
+                  })}>Compare the two</button>}
+                  {preview && <Comparison preview={preview} />}
+                  <div className="pos-row">
+                    {preview && !preview.below_collected && <Ask label="Apply today’s rate" busy={busy} onDone={({ reason }) => act(() => salesAPI.reprice(sale.id, { reason }))} />}
+                    {!canComplete && <p className="pos-muted">Once paid and verified, it can be completed at the held rate.</p>}
+                    {canComplete && <Ask label="Complete at the held rate" busy={busy} onDone={({ reason }) => act(() => salesAPI.complete(sale.id, { accept_held_tax_rate: true, reason }))} />}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+
+          {status === 'DRAFT' && (
+            <section className="pos-card" aria-label="Draft">
+              <h2>Not yet held</h2>
+              <p>Its pieces are kept out of other carts, but no payment can be taken until it is held.</p>
+              {!sale.tax_location_id && (
+                <label className="pos-field">Sales location
+                  <select value={placeId} onChange={(e) => setPlaceId(e.target.value)}>
+                    <option value="">Choose…</option>
+                    {places.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </label>
+              )}
+              <button type="button" className="pos-button primary wide" disabled={busy || (!sale.tax_location_id && !placeId)}
+                onClick={() => act(() => salesAPI.hold(sale.id, { version: sale.version, ...(sale.tax_location_id ? {} : { tax_location_id: Number(placeId) }) }))}>
+                Hold pieces and take payment
+              </button>
+              <button type="button" className="pos-button wide" onClick={() => navigate(`${POS}?draft=${sale.id}`)}>Change the cart</button>
+            </section>
+          )}
+
+          {held && toCents(m.to_collect) > 0 && <PaymentForm key={sale.id} sale={sale} busy={busy} onRecord={record} />}
+
+          {held && !changed && (
+            <section className="pos-card">
+              <button type="button" className="pos-button primary wide" disabled={busy || !canComplete} onClick={() => act(() => salesAPI.complete(sale.id, {}))}>Complete sale</button>
+              {!canComplete && <p className="pos-muted">
+                {toCents(m.to_collect) > 0 ? `${money(m.to_collect)} is still to be collected.` : sale.pending_approvals.length ? 'Waiting for the owner’s decision.' : 'Verify the payments first.'}
+              </p>}
+            </section>
+          )}
+
+          {sale.payments.length > 0 && (
+            <section className="pos-card" aria-label="Payments">
+              <h2>Payments</h2>
+              <ul className="pos-lines">
+                {sale.payments.map((p) => <Payment key={p.id} p={p} sale={sale} owner={owner} user={user} busy={busy} act={act} />)}
+              </ul>
+            </section>
+          )}
+
+          <div className="pos-row spread">
+            {(status === 'COMPLETED' || status === 'CANCELLED') && <Link className="pos-button primary" to={POS}>New sale</Link>}
+            {(status === 'DRAFT' || held) && <Ask kind="danger" label="Cancel sale" confirm="Cancel this sale" busy={busy} onDone={({ reason }) => act(() => salesAPI.cancel(sale.id, reason))} />}
+            {owner && !history && <button type="button" className="pos-link" onClick={() => run(async () => {
+              try { setHistory((await salesAPI.history(sale.id)).history); } catch (e) { setError(failure(e).message); }
+            })}>Show history</button>}
+          </div>
+          {history && (
+            <section className="pos-card" aria-label="History">
+              <h2>History</h2>
+              <ul className="pos-lines">
+                {history.map((h, i) => (
+                  <li key={i}><span>{actionName(h.action)}<small>{h.by} · {when(h.at)}{h.details && h.details.reason ? ` · ${h.details.reason}` : ''}</small></span></li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      </div>
+    </PosShell>
+  );
+}

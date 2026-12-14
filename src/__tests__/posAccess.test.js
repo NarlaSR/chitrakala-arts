@@ -1,4 +1,4 @@
-// ARCH-POS-01 (POS-1): a sales-staff account is not let into administration (API mocked).
+// ARCH-POS-01 (POS-1, POS-6): a sales-staff account goes to the sales screens, never to administration (API mocked).
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act, Simulate } from 'react-dom/test-utils';
@@ -28,6 +28,7 @@ async function signIn(role) {
           <Routes>
             <Route path="/ckk-secure-admin" element={<AdminLogin />} />
             <Route path="/ckk-secure-admin/dashboard" element={<div>DASHBOARD</div>} />
+            <Route path="/ckk-secure-admin/pos" element={<div>SALES SCREEN</div>} />
           </Routes>
         </MemoryRouter>
       </AuthProvider>
@@ -44,8 +45,15 @@ it('the owner reaches the dashboard', async () => {
   expect(container.textContent).toContain('DASHBOARD');
 });
 
-it('a staff account stays on the sign-in page with the reason, and keeps no session', async () => {
+it('a staff account goes to the sales screen, not to administration', async () => {
   await signIn('staff');
+  expect(container.textContent).toContain('SALES SCREEN');
+  expect(container.textContent).not.toContain('DASHBOARD');
+  expect(authAPI.logout).not.toHaveBeenCalled();
+});
+
+it('an account that is neither stays on the sign-in page with the reason, and keeps no session', async () => {
+  await signIn('visitor');
   expect(container.textContent).toContain('does not have access to administration');
   expect(container.textContent).not.toContain('DASHBOARD');
   expect(authAPI.logout).toHaveBeenCalled();

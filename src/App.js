@@ -15,6 +15,10 @@ import AdminAboutPage from './pages/AdminAboutPage';
 import AdminContactPage from './pages/AdminContactPage';
 import AdminSettingsPage from './pages/AdminSettingsPage';
 import AdminSalesTaxPage from './pages/AdminSalesTaxPage';
+import PosNewSalePage from './pages/pos/PosNewSalePage';
+import PosSalePage from './pages/pos/PosSalePage';
+import PosSalesPage from './pages/pos/PosSalesPage';
+import PosOwnerPage from './pages/pos/PosOwnerPage';
 import AdminCategoriesPage from './pages/AdminCategoriesPage';
 import AdminInventorySync from './pages/AdminInventorySync';
 import AdminReviewQueue from './pages/AdminReviewQueue';
@@ -71,6 +75,10 @@ function App() {
             <Route path="/ckk-secure-admin/contact" element={<AdminContactPage />} />
             <Route path="/ckk-secure-admin/settings" element={<AdminSettingsPage />} />
             <Route path="/ckk-secure-admin/sales-tax" element={<AdminSalesTaxPage />} />
+            <Route path="/ckk-secure-admin/pos" element={<PosNewSalePage />} />
+            <Route path="/ckk-secure-admin/pos/sales" element={<PosSalesPage />} />
+            <Route path="/ckk-secure-admin/pos/sales/:id" element={<PosSalePage />} />
+            <Route path="/ckk-secure-admin/pos/owner" element={<PosOwnerPage />} />
             <Route path="/ckk-secure-admin/categories" element={<AdminCategoriesPage />} />
             <Route path="/ckk-secure-admin/inventory-sync" element={<AdminInventorySync />} />
             <Route path="/ckk-secure-admin/review-queue" element={<AdminReviewQueue />} />

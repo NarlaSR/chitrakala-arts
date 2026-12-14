@@ -87,7 +87,8 @@ async function mkUnit(price = '100.00') {
 const unitLine = (unit, extra = {}) => ({ line_type: 'UNIT', physical_inventory_id: unit.id, ...extra });
 const custom = (price, extra = {}) => ({ line_type: 'CUSTOM', title: 'Synthetic work', unit_price: price, ...extra });
 const cart = (location, lines, extra = {}) => ({ client_request_id: requestId(), channel: 'EXHIBITION', tax_location_id: location && location.id, lines, ...extra });
-const draft = async (location, lines, extra, token = staffToken) => is(await api('POST', '/api/sales', cart(location, lines, extra), token), 201);
+// Carts of typed custom items are the owner's to make; holding, paying and completing them is anyone's who sells.
+const draft = async (location, lines, extra, token = ownerToken) => is(await api('POST', '/api/sales', cart(location, lines, extra), token), 201);
 const hold = (sale, body = {}) => api('POST', `/api/sales/${sale.id}/hold`, body);
 const held = async (location, lines, extra, token) => is(await hold(await draft(location, lines, extra, token)), 200);
 const read = async (sale) => is(await api('GET', `/api/sales/${sale.id}`), 200);
@@ -351,7 +352,7 @@ describe('POS-5: sales tax locations and rates', () => {
   });
 
   // A sale set aside yesterday. The server clock cannot be moved, so the held state is written as the sales code writes it.
-  async function heldYesterday(place, extra = {}, token = staffToken) {
+  async function heldYesterday(place, extra = {}, token = ownerToken) {
     const sale = await draft(place, [custom('100.00')], extra, token);
     await q(`UPDATE sales s SET status = 'OPEN', state_rate = r.state_rate, local_rate = r.local_rate, county_code = l.county_code,
                               tax_rate_id = r.id, tax_date = $3, version = s.version + 1

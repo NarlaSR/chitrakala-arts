@@ -383,3 +383,30 @@ export const taxAPI = {
   addRate: async (locationId, body) => (await api.post(`/admin/tax/locations/${locationId}/rates`, body)).data,
   updateRate: async (id, body) => (await api.put(`/admin/tax/rates/${id}`, body)).data,
 };
+
+// ARCH-POS-01 (POS-6): sales screens. Staff and the owner; the /admin routes are the owner's.
+const got = async (request) => (await request).data;
+export const salesAPI = {
+  catalogue: (q) => got(api.get('/sales/catalogue', { params: q ? { q } : {} })),
+  locations: () => got(api.get('/tax-locations')),
+  list: (params) => got(api.get('/sales', { params })),
+  unfinished: () => got(api.get('/sales/unfinished')),
+  get: (id) => got(api.get(`/sales/${id}`)),
+  create: (body) => got(api.post('/sales', body)),
+  update: (id, body) => got(api.put(`/sales/${id}`, body)),
+  hold: (id, body) => got(api.post(`/sales/${id}/hold`, body || {})),
+  complete: (id, body) => got(api.post(`/sales/${id}/complete`, body || {})),
+  cancel: (id, reason) => got(api.post(`/sales/${id}/cancel`, { reason })),
+  pay: (id, body) => got(api.post(`/sales/${id}/payments`, body)),
+  verify: (paymentId) => got(api.post(`/payments/${paymentId}/verify`, {})),
+  voidPayment: (paymentId, reason) => got(api.post(`/payments/${paymentId}/void`, { reason })),
+  refund: (paymentId, body) => got(api.post(`/payments/${paymentId}/refund`, body)),
+  setFees: (paymentId, body) => got(api.put(`/admin/payments/${paymentId}/fees`, body)),
+  reprice: (id, body) => got(api.post(`/sales/${id}/reprice`, body)),
+  history: (id) => got(api.get(`/admin/sales/${id}/history`)),
+  duplicates: () => got(api.get('/admin/payments/duplicates')),
+  approveDuplicate: (id, body) => got(api.post(`/admin/payments/duplicates/${id}/approve`, body)),
+  rejectDuplicate: (id, body) => got(api.post(`/admin/payments/duplicates/${id}/reject`, body)),
+  feeRates: () => got(api.get('/admin/payments/fee-rates')),
+  addFeeRate: (body) => got(api.post('/admin/payments/fee-rates', body)),
+};

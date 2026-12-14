@@ -394,6 +394,9 @@ const AdminDashboard = () => {
           <button onClick={() => navigate('/ckk-secure-admin/contact')} className="btn-secondary">
             Edit Contact Info
           </button>
+          <button onClick={() => navigate('/ckk-secure-admin/pos')} className="btn-secondary">
+            Point of Sale
+          </button>
           <button onClick={() => navigate('/ckk-secure-admin/sales-tax')} className="btn-secondary">
             Sales Tax
           </button>

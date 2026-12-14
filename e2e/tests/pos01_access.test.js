@@ -1,5 +1,5 @@
 'use strict';
-// ARCH-POS-01 (POS-1) on the screens: a staff sign-in and the refusal to delete an artwork with history.
+// ARCH-POS-01 (POS-1, POS-6) on the screens: a staff sign-in (to the sales screen) and the refusal to delete an artwork with history.
 // Disposable environment only (it creates and removes its own account and artwork).
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -35,17 +35,18 @@ describe('POS-1 screens', () => {
   });
 
   for (const [name, width] of [['desktop', 1280], ['phone', 390]]) {
-    it(`a staff sign-in is told it has no administration access (${name})`, async () => {
+    it(`a staff sign-in opens the sales screen, not administration (${name})`, async () => {
       const { page, context, blockedRequests } = await newPage(browser, { width, height: 850 });
       try {
         await goto(page, '/ckk-secure-admin');
         await page.fill('#username', STAFF.username);
         await page.fill('#password', STAFF.password);
         await page.click('button[type=submit]');
-        await page.waitForSelector('.error-message');
-        assert.match(await page.innerText('.error-message'), /does not have access to administration/);
-        assert.match(page.url(), /\/ckk-secure-admin\/?$/);
-        assert.equal(await page.evaluate(() => localStorage.getItem('authToken')), null);
+        await page.getByRole('heading', { name: 'New sale' }).waitFor();
+        assert.match(page.url(), /\/ckk-secure-admin\/pos$/);
+        assert.equal(await page.getByRole('link', { name: 'Dashboard' }).count(), 0);
+        await goto(page, '/ckk-secure-admin/dashboard');
+        await page.waitForURL('**/ckk-secure-admin/pos');
         await shot(page, 'POS1', `staff-sign-in-${name}`);
         const health = await layoutHealth(page);
         assert.equal(health.horizontalOverflow, false);

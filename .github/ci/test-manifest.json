@@ -42,7 +42,8 @@
         "server/tests/arch_pos01_schema.test.js",
         "server/tests/arch_pos01_sales.test.js",
         "server/tests/arch_pos01_tax.test.js",
-        "server/tests/arch_pos01_payments.test.js"
+        "server/tests/arch_pos01_payments.test.js",
+        "server/tests/arch_pos01_screens.test.js"
       ]
     },
     "dbExcluded": {
@@ -85,6 +86,7 @@
         "e2e/tests/inv11_invoicing.test.js",
         "e2e/tests/inv11_corrections.test.js",
         "e2e/tests/pos01_access.test.js",
+        "e2e/tests/pos06_sales_screens.test.js",
         "e2e/tests/z_login_limit.test.js"
       ]
     },
