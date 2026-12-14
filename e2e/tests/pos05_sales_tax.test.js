@@ -118,7 +118,7 @@ describe('POS-5 screens', () => {
          FROM tax_rates r JOIN tax_locations l ON l.id = r.tax_location_id WHERE s.id = $1 AND r.id = $2`, [sale.id, rated.rates[0].id, yesterday]);
     await post(`/api/admin/tax/locations/${place.id}/rates`, rate('6', '3', today));
     await post(`/api/sales/${sale.id}/reprice`, { reason: 'synthetic: new rate' });
-    const taken = await post(`/api/sales/${sale.id}/payments`, { client_request_id: `e2e-pos4-pay-${Date.now()}`, method: 'CASH', amount: '109.00' });
+    const taken = await post(`/api/sales/${sale.id}/payments`, { client_request_id: `e2e-pos4-pay-${Date.now()}`, method: 'CASH', amount: '109.00', entries_seen: 0 });
     await post(`/api/payments/${taken.payments[0].id}/verify`, {});
     await post(`/api/sales/${sale.id}/complete`, {});
 

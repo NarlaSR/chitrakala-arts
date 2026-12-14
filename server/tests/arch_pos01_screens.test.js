@@ -54,6 +54,11 @@ async function startServer() {
   return { base: `http://127.0.0.1:${port}`, stop: () => child.kill() };
 }
 async function api(method, url, body, token = staffToken) {
+  const paying = method === 'POST' && /^\/api\/sales\/(\d+)\/payments$/.exec(url);
+  if (paying && body && !('entries_seen' in body)) {
+    const seen = await api('GET', `/api/sales/${paying[1]}`, undefined, ownerToken);
+    body = { ...body, entries_seen: seen.body?.entry_count ?? 0 };
+  }
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const r = await fetch(server.base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });

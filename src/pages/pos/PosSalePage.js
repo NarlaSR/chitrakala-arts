@@ -51,19 +51,19 @@ function PaymentForm({ sale, busy, onRecord, request }) {
   const toCollect = sale.money.to_collect;
   const [method, setMethod] = useState('CASH');
   const [channel, setChannel] = useState(lastChannel);
-  const [amount, setAmount] = useState(toCollect);
+  const [typed, setAmount] = useState(null); // null: whatever is still to be collected
+  const amount = typed ?? toCollect;
   const [tendered, setTendered] = useState('');
   const [reference, setReference] = useState('');
   const [seen, setSeen] = useState(false);
   const [evidence, setEvidence] = useState('');
   const [problem, setProblem] = useState(null);
-  useEffect(() => { setAmount(toCollect); }, [toCollect]);
 
   const cash = method === 'CASH';
   const card = method === 'CHASE';
   const change = cash && tendered !== '' ? toCents(tendered) - toCents(amount) : 0;
 
-  const reset = () => { setTendered(''); setReference(''); setSeen(false); setEvidence(''); request.current = null; };
+  const reset = () => { setAmount(null); setTendered(''); setReference(''); setSeen(false); setEvidence(''); request.current = null; };
 
   const submit = async (extra = {}) => {
     const body = {
@@ -77,7 +77,6 @@ function PaymentForm({ sale, busy, onRecord, request }) {
     if (!result || result.unanswered) return;
     if (result.problem) { setProblem(result.problem); return; }
     reset();
-    if (result.waiting) setAmount(toCollect); // nothing was recorded, so what is due is unchanged
   };
 
   const duplicate = problem && problem.code === 'POSSIBLE_DUPLICATE';

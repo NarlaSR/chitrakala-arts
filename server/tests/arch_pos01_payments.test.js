@@ -56,6 +56,11 @@ async function startServer() {
   return { base: `http://127.0.0.1:${port}`, stop: () => child.kill() };
 }
 async function api(method, url, body, token = staffToken) {
+  const paying = method === 'POST' && /^\/api\/sales\/(\d+)\/payments$/.exec(url);
+  if (paying && body && !('entries_seen' in body)) {
+    const seen = await api('GET', `/api/sales/${paying[1]}`, undefined, ownerToken);
+    body = { ...body, entries_seen: seen.body?.entry_count ?? 0 };
+  }
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const r = await fetch(server.base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -457,6 +462,52 @@ describe('POS-4: payments', () => {
       const both = await Promise.all(two.map((s) => api('POST', `/api/sales/${s.id}/payments`, same)));
       assert.deepEqual(both.map((r) => r.status).sort(), [201, 409], both.map((r) => r.text).join(' | '));
     }
+  });
+
+  it('no payment is recorded without the number of entries the seller had seen, by seller or owner', async () => {
+    const sale = await held();
+    const send = (extra, token) => api('POST', `/api/sales/${sale.id}/payments`, body({ amount: '10.00', ...extra }), token);
+    for (const token of [staffToken, ownerToken]) {
+      for (const entries_seen of [undefined, null, '', 'none', 1.5]) is(await send({ entries_seen }, token), 400, 'INVALID_INPUT', `entries_seen ${entries_seen}`);
+      is(await send({ entries_seen: 1 }, token), 409, 'PAYMENTS_CHANGED', 'more than the sale has');
+    }
+    is(await send({ entries_seen: undefined, duplicate_evidence: 'synthetic: a second note', record_excess_as_overpayment: true }), 400, 'INVALID_INPUT');
+    assert.deepEqual([await count('payments', 'sale_id = $1', [sale.id]), await count('payment_approvals', 'sale_id = $1', [sale.id])], [0, 0]);
+
+    // A repeat of a recorded request is still answered, with the count it was first sent with; without any it is refused.
+    const first = body({ amount: '10.00', entries_seen: 0 });
+    is(await api('POST', `/api/sales/${sale.id}/payments`, first), 201);
+    is(await api('POST', `/api/sales/${sale.id}/payments`, first), 200);
+    is(await api('POST', `/api/sales/${sale.id}/payments`, { ...first, entries_seen: 1 }), 200);
+    is(await api('POST', `/api/sales/${sale.id}/payments`, { ...first, entries_seen: undefined }), 400, 'INVALID_INPUT');
+    assert.equal((await read(sale)).payments.length, 1);
+  });
+
+  it('a split payment goes through part by part, and a second device is refused until it has seen the first part', async () => {
+    const sale = await held(); // 107.00
+    const parts = [{ amount: '40.00' }, { method: 'ZELLE', amount: '30.00', reference: reference() }, { method: 'CHASE', amount: '37.00', reference: reference() }];
+    let seen = 0;
+    for (const part of parts) {
+      const after = await recorded(sale, { ...part, entries_seen: seen });
+      assert.equal(after.entry_count, seen + 1);
+      seen = after.entry_count;
+    }
+    assert.deepEqual([(await read(sale)).money.recorded, (await read(sale)).money.to_collect], ['107.00', '0.00']);
+
+    // Two devices take different parts at once: one is recorded; the other, sent again after looking, is too.
+    const shared = await held();
+    const two = [body({ amount: '40.00', entries_seen: 0 }), body({ method: 'ZELLE', amount: '67.00', reference: reference(), entries_seen: 0 })];
+    const answers = await Promise.all(two.map((b) => api('POST', `/api/sales/${shared.id}/payments`, b)));
+    assert.deepEqual(answers.map((r) => r.status).sort(), [201, 409], answers.map((r) => r.text).join(' | '));
+    const lost = answers.findIndex((r) => r.status === 409);
+    assert.equal(answers[lost].body.code, 'PAYMENTS_CHANGED');
+    is(await api('POST', `/api/sales/${shared.id}/payments`, { ...two[lost], entries_seen: (await read(shared)).entry_count }), 201);
+    assert.deepEqual([(await read(shared)).money.recorded, (await read(shared)).payments.length], ['107.00', 2]);
+
+    // Money above the total is two entries at once, and the count says so.
+    const over = await held();
+    const paidOver = await recorded(over, { method: 'ZELLE', amount: '120.00', reference: reference(), record_excess_as_overpayment: true, entries_seen: 0 });
+    assert.equal(paidOver.entry_count, 2);
   });
 
   it('cash handed back as change is not money received, and is not money owed', async () => {

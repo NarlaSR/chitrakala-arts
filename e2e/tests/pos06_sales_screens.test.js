@@ -20,7 +20,7 @@ const DELIVERED = `POS6 synthetic delivery ${RUN}`;
 const STAFF = { id: `e2e-pos6-${RUN}`, username: `e2e-pos6-seller-${RUN}` };
 const PHONE = 390;
 const DESKTOP = 1280;
-const WORKS = [['Peacock', 'PEA', '120.00'], ['Lotus', 'LOT', '80.00'], ['Elephant', 'ELE', '200.00'], ['Sunrise', 'SUN', '45.00'], ['River', 'RIV', '60.00'], ['Banyan', 'BAN', '95.00'], ['Heron', 'HER', '70.00']]
+const WORKS = [['Peacock', 'PEA', '120.00'], ['Lotus', 'LOT', '80.00'], ['Elephant', 'ELE', '200.00'], ['Sunrise', 'SUN', '45.00'], ['River', 'RIV', '60.00'], ['Banyan', 'BAN', '95.00'], ['Heron', 'HER', '70.00'], ['Crane', 'CRA', '50.00']]
   .map(([name, code, price]) => ({ id: `e2e-pos6-${code}-${RUN}`, title: `POS6 synthetic ${name}`, sku: `POS6-${code}`, price }));
 
 const UNPRICED = { id: `e2e-pos6-UNP-${RUN}`, title: 'POS6 synthetic Unpriced', sku: 'POS6-UNP' };
@@ -305,6 +305,27 @@ describe('POS-6 screens', () => {
       await page.getByText('The earlier attempt had arrived after all', { exact: false }).waitFor();
       await picture(page, 'phone-20-original-arrived');
       assert.deepEqual((await paymentsOf(id)).map((p) => p.amount).sort(), ['20.00', '25.00']);
+    } finally { await seller.context.close(); }
+  });
+
+  it('a split payment from two devices: the one behind is refused, keeps its figure and records it after looking', async () => {
+    const seller = await open('staff', PHONE, POS);
+    try {
+      const { page } = seller;
+      await choosePlace(page);
+      await addWork(page, WORKS[7]);
+      const id = await holdSale(page);
+      await page.getByLabel(/Amount \(to collect/).fill('30');
+      // Another device records a part payment while this one is still typing.
+      await post(`/api/sales/${id}/payments`, { client_request_id: `e2e-pos6-other-${RUN}`, method: 'CASH', amount: '10.00', entries_seen: 0 }, staffToken);
+      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByText('The payments on this sale changed', { exact: false }).waitFor();
+      assert.equal((await paymentsOf(id)).length, 1);
+      assert.equal(await page.getByLabel(/Amount \(to collect/).inputValue(), '30', 'the figure typed is kept');
+      await picture(page, 'phone-21-split-second-device');
+      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('region', { name: 'Payments' }).getByText('$30.00').waitFor();
+      assert.deepEqual((await paymentsOf(id)).map((p) => p.amount), ['10.00', '30.00']);
     } finally { await seller.context.close(); }
   });
 
