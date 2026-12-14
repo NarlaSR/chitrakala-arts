@@ -14,6 +14,7 @@ import AdminDashboard from './pages/AdminDashboard';
 import AdminAboutPage from './pages/AdminAboutPage';
 import AdminContactPage from './pages/AdminContactPage';
 import AdminSettingsPage from './pages/AdminSettingsPage';
+import AdminSalesTaxPage from './pages/AdminSalesTaxPage';
 import AdminCategoriesPage from './pages/AdminCategoriesPage';
 import AdminInventorySync from './pages/AdminInventorySync';
 import AdminReviewQueue from './pages/AdminReviewQueue';
@@ -69,6 +70,7 @@ function App() {
             <Route path="/ckk-secure-admin/about" element={<AdminAboutPage />} />
             <Route path="/ckk-secure-admin/contact" element={<AdminContactPage />} />
             <Route path="/ckk-secure-admin/settings" element={<AdminSettingsPage />} />
+            <Route path="/ckk-secure-admin/sales-tax" element={<AdminSalesTaxPage />} />
             <Route path="/ckk-secure-admin/categories" element={<AdminCategoriesPage />} />
             <Route path="/ckk-secure-admin/inventory-sync" element={<AdminInventorySync />} />
             <Route path="/ckk-secure-admin/review-queue" element={<AdminReviewQueue />} />

@@ -162,7 +162,7 @@ describe('POS-3: the sales core', () => {
       { line_type: 'MADE_TO_ORDER', artwork_id: made.id, quantity: 3 },
       { line_type: 'CUSTOM', title: 'Synthetic framing', unit_price: '25.00' },
       { line_type: 'DELIVERY', unit_price: '15.00' },
-    ])), 201);
+    ], { ship_to: { state: 'TX' } })), 201);
     assert.deepEqual(sale.lines.map((l) => [l.line_type, l.unit_price, l.quantity, l.size_label, l.taxable, l.line_total]), [
       ['UNIT', '100.00', 1, null, true, '90.00'], ['UNIT', '80.00', 1, 'Large', true, '80.00'], ['MADE_TO_ORDER', '50.00', 3, null, true, '150.00'],
       ['CUSTOM', '25.00', 1, null, true, '25.00'], ['DELIVERY', '15.00', 1, null, false, '15.00']]);
@@ -211,12 +211,12 @@ describe('POS-3: the sales core', () => {
   it('staff cannot set prices or exemptions, or enter past sales; the owner can', async () => {
     const a = await mkUnit();
     is(await api('POST', '/api/sales', cart([unitLine(a, { unit_price: '60.00' })])), 403, 'PRICE_OVERRIDE_OWNER_ONLY');
-    is(await api('POST', '/api/sales', cart([unitLine(a)], { tax_exempt: true, exempt_reference: 'SYN-1' })), 403, 'OWNER_ONLY');
+    is(await api('POST', '/api/sales', cart([unitLine(a)], { tax_exempt: true, exempt_reference: 'SYN-1', exempt_document_ref: 'SYN-DOC-1' })), 403, 'OWNER_ONLY');
     is(await api('POST', '/api/sales', cart([unitLine(a, { discount_amount: '5.00' })])), 400, 'DISCOUNT_REASON_REQUIRED');
     is(await owner('POST', '/api/sales', cart([unitLine(a, { discount_amount: '100.01', discount_reason: 'synthetic' })])), 400, 'DISCOUNT_TOO_LARGE');
     is(await api('POST', '/api/sales/historical', {}), 403, 'OWNER_ONLY');
     is(await api('POST', '/api/sales', cart([unitLine(a)]), null), 401);
-    const exempt = is(await owner('POST', '/api/sales', cart([unitLine(a, { unit_price: '60.00' })], { tax_exempt: true, exempt_reference: 'SYN-1' })), 201);
+    const exempt = is(await owner('POST', '/api/sales', cart([unitLine(a, { unit_price: '60.00' })], { tax_exempt: true, exempt_reference: 'SYN-1', exempt_document_ref: 'SYN-DOC-1' })), 201);
     assert.deepEqual([exempt.total, exempt.tax_total, exempt.taxable_total, exempt.lines[0].list_price], ['60.00', '0.00', '0.00', '100.00']);
     const audit = await one("SELECT details FROM sales_audit WHERE sale_id = $1 AND action = 'SALE_CREATED'", [exempt.id]);
     assert.deepEqual(audit.details.price_changes, [{ line: (await one('SELECT title FROM artworks WHERE id = $1', [a.artwork])).title, list: '100.00', charged: '60.00' }]);
@@ -255,7 +255,7 @@ describe('POS-3: the sales core', () => {
     const owners = async (extra, cartExtra) => is(await owner('POST', '/api/sales', cart([unitLine(await mkUnit(), extra)], cartExtra)), 201);
     const discounted = await owners({ discount_amount: '10.00', discount_reason: 'synthetic' });
     const overridden = await owners({ unit_price: '60.00' });
-    const exempt = await owners({}, { tax_exempt: true, exempt_reference: 'SYN-2' });
+    const exempt = await owners({}, { tax_exempt: true, exempt_reference: 'SYN-2', exempt_document_ref: 'SYN-DOC-2' });
     for (const sale of [discounted, overridden, exempt]) {
       const lines = [unitLine({ id: sale.lines[0].physical_inventory_id })];
       is(await api('PUT', `/api/sales/${sale.id}`, { version: sale.version, tax_location_id: venue, lines }), 403, 'OWNER_PRICED_DRAFT');

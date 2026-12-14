@@ -74,9 +74,22 @@ function shipTo(value) {
   return { state: state ? state.toUpperCase() : null, postal: V.text(s.postal, 'Delivery postal code', 12) };
 }
 
+// An identifier for where the document is filed. Links and paths are refused, so nothing here opens or exposes a file.
+function documentRef(value) {
+  const ref = V.text(value, 'Exemption document reference', 100, { required: true });
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,99}$/.test(ref)) {
+    throw invalid('Exemption document reference must be 3 to 100 letters, digits, ".", "-" or "_": the document\'s identifier, not a link or file path.', 'exempt_document_ref');
+  }
+  return ref;
+}
+
 function exemption(body) {
   const exempt = flag(body.tax_exempt, 'tax_exempt');
-  return { exempt, reference: exempt ? V.text(body.exempt_reference, 'Exemption reference', 100, { required: true }) : null };
+  return {
+    exempt,
+    reference: exempt ? V.text(body.exempt_reference, 'Exemption reference', 100, { required: true }) : null,
+    document: exempt ? documentRef(body.exempt_document_ref) : null,
+  };
 }
 
 const locationId = (body, opts) => V.whole(body.tax_location_id, 'Tax location', 1, 999999999, opts);

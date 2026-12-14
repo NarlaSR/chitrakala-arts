@@ -121,7 +121,7 @@
     },
     {
       "file": "server/dbMigration/migrate_arch_pos01_sales.sql",
-      "sha256": "37286cf5cf15680b2fc45d2fd67ec7425bfa12e040b8cab41a11eaa06c8034d4",
+      "sha256": "0b790016c32e4d831e7ba1cb6e5392c3475907e9b2561d63b3d037254881b2f4",
       "operations": [
         "TRUNCATE x11"
       ],
@@ -129,9 +129,9 @@
     },
     {
       "file": "server/dbMigration/rollback_arch_pos01_sales.sql",
-      "sha256": "e35be8ba4d89d0aef768f62ef1147956bb132a4fe80ad83765bfa8fa4cd6347a",
+      "sha256": "fc16085893f2ffeb0169d1e9ba6cc67deda73d17bb4e6cd9734092d418dda52f",
       "operations": [
-        "DROP FUNCTION x10",
+        "DROP FUNCTION x12",
         "DROP TABLE x11",
         "DROP TRIGGER x1"
       ],

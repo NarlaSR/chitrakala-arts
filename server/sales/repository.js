@@ -6,8 +6,16 @@ const crypto = require('node:crypto');
 const { InvError } = require('../invoicing/validate');
 const { toMinor, fromMinor } = require('../invoicing/money');
 const { totals, taxedByRate, net } = require('./totals');
+const { MAX_PERCENT, toPercent } = require('./tax');
 
 const BUSINESS_TIME_ZONE = 'America/New_York';
+// Why the accountant has to look at a finished sale. `s` needs channel, tax_location_id, county_code and rate_accepted.
+const RATE_ACCEPTED = "EXISTS (SELECT 1 FROM sales_audit a WHERE a.sale_id = s.id AND a.action = 'TAX_RATE_CHANGE_ACCEPTED')";
+const taxFlags = (s) => [
+  s.channel === 'HISTORICAL' && !s.tax_location_id && 'MISSING_LOCATION',
+  s.channel === 'HISTORICAL' && s.tax_location_id && !s.county_code && 'MISSING_COUNTY',
+  s.rate_accepted && 'RATE_CHANGED_ACCEPTED',
+].filter(Boolean);
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
 // Discounts, price changes and exemptions are the owner's alone. The role is the one in the users table, not the request.
 const isOwner = (actor) => actor.role === 'admin';
@@ -60,9 +68,39 @@ function createRepository(pool, db) {
 
   const activeLines = (executor, saleId) => rows(executor, 'SELECT * FROM sale_lines WHERE sale_id = $1 AND active ORDER BY line_no', [saleId]);
 
+  // Whether the tax shown is final, an estimate, or missing because nothing is set up (then 0.00 does not mean "no tax").
+  async function taxStatus(executor, s) {
+    if (s.channel === 'HISTORICAL') return 'AS_COLLECTED';
+    if (s.tax_rate_id) return 'FIXED';
+    if (s.status !== 'DRAFT') return null;
+    const place = s.tax_location_id ? await first(executor, 'SELECT active FROM tax_locations WHERE id = $1', [s.tax_location_id]) : null;
+    return place && place.active && await rateOn(executor, s.tax_location_id, await businessDate(executor)) ? 'ESTIMATE' : 'NOT_CONFIGURED';
+  }
+
+  // The rate in force today differs from the one a held sale was fixed at (or none is). Nothing is recalculated:
+  // which day's rate is legally due is not yet confirmed by the accountant, so the owner decides before completion.
+  async function rateChange(executor, s) {
+    if (!s.tax_rate_id || toMinor(s.taxable_total) === 0) return null;
+    const now = await rateOn(executor, s.tax_location_id, await businessDate(executor));
+    if (now && now.state_rate === s.state_rate && now.local_rate === s.local_rate) return null;
+    const percents = (r) => ({ state_rate_percent: toPercent(r.state_rate), local_rate_percent: toPercent(r.local_rate) });
+    return { held: percents(s), current: now ? percents(now) : null };
+  }
+
+  // Finished sales the accountant has to look at before they can be reported.
+  async function reconciliation() {
+    const found = await rows(pool,
+      `SELECT * FROM (SELECT s.id, s.channel, s.sale_date::text AS sale_date, s.total, s.tax_total, s.tax_location_id, s.county_code,
+                              ${RATE_ACCEPTED} AS rate_accepted
+                         FROM sales s WHERE s.status IN ('COMPLETED', 'REFUNDED')) f
+        WHERE rate_accepted OR (channel = 'HISTORICAL' AND (tax_location_id IS NULL OR county_code IS NULL))
+        ORDER BY sale_date DESC, id DESC`);
+    return found.map((s) => ({ id: s.id, channel: s.channel, sale_date: s.sale_date, total: s.total, tax_total: s.tax_total, reasons: taxFlags(s) }));
+  }
+
   // What a screen is given. Cost fields are never included.
   async function view(executor, saleId) {
-    const s = await first(executor, 'SELECT *, sale_date::text AS sale_day FROM sales WHERE id = $1', [saleId]);
+    const s = await first(executor, `SELECT *, sale_date::text AS sale_day, tax_date::text AS tax_day, ${RATE_ACCEPTED} AS rate_accepted FROM sales s WHERE id = $1`, [saleId]);
     if (!s) refuse(404, 'SALE_NOT_FOUND', 'Sale not found.');
     const lines = await rows(executor,
       `SELECT id, line_no, line_type, physical_inventory_id, artwork_id, artwork_size_id, sku, title, size_label, quantity,
@@ -71,10 +109,14 @@ function createRepository(pool, db) {
     const payments = await rows(executor,
       'SELECT id, kind, method, amount, status, reference, received_at, verified_by, verified_at FROM payments WHERE sale_id = $1 ORDER BY id', [saleId]);
     const m = await money(executor, saleId);
-    const { sale_day, sale_date, ...sale } = s;
+    const { sale_day, sale_date, tax_day, tax_date, rate_accepted, ...sale } = s;
     return {
       ...sale,
       sale_date: sale_day,
+      tax_date: tax_day,
+      tax_status: await taxStatus(executor, s),
+      tax_rate_changed: s.status === 'OPEN' && !!await rateChange(executor, s),
+      tax_flags: taxFlags(s),
       lines,
       payments,
       money: {
@@ -175,14 +217,15 @@ function createRepository(pool, db) {
     `UPDATE sales SET subtotal=$2, discount_total=$3, taxable_total=$4, state_tax_total=$5, local_tax_total=$6, tax_total=$7, total=$8 WHERE id=$1`,
     [saleId, ...totalsValues(t)]);
 
-  async function location(executor, id, { retired = false } = {}) {
+  // `lock`: the location and its rates cannot change until this transaction ends.
+  async function location(executor, id, { retired = false, lock = false } = {}) {
     if (!id) return null;
-    const l = await first(executor, 'SELECT * FROM tax_locations WHERE id = $1 AND (active OR $2)', [id, retired]);
+    const l = await first(executor, `SELECT * FROM tax_locations WHERE id = $1 AND (active OR $2)${lock ? ' FOR SHARE' : ''}`, [id, retired]);
     if (!l) refuse(400, 'UNKNOWN_TAX_LOCATION', 'That tax location does not exist or is no longer used.');
     return l;
   }
   const rateOn = (executor, locationId, date) => first(executor,
-    'SELECT state_rate, local_rate FROM tax_rates WHERE tax_location_id = $1 AND effective_from <= $2 AND (effective_to IS NULL OR effective_to >= $2)',
+    'SELECT id, state_rate, local_rate FROM tax_rates WHERE tax_location_id = $1 AND effective_from <= $2 AND (effective_to IS NULL OR effective_to >= $2)',
     [locationId, date]);
 
   // Delivery is taxed where the location says so; everything else is taxable (an exempt sale is exempt as a whole).
@@ -202,9 +245,9 @@ function createRepository(pool, db) {
     await writeLines(executor, saleId, t.lines, firstNumber, actor);
     await executor.query(
       `UPDATE sales SET tax_location_id=$2, customer_name=$3, customer_email=$4, customer_phone=$5, ship_to_state=$6, ship_to_postal=$7,
-                        tax_exempt=$8, exempt_reference=$9 WHERE id=$1`,
+                        tax_exempt=$8, exempt_reference=$9, exempt_document_ref=$10 WHERE id=$1`,
       [saleId, input.tax_location_id, input.customer.name, input.customer.email, input.customer.phone, input.ship_to.state, input.ship_to.postal,
-        input.exemption.exempt, input.exemption.reference]);
+        input.exemption.exempt, input.exemption.reference, input.exemption.document]);
     await setTotals(executor, saleId, t);
     return { total: fromMinor(t.total), price_changes: t.lines.filter((l) => l.listMinor !== null && l.unitMinor !== l.listMinor).map((l) => ({ line: l.title, list: fromMinor(l.listMinor), charged: fromMinor(l.unitMinor) })) };
   }
@@ -292,18 +335,32 @@ function createRepository(pool, db) {
     });
   }
 
+  // Delivered goods are taxed where they are delivered, so the chosen location has to be the destination.
+  function checkDestination(sale, lines, place) {
+    const delivery = lines.some((l) => l.line_type === 'DELIVERY');
+    if (delivery && !sale.ship_to_state) refuse(409, 'DELIVERY_DESTINATION_REQUIRED', 'Enter the state the delivery goes to.');
+    if (delivery && sale.ship_to_state !== place.state) {
+      refuse(409, 'DELIVERY_STATE_MISMATCH', `The delivery goes to ${sale.ship_to_state}, but ${place.name} is in ${place.state}. Choose the tax location of the destination.`);
+    }
+    if (!delivery && place.kind === 'DELIVERY') {
+      refuse(409, 'DELIVERY_LOCATION_WITHOUT_DELIVERY', `${place.name} is a delivery destination, but nothing on this sale is delivered.`);
+    }
+  }
+
   // DRAFT -> OPEN: the pieces are set aside and the tax rates are fixed.
   async function hold(id, { version, taxLocationId }, actor) {
     return transaction(async (c) => {
       const s = await lockSale(c, id, version);
       if (s.status === 'OPEN') return view(c, id);
       if (s.status !== 'DRAFT') refuse(409, 'SALE_CLOSED', `This sale is ${s.status}.`);
-      const place = await location(c, taxLocationId || s.tax_location_id);
+      const place = await location(c, taxLocationId || s.tax_location_id, { lock: true });
       if (!place) refuse(400, 'TAX_LOCATION_REQUIRED', 'Choose where the sale takes place.');
-      const rate = await rateOn(c, place.id, await businessDate(c));
+      const today = await businessDate(c);
+      const rate = await rateOn(c, place.id, today);
       if (!rate) refuse(409, 'NO_TAX_RATE', `No tax rate is set up for ${place.name} today.`);
       const lines = await activeLines(c, id);
       if (!lines.length) refuse(409, 'EMPTY_SALE', 'The sale has no lines.');
+      checkDestination(s, lines, place);
       const units = await lockUnits(c, unitIds(lines), 'AVAILABLE');
       for (const l of lines.filter((x) => x.line_type === 'UNIT' && x.artwork_size_id === null)) {
         if (await db.artworkHasDefinedSizes(c, l.artwork_id)) {
@@ -316,8 +373,9 @@ function createRepository(pool, db) {
       const t = taxedByRate(priced, { stateRate: rate.state_rate, localRate: rate.local_rate, exempt: s.tax_exempt });
       for (const l of t.lines) await c.query('UPDATE sale_lines SET taxable = $2, tax_amount = $3 WHERE id = $1', [l.id, l.taxable, fromMinor(l.taxMinor)]);
       await setTotals(c, id, t);
-      await c.query("UPDATE sales SET status = 'OPEN', tax_location_id = $2, state_rate = $3, local_rate = $4, county_code = $5, version = version + 1 WHERE id = $1",
-        [id, place.id, rate.state_rate, rate.local_rate, place.county_code]);
+      await c.query(`UPDATE sales SET status = 'OPEN', tax_location_id = $2, state_rate = $3, local_rate = $4, county_code = $5,
+                            tax_rate_id = $6, tax_date = $7, version = version + 1 WHERE id = $1`,
+        [id, place.id, rate.state_rate, rate.local_rate, place.county_code, rate.id, today]);
       await moveUnits(c, units, 'RESERVED', 'RESERVED', id, `Held for sale #${id}`, actor);
       await audit(c, 'SALE_HELD', id, actor, { total: fromMinor(t.total), units: units.map((u) => u.id) });
       return view(c, id);
@@ -344,7 +402,7 @@ function createRepository(pool, db) {
   }
 
   // OPEN -> COMPLETED: only with verified payments equal to the total. Cost, receipt and e-mail never block it.
-  async function complete(id, actor) {
+  async function complete(id, { acceptHeldRate, reason }, actor) {
     return transaction(async (c) => {
       const s = await lockSale(c, id);
       if (s.status === 'COMPLETED') return view(c, id);
@@ -353,6 +411,17 @@ function createRepository(pool, db) {
       if (m.verified - m.refunded !== toMinor(s.total)) {
         refuse(409, 'PAYMENT_INCOMPLETE', 'Verified payments must equal the total before the sale can be completed.',
           { total: s.total, verified: fromMinor(m.verified - m.refunded) });
+      }
+      // Rates cannot change under this sale while the location is locked.
+      if (s.tax_location_id) await c.query('SELECT 1 FROM tax_locations WHERE id = $1 FOR SHARE', [s.tax_location_id]);
+      const change = await rateChange(c, s);
+      if (change) {
+        if (!acceptHeldRate) {
+          refuse(409, 'TAX_RATE_CHANGED', 'The tax rate has changed since this sale was held. Nothing has been changed. The owner must accept the held figures, or the sale must be refunded and entered again.',
+            { ...change, total: s.total });
+        }
+        if (!isOwner(actor)) refuse(403, 'OWNER_ONLY', 'Only the owner account can complete a sale after its tax rate changed.');
+        await audit(c, 'TAX_RATE_CHANGE_ACCEPTED', id, actor, { ...change, reason, total: s.total, tax_total: s.tax_total });
       }
       const units = await lockUnits(c, unitIds(await activeLines(c, id)), 'RESERVED');
       await moveUnits(c, units, 'SOLD', 'SOLD', id, `Sold on sale #${id}`, actor);
@@ -370,20 +439,25 @@ function createRepository(pool, db) {
       const today = await businessDate(c);
       if (input.sale_date > today) refuse(400, 'FUTURE_DATE', 'A past sale cannot be dated in the future.');
       if (input.payments.some((p) => p.received_date > today)) refuse(400, 'FUTURE_DATE', 'A payment cannot be dated in the future.');
-      const place = await location(c, input.tax_location_id, { retired: true });
+      const place = await location(c, input.tax_location_id, { retired: true, lock: true });
       const { id } = await first(c,
         `INSERT INTO sales (client_request_id, status, channel, sale_date, tax_location_id, county_code, customer_name, customer_email,
-                            customer_phone, ship_to_state, ship_to_postal, tax_exempt, exempt_reference, already_reported, created_by)
-         VALUES ($1, 'OPEN', 'HISTORICAL', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+                            customer_phone, ship_to_state, ship_to_postal, tax_exempt, exempt_reference, already_reported, created_by, exempt_document_ref)
+         VALUES ($1, 'OPEN', 'HISTORICAL', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
         [input.client_request_id, input.sale_date, input.tax_location_id, place ? place.county_code : null, input.customer.name,
           input.customer.email, input.customer.phone, input.ship_to.state, input.ship_to.postal, input.exemption.exempt,
-          input.exemption.reference, input.already_reported, actor.username]);
+          input.exemption.reference, input.already_reported, actor.username, input.exemption.document]);
       const resolved = [];
       for (const l of input.lines) resolved.push(await resolveLine(c, l, prices, { actor, saleId: id, historical: true }));
       const priced = withTaxable(resolved, place);
       const taxMinor = input.stateTaxMinor + input.localTaxMinor;
       if (taxMinor > 0 && (input.exemption.exempt || !priced.some((l) => l.taxable && net(l) > 0))) {
         refuse(400, 'TAX_WITHOUT_TAXABLE_LINE', 'Tax was entered, but nothing on this sale is taxable.');
+      }
+      if (taxMinor > 0 && !place) refuse(400, 'TAX_LOCATION_REQUIRED', 'Choose where the sale took place: tax was collected on it.');
+      const taxableMinor = priced.reduce((a, l) => a + (l.taxable ? net(l) : 0), 0);
+      if (Math.max(input.stateTaxMinor, input.localTaxMinor) > Math.round(taxableMinor * MAX_PERCENT / 100)) {
+        refuse(400, 'TAX_TOO_HIGH', `The state or local tax entered is more than ${MAX_PERCENT}% of the taxable amount. Check the figures.`);
       }
       const t = totals(priced, { taxMinor, stateTaxMinor: input.stateTaxMinor, exempt: input.exemption.exempt });
       const received = input.payments.reduce((a, p) => a + p.amountMinor, 0);
@@ -408,7 +482,7 @@ function createRepository(pool, db) {
     }));
   }
 
-  return { list, get: (id) => view(pool, id), createDraft, updateDraft, hold, cancel, complete, createHistorical };
+  return { list, get: (id) => view(pool, id), createDraft, updateDraft, hold, cancel, complete, createHistorical, reconciliation, transaction, businessDate };
 }
 
 module.exports = { createRepository, BUSINESS_TIME_ZONE };

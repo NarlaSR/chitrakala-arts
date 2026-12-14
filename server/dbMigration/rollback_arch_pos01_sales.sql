@@ -35,6 +35,7 @@ DROP TABLE IF EXISTS receipt_counters;
 DROP TABLE IF EXISTS payments;
 DROP TABLE IF EXISTS bank_transactions;
 DROP TABLE IF EXISTS sale_lines;
+DROP FUNCTION IF EXISTS pos01_check_tax_basis(sales); -- takes a sales row, so it goes before the table
 DROP TABLE IF EXISTS sales;
 DROP TABLE IF EXISTS tax_rates;
 DROP TABLE IF EXISTS tax_locations;
@@ -47,6 +48,7 @@ DROP FUNCTION IF EXISTS pos01_guard_receipt();
 DROP FUNCTION IF EXISTS pos01_guard_payment();
 DROP FUNCTION IF EXISTS pos01_guard_sale_line();
 DROP FUNCTION IF EXISTS pos01_guard_sale();
+DROP FUNCTION IF EXISTS pos01_guard_tax_location();
 DROP FUNCTION IF EXISTS pos01_guard_tax_rate();
 DROP FUNCTION IF EXISTS pos01_keep();
 

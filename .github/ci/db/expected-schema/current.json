@@ -3251,6 +3251,34 @@
       "precision": null
     },
     {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sales",
+      "column": "tax_rate_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 16,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "sales",
+      "column": "tax_date",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 17,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "bool",
       "type": "boolean",
       "scale": null,
@@ -3260,7 +3288,7 @@
       "default": "false",
       "identity": "NO",
       "nullable": "NO",
-      "position": 16,
+      "position": 18,
       "generated": "NEVER",
       "precision": null
     },
@@ -3274,7 +3302,21 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 17,
+      "position": 19,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "exempt_document_ref",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 20,
       "generated": "NEVER",
       "precision": null
     },
@@ -3288,7 +3330,7 @@
       "default": "'USD'::character varying",
       "identity": "NO",
       "nullable": "NO",
-      "position": 18,
+      "position": 21,
       "generated": "NEVER",
       "precision": null
     },
@@ -3302,7 +3344,7 @@
       "default": "0",
       "identity": "NO",
       "nullable": "NO",
-      "position": 19,
+      "position": 22,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3316,7 +3358,7 @@
       "default": "0",
       "identity": "NO",
       "nullable": "NO",
-      "position": 20,
+      "position": 23,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3330,7 +3372,7 @@
       "default": "0",
       "identity": "NO",
       "nullable": "NO",
-      "position": 21,
+      "position": 24,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3344,7 +3386,7 @@
       "default": "0",
       "identity": "NO",
       "nullable": "NO",
-      "position": 22,
+      "position": 25,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3358,7 +3400,7 @@
       "default": "0",
       "identity": "NO",
       "nullable": "NO",
-      "position": 23,
+      "position": 26,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3372,7 +3414,7 @@
       "default": "0",
       "identity": "NO",
       "nullable": "NO",
-      "position": 24,
+      "position": 27,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3386,7 +3428,7 @@
       "default": "0",
       "identity": "NO",
       "nullable": "NO",
-      "position": 25,
+      "position": 28,
       "generated": "NEVER",
       "precision": 14
     },
@@ -3400,7 +3442,7 @@
       "default": "false",
       "identity": "NO",
       "nullable": "NO",
-      "position": 26,
+      "position": 29,
       "generated": "NEVER",
       "precision": null
     },
@@ -3414,7 +3456,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 27,
+      "position": 30,
       "generated": "NEVER",
       "precision": null
     },
@@ -3428,7 +3470,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 28,
+      "position": 31,
       "generated": "NEVER",
       "precision": null
     },
@@ -3442,7 +3484,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 29,
+      "position": 32,
       "generated": "NEVER",
       "precision": null
     },
@@ -3456,7 +3498,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 30,
+      "position": 33,
       "generated": "NEVER",
       "precision": null
     },
@@ -3470,7 +3512,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 31,
+      "position": 34,
       "generated": "NEVER",
       "precision": null
     },
@@ -3484,7 +3526,7 @@
       "default": "1",
       "identity": "NO",
       "nullable": "NO",
-      "position": 32,
+      "position": 35,
       "generated": "NEVER",
       "precision": 32
     },
@@ -3498,7 +3540,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 33,
+      "position": 36,
       "generated": "NEVER",
       "precision": null
     },
@@ -3512,7 +3554,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 34,
+      "position": 37,
       "generated": "NEVER",
       "precision": null
     },
@@ -7205,6 +7247,11 @@
       "definition": "CREATE TRIGGER trg_pos01_keep_tax_filings BEFORE DELETE OR UPDATE OR TRUNCATE ON public.tax_filings FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     },
     {
+      "name": "trg_pos01_guard_tax_location",
+      "table": "tax_locations",
+      "definition": "CREATE TRIGGER trg_pos01_guard_tax_location BEFORE UPDATE ON public.tax_locations FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_location()"
+    },
+    {
       "name": "trg_pos01_keep_tax_locations",
       "table": "tax_locations",
       "definition": "CREATE TRIGGER trg_pos01_keep_tax_locations BEFORE DELETE OR TRUNCATE ON public.tax_locations FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
@@ -7237,6 +7284,11 @@
       "arguments": ""
     },
     {
+      "name": "pos01_check_tax_basis",
+      "body_md5": "ac9949d103f5edb2b3e1e46a91c524eb",
+      "arguments": "s sales"
+    },
+    {
       "name": "pos01_guard_bank_transaction",
       "body_md5": "8d389695155851bbd7efb18a09fbe609",
       "arguments": ""
@@ -7263,7 +7315,7 @@
     },
     {
       "name": "pos01_guard_sale",
-      "body_md5": "b6294aa880a7a4b7bcb963e38142090b",
+      "body_md5": "d8813757190ddefcd1ac19063c34895e",
       "arguments": ""
     },
     {
@@ -7272,8 +7324,13 @@
       "arguments": ""
     },
     {
+      "name": "pos01_guard_tax_location",
+      "body_md5": "b8c63b7f45ed5baa7bb4d7d6bd2fbbaa",
+      "arguments": ""
+    },
+    {
       "name": "pos01_guard_tax_rate",
-      "body_md5": "424bba4f62523cd3712a0cd1a5600267",
+      "body_md5": "528e80843268d6b994dadda61cfb8774",
       "arguments": ""
     },
     {
@@ -8137,7 +8194,7 @@
       "name": "ck_sales_exempt",
       "type": "c",
       "table": "sales",
-      "definition": "CHECK (((NOT tax_exempt) OR ((tax_total = (0)::numeric) AND (taxable_total = (0)::numeric) AND (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'CANCELLED'::character varying])::text[])) OR (btrim((COALESCE(exempt_reference, ''::character varying))::text) <> ''::text)))))"
+      "definition": "CHECK (((NOT tax_exempt) OR ((tax_total = (0)::numeric) AND (taxable_total = (0)::numeric) AND (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'CANCELLED'::character varying])::text[])) OR ((btrim((COALESCE(exempt_reference, ''::character varying))::text) <> ''::text) AND (exempt_document_ref IS NOT NULL))))))"
     },
     {
       "name": "ck_sales_location",
@@ -8200,6 +8257,12 @@
       "definition": "CHECK ((discount_total >= (0)::numeric))"
     },
     {
+      "name": "sales_exempt_document_ref_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((exempt_document_ref)::text ~ '^[A-Za-z0-9][A-Za-z0-9._-]{2,99}$'::text))"
+    },
+    {
       "name": "sales_local_rate_check",
       "type": "c",
       "table": "sales",
@@ -8252,6 +8315,12 @@
       "type": "f",
       "table": "sales",
       "definition": "FOREIGN KEY (tax_location_id) REFERENCES tax_locations(id)"
+    },
+    {
+      "name": "sales_tax_rate_id_fkey",
+      "type": "f",
+      "table": "sales",
+      "definition": "FOREIGN KEY (tax_rate_id) REFERENCES tax_rates(id)"
     },
     {
       "name": "sales_tax_total_check",

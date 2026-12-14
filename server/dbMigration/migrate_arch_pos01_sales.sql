@@ -91,8 +91,12 @@ CREATE TABLE IF NOT EXISTS sales (
   state_rate         NUMERIC(7,6) CHECK (state_rate >= 0 AND state_rate <= 0.2),
   local_rate         NUMERIC(7,6) CHECK (local_rate >= 0 AND local_rate <= 0.2),
   county_code        VARCHAR(10),
+  tax_rate_id        INTEGER REFERENCES tax_rates(id), -- the rate period the sale was held under; none for a past sale
+  tax_date           DATE,                             -- the business day that rate was chosen for
   tax_exempt         BOOLEAN NOT NULL DEFAULT false,
   exempt_reference   VARCHAR(100),
+  -- Where the exemption document is filed: an identifier only, never a link or a path.
+  exempt_document_ref VARCHAR(100) CHECK (exempt_document_ref ~ '^[A-Za-z0-9][A-Za-z0-9._-]{2,99}$'),
   currency           VARCHAR(3) NOT NULL DEFAULT 'USD' CHECK (currency = 'USD'),
   subtotal           NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (subtotal >= 0),
   discount_total     NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (discount_total >= 0),
@@ -116,7 +120,7 @@ CREATE TABLE IF NOT EXISTS sales (
   CONSTRAINT ck_sales_discount CHECK (discount_total <= subtotal),
   CONSTRAINT ck_sales_taxable CHECK (taxable_total <= subtotal - discount_total),
   CONSTRAINT ck_sales_tax_split CHECK (state_tax_total + local_tax_total = tax_total),
-  CONSTRAINT ck_sales_exempt CHECK (NOT tax_exempt OR (tax_total = 0 AND taxable_total = 0 AND (status IN ('DRAFT', 'CANCELLED') OR btrim(coalesce(exempt_reference, '')) <> ''))),
+  CONSTRAINT ck_sales_exempt CHECK (NOT tax_exempt OR (tax_total = 0 AND taxable_total = 0 AND (status IN ('DRAFT', 'CANCELLED') OR btrim(coalesce(exempt_reference, '')) <> '' AND exempt_document_ref IS NOT NULL))),
   CONSTRAINT ck_sales_reported CHECK (NOT already_reported OR channel = 'HISTORICAL'),
   CONSTRAINT ck_sales_location CHECK (status IN ('DRAFT', 'CANCELLED') OR channel = 'HISTORICAL' OR (tax_location_id IS NOT NULL AND state_rate IS NOT NULL AND local_rate IS NOT NULL)),
   CONSTRAINT ck_sales_completed CHECK (status NOT IN ('COMPLETED', 'REFUNDED') OR (sale_date IS NOT NULL AND completed_at IS NOT NULL AND completed_by IS NOT NULL)),
@@ -329,9 +333,17 @@ CREATE OR REPLACE TRIGGER trg_pos01_keep_finance_entries BEFORE DELETE OR TRUNCA
 CREATE OR REPLACE TRIGGER trg_pos01_keep_sales_audit BEFORE UPDATE OR DELETE OR TRUNCATE ON sales_audit FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 
 -- Two rate periods of one location never overlap. The location row is locked so two inserts cannot both pass.
+-- A period that sales were held under keeps its rates and start; it can only be ended, never before its last sale.
 CREATE OR REPLACE FUNCTION pos01_guard_tax_rate() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM 1 FROM tax_locations WHERE id = NEW.tax_location_id FOR NO KEY UPDATE;
+  IF TG_OP = 'UPDATE' AND EXISTS (
+       SELECT 1 FROM sales s WHERE s.tax_rate_id = OLD.id AND s.status <> 'CANCELLED'
+          AND (ROW(NEW.tax_location_id, NEW.state_rate, NEW.local_rate, NEW.effective_from)
+                 IS DISTINCT FROM ROW(OLD.tax_location_id, OLD.state_rate, OLD.local_rate, OLD.effective_from)
+               OR NEW.effective_to < s.tax_date)) THEN
+    RAISE EXCEPTION 'POS01: sales have used this rate' USING ERRCODE = '23514';
+  END IF;
   IF EXISTS (SELECT 1 FROM tax_rates r WHERE r.tax_location_id = NEW.tax_location_id AND r.id <> NEW.id
              AND daterange(r.effective_from, r.effective_to, '[]') && daterange(NEW.effective_from, NEW.effective_to, '[]')) THEN
     RAISE EXCEPTION 'POS01: this location already has a rate for part of that period' USING ERRCODE = '23P01';
@@ -339,6 +351,30 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER trg_pos01_guard_tax_rate BEFORE INSERT OR UPDATE ON tax_rates FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_rate();
+
+-- Where a sale took place stays true: the state, county and kind of a location with sales cannot change.
+CREATE OR REPLACE FUNCTION pos01_guard_tax_location() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF ROW(NEW.state, NEW.county_code, NEW.kind) IS DISTINCT FROM ROW(OLD.state, OLD.county_code, OLD.kind)
+     AND EXISTS (SELECT 1 FROM sales WHERE tax_location_id = OLD.id AND status NOT IN ('DRAFT', 'CANCELLED')) THEN
+    RAISE EXCEPTION 'POS01: sales have used this location' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_tax_location BEFORE UPDATE ON tax_locations FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_location();
+
+-- A sale that is held (not a past sale) carries the rate in force at its active location on its tax date.
+CREATE OR REPLACE FUNCTION pos01_check_tax_basis(s sales) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM 1 FROM tax_rates r JOIN tax_locations t ON t.id = r.tax_location_id
+    WHERE r.id = s.tax_rate_id AND t.id = s.tax_location_id AND t.active AND t.county_code IS NOT DISTINCT FROM s.county_code
+      AND r.state_rate = s.state_rate AND r.local_rate = s.local_rate
+      AND s.tax_date >= r.effective_from AND (r.effective_to IS NULL OR s.tax_date <= r.effective_to)
+      FOR SHARE OF t;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'POS01: a held sale needs the tax rate in force at its location' USING ERRCODE = '23514';
+  END IF;
+END $$;
 
 CREATE OR REPLACE FUNCTION pos01_guard_sale() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -354,6 +390,9 @@ BEGIN
     IF NEW.status NOT IN ('DRAFT', 'OPEN') THEN
       RAISE EXCEPTION 'POS01: a sale starts as a draft or open' USING ERRCODE = '23514';
     END IF;
+    IF NEW.status = 'OPEN' AND NEW.channel <> 'HISTORICAL' THEN
+      PERFORM pos01_check_tax_basis(NEW);
+    END IF;
     RETURN NEW;
   END IF;
 
@@ -362,6 +401,14 @@ BEGIN
   END IF;
   IF NEW.status <> OLD.status AND (OLD.status || '>' || NEW.status) NOT IN ('DRAFT>OPEN', 'DRAFT>CANCELLED', 'OPEN>CANCELLED', 'OPEN>COMPLETED', 'COMPLETED>REFUNDED') THEN
     RAISE EXCEPTION 'POS01: a sale cannot go from % to %', OLD.status, NEW.status USING ERRCODE = '23514';
+  END IF;
+
+  IF OLD.status = 'DRAFT' AND NEW.status = 'OPEN' AND NEW.channel <> 'HISTORICAL' THEN
+    PERFORM pos01_check_tax_basis(NEW);
+  END IF;
+  IF OLD.status = 'OPEN' AND ROW(NEW.tax_location_id, NEW.tax_rate_id, NEW.tax_date, NEW.state_rate, NEW.local_rate, NEW.county_code, NEW.tax_exempt, NEW.exempt_reference, NEW.exempt_document_ref, NEW.channel)
+       IS DISTINCT FROM ROW(OLD.tax_location_id, OLD.tax_rate_id, OLD.tax_date, OLD.state_rate, OLD.local_rate, OLD.county_code, OLD.tax_exempt, OLD.exempt_reference, OLD.exempt_document_ref, OLD.channel) THEN
+    RAISE EXCEPTION 'POS01: the tax basis of a held sale cannot change' USING ERRCODE = '23514';
   END IF;
 
   -- Closed sales: only the customer's contact details (and, for a completed sale, the move to REFUNDED) may change.

@@ -133,10 +133,11 @@ async function mkSale(lines, extra = {}) {
   const f = figures(lines);
   const s = await one(
     `INSERT INTO sales (client_request_id, status, channel, tax_location_id, state_rate, local_rate, county_code, subtotal,
-                        discount_total, taxable_total, state_tax_total, local_tax_total, tax_total, total, order_request_id, created_by)
-     VALUES ($1,'OPEN','EXHIBITION',$2,0.04,0.03,'121',$3,$4,$5,$6,$7,$8,$9,$10,'seller') RETURNING id`,
+                        discount_total, taxable_total, state_tax_total, local_tax_total, tax_total, total, order_request_id, created_by,
+                        tax_rate_id, tax_date)
+     VALUES ($1,'OPEN','EXHIBITION',$2,0.04,0.03,'121',$3,$4,$5,$6,$7,$8,$9,$10,'seller',$11,'2000-06-01') RETURNING id`,
     [`sale-${next()}`, fixture.location, money(f.subtotal), money(f.discount), money(f.taxable), money(f.state), money(f.local),
-      money(f.tax), money(f.total), extra.orderId || null]);
+      money(f.tax), money(f.total), extra.orderId || null, fixture.rate]);
   const lineIds = [];
   for (let i = 0; i < lines.length; i++) lineIds.push(await addLine(s.id, i + 1, lines[i]));
   return { id: s.id, lines: lineIds, total: money(f.total), tax: money(f.tax) };
@@ -266,6 +267,7 @@ describe('POS-2: the sales schema', () => {
     await db.query('ROLLBACK');
     d = compare(await schemaNow(), EXPECTED);
     assert.ok(d.same, 'a refused rollback changes nothing');
+    fixture.rate = (await one("INSERT INTO tax_rates (tax_location_id, state_rate, local_rate, effective_from, effective_to, created_by) VALUES ($1, 0.04, 0.03, '2000-01-01', '2000-12-31', 'owner') RETURNING id", [fixture.location])).id;
   });
 
   it('a sale is completed only when lines, totals and verified payments agree, and is then fixed', async () => {
@@ -412,7 +414,13 @@ describe('POS-2: the sales schema', () => {
     await refused(sql('UPDATE sales SET total=total+0.01 WHERE id=$1', [sale.id]), /ck_sales_total/);
     await refused(sql('UPDATE sales SET state_tax_total=state_tax_total+0.01 WHERE id=$1', [sale.id]), /ck_sales_tax_split/);
     await refused(sql("UPDATE sales SET currency='INR' WHERE id=$1", [sale.id]), /sales_currency_check/);
-    await refused(sql('UPDATE sales SET tax_exempt=true WHERE id=$1', [sale.id]), /ck_sales_exempt/);
+    await refused(sql('UPDATE sales SET tax_exempt=true WHERE id=$1', [sale.id]), /tax basis of a held sale cannot change/);
+    await refused(sql("INSERT INTO sales (client_request_id, channel, created_by, tax_exempt, subtotal, taxable_total, total) VALUES ('exempt-draft', 'STORE', 'x', true, 10, 10, 10)"), /ck_sales_exempt/);
+    // An exempt sale cannot leave draft without saying where its document is filed, and the reference is not a link or path.
+    const exemptSale = (status, document) => sql(`INSERT INTO sales (client_request_id, status, channel, created_by, tax_exempt, exempt_reference, exempt_document_ref)
+      VALUES ('exempt-' || md5(random()::text), $1, 'HISTORICAL', 'x', true, 'SYN-CERT', $2)`, [status, document]);
+    await refused(exemptSale('OPEN', null), /ck_sales_exempt/);
+    await refused(exemptSale('DRAFT', 'https://example.invalid/certificate'), /exempt_document_ref/);
     await refused(sql('UPDATE sale_lines SET line_total=line_total+0.01 WHERE id=$1', [sale.lines[0]]), /ck_sale_lines_total/);
     await refused(sql('UPDATE sale_lines SET discount_amount=1, line_total=line_total-1 WHERE id=$1', [sale.lines[0]]), /ck_sale_lines_discount_reason/);
     await refused(sql('UPDATE sale_lines SET cost_amount=10 WHERE id=$1', [sale.lines[0]]), /ck_sale_lines_cost/, 'an incomplete cost has no amount');
@@ -514,7 +522,9 @@ describe('POS-2: the sales schema', () => {
     await refused(add('2025-01-01', null), /already has a rate/);
     await refused(add('2027-02-01', '2027-01-01'), /ck_tax_rates_period|range lower bound/);
     await race((c) => add('2027-01-01', null, c), (c) => add('2027-03-01', null, c), /already has a rate/);
-    await refused(sql('UPDATE tax_rates SET state_rate=4 WHERE tax_location_id=$1', [fixture.location]), /state_rate_check/, 'a percentage typed as a rate');
+    await refused(sql("UPDATE tax_rates SET state_rate=4 WHERE tax_location_id=$1 AND effective_from='2026-01-01'", [fixture.location]), /state_rate_check/, 'a percentage typed as a rate');
+    await refused(sql('UPDATE tax_rates SET state_rate=0.05 WHERE id=$1', [fixture.rate]), /sales have used this rate/);
+    await refused(sql("UPDATE tax_locations SET state='AL' WHERE id=$1", [fixture.location]), /sales have used this location/);
   });
 
   it('expenses are corrected by reversal; bank lines and filed figures are fixed; the audit history is append-only', async () => {

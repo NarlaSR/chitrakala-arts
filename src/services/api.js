@@ -373,3 +373,13 @@ export const invoicingAPI = {
 };
 
 export default api;
+
+// ARCH-POS-01 (POS-5): sales tax locations and rates (owner only).
+export const taxAPI = {
+  list: async () => (await api.get('/admin/tax/locations')).data,
+  reconciliation: async () => (await api.get('/admin/tax/reconciliation')).data,
+  createLocation: async (body) => (await api.post('/admin/tax/locations', body)).data,
+  updateLocation: async (id, body) => (await api.put(`/admin/tax/locations/${id}`, body)).data,
+  addRate: async (locationId, body) => (await api.post(`/admin/tax/locations/${locationId}/rates`, body)).data,
+  updateRate: async (id, body) => (await api.put(`/admin/tax/rates/${id}`, body)).data,
+};

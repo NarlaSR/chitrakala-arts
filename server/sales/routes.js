@@ -1,16 +1,19 @@
 'use strict';
-// ARCH-POS-01 (POS-3): HTTP routes of the sales core. Owner or staff may sell; entering a past sale is owner only.
+// ARCH-POS-01 (POS-3, POS-5): HTTP routes of the sales core. Owner or staff may sell; entering a past sale and setting
+// up tax locations and rates are owner only.
 // Every route answers 503 until migrate_arch_pos01_sales.sql has been applied.
 const V = require('../invoicing/validate');
 const input = require('./input');
 const { createRepository } = require('./repository');
 const { createSalesProbe } = require('./schema');
+const { createTaxRepository, locationInput, rateInput } = require('./tax');
 
 const { InvError } = V;
 const STATUSES = ['DRAFT', 'OPEN', 'COMPLETED', 'CANCELLED', 'REFUNDED'];
 
 function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db }) {
   const repo = createRepository(pool, db);
+  const tax = createTaxRepository(pool, repo);
   const available = createSalesProbe(pool);
 
   const handle = (work) => async (req, res) => {
@@ -35,22 +38,44 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   };
   const saleId = (req) => V.id(req.params.id, 'sale id');
   const version = (body) => V.whole(body.version, 'version', 1, 999999999);
-  const answer = (res, result) => res.status(result.created ? 201 : 200).json(result.sale);
+  // Where an exemption document is filed is told to the owner only.
+  const send = (res, actor, sale, status = 200) => {
+    if (actor.role !== 'admin') delete sale.exempt_document_ref;
+    return res.status(status).json(sale);
+  };
+  const answer = (res, actor, result) => send(res, actor, result.sale, result.created ? 201 : 200);
+  const completion = (body) => {
+    const acceptHeldRate = body.accept_held_tax_rate === true;
+    return { acceptHeldRate, reason: acceptHeldRate ? V.text(body.reason, 'Reason', 1000, { required: true }) : null };
+  };
 
   app.get('/api/sales', authenticateAccount, handle(async (req, res) => res.json({
     sales: await repo.list({ status: V.oneOf(req.query.status, 'status', STATUSES, { required: false }), limit: V.whole(req.query.limit, 'limit', 1, 200) || 50 }),
   })));
-  app.get('/api/sales/:id', authenticateAccount, handle(async (req, res) => res.json(await repo.get(saleId(req)))));
-  app.post('/api/sales', authenticateAccount, handle(async (req, res, { actor, body }) => answer(res, await repo.createDraft(input.newSale(body), actor))));
+  app.get('/api/sales/:id', authenticateAccount, handle(async (req, res, { actor }) => send(res, actor, await repo.get(saleId(req)))));
+  app.post('/api/sales', authenticateAccount, handle(async (req, res, { actor, body }) => answer(res, actor, await repo.createDraft(input.newSale(body), actor))));
   app.put('/api/sales/:id', authenticateAccount, handle(async (req, res, { actor, body }) =>
-    res.json(await repo.updateDraft(saleId(req), V.whole(body.version, 'version', 1, 999999999, { required: true }), input.cart(body), actor))));
+    send(res, actor, await repo.updateDraft(saleId(req), V.whole(body.version, 'version', 1, 999999999, { required: true }), input.cart(body), actor))));
   app.post('/api/sales/:id/hold', authenticateAccount, handle(async (req, res, { actor, body }) =>
-    res.json(await repo.hold(saleId(req), { version: version(body), taxLocationId: input.locationId(body) }, actor))));
+    send(res, actor, await repo.hold(saleId(req), { version: version(body), taxLocationId: input.locationId(body) }, actor))));
   app.post('/api/sales/:id/cancel', authenticateAccount, handle(async (req, res, { actor, body }) =>
-    res.json(await repo.cancel(saleId(req), V.text(body.reason, 'Reason', 1000, { required: true }), actor))));
-  app.post('/api/sales/:id/complete', authenticateAccount, handle(async (req, res, { actor }) => res.json(await repo.complete(saleId(req), actor))));
+    send(res, actor, await repo.cancel(saleId(req), V.text(body.reason, 'Reason', 1000, { required: true }), actor))));
+  app.post('/api/sales/:id/complete', authenticateAccount, handle(async (req, res, { actor, body }) =>
+    send(res, actor, await repo.complete(saleId(req), completion(body), actor))));
   app.post('/api/sales/historical', authenticateToken, handle(async (req, res, { actor, body }) =>
-    answer(res, await repo.createHistorical(input.historicalSale(body), actor))));
+    answer(res, actor, await repo.createHistorical(input.historicalSale(body), actor))));
+  app.get('/api/admin/tax/reconciliation', authenticateToken, handle(async (req, res) => res.json({ sales: await repo.reconciliation() })));
+
+  app.get('/api/tax-locations', authenticateAccount, handle(async (req, res) => res.json({ locations: await tax.offered() })));
+  app.get('/api/admin/tax/locations', authenticateToken, handle(async (req, res) => res.json({ locations: await tax.list() })));
+  app.post('/api/admin/tax/locations', authenticateToken, handle(async (req, res, { actor, body }) =>
+    res.status(201).json(await tax.createLocation(locationInput(body), actor))));
+  app.put('/api/admin/tax/locations/:id', authenticateToken, handle(async (req, res, { actor, body }) =>
+    res.json(await tax.updateLocation(V.id(req.params.id, 'tax location'), locationInput(body), actor))));
+  app.post('/api/admin/tax/locations/:id/rates', authenticateToken, handle(async (req, res, { actor, body }) =>
+    res.status(201).json(await tax.addRate(V.id(req.params.id, 'tax location'), rateInput(body), actor))));
+  app.put('/api/admin/tax/rates/:id', authenticateToken, handle(async (req, res, { actor, body }) =>
+    res.json(await tax.updateRate(V.id(req.params.id, 'tax rate'), rateInput(body), actor))));
 }
 
 module.exports = { registerSalesRoutes };
