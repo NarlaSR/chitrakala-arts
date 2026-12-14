@@ -11,7 +11,7 @@ const BEFORE_DRAFT_VOID = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
-const expected = JSON.parse(read('.github/ci/db/expected-schema/current.json'));
+const expected = JSON.parse(read('server/scripts/staging/expected-schema/after-draft-void.json')); // the schema of that release
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const without = (schema) => {
   const s = clone(schema);

@@ -1,0 +1,2 @@
+# The schema check hashes database function bodies, so this migration is checked out with LF line endings everywhere.
+server/dbMigration/migrate_arch_pos01_sales.sql text eol=lf

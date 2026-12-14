@@ -38,7 +38,8 @@
         "server/tests/cicd03_deployment_endpoints.test.js",
         "server/tests/arch_inv11_invoicing.test.js",
         "server/tests/arch_inv11_corrections.test.js",
-        "server/tests/arch_pos01_access.test.js"
+        "server/tests/arch_pos01_access.test.js",
+        "server/tests/arch_pos01_schema.test.js"
       ]
     },
     "dbExcluded": {

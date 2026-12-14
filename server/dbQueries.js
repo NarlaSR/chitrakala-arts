@@ -501,6 +501,7 @@ const ARTWORK_HISTORY = [
   ['inventory_movements', 'inventory movement'],
   ['shipment_invoice_lines', 'supplier invoice line'],
   ['expense_allocation_lines', 'cost allocation line'],
+  ['sale_lines', 'sale line'],
 ];
 
 async function deleteArtwork(id) {

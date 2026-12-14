@@ -661,6 +661,216 @@
       "precision": null
     },
     {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_transactions",
+      "column": "id",
+      "length": null,
+      "default": "nextval('bank_transactions_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "source",
+      "length": 5,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "import_batch",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "row_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "txn_date",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "description",
+      "length": 500,
+      "default": "''::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "bank_transactions",
+      "column": "amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "bank_transactions",
+      "column": "fee_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "currency",
+      "length": 3,
+      "default": "'USD'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "external_reference",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "status",
+      "length": 10,
+      "default": "'UNMATCHED'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "bank_transactions",
+      "column": "difference_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "exclude_reason",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 15,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "varchar",
       "type": "character varying",
       "scale": null,
@@ -965,6 +1175,188 @@
       "identity": "NO",
       "nullable": "YES",
       "position": 17,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "finance_entries",
+      "column": "id",
+      "length": null,
+      "default": "nextval('finance_entries_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "kind",
+      "length": 15,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "entry_date",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "finance_entries",
+      "column": "amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "currency",
+      "length": 3,
+      "default": "'USD'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "category",
+      "length": 60,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "description",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "vendor",
+      "length": 255,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "finance_entries",
+      "column": "sale_line_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "finance_entries",
+      "column": "reverses_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "finance_entries",
+      "column": "bank_transaction_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 13,
       "generated": "NEVER",
       "precision": null
     },
@@ -1434,6 +1826,314 @@
       "udt": "int4",
       "type": "integer",
       "scale": 0,
+      "table": "payments",
+      "column": "id",
+      "length": null,
+      "default": "nextval('payments_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "payments",
+      "column": "sale_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "kind",
+      "length": 11,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "method",
+      "length": 5,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "payments",
+      "column": "amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "currency",
+      "length": 3,
+      "default": "'USD'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "status",
+      "length": 8,
+      "default": "'RECORDED'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "reference",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "payments",
+      "column": "received_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "verified_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "payments",
+      "column": "verified_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "voided_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "payments",
+      "column": "voided_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "void_reason",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 15,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "payments",
+      "column": "refunds_payment_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 16,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "payments",
+      "column": "refund_tax_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 17,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "payments",
+      "column": "fee_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 18,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "payments",
+      "column": "bank_transaction_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 19,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "note",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 20,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "payments",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 21,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 22,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
       "table": "physical_inventory",
       "column": "id",
       "length": null,
@@ -1637,6 +2337,1154 @@
       "identity": "NO",
       "nullable": "YES",
       "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "receipt_counters",
+      "column": "series",
+      "length": 10,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "receipt_counters",
+      "column": "last_number",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "receipt_counters",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "receipts",
+      "column": "id",
+      "length": null,
+      "default": "nextval('receipts_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "receipts",
+      "column": "sale_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "receipts",
+      "column": "receipt_number",
+      "length": 30,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "receipts",
+      "column": "kind",
+      "length": 7,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "receipts",
+      "column": "snapshot",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "bytea",
+      "type": "bytea",
+      "scale": null,
+      "table": "receipts",
+      "column": "pdf",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "receipts",
+      "column": "sha256",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "receipts",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "receipts",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sale_lines",
+      "column": "id",
+      "length": null,
+      "default": "nextval('sale_lines_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sale_lines",
+      "column": "sale_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sale_lines",
+      "column": "line_no",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "line_type",
+      "length": 15,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sale_lines",
+      "column": "physical_inventory_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "artwork_id",
+      "length": 50,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sale_lines",
+      "column": "artwork_size_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sale_lines",
+      "column": "order_request_item_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "sku",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "title",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "size_label",
+      "length": 255,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sale_lines",
+      "column": "quantity",
+      "length": null,
+      "default": "1",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sale_lines",
+      "column": "list_price",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sale_lines",
+      "column": "unit_price",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sale_lines",
+      "column": "discount_amount",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 15,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "discount_reason",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 16,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "bool",
+      "type": "boolean",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "taxable",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 17,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sale_lines",
+      "column": "tax_amount",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 18,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sale_lines",
+      "column": "line_total",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 19,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "bool",
+      "type": "boolean",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "active",
+      "length": null,
+      "default": "true",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 20,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "bool",
+      "type": "boolean",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "was_reserved_by_request",
+      "length": null,
+      "default": "false",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 21,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "cost_status",
+      "length": 15,
+      "default": "'INCOMPLETE'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 22,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sale_lines",
+      "column": "cost_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 23,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "cost_basis",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 24,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "returned_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 25,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "return_reason",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 26,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 27,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sale_lines",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 28,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sales",
+      "column": "id",
+      "length": null,
+      "default": "nextval('sales_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "status",
+      "length": 12,
+      "default": "'DRAFT'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "channel",
+      "length": 12,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sales",
+      "column": "order_request_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "sales",
+      "column": "sale_date",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "customer_name",
+      "length": 255,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "customer_email",
+      "length": 254,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "customer_phone",
+      "length": 50,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "ship_to_state",
+      "length": 2,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "ship_to_postal",
+      "length": 12,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sales",
+      "column": "tax_location_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 6,
+      "table": "sales",
+      "column": "state_rate",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": 7
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 6,
+      "table": "sales",
+      "column": "local_rate",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": 7
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "county_code",
+      "length": 10,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 15,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "bool",
+      "type": "boolean",
+      "scale": null,
+      "table": "sales",
+      "column": "tax_exempt",
+      "length": null,
+      "default": "false",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 16,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "exempt_reference",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 17,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "currency",
+      "length": 3,
+      "default": "'USD'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 18,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sales",
+      "column": "subtotal",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 19,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sales",
+      "column": "discount_total",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 20,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sales",
+      "column": "taxable_total",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 21,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sales",
+      "column": "state_tax_total",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 22,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sales",
+      "column": "local_tax_total",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 23,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sales",
+      "column": "tax_total",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 24,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "sales",
+      "column": "total",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 25,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "bool",
+      "type": "boolean",
+      "scale": null,
+      "table": "sales",
+      "column": "already_reported",
+      "length": null,
+      "default": "false",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 26,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "completed_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 27,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "sales",
+      "column": "completed_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 28,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "cancelled_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 29,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "sales",
+      "column": "cancelled_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 30,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "cancel_reason",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 31,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sales",
+      "column": "version",
+      "length": null,
+      "default": "1",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 32,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "sales",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 33,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 34,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sales_audit",
+      "column": "id",
+      "length": null,
+      "default": "nextval('sales_audit_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales_audit",
+      "column": "action",
+      "length": 60,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "sales_audit",
+      "column": "sale_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales_audit",
+      "column": "entity",
+      "length": 40,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales_audit",
+      "column": "entity_id",
+      "length": 50,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "sales_audit",
+      "column": "details",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "sales_audit",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "sales_audit",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
       "generated": "NEVER",
       "precision": null
     },
@@ -2155,6 +4003,384 @@
       "identity": "NO",
       "nullable": "YES",
       "position": 13,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "tax_filings",
+      "column": "id",
+      "length": null,
+      "default": "nextval('tax_filings_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "period_start",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "period_end",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "tax_filings",
+      "column": "revision",
+      "length": null,
+      "default": "1",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "figures",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "filed_on",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "confirmation_reference",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "tax_locations",
+      "column": "id",
+      "length": null,
+      "default": "nextval('tax_locations_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_locations",
+      "column": "name",
+      "length": 200,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_locations",
+      "column": "kind",
+      "length": 10,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_locations",
+      "column": "state",
+      "length": 2,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_locations",
+      "column": "county_code",
+      "length": 10,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "bool",
+      "type": "boolean",
+      "scale": null,
+      "table": "tax_locations",
+      "column": "delivery_taxable",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "bool",
+      "type": "boolean",
+      "scale": null,
+      "table": "tax_locations",
+      "column": "active",
+      "length": null,
+      "default": "true",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "tax_locations",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_locations",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "tax_rates",
+      "column": "id",
+      "length": null,
+      "default": "nextval('tax_rates_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "tax_rates",
+      "column": "tax_location_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 6,
+      "table": "tax_rates",
+      "column": "state_rate",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": 7
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 6,
+      "table": "tax_rates",
+      "column": "local_rate",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": 7
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "tax_rates",
+      "column": "effective_from",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "tax_rates",
+      "column": "effective_to",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_rates",
+      "column": "source_note",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "tax_rates",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_rates",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
       "generated": "NEVER",
       "precision": null
     },
@@ -4329,6 +6555,16 @@
       "definition": "CREATE INDEX idx_artworks_status ON public.artworks USING btree (status)"
     },
     {
+      "name": "bank_transactions_pkey",
+      "table": "bank_transactions",
+      "definition": "CREATE UNIQUE INDEX bank_transactions_pkey ON public.bank_transactions USING btree (id)"
+    },
+    {
+      "name": "uq_bank_transactions_row",
+      "table": "bank_transactions",
+      "definition": "CREATE UNIQUE INDEX uq_bank_transactions_row ON public.bank_transactions USING btree (source, row_hash)"
+    },
+    {
       "name": "categories_pkey",
       "table": "categories",
       "definition": "CREATE UNIQUE INDEX categories_pkey ON public.categories USING btree (id)"
@@ -4337,6 +6573,21 @@
       "name": "contact_pkey",
       "table": "contact",
       "definition": "CREATE UNIQUE INDEX contact_pkey ON public.contact USING btree (id)"
+    },
+    {
+      "name": "finance_entries_pkey",
+      "table": "finance_entries",
+      "definition": "CREATE UNIQUE INDEX finance_entries_pkey ON public.finance_entries USING btree (id)"
+    },
+    {
+      "name": "idx_finance_entries_date",
+      "table": "finance_entries",
+      "definition": "CREATE INDEX idx_finance_entries_date ON public.finance_entries USING btree (entry_date)"
+    },
+    {
+      "name": "uq_finance_entries_reversal",
+      "table": "finance_entries",
+      "definition": "CREATE UNIQUE INDEX uq_finance_entries_reversal ON public.finance_entries USING btree (reverses_id)"
     },
     {
       "name": "idx_inventory_movements_artwork_id",
@@ -4399,6 +6650,26 @@
       "definition": "CREATE UNIQUE INDEX order_requests_pkey ON public.order_requests USING btree (id)"
     },
     {
+      "name": "idx_payments_sale",
+      "table": "payments",
+      "definition": "CREATE INDEX idx_payments_sale ON public.payments USING btree (sale_id)"
+    },
+    {
+      "name": "payments_pkey",
+      "table": "payments",
+      "definition": "CREATE UNIQUE INDEX payments_pkey ON public.payments USING btree (id)"
+    },
+    {
+      "name": "uq_payments_client_request",
+      "table": "payments",
+      "definition": "CREATE UNIQUE INDEX uq_payments_client_request ON public.payments USING btree (client_request_id)"
+    },
+    {
+      "name": "uq_payments_reference",
+      "table": "payments",
+      "definition": "CREATE UNIQUE INDEX uq_payments_reference ON public.payments USING btree (kind, method, upper(regexp_replace((reference)::text, '\\s'::text, ''::text, 'g'::text))) WHERE (((kind)::text <> 'REFUND'::text) AND ((status)::text <> 'VOID'::text) AND ((method)::text <> 'CASH'::text) AND (reference IS NOT NULL))"
+    },
+    {
       "name": "idx_physical_inventory_artwork_id",
       "table": "physical_inventory",
       "definition": "CREATE INDEX idx_physical_inventory_artwork_id ON public.physical_inventory USING btree (artwork_id)"
@@ -4422,6 +6693,81 @@
       "name": "pricing_settings_pkey",
       "table": "pricing_settings",
       "definition": "CREATE UNIQUE INDEX pricing_settings_pkey ON public.pricing_settings USING btree (key)"
+    },
+    {
+      "name": "receipt_counters_pkey",
+      "table": "receipt_counters",
+      "definition": "CREATE UNIQUE INDEX receipt_counters_pkey ON public.receipt_counters USING btree (series)"
+    },
+    {
+      "name": "idx_receipts_sale",
+      "table": "receipts",
+      "definition": "CREATE INDEX idx_receipts_sale ON public.receipts USING btree (sale_id)"
+    },
+    {
+      "name": "receipts_pkey",
+      "table": "receipts",
+      "definition": "CREATE UNIQUE INDEX receipts_pkey ON public.receipts USING btree (id)"
+    },
+    {
+      "name": "uq_receipts_number",
+      "table": "receipts",
+      "definition": "CREATE UNIQUE INDEX uq_receipts_number ON public.receipts USING btree (receipt_number)"
+    },
+    {
+      "name": "idx_sale_lines_artwork",
+      "table": "sale_lines",
+      "definition": "CREATE INDEX idx_sale_lines_artwork ON public.sale_lines USING btree (artwork_id)"
+    },
+    {
+      "name": "sale_lines_pkey",
+      "table": "sale_lines",
+      "definition": "CREATE UNIQUE INDEX sale_lines_pkey ON public.sale_lines USING btree (id)"
+    },
+    {
+      "name": "uq_sale_lines_active_unit",
+      "table": "sale_lines",
+      "definition": "CREATE UNIQUE INDEX uq_sale_lines_active_unit ON public.sale_lines USING btree (physical_inventory_id) WHERE active"
+    },
+    {
+      "name": "uq_sale_lines_number",
+      "table": "sale_lines",
+      "definition": "CREATE UNIQUE INDEX uq_sale_lines_number ON public.sale_lines USING btree (sale_id, line_no)"
+    },
+    {
+      "name": "idx_sales_sale_date",
+      "table": "sales",
+      "definition": "CREATE INDEX idx_sales_sale_date ON public.sales USING btree (sale_date)"
+    },
+    {
+      "name": "idx_sales_status",
+      "table": "sales",
+      "definition": "CREATE INDEX idx_sales_status ON public.sales USING btree (status)"
+    },
+    {
+      "name": "sales_pkey",
+      "table": "sales",
+      "definition": "CREATE UNIQUE INDEX sales_pkey ON public.sales USING btree (id)"
+    },
+    {
+      "name": "uq_sales_client_request",
+      "table": "sales",
+      "definition": "CREATE UNIQUE INDEX uq_sales_client_request ON public.sales USING btree (client_request_id)"
+    },
+    {
+      "name": "uq_sales_order_request",
+      "table": "sales",
+      "definition": "CREATE UNIQUE INDEX uq_sales_order_request ON public.sales USING btree (order_request_id) WHERE ((status)::text <> 'CANCELLED'::text)"
+    },
+    {
+      "name": "idx_sales_audit_sale",
+      "table": "sales_audit",
+      "definition": "CREATE INDEX idx_sales_audit_sale ON public.sales_audit USING btree (sale_id)"
+    },
+    {
+      "name": "sales_audit_pkey",
+      "table": "sales_audit",
+      "definition": "CREATE UNIQUE INDEX sales_audit_pkey ON public.sales_audit USING btree (id)"
     },
     {
       "name": "settings_pkey",
@@ -4457,6 +6803,31 @@
       "name": "shipments_reference_number_key",
       "table": "shipments",
       "definition": "CREATE UNIQUE INDEX shipments_reference_number_key ON public.shipments USING btree (reference_number)"
+    },
+    {
+      "name": "tax_filings_pkey",
+      "table": "tax_filings",
+      "definition": "CREATE UNIQUE INDEX tax_filings_pkey ON public.tax_filings USING btree (id)"
+    },
+    {
+      "name": "uq_tax_filings_period",
+      "table": "tax_filings",
+      "definition": "CREATE UNIQUE INDEX uq_tax_filings_period ON public.tax_filings USING btree (period_start, period_end, revision)"
+    },
+    {
+      "name": "tax_locations_pkey",
+      "table": "tax_locations",
+      "definition": "CREATE UNIQUE INDEX tax_locations_pkey ON public.tax_locations USING btree (id)"
+    },
+    {
+      "name": "idx_tax_rates_location",
+      "table": "tax_rates",
+      "definition": "CREATE INDEX idx_tax_rates_location ON public.tax_rates USING btree (tax_location_id, effective_from)"
+    },
+    {
+      "name": "tax_rates_pkey",
+      "table": "tax_rates",
+      "definition": "CREATE UNIQUE INDEX tax_rates_pkey ON public.tax_rates USING btree (id)"
     },
     {
       "name": "users_pkey",
@@ -4589,6 +6960,86 @@
   ],
   "triggers": [
     {
+      "name": "trg_pos01_guard_bank_transaction",
+      "table": "bank_transactions",
+      "definition": "CREATE TRIGGER trg_pos01_guard_bank_transaction BEFORE UPDATE ON public.bank_transactions FOR EACH ROW EXECUTE FUNCTION pos01_guard_bank_transaction()"
+    },
+    {
+      "name": "trg_pos01_keep_bank_transactions",
+      "table": "bank_transactions",
+      "definition": "CREATE TRIGGER trg_pos01_keep_bank_transactions BEFORE DELETE OR TRUNCATE ON public.bank_transactions FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_finance_entry",
+      "table": "finance_entries",
+      "definition": "CREATE TRIGGER trg_pos01_guard_finance_entry BEFORE INSERT OR UPDATE ON public.finance_entries FOR EACH ROW EXECUTE FUNCTION pos01_guard_finance_entry()"
+    },
+    {
+      "name": "trg_pos01_keep_finance_entries",
+      "table": "finance_entries",
+      "definition": "CREATE TRIGGER trg_pos01_keep_finance_entries BEFORE DELETE OR TRUNCATE ON public.finance_entries FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_payment",
+      "table": "payments",
+      "definition": "CREATE TRIGGER trg_pos01_guard_payment BEFORE INSERT OR UPDATE ON public.payments FOR EACH ROW EXECUTE FUNCTION pos01_guard_payment()"
+    },
+    {
+      "name": "trg_pos01_keep_payments",
+      "table": "payments",
+      "definition": "CREATE TRIGGER trg_pos01_keep_payments BEFORE DELETE OR TRUNCATE ON public.payments FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_unit",
+      "table": "physical_inventory",
+      "definition": "CREATE TRIGGER trg_pos01_guard_unit BEFORE UPDATE OF status ON public.physical_inventory FOR EACH ROW WHEN ((((old.status)::text = ANY ((ARRAY['RESERVED'::character varying, 'SOLD'::character varying])::text[])) AND ((new.status)::text IS DISTINCT FROM (old.status)::text))) EXECUTE FUNCTION pos01_guard_unit()"
+    },
+    {
+      "name": "trg_pos01_guard_receipt_counter",
+      "table": "receipt_counters",
+      "definition": "CREATE TRIGGER trg_pos01_guard_receipt_counter BEFORE INSERT OR UPDATE ON public.receipt_counters FOR EACH ROW EXECUTE FUNCTION pos01_guard_receipt_counter()"
+    },
+    {
+      "name": "trg_pos01_keep_receipt_counters",
+      "table": "receipt_counters",
+      "definition": "CREATE TRIGGER trg_pos01_keep_receipt_counters BEFORE DELETE OR TRUNCATE ON public.receipt_counters FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_receipt",
+      "table": "receipts",
+      "definition": "CREATE TRIGGER trg_pos01_guard_receipt BEFORE UPDATE ON public.receipts FOR EACH ROW EXECUTE FUNCTION pos01_guard_receipt()"
+    },
+    {
+      "name": "trg_pos01_keep_receipts",
+      "table": "receipts",
+      "definition": "CREATE TRIGGER trg_pos01_keep_receipts BEFORE DELETE OR TRUNCATE ON public.receipts FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_sale_line",
+      "table": "sale_lines",
+      "definition": "CREATE TRIGGER trg_pos01_guard_sale_line BEFORE INSERT OR UPDATE ON public.sale_lines FOR EACH ROW EXECUTE FUNCTION pos01_guard_sale_line()"
+    },
+    {
+      "name": "trg_pos01_keep_sale_lines",
+      "table": "sale_lines",
+      "definition": "CREATE TRIGGER trg_pos01_keep_sale_lines BEFORE DELETE OR TRUNCATE ON public.sale_lines FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_sale",
+      "table": "sales",
+      "definition": "CREATE TRIGGER trg_pos01_guard_sale BEFORE INSERT OR UPDATE ON public.sales FOR EACH ROW EXECUTE FUNCTION pos01_guard_sale()"
+    },
+    {
+      "name": "trg_pos01_keep_sales",
+      "table": "sales",
+      "definition": "CREATE TRIGGER trg_pos01_keep_sales BEFORE DELETE OR TRUNCATE ON public.sales FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_keep_sales_audit",
+      "table": "sales_audit",
+      "definition": "CREATE TRIGGER trg_pos01_keep_sales_audit BEFORE DELETE OR UPDATE OR TRUNCATE ON public.sales_audit FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
       "name": "trg_inv11_documents_permanent",
       "table": "shipment_documents",
       "definition": "CREATE TRIGGER trg_inv11_documents_permanent BEFORE DELETE OR UPDATE ON public.shipment_documents FOR EACH ROW EXECUTE FUNCTION inv11_append_only()"
@@ -4607,6 +7058,26 @@
       "name": "trg_inv11_audit_permanent",
       "table": "shipment_invoicing_audit",
       "definition": "CREATE TRIGGER trg_inv11_audit_permanent BEFORE DELETE OR UPDATE ON public.shipment_invoicing_audit FOR EACH ROW EXECUTE FUNCTION inv11_append_only()"
+    },
+    {
+      "name": "trg_pos01_keep_tax_filings",
+      "table": "tax_filings",
+      "definition": "CREATE TRIGGER trg_pos01_keep_tax_filings BEFORE DELETE OR UPDATE OR TRUNCATE ON public.tax_filings FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_keep_tax_locations",
+      "table": "tax_locations",
+      "definition": "CREATE TRIGGER trg_pos01_keep_tax_locations BEFORE DELETE OR TRUNCATE ON public.tax_locations FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_tax_rate",
+      "table": "tax_rates",
+      "definition": "CREATE TRIGGER trg_pos01_guard_tax_rate BEFORE INSERT OR UPDATE ON public.tax_rates FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_rate()"
+    },
+    {
+      "name": "trg_pos01_keep_tax_rates",
+      "table": "tax_rates",
+      "definition": "CREATE TRIGGER trg_pos01_keep_tax_rates BEFORE DELETE OR TRUNCATE ON public.tax_rates FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     }
   ],
   "functions": [
@@ -4624,6 +7095,56 @@
       "name": "inv11_guard_invoice_line",
       "body_md5": "c91450c8afb9de253f8dd73acbcaa0e2",
       "arguments": ""
+    },
+    {
+      "name": "pos01_guard_bank_transaction",
+      "body_md5": "8d389695155851bbd7efb18a09fbe609",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_finance_entry",
+      "body_md5": "896009dc888bdebf394db37fb64ae59c",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_payment",
+      "body_md5": "53f3a6f401e5d4ab7c4c5dd622b284df",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_receipt",
+      "body_md5": "f9768c36990fcfc2aea11586e6e33d5b",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_receipt_counter",
+      "body_md5": "5ceedd81b7b9d575bdf02458835b0f85",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_sale",
+      "body_md5": "b6294aa880a7a4b7bcb963e38142090b",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_sale_line",
+      "body_md5": "bafab12df099b3df780ef35a7d36ec4e",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_tax_rate",
+      "body_md5": "424bba4f62523cd3712a0cd1a5600267",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_unit",
+      "body_md5": "8a0491f118df1548f53cbb2b59d0559b",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_keep",
+      "body_md5": "b9c456741e14a6cb82a036fda0f8e15c",
+      "arguments": ""
     }
   ],
   "sequences": [
@@ -4631,6 +7152,15 @@
       "max": 2147483647,
       "min": 1,
       "name": "artwork_sizes_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "finance_entries_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -4666,6 +7196,15 @@
     {
       "max": 2147483647,
       "min": 1,
+      "name": "payments_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
       "name": "physical_inventory_id_seq",
       "type": "integer",
       "cycle": false,
@@ -4693,6 +7232,15 @@
     {
       "max": 2147483647,
       "min": 1,
+      "name": "bank_transactions_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
       "name": "expense_allocation_lines_id_seq",
       "type": "integer",
       "cycle": false,
@@ -4703,6 +7251,42 @@
       "max": 2147483647,
       "min": 1,
       "name": "expense_allocation_runs_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "receipts_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "sale_lines_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "sales_audit_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "sales_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -4748,6 +7332,33 @@
       "max": 2147483647,
       "min": 1,
       "name": "shipment_invoicing_audit_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "tax_filings_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "tax_locations_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "tax_rates_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -4801,6 +7412,48 @@
       "definition": "PRIMARY KEY (id)"
     },
     {
+      "name": "bank_transactions_currency_check",
+      "type": "c",
+      "table": "bank_transactions",
+      "definition": "CHECK (((currency)::text = 'USD'::text))"
+    },
+    {
+      "name": "bank_transactions_pkey",
+      "type": "p",
+      "table": "bank_transactions",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "bank_transactions_source_check",
+      "type": "c",
+      "table": "bank_transactions",
+      "definition": "CHECK (((source)::text = ANY ((ARRAY['BANK'::character varying, 'CHASE'::character varying])::text[])))"
+    },
+    {
+      "name": "bank_transactions_status_check",
+      "type": "c",
+      "table": "bank_transactions",
+      "definition": "CHECK (((status)::text = ANY ((ARRAY['UNMATCHED'::character varying, 'MATCHED'::character varying, 'EXCLUDED'::character varying])::text[])))"
+    },
+    {
+      "name": "ck_bank_transactions_excluded",
+      "type": "c",
+      "table": "bank_transactions",
+      "definition": "CHECK ((((status)::text <> 'EXCLUDED'::text) OR (btrim((COALESCE(exclude_reason, ''::character varying))::text) <> ''::text)))"
+    },
+    {
+      "name": "ck_bank_transactions_not_nan",
+      "type": "c",
+      "table": "bank_transactions",
+      "definition": "CHECK (((('NaN'::numeric <> amount) AND ('NaN'::numeric <> fee_amount)) AND ('NaN'::numeric <> difference_amount)))"
+    },
+    {
+      "name": "uq_bank_transactions_row",
+      "type": "u",
+      "table": "bank_transactions",
+      "definition": "UNIQUE (source, row_hash)"
+    },
+    {
       "name": "categories_pkey",
       "type": "p",
       "table": "categories",
@@ -4817,6 +7470,78 @@
       "type": "c",
       "table": "contact",
       "definition": "CHECK ((id = 1))"
+    },
+    {
+      "name": "ck_finance_entries_cost",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK ((((kind)::text <> 'COST_ADJUSTMENT'::text) OR (sale_line_id IS NOT NULL)))"
+    },
+    {
+      "name": "ck_finance_entries_not_nan",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK ((amount <> 'NaN'::numeric))"
+    },
+    {
+      "name": "ck_finance_entries_sign",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((reverses_id IS NOT NULL) OR ((kind)::text <> ALL ((ARRAY['EXPENSE'::character varying, 'USE_TAX'::character varying])::text[])) OR (amount > (0)::numeric)))"
+    },
+    {
+      "name": "finance_entries_amount_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK ((amount <> (0)::numeric))"
+    },
+    {
+      "name": "finance_entries_bank_transaction_id_fkey",
+      "type": "f",
+      "table": "finance_entries",
+      "definition": "FOREIGN KEY (bank_transaction_id) REFERENCES bank_transactions(id)"
+    },
+    {
+      "name": "finance_entries_currency_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((currency)::text = 'USD'::text))"
+    },
+    {
+      "name": "finance_entries_description_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK ((btrim((description)::text) <> ''::text))"
+    },
+    {
+      "name": "finance_entries_kind_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((kind)::text = ANY ((ARRAY['EXPENSE'::character varying, 'USE_TAX'::character varying, 'TAX_ADJUSTMENT'::character varying, 'COST_ADJUSTMENT'::character varying])::text[])))"
+    },
+    {
+      "name": "finance_entries_pkey",
+      "type": "p",
+      "table": "finance_entries",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "finance_entries_reverses_id_fkey",
+      "type": "f",
+      "table": "finance_entries",
+      "definition": "FOREIGN KEY (reverses_id) REFERENCES finance_entries(id)"
+    },
+    {
+      "name": "finance_entries_sale_line_id_fkey",
+      "type": "f",
+      "table": "finance_entries",
+      "definition": "FOREIGN KEY (sale_line_id) REFERENCES sale_lines(id)"
+    },
+    {
+      "name": "uq_finance_entries_reversal",
+      "type": "u",
+      "table": "finance_entries",
+      "definition": "UNIQUE (reverses_id)"
     },
     {
       "name": "inventory_movements_movement_type_check",
@@ -4891,6 +7616,108 @@
       "definition": "CHECK (((status)::text = ANY ((ARRAY['NEW'::character varying, 'REVIEWING'::character varying, 'QUOTE_SENT'::character varying, 'CONFIRMED'::character varying, 'CANCELLED'::character varying, 'FULFILLED'::character varying])::text[])))"
     },
     {
+      "name": "ck_payments_not_nan",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (((('NaN'::numeric <> amount) AND ('NaN'::numeric <> refund_tax_amount)) AND ('NaN'::numeric <> fee_amount)))"
+    },
+    {
+      "name": "ck_payments_refund",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (\nCASE\n    WHEN ((kind)::text = 'REFUND'::text) THEN ((refunds_payment_id IS NOT NULL) AND (refund_tax_amount IS NOT NULL) AND (refund_tax_amount >= (0)::numeric) AND (refund_tax_amount <= amount))\n    ELSE ((refunds_payment_id IS NULL) AND (refund_tax_amount IS NULL))\nEND)"
+    },
+    {
+      "name": "ck_payments_verified",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK ((((status)::text <> 'VERIFIED'::text) OR ((verified_by IS NOT NULL) AND (verified_at IS NOT NULL) AND (((method)::text = 'CASH'::text) OR (reference IS NOT NULL)))))"
+    },
+    {
+      "name": "ck_payments_void",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK ((((status)::text <> 'VOID'::text) OR ((voided_by IS NOT NULL) AND (voided_at IS NOT NULL) AND (btrim((COALESCE(void_reason, ''::character varying))::text) <> ''::text))))"
+    },
+    {
+      "name": "payments_amount_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK ((amount > (0)::numeric))"
+    },
+    {
+      "name": "payments_bank_transaction_id_fkey",
+      "type": "f",
+      "table": "payments",
+      "definition": "FOREIGN KEY (bank_transaction_id) REFERENCES bank_transactions(id)"
+    },
+    {
+      "name": "payments_client_request_id_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "payments_currency_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (((currency)::text = 'USD'::text))"
+    },
+    {
+      "name": "payments_fee_amount_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK ((fee_amount >= (0)::numeric))"
+    },
+    {
+      "name": "payments_kind_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (((kind)::text = ANY ((ARRAY['PAYMENT'::character varying, 'OVERPAYMENT'::character varying, 'REFUND'::character varying])::text[])))"
+    },
+    {
+      "name": "payments_method_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (((method)::text = ANY ((ARRAY['CASH'::character varying, 'ZELLE'::character varying, 'CHASE'::character varying])::text[])))"
+    },
+    {
+      "name": "payments_pkey",
+      "type": "p",
+      "table": "payments",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "payments_reference_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK ((btrim((reference)::text) <> ''::text))"
+    },
+    {
+      "name": "payments_refunds_payment_id_fkey",
+      "type": "f",
+      "table": "payments",
+      "definition": "FOREIGN KEY (refunds_payment_id) REFERENCES payments(id)"
+    },
+    {
+      "name": "payments_sale_id_fkey",
+      "type": "f",
+      "table": "payments",
+      "definition": "FOREIGN KEY (sale_id) REFERENCES sales(id)"
+    },
+    {
+      "name": "payments_status_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (((status)::text = ANY ((ARRAY['RECORDED'::character varying, 'VERIFIED'::character varying, 'VOID'::character varying])::text[])))"
+    },
+    {
+      "name": "uq_payments_client_request",
+      "type": "u",
+      "table": "payments",
+      "definition": "UNIQUE (client_request_id)"
+    },
+    {
       "name": "physical_inventory_artwork_id_fkey",
       "type": "f",
       "table": "physical_inventory",
@@ -4925,6 +7752,378 @@
       "type": "p",
       "table": "pricing_settings",
       "definition": "PRIMARY KEY (key)"
+    },
+    {
+      "name": "receipt_counters_last_number_check",
+      "type": "c",
+      "table": "receipt_counters",
+      "definition": "CHECK ((last_number > 0))"
+    },
+    {
+      "name": "receipt_counters_pkey",
+      "type": "p",
+      "table": "receipt_counters",
+      "definition": "PRIMARY KEY (series)"
+    },
+    {
+      "name": "ck_receipts_pdf",
+      "type": "c",
+      "table": "receipts",
+      "definition": "CHECK (((pdf IS NULL) = (sha256 IS NULL)))"
+    },
+    {
+      "name": "receipts_kind_check",
+      "type": "c",
+      "table": "receipts",
+      "definition": "CHECK (((kind)::text = ANY ((ARRAY['SALE'::character varying, 'DEPOSIT'::character varying, 'REFUND'::character varying])::text[])))"
+    },
+    {
+      "name": "receipts_pkey",
+      "type": "p",
+      "table": "receipts",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "receipts_receipt_number_check",
+      "type": "c",
+      "table": "receipts",
+      "definition": "CHECK ((btrim((receipt_number)::text) <> ''::text))"
+    },
+    {
+      "name": "receipts_sale_id_fkey",
+      "type": "f",
+      "table": "receipts",
+      "definition": "FOREIGN KEY (sale_id) REFERENCES sales(id)"
+    },
+    {
+      "name": "uq_receipts_number",
+      "type": "u",
+      "table": "receipts",
+      "definition": "UNIQUE (receipt_number)"
+    },
+    {
+      "name": "ck_sale_lines_cost",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((((cost_status)::text = 'COMPLETE'::text) = (cost_amount IS NOT NULL)))"
+    },
+    {
+      "name": "ck_sale_lines_discount_reason",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK (((discount_amount = (0)::numeric) OR (btrim((COALESCE(discount_reason, ''::character varying))::text) <> ''::text)))"
+    },
+    {
+      "name": "ck_sale_lines_made_to_order",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((((line_type)::text <> 'MADE_TO_ORDER'::text) OR (artwork_id IS NOT NULL)))"
+    },
+    {
+      "name": "ck_sale_lines_not_nan",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((((((('NaN'::numeric <> list_price) AND ('NaN'::numeric <> unit_price)) AND ('NaN'::numeric <> discount_amount)) AND ('NaN'::numeric <> tax_amount)) AND ('NaN'::numeric <> line_total)) AND ('NaN'::numeric <> cost_amount)))"
+    },
+    {
+      "name": "ck_sale_lines_returned",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK (((returned_at IS NULL) OR ((NOT active) AND (btrim((COALESCE(return_reason, ''::character varying))::text) <> ''::text))))"
+    },
+    {
+      "name": "ck_sale_lines_total",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((line_total = (((quantity)::numeric * unit_price) - discount_amount)))"
+    },
+    {
+      "name": "ck_sale_lines_unit",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK (\nCASE\n    WHEN ((line_type)::text = 'UNIT'::text) THEN ((physical_inventory_id IS NOT NULL) AND (artwork_id IS NOT NULL) AND (quantity = 1))\n    ELSE (physical_inventory_id IS NULL)\nEND)"
+    },
+    {
+      "name": "ck_sale_lines_untaxed",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((taxable OR (tax_amount = (0)::numeric)))"
+    },
+    {
+      "name": "sale_lines_artwork_id_fkey",
+      "type": "f",
+      "table": "sale_lines",
+      "definition": "FOREIGN KEY (artwork_id) REFERENCES artworks(id) ON DELETE RESTRICT"
+    },
+    {
+      "name": "sale_lines_cost_amount_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((cost_amount >= (0)::numeric))"
+    },
+    {
+      "name": "sale_lines_cost_status_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK (((cost_status)::text = ANY ((ARRAY['COMPLETE'::character varying, 'INCOMPLETE'::character varying, 'NOT_APPLICABLE'::character varying])::text[])))"
+    },
+    {
+      "name": "sale_lines_discount_amount_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((discount_amount >= (0)::numeric))"
+    },
+    {
+      "name": "sale_lines_line_no_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((line_no > 0))"
+    },
+    {
+      "name": "sale_lines_line_total_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((line_total >= (0)::numeric))"
+    },
+    {
+      "name": "sale_lines_line_type_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK (((line_type)::text = ANY ((ARRAY['UNIT'::character varying, 'MADE_TO_ORDER'::character varying, 'CUSTOM'::character varying, 'DELIVERY'::character varying])::text[])))"
+    },
+    {
+      "name": "sale_lines_list_price_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((list_price >= (0)::numeric))"
+    },
+    {
+      "name": "sale_lines_order_request_item_id_fkey",
+      "type": "f",
+      "table": "sale_lines",
+      "definition": "FOREIGN KEY (order_request_item_id) REFERENCES order_request_items(id) ON DELETE RESTRICT"
+    },
+    {
+      "name": "sale_lines_physical_inventory_id_fkey",
+      "type": "f",
+      "table": "sale_lines",
+      "definition": "FOREIGN KEY (physical_inventory_id) REFERENCES physical_inventory(id) ON DELETE RESTRICT"
+    },
+    {
+      "name": "sale_lines_pkey",
+      "type": "p",
+      "table": "sale_lines",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "sale_lines_quantity_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((quantity > 0))"
+    },
+    {
+      "name": "sale_lines_sale_id_fkey",
+      "type": "f",
+      "table": "sale_lines",
+      "definition": "FOREIGN KEY (sale_id) REFERENCES sales(id)"
+    },
+    {
+      "name": "sale_lines_tax_amount_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((tax_amount >= (0)::numeric))"
+    },
+    {
+      "name": "sale_lines_title_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((btrim((title)::text) <> ''::text))"
+    },
+    {
+      "name": "sale_lines_unit_price_check",
+      "type": "c",
+      "table": "sale_lines",
+      "definition": "CHECK ((unit_price >= (0)::numeric))"
+    },
+    {
+      "name": "uq_sale_lines_number",
+      "type": "u",
+      "table": "sale_lines",
+      "definition": "UNIQUE (sale_id, line_no)"
+    },
+    {
+      "name": "ck_sales_cancelled",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((((status)::text <> 'CANCELLED'::text) OR ((cancelled_at IS NOT NULL) AND (cancelled_by IS NOT NULL) AND (btrim((COALESCE(cancel_reason, ''::character varying))::text) <> ''::text))))"
+    },
+    {
+      "name": "ck_sales_completed",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((((status)::text <> ALL ((ARRAY['COMPLETED'::character varying, 'REFUNDED'::character varying])::text[])) OR ((sale_date IS NOT NULL) AND (completed_at IS NOT NULL) AND (completed_by IS NOT NULL))))"
+    },
+    {
+      "name": "ck_sales_discount",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((discount_total <= subtotal))"
+    },
+    {
+      "name": "ck_sales_exempt",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((NOT tax_exempt) OR ((tax_total = (0)::numeric) AND (taxable_total = (0)::numeric) AND (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'CANCELLED'::character varying])::text[])) OR (btrim((COALESCE(exempt_reference, ''::character varying))::text) <> ''::text)))))"
+    },
+    {
+      "name": "ck_sales_location",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'CANCELLED'::character varying])::text[])) OR ((channel)::text = 'HISTORICAL'::text) OR ((tax_location_id IS NOT NULL) AND (state_rate IS NOT NULL) AND (local_rate IS NOT NULL))))"
+    },
+    {
+      "name": "ck_sales_not_nan",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((((((('NaN'::numeric <> subtotal) AND ('NaN'::numeric <> discount_total)) AND ('NaN'::numeric <> taxable_total)) AND ('NaN'::numeric <> state_tax_total)) AND ('NaN'::numeric <> local_tax_total)) AND ('NaN'::numeric <> tax_total)) AND ('NaN'::numeric <> total)))"
+    },
+    {
+      "name": "ck_sales_reported",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((NOT already_reported) OR ((channel)::text = 'HISTORICAL'::text)))"
+    },
+    {
+      "name": "ck_sales_tax_split",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((state_tax_total + local_tax_total) = tax_total))"
+    },
+    {
+      "name": "ck_sales_taxable",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((taxable_total <= (subtotal - discount_total)))"
+    },
+    {
+      "name": "ck_sales_total",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((total = ((subtotal - discount_total) + tax_total)))"
+    },
+    {
+      "name": "sales_channel_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((channel)::text = ANY ((ARRAY['EXHIBITION'::character varying, 'STORE'::character varying, 'WEBSITE'::character varying, 'HISTORICAL'::character varying])::text[])))"
+    },
+    {
+      "name": "sales_client_request_id_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "sales_currency_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((currency)::text = 'USD'::text))"
+    },
+    {
+      "name": "sales_discount_total_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((discount_total >= (0)::numeric))"
+    },
+    {
+      "name": "sales_local_rate_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((local_rate >= (0)::numeric) AND (local_rate <= 0.2)))"
+    },
+    {
+      "name": "sales_local_tax_total_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((local_tax_total >= (0)::numeric))"
+    },
+    {
+      "name": "sales_order_request_id_fkey",
+      "type": "f",
+      "table": "sales",
+      "definition": "FOREIGN KEY (order_request_id) REFERENCES order_requests(id) ON DELETE RESTRICT"
+    },
+    {
+      "name": "sales_pkey",
+      "type": "p",
+      "table": "sales",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "sales_state_rate_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((state_rate >= (0)::numeric) AND (state_rate <= 0.2)))"
+    },
+    {
+      "name": "sales_state_tax_total_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((state_tax_total >= (0)::numeric))"
+    },
+    {
+      "name": "sales_status_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'OPEN'::character varying, 'COMPLETED'::character varying, 'CANCELLED'::character varying, 'REFUNDED'::character varying])::text[])))"
+    },
+    {
+      "name": "sales_subtotal_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((subtotal >= (0)::numeric))"
+    },
+    {
+      "name": "sales_tax_location_id_fkey",
+      "type": "f",
+      "table": "sales",
+      "definition": "FOREIGN KEY (tax_location_id) REFERENCES tax_locations(id)"
+    },
+    {
+      "name": "sales_tax_total_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((tax_total >= (0)::numeric))"
+    },
+    {
+      "name": "sales_taxable_total_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((taxable_total >= (0)::numeric))"
+    },
+    {
+      "name": "sales_total_check",
+      "type": "c",
+      "table": "sales",
+      "definition": "CHECK ((total >= (0)::numeric))"
+    },
+    {
+      "name": "uq_sales_client_request",
+      "type": "u",
+      "table": "sales",
+      "definition": "UNIQUE (client_request_id)"
+    },
+    {
+      "name": "sales_audit_pkey",
+      "type": "p",
+      "table": "sales_audit",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "sales_audit_sale_id_fkey",
+      "type": "f",
+      "table": "sales_audit",
+      "definition": "FOREIGN KEY (sale_id) REFERENCES sales(id)"
     },
     {
       "name": "settings_pkey",
@@ -4985,6 +8184,84 @@
       "type": "c",
       "table": "shipments",
       "definition": "CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'READY_TO_SHIP'::character varying, 'SHIPPED'::character varying, 'IN_TRANSIT'::character varying, 'CUSTOMS'::character varying, 'DELIVERED'::character varying, 'CLOSED'::character varying, 'CANCELLED'::character varying])::text[])))"
+    },
+    {
+      "name": "ck_tax_filings_period",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK ((period_end >= period_start))"
+    },
+    {
+      "name": "tax_filings_pkey",
+      "type": "p",
+      "table": "tax_filings",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "tax_filings_revision_check",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK ((revision > 0))"
+    },
+    {
+      "name": "uq_tax_filings_period",
+      "type": "u",
+      "table": "tax_filings",
+      "definition": "UNIQUE (period_start, period_end, revision)"
+    },
+    {
+      "name": "tax_locations_kind_check",
+      "type": "c",
+      "table": "tax_locations",
+      "definition": "CHECK (((kind)::text = ANY ((ARRAY['VENUE'::character varying, 'STORE'::character varying, 'DELIVERY'::character varying])::text[])))"
+    },
+    {
+      "name": "tax_locations_name_check",
+      "type": "c",
+      "table": "tax_locations",
+      "definition": "CHECK ((btrim((name)::text) <> ''::text))"
+    },
+    {
+      "name": "tax_locations_pkey",
+      "type": "p",
+      "table": "tax_locations",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "tax_locations_state_check",
+      "type": "c",
+      "table": "tax_locations",
+      "definition": "CHECK (((state)::text ~ '^[A-Z]{2}$'::text))"
+    },
+    {
+      "name": "ck_tax_rates_period",
+      "type": "c",
+      "table": "tax_rates",
+      "definition": "CHECK (((effective_to IS NULL) OR (effective_to >= effective_from)))"
+    },
+    {
+      "name": "tax_rates_local_rate_check",
+      "type": "c",
+      "table": "tax_rates",
+      "definition": "CHECK (((local_rate >= (0)::numeric) AND (local_rate <= 0.2)))"
+    },
+    {
+      "name": "tax_rates_pkey",
+      "type": "p",
+      "table": "tax_rates",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "tax_rates_state_rate_check",
+      "type": "c",
+      "table": "tax_rates",
+      "definition": "CHECK (((state_rate >= (0)::numeric) AND (state_rate <= 0.2)))"
+    },
+    {
+      "name": "tax_rates_tax_location_id_fkey",
+      "type": "f",
+      "table": "tax_rates",
+      "definition": "FOREIGN KEY (tax_location_id) REFERENCES tax_locations(id)"
     },
     {
       "name": "users_pkey",
@@ -5408,6 +8685,11 @@
       "sequence": "artwork_sizes_id_seq"
     },
     {
+      "table": "finance_entries",
+      "column": "id",
+      "sequence": "finance_entries_id_seq"
+    },
+    {
       "table": "inventory_movements",
       "column": "id",
       "sequence": "inventory_movements_id_seq"
@@ -5421,6 +8703,11 @@
       "table": "order_requests",
       "column": "id",
       "sequence": "order_requests_id_seq"
+    },
+    {
+      "table": "payments",
+      "column": "id",
+      "sequence": "payments_id_seq"
     },
     {
       "table": "physical_inventory",
@@ -5438,6 +8725,11 @@
       "sequence": "shipments_id_seq"
     },
     {
+      "table": "bank_transactions",
+      "column": "id",
+      "sequence": "bank_transactions_id_seq"
+    },
+    {
       "table": "expense_allocation_lines",
       "column": "id",
       "sequence": "expense_allocation_lines_id_seq"
@@ -5446,6 +8738,26 @@
       "table": "expense_allocation_runs",
       "column": "id",
       "sequence": "expense_allocation_runs_id_seq"
+    },
+    {
+      "table": "receipts",
+      "column": "id",
+      "sequence": "receipts_id_seq"
+    },
+    {
+      "table": "sale_lines",
+      "column": "id",
+      "sequence": "sale_lines_id_seq"
+    },
+    {
+      "table": "sales_audit",
+      "column": "id",
+      "sequence": "sales_audit_id_seq"
+    },
+    {
+      "table": "sales",
+      "column": "id",
+      "sequence": "sales_id_seq"
     },
     {
       "table": "shipment_documents",
@@ -5471,6 +8783,21 @@
       "table": "shipment_invoicing_audit",
       "column": "id",
       "sequence": "shipment_invoicing_audit_id_seq"
+    },
+    {
+      "table": "tax_filings",
+      "column": "id",
+      "sequence": "tax_filings_id_seq"
+    },
+    {
+      "table": "tax_locations",
+      "column": "id",
+      "sequence": "tax_locations_id_seq"
+    },
+    {
+      "table": "tax_rates",
+      "column": "id",
+      "sequence": "tax_rates_id_seq"
     }
   ],
   "materialized_views": [],

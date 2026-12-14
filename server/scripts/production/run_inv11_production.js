@@ -106,7 +106,7 @@ async function look(c) {
     return { file, pinned, sql, problems: C.checkMigrationFile(sql, entry && entry.sha256, pinned) };
   });
   for (const m of migrations) await gate(m.problems, `migration file ${path.basename(m.file)} is the reviewed content (sha256 ${m.pinned.slice(0, 12)}…)`);
-  const finalSchema = readJson(path.join(ROOT, '.github', 'ci', 'db', 'expected-schema', 'current.json'));
+  const finalSchema = readJson(path.join(ROOT, 'server', 'scripts', 'staging', 'expected-schema', 'after-draft-void.json')); // that release's schema, not today's
   const beforeDraftVoid = readJson(path.join(ROOT, 'server', 'scripts', 'staging', 'expected-schema', 'before-draft-void.json'));
 
   let backup = null; let backupBaseline = null;
