@@ -395,6 +395,70 @@ describe('POS-4: payments', () => {
     } finally { writing.release(); }
   });
 
+  it('a delayed request and a retry with changed details never both pay: under one request id, the first to land wins', async () => {
+    const changes = [{ amount: '20.00' }, { amount: '30.00' }, { method: 'ZELLE', reference: reference() }, { method: 'CHASE', reference: reference() }];
+    for (const change of changes) {
+      for (const lateFirst of [true, false]) {
+        const sale = await held();
+        const original = body({ amount: '20.00', entries_seen: sale.entry_count });
+        // The retry keeps the id. Where nothing was changed (the first case) it is made a different request by a note.
+        const retry = tapped({ ...original, note: 'synthetic: typed again', ...change });
+        const [a, b] = lateFirst ? [original, retry] : [retry, original];
+        is(await api('POST', `/api/sales/${sale.id}/payments`, a), 201);
+        is(await api('POST', `/api/sales/${sale.id}/payments`, b), 409, 'IDEMPOTENCY_CONFLICT');
+        is(await api('POST', `/api/sales/${sale.id}/payments`, a), 200, undefined, 'the same request again');
+        assert.equal((await read(sale)).payments.length, 1);
+      }
+    }
+  });
+
+  it('a request entered before the latest entry is refused, whatever id, method or amount it carries', async () => {
+    for (const change of [{ amount: '30.00' }, { method: 'ZELLE', reference: reference() }]) {
+      for (const lateFirst of [true, false]) {
+        const sale = await held();
+        assert.equal(sale.entry_count, 0);
+        const original = body({ amount: '20.00', entries_seen: 0 });
+        const other = body({ amount: '20.00', entries_seen: 0, ...change }); // a second device, or cleared storage
+        const [a, b] = lateFirst ? [original, other] : [other, original];
+        is(await api('POST', `/api/sales/${sale.id}/payments`, a), 201);
+        is(await api('POST', `/api/sales/${sale.id}/payments`, b), 409, 'PAYMENTS_CHANGED');
+        is(await api('POST', `/api/sales/${sale.id}/payments`, a), 200, undefined, 'a repeat still finds what it did');
+        assert.equal((await read(sale)).payments.length, 1);
+      }
+    }
+    // Voiding does not take the sale back to where the delayed request was typed; a request for the owner counts too.
+    const sale = await held();
+    const late = body({ amount: '20.00', method: 'ZELLE', reference: reference(), entries_seen: 0 });
+    const made = last(await recorded(sale, { amount: '10.00', entries_seen: 0 }));
+    is(await voided(made), 200);
+    assert.equal((await read(sale)).entry_count, 1);
+    is(await api('POST', `/api/sales/${sale.id}/payments`, late), 409, 'PAYMENTS_CHANGED');
+    await recorded(sale, { amount: '10.00', entries_seen: 1 });
+    is(await record(sale, { amount: '10.00', entries_seen: 2, duplicate_evidence: 'synthetic: a second note' }), 202);
+    assert.equal((await read(sale)).entry_count, 3);
+    is(await record(sale, { amount: '5.00', entries_seen: 2 }), 409, 'PAYMENTS_CHANGED');
+    is(await record(sale, { amount: '5.00', entries_seen: -1 }), 400, 'INVALID_INPUT');
+  });
+
+  it('submissions at the same moment record one payment, with one request id or several', async () => {
+    const changed = () => [{ amount: '10.00' }, { amount: '20.00' }, { method: 'ZELLE', amount: '30.00', reference: reference() }, { method: 'CHASE', amount: '40.00', reference: reference() }];
+    for (let round = 0; round < 3; round++) {
+      for (const oneId of [true, false]) {
+        const sale = await held();
+        const id = requestId();
+        const answers = await Promise.all(changed().map((c) => record(sale, { ...c, entries_seen: 0, ...(oneId ? { client_request_id: id } : {}) })));
+        const refused = oneId ? 'IDEMPOTENCY_CONFLICT' : 'PAYMENTS_CHANGED';
+        assert.deepEqual(answers.map((r) => (r.status === 201 ? 'made' : r.body.code)).sort(), ['made', refused, refused, refused].sort(), answers.map((r) => r.text).join(' | '));
+        assert.equal((await read(sale)).payments.length, 1);
+      }
+      // One id sent to two sales at once pays only one of them.
+      const two = [await held(), await held()];
+      const same = body({ amount: '10.00', entries_seen: 0 });
+      const both = await Promise.all(two.map((s) => api('POST', `/api/sales/${s.id}/payments`, same)));
+      assert.deepEqual(both.map((r) => r.status).sort(), [201, 409], both.map((r) => r.text).join(' | '));
+    }
+  });
+
   it('cash handed back as change is not money received, and is not money owed', async () => {
     const sale = await held();
     const over = is(await record(sale, { amount: '120.00' }), 409, 'AMOUNT_EXCEEDS_BALANCE');

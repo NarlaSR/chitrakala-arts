@@ -20,18 +20,20 @@ const flagName = {
 };
 const CHANNEL_KEY = 'posChaseChannel'; // the card type used last on this device
 const lastChannel = () => { try { const v = window.localStorage.getItem(CHANNEL_KEY); return chaseChannelName[v] ? v : ''; } catch { return ''; } };
-// A payment sent but not yet answered, kept so that a reload cannot forget that it may have been saved.
+// A payment sent and not yet known to be recorded, kept on the device so that a reload or a closed tab cannot forget it.
+// Its request id is used for whatever is entered next on the sale, so the first request and the retry cannot both be saved.
 const unsureKey = (id) => `posUnconfirmed:${id}`;
 const unsureStore = {
-  read: (id) => { try { return JSON.parse(window.sessionStorage.getItem(unsureKey(id))); } catch { return null; } },
-  write: (id, value) => { try { window.sessionStorage.setItem(unsureKey(id), JSON.stringify(value)); } catch { /* storage unavailable */ } },
-  clear: (id) => { try { window.sessionStorage.removeItem(unsureKey(id)); } catch { /* storage unavailable */ } },
+  read: (id) => { try { return JSON.parse(window.localStorage.getItem(unsureKey(id))); } catch { return null; } },
+  write: (id, value) => { try { window.localStorage.setItem(unsureKey(id), JSON.stringify(value)); } catch { /* storage unavailable */ } },
+  clear: (id, requestId) => { try { if (unsureStore.read(id)?.requestId === requestId) window.localStorage.removeItem(unsureKey(id)); } catch { /* storage unavailable */ } },
 };
+const entered = (body) => ({ method: body.method, chase_channel: body.chase_channel || null, amount: body.amount, reference: body.reference || null });
+const differs = (a, b) => a.method !== b.method || a.chase_channel !== b.chase_channel || toCents(a.amount) !== toCents(b.amount) || a.reference !== b.reference;
 const OUTCOME = {
-  RECORDED: ['info', 'The payment was saved. Do not take it again; check it in the list below and verify it.'],
-  WAITING_FOR_OWNER: ['info', 'It was sent to the owner to decide. Do not take it again.'],
-  REJECTED: ['info', 'The owner decided this was not a separate payment. Nothing more was recorded.'],
-  NOT_RECORDED: ['warning', 'The payment was not saved. You can take it again.'],
+  RECORDED: 'The payment was saved. Do not take it again; check it in the list below and verify it.',
+  WAITING_FOR_OWNER: 'It was sent to the owner to decide. Do not take it again.',
+  REJECTED: 'The owner decided this was not a separate payment. Nothing more was recorded.',
 };
 const actionName = (a) => a.charAt(0) + a.slice(1).toLowerCase().replace(/_/g, ' ');
 
@@ -218,12 +220,12 @@ export default function PosSalePage() {
   const [preview, setPreview] = useState(null);
   const [busy, run] = useAction();
   const [unsure, setUnsure] = useState(null);
-  const [warning, setWarning] = useState(null);
+  const [missing, setMissing] = useState(null); // an earlier attempt the server does not have
   const paymentRequest = useRef(null);
 
   // Asks the server what became of an unanswered payment. Until it says, no other payment is offered.
   const check = useCallback(async (sent) => {
-    setError(null); setInfo(null); setWarning(null);
+    setError(null); setInfo(null); setMissing(null);
     let found;
     try {
       found = await salesAPI.paymentOutcome(id, sent.requestId);
@@ -232,13 +234,12 @@ export default function PosSalePage() {
       setError(problem.code === 'NO_ANSWER' ? 'Still no answer. Check the connection, then check the payment again.' : problem.message);
       return;
     }
-    unsureStore.clear(id);
     setUnsure(null);
     setSale(found.sale);
-    // Not saved: the same payment sent again keeps its request id, so a late arrival cannot make a second one.
-    paymentRequest.current = found.outcome === 'NOT_RECORDED' ? { signature: sent.signature, id: sent.requestId } : null;
-    const [kind, text] = OUTCOME[found.outcome];
-    (kind === 'warning' ? setWarning : setInfo)(text);
+    // Not there yet is not the same as never: the attempt and its request id are kept until something is recorded under it.
+    if (found.outcome === 'NOT_RECORDED') { setMissing(sent); return; }
+    unsureStore.clear(id, sent.requestId);
+    setInfo(OUTCOME[found.outcome]);
   }, [id]);
 
   const load = useCallback(async () => {
@@ -251,7 +252,7 @@ export default function PosSalePage() {
 
   useEffect(() => {
     if (!ready) return;
-    setSale(null); setHistory(null); setPreview(null);
+    setSale(null); setHistory(null); setPreview(null); setMissing(null);
     const sent = unsureStore.read(id);
     setUnsure(sent);
     load().then(() => { if (sent) check(sent); });
@@ -270,7 +271,7 @@ export default function PosSalePage() {
 
   // Runs one action and shows the sale as it is afterwards, whether it worked or not.
   const act = (work) => run(async () => {
-    setError(null); setInfo(null); setWarning(null);
+    setError(null); setInfo(null);
     try {
       await work();
       await load();
@@ -284,26 +285,41 @@ export default function PosSalePage() {
   });
 
   const record = (body, verifyNow) => run(async () => {
-    setError(null); setInfo(null); setWarning(null);
+    setError(null); setInfo(null);
     const before = new Set(sale.payments.map((p) => p.id));
-    const sent = { requestId: body.client_request_id, signature: paymentRequest.current.signature, method: body.method, chase_channel: body.chase_channel, amount: body.amount };
+    const earlier = unsureStore.read(sale.id);
+    const requestId = earlier ? earlier.requestId : body.client_request_id;
+    const sent = { requestId, first: earlier ? earlier.first : entered(body), ...entered(body) };
     unsureStore.write(sale.id, sent);
     let after;
     try {
-      after = await salesAPI.pay(sale.id, body);
+      after = await salesAPI.pay(sale.id, { ...body, client_request_id: requestId, entries_seen: sale.entry_count });
     } catch (e) {
       const problem = failure(e);
       if (problem.code === 'NO_ANSWER') { setUnsure(sent); await check(sent); return { unanswered: true }; }
-      unsureStore.clear(sale.id);
+      // The earlier attempt took this request id first: show it, and record nothing more.
+      if (earlier && ['IDEMPOTENCY_CONFLICT', 'DUPLICATE_REJECTED'].includes(problem.code)) {
+        setUnsure(sent);
+        await check(sent);
+        if (problem.code === 'IDEMPOTENCY_CONFLICT') setInfo('The earlier attempt had arrived after all, so what you just entered was not recorded. Do not charge the customer again; check the list below.');
+        return { unanswered: true };
+      }
+      // Refused outright: a first attempt leaves nothing behind; an earlier one may still be on its way.
+      if (!earlier) unsureStore.clear(sale.id, requestId);
       await load();
       return { problem };
     }
-    unsureStore.clear(sale.id);
+    unsureStore.clear(sale.id, requestId);
+    setMissing(null);
+    const replaced = earlier && differs(earlier.first, sent)
+      ? `Recorded. The earlier attempt for ${money(earlier.first.amount)} ${methodLabel(earlier.first)} was not recorded as well. If that money was also received, check the list, then enter it.`
+      : null;
     if (after.pending_approvals.length > sale.pending_approvals.length) {
       setSale(after);
       setInfo('Sent to the owner to decide. Nothing is recorded until then.');
       return { waiting: true };
     }
+    setInfo(replaced);
     const made = after.payments.find((p) => !before.has(p.id) && p.status === 'RECORDED');
     if (made && verifyNow) {
       try { await salesAPI.verify(made.id); } catch (e) {
@@ -336,11 +352,17 @@ export default function PosSalePage() {
       </p>
       <Notice>{error}</Notice>
       <Notice kind="info">{info}</Notice>
-      <Notice kind="warning">{warning}</Notice>
+      {missing && (
+        <Notice kind="warning">
+          {held
+            ? `Not recorded so far: ${money(missing.amount)} ${methodLabel(missing)}. Do not charge the customer again. First check whether the money has already arrived (cash in hand, or the Zelle or Chase account). If it has, enter it below. If it has not, collect it, then enter it. It can be recorded only once.`
+            : `Not recorded: ${money(missing.amount)} ${methodLabel(missing)}. Do not charge the customer again. If the money was received, tell the owner.`}
+        </Notice>
+      )}
       {unsure && (
         <section className="pos-card pos-unsure" aria-label="Payment not confirmed">
           <h2>Payment not confirmed</h2>
-          <p>No answer came back for {money(unsure.amount)} {methodLabel(unsure)}, so it may or may not have been saved. Another payment can be taken once this is checked.</p>
+          <p>No answer came back for {money(unsure.amount)} {methodLabel(unsure)}, so it may or may not have been saved. Do not charge the customer again. Check the status first.</p>
           <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(() => check(unsure))}>Check payment status</button>
         </section>
       )}

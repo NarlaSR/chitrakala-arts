@@ -20,7 +20,7 @@ const DELIVERED = `POS6 synthetic delivery ${RUN}`;
 const STAFF = { id: `e2e-pos6-${RUN}`, username: `e2e-pos6-seller-${RUN}` };
 const PHONE = 390;
 const DESKTOP = 1280;
-const WORKS = [['Peacock', 'PEA', '120.00'], ['Lotus', 'LOT', '80.00'], ['Elephant', 'ELE', '200.00'], ['Sunrise', 'SUN', '45.00'], ['River', 'RIV', '60.00'], ['Banyan', 'BAN', '95.00']]
+const WORKS = [['Peacock', 'PEA', '120.00'], ['Lotus', 'LOT', '80.00'], ['Elephant', 'ELE', '200.00'], ['Sunrise', 'SUN', '45.00'], ['River', 'RIV', '60.00'], ['Banyan', 'BAN', '95.00'], ['Heron', 'HER', '70.00']]
   .map(([name, code, price]) => ({ id: `e2e-pos6-${code}-${RUN}`, title: `POS6 synthetic ${name}`, sku: `POS6-${code}`, price }));
 
 const UNPRICED = { id: `e2e-pos6-UNP-${RUN}`, title: 'POS6 synthetic Unpriced', sku: 'POS6-UNP' };
@@ -261,6 +261,53 @@ describe('POS-6 screens', () => {
     } finally { await context.close(); }
   });
 
+  it('a delayed first request and a changed retry record one payment, on the screen and after the tab is closed', async () => {
+    const seller = await open('staff', PHONE, POS);
+    try {
+      let { page } = seller;
+      await choosePlace(page);
+      await addWork(page, WORKS[6]);
+      const id = await holdSale(page);
+      // The request is held on its way: the server has not seen it when the screen asks what became of it.
+      let delayed;
+      const hold = async () => {
+        await page.route(`**/api/sales/${id}/payments`, async (route) => {
+          delayed = { url: route.request().url(), headers: route.request().headers(), data: route.request().postData() };
+          await route.abort('failed');
+        }, { times: 1 });
+        await page.getByLabel(/Amount \(to collect/).fill('20');
+        await page.getByRole('button', { name: 'Cash received' }).click();
+        await page.getByText('Not recorded so far: $20.00 Cash.', { exact: false }).waitFor();
+      };
+      const arrive = async () => {
+        const r = await fetch(delayed.url, { method: 'POST', headers: delayed.headers, body: delayed.data });
+        return [r.status, (await r.json()).code];
+      };
+      await hold();
+      // The tab is closed and opened again: the attempt is still known.
+      await page.close();
+      page = await seller.context.newPage();
+      await goto(page, `${POS}/sales/${id}`);
+      await page.getByText('Not recorded so far: $20.00 Cash. Do not charge the customer again.', { exact: false }).waitFor();
+      // Staff type a different amount; the retry lands first.
+      await page.getByLabel(/Amount \(to collect/).fill('25');
+      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByText('The earlier attempt for $20.00 Cash was not recorded as well.', { exact: false }).waitFor();
+      await picture(page, 'phone-19-changed-retry');
+      assert.deepEqual(await arrive(), [409, 'IDEMPOTENCY_CONFLICT']);
+      assert.deepEqual((await paymentsOf(id)).map((p) => p.amount), ['25.00']);
+
+      // The other order: the delayed request lands first, then staff retry with a changed amount.
+      await hold();
+      assert.equal((await arrive())[0], 201);
+      await page.getByLabel(/Amount \(to collect/).fill('15');
+      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByText('The earlier attempt had arrived after all', { exact: false }).waitFor();
+      await picture(page, 'phone-20-original-arrived');
+      assert.deepEqual((await paymentsOf(id)).map((p) => p.amount).sort(), ['20.00', '25.00']);
+    } finally { await seller.context.close(); }
+  });
+
   it('a lost answer shows the true state, a second equal payment waits for the owner, and the owner decides on a phone', async () => {
     const work = WORKS[4];
     const seller = await open('staff', PHONE, POS);
@@ -276,9 +323,11 @@ describe('POS-6 screens', () => {
       await page.route(sending, (route) => route.abort('failed'), { times: 1 });
       await page.getByLabel(/Amount \(to collect/).fill('20');
       await page.getByRole('button', { name: 'Cash received' }).click();
-      await page.getByText('The payment was not saved.', { exact: false }).waitFor();
+      await page.getByText('Not recorded so far: $20.00 Cash. Do not charge the customer again.', { exact: false }).waitFor();
       assert.equal((await paymentsOf(id)).length, 0);
       await picture(page, 'phone-7a-not-saved');
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.getByText('Not recorded so far: $20.00 Cash.', { exact: false }).waitFor();
       // The server records the payment, but neither its answer nor the check gets through.
       await page.route(sending, async (route) => { await route.fetch(); await route.abort('failed'); }, { times: 1 });
       await page.route(looking, (route) => route.abort('failed'));

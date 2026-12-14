@@ -125,6 +125,9 @@ function createRepository(pool, db) {
     const pendingApprovals = await rows(executor,
       `SELECT id, method, amount, request->>'reference' AS reference, evidence, requested_by, requested_at
          FROM payment_approvals WHERE sale_id = $1 AND status = 'PENDING' ORDER BY id`, [saleId]);
+    // Every entry ever made on the sale, voided and decided ones included, so it only grows. A payment says what it was
+    // entered against, and one that arrives after another entry is refused.
+    const { entries } = await first(executor, 'SELECT count(*)::int AS entries FROM payment_approvals WHERE sale_id = $1', [saleId]);
     const total = toMinor(s.total);
     const net = m.recorded - m.returned;
     const seen = m.verified - m.refunded;
@@ -144,6 +147,7 @@ function createRepository(pool, db) {
       payments,
       payment_state: paymentState,
       pending_approvals: pendingApprovals,
+      entry_count: payments.length + entries,
       // recorded: entered and not voided; verified: seen; to_collect: still to take; balance_due: not yet verified.
       money: {
         recorded: fromMinor(net), verified: fromMinor(seen), unverified: fromMinor(net - seen),

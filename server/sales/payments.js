@@ -123,6 +123,11 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
         if (waiting.status === 'REJECTED') refuse(409, 'DUPLICATE_REJECTED', 'The owner decided this was not a separate payment.');
         return { pending: true, sale: await view(c, saleId) };
       }
+      // A delayed request, or one typed on a screen that has not seen the latest entry, must not add to what it never saw.
+      // Checked after the request id, so the same request sent again still finds what it did.
+      if (input.entries_seen !== null && input.entries_seen !== (await view(c, saleId)).entry_count) {
+        refuse(409, 'PAYMENTS_CHANGED', 'The payments on this sale changed while this was being entered, so nothing was recorded. Check the list before entering anything, and do not charge the customer again without checking.');
+      }
       if (s.status === 'DRAFT') refuse(409, 'NOT_OPEN', 'Hold the sale before taking money, so its pieces are set aside.');
       if (received_date && received_date > await businessDate(c)) refuse(400, 'FUTURE_DATE', 'A payment cannot be dated in the future.');
       if (reference && await referenceUsed(c, method, reference)) refuse(409, 'REFERENCE_USED', usedMessage);

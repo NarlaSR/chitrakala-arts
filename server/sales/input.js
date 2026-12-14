@@ -166,6 +166,7 @@ function payment(body) {
     chase_channel: chaseChannel(entry.method, body.chase_channel, { required: true }),
     changeMinor: tendered === null ? 0 : tendered - entry.amountMinor,
     received_date: V.date(body.received_date, 'Date received'),
+    entries_seen: V.whole(body.entries_seen, 'entries_seen', 0, 999999),
     recordExcess: flag(body.record_excess_as_overpayment, 'record_excess_as_overpayment'),
     evidence,
   };
