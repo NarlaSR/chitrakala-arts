@@ -1,0 +1,128 @@
+'use strict';
+// ARCH-POS-01: strict reading of sale requests. The server derives everything it can (titles, list prices, tax rates);
+// only what a person decides is taken from the request.
+const V = require('../invoicing/validate');
+const { toMinor } = require('../invoicing/money');
+
+const { InvError, invalid, blank } = V;
+const LINE_TYPES = ['UNIT', 'MADE_TO_ORDER', 'CUSTOM', 'DELIVERY'];
+const MAX_LINES = 100;
+
+const cents = (value, label, opts) => {
+  const s = V.amount(value, label, opts);
+  return s === null ? null : toMinor(s);
+};
+const flag = (value, label) => {
+  if (value === undefined || value === null) return false;
+  if (typeof value !== 'boolean') throw invalid(`${label} must be true or false.`, label);
+  return value;
+};
+
+function clientRequestId(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(value)) {
+    throw invalid('client_request_id must be 8 to 64 letters, digits, "-" or "_".', 'client_request_id');
+  }
+  return value;
+}
+
+function line(raw, index, { priceRequired = false } = {}) {
+  const label = `Line ${index + 1}`;
+  if (!raw || typeof raw !== 'object') throw invalid(`${label} is not a line.`, 'lines');
+  const type = V.oneOf(raw.line_type, `${label} type`, LINE_TYPES);
+  const out = {
+    line_type: type,
+    physical_inventory_id: type === 'UNIT' ? V.whole(raw.physical_inventory_id, `${label} piece`, 1, 999999999, { required: true }) : null,
+    artwork_id: null,
+    artwork_size_id: null,
+    title: null,
+    quantity: 1,
+    unitMinor: cents(raw.unit_price, `${label} price`, { required: priceRequired }),
+    discountMinor: cents(raw.discount_amount, `${label} discount`) || 0,
+    discountReason: V.text(raw.discount_reason, `${label} discount reason`, 500),
+  };
+  if (type === 'MADE_TO_ORDER') {
+    out.artwork_id = V.text(raw.artwork_id, `${label} artwork`, 50, { required: true });
+    out.artwork_size_id = V.whole(raw.artwork_size_id, `${label} size`, 1, 999999999);
+  }
+  if (type === 'CUSTOM') out.title = V.text(raw.title, `${label} description`, 500, { required: true });
+  if (type === 'DELIVERY') out.title = V.text(raw.title, `${label} description`, 500) || 'Delivery';
+  if (type === 'CUSTOM' && !blank(raw.artwork_id)) out.artwork_id = V.text(raw.artwork_id, `${label} artwork`, 50);
+  if (type === 'MADE_TO_ORDER' || type === 'CUSTOM') out.quantity = V.whole(raw.quantity, `${label} quantity`, 1, 1000) || 1;
+  if (out.discountMinor > 0 && !out.discountReason) throw new InvError(400, 'DISCOUNT_REASON_REQUIRED', `${label}: give a reason for the discount.`, { field: 'discount_reason' });
+  return out;
+}
+
+function lines(value, opts) {
+  if (!Array.isArray(value) || value.length === 0) throw invalid('A sale needs at least one line.', 'lines');
+  if (value.length > MAX_LINES) throw invalid(`A sale can have at most ${MAX_LINES} lines.`, 'lines');
+  const out = value.map((l, i) => line(l, i, opts));
+  const units = out.filter((l) => l.physical_inventory_id).map((l) => l.physical_inventory_id);
+  if (new Set(units).size !== units.length) throw invalid('The same piece is on the sale twice.', 'lines');
+  return out;
+}
+
+function customer(value) {
+  const c = value && typeof value === 'object' ? value : {};
+  const email = V.text(c.email, 'Customer e-mail', 254);
+  if (email && !/^[^\s@]+@[^\s@]+$/.test(email)) throw invalid('Customer e-mail is not an e-mail address.', 'email');
+  return { name: V.text(c.name, 'Customer name', 255), email, phone: V.text(c.phone, 'Customer phone', 50) };
+}
+
+function shipTo(value) {
+  const s = value && typeof value === 'object' ? value : {};
+  const state = V.text(s.state, 'Delivery state', 2);
+  return { state: state ? state.toUpperCase() : null, postal: V.text(s.postal, 'Delivery postal code', 12) };
+}
+
+function exemption(body) {
+  const exempt = flag(body.tax_exempt, 'tax_exempt');
+  return { exempt, reference: exempt ? V.text(body.exempt_reference, 'Exemption reference', 100, { required: true }) : null };
+}
+
+const locationId = (body, opts) => V.whole(body.tax_location_id, 'Tax location', 1, 999999999, opts);
+
+// A new or edited cart.
+function cart(body) {
+  return {
+    tax_location_id: locationId(body),
+    customer: customer(body.customer),
+    ship_to: shipTo(body.ship_to),
+    exemption: exemption(body),
+    lines: lines(body.lines),
+  };
+}
+
+function newSale(body) {
+  return { client_request_id: clientRequestId(body.client_request_id), channel: V.oneOf(body.channel, 'Channel', ['EXHIBITION', 'STORE']), ...cart(body) };
+}
+
+// A sale that already happened: the money and tax are what was actually charged and collected.
+function historicalSale(body) {
+  if (typeof body.already_reported !== 'boolean') throw invalid('Say whether this sale was already included in a filed tax return (already_reported).', 'already_reported');
+  if (!Array.isArray(body.payments) || body.payments.length > 20) throw invalid('List the payments received (at most 20).', 'payments');
+  const payments = body.payments.map((p, i) => {
+    const label = `Payment ${i + 1}`;
+    const method = V.oneOf(p && p.method, `${label} method`, ['CASH', 'ZELLE', 'CHASE']);
+    return {
+      method,
+      amountMinor: cents(p.amount, `${label} amount`, { required: true, positive: true }),
+      reference: V.text(p.reference, `${label} reference`, 100, { required: method !== 'CASH' }),
+      received_date: V.date(p.received_date, `${label} date`),
+    };
+  });
+  return {
+    client_request_id: clientRequestId(body.client_request_id),
+    sale_date: V.date(body.sale_date, 'Sale date', { required: true }),
+    already_reported: body.already_reported,
+    tax_location_id: locationId(body),
+    stateTaxMinor: cents(body.state_tax, 'State tax collected', { required: true }),
+    localTaxMinor: cents(body.local_tax, 'Local tax collected', { required: true }),
+    customer: customer(body.customer),
+    ship_to: shipTo(body.ship_to),
+    exemption: exemption(body),
+    lines: lines(body.lines, { priceRequired: true }),
+    payments,
+  };
+}
+
+module.exports = { newSale, cart, historicalSale, locationId, clientRequestId };

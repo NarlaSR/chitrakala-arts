@@ -1223,6 +1223,16 @@ async function _artworkHasDefinedSizes(executor, artworkId) {
   return r.rows[0].has;
 }
 
+// ARCH-POS-01: one inventory movement for a unit whose status the caller has just changed, inside its transaction.
+async function recordMovement(executor, { physicalInventoryId, artworkId, type, referenceType, referenceId, notes, createdBy }) {
+  await executor.query(
+    `INSERT INTO inventory_movements
+       (physical_inventory_id, artwork_id, movement_type, quantity_change, reference_type, reference_id, notes, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [physicalInventoryId, artworkId, type, 0, referenceType, String(referenceId), notes || null, createdBy || null]
+  );
+}
+
 async function fulfillOrderRequest(orderId, username) {
   const client = await pool.connect();
   try {
@@ -2528,4 +2538,6 @@ module.exports = {
   releasePhysicalInventoryForOrderItem,
   getReservationCandidatesForItem,
   fulfillOrderRequest,
+  recordMovement,
+  artworkHasDefinedSizes: _artworkHasDefinedSizes,
 };

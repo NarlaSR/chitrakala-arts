@@ -25,6 +25,7 @@ const { maybeGenerateSku } = require('./skuUtils');
 const { classifyPublicAvailability } = require('./publicAvailability');
 const { normalizeCountryCode, computeUnitQuote, lineTotal, requestQuote } = require('./quotePricing');
 const { registerInvoicingRoutes } = require('./invoicing/routes');
+const { registerSalesRoutes } = require('./sales/routes');
 const { createAccessControl, isActiveRole } = require('./accessControl');
 const { isAllowedOrigin } = require('./corsPolicy');
 
@@ -2756,6 +2757,9 @@ app.delete('/api/admin/shipments/:id/items/:item_id', authenticateToken, async (
 
 // ARCH-INV-11: shipment-linked supplier invoices and landed cost (admin only; answers 503 until its migration is applied).
 registerInvoicingRoutes(app, { authenticateToken, pool, multer });
+
+// ARCH-POS-01: sales (owner or staff; answers 503 until its migration is applied).
+registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db });
 
 // 404 handler
 app.use((req, res) => {

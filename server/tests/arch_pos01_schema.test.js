@@ -220,6 +220,8 @@ describe('POS-2: the sales schema', () => {
 
   it('without the migration the application works as before', async () => {
     assert.equal(await createSalesProbe(db)(), false);
+    const sales = await api('GET', '/api/sales');
+    assert.deepEqual([sales.status, sales.body.code], [503, 'SALES_NOT_AVAILABLE']);
     assert.equal((await api('GET', '/api/artworks')).status, 200);
     assert.equal((await api('GET', `/api/admin/order-requests/${fixture.order}`)).status, 200);
     assert.equal((await api('DELETE', `/api/artworks/${fixture.free}`)).status, 200, 'an unused artwork can still be deleted');

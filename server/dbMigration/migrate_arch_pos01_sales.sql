@@ -612,7 +612,9 @@ CREATE OR REPLACE TRIGGER trg_pos01_guard_bank_transaction BEFORE UPDATE ON bank
 CREATE OR REPLACE FUNCTION pos01_guard_unit() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF current_setting('pos.write', true) IS DISTINCT FROM 'on'
-     AND EXISTS (SELECT 1 FROM sale_lines WHERE physical_inventory_id = OLD.id AND active) THEN
+     -- A draft is only a cart: it has set nothing aside, so it never stands in the way.
+     AND EXISTS (SELECT 1 FROM sale_lines l JOIN sales s ON s.id = l.sale_id
+                  WHERE l.physical_inventory_id = OLD.id AND l.active AND s.status <> 'DRAFT') THEN
     RAISE EXCEPTION 'POS01: unit % is part of a sale; change it through the sale', OLD.id USING ERRCODE = '23514';
   END IF;
   RETURN NEW;

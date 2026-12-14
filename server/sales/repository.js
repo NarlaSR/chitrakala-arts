@@ -1,0 +1,414 @@
+'use strict';
+// ARCH-POS-01 (POS-3): the sales core. One database transaction per action; rows are locked in the order
+// sales -> physical_inventory (ascending id). Repeating a request returns the first result.
+// The database guards (migrate_arch_pos01_sales.sql) enforce the same rules; the checks here give readable answers.
+const crypto = require('node:crypto');
+const { InvError } = require('../invoicing/validate');
+const { toMinor, fromMinor } = require('../invoicing/money');
+const { totals, taxedByRate, net } = require('./totals');
+
+const BUSINESS_TIME_ZONE = 'America/New_York';
+const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
+// Discounts, price changes and exemptions are the owner's alone. The role is the one in the users table, not the request.
+const isOwner = (actor) => actor.role === 'admin';
+// A stored line carrying a price only the owner could have given it.
+const ownerPriced = (l) => toMinor(l.discount_amount) > 0 || (l.list_price !== null && l.unit_price !== l.list_price)
+  || (l.line_type === 'CUSTOM' && l.artwork_id !== null);
+
+function createRepository(pool, db) {
+  async function transaction(work) {
+    const client = await pool.connect();
+    // A connection lost mid-transaction must fail this request, not the server process.
+    const lost = () => {};
+    client.on('error', lost);
+    let broken;
+    try {
+      await client.query('BEGIN');
+      const out = await work(client);
+      await client.query('COMMIT');
+      return out;
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch (rollbackError) { broken = rollbackError; }
+      throw error;
+    } finally {
+      client.removeListener('error', lost);
+      client.release(broken);
+    }
+  }
+
+  const rows = async (executor, sql, params) => (await executor.query(sql, params)).rows;
+  const first = async (executor, sql, params) => (await rows(executor, sql, params))[0];
+  const audit = (executor, action, saleId, actor, details) => executor.query(
+    'INSERT INTO sales_audit (action, sale_id, entity, entity_id, details, created_by) VALUES ($1, $2, $3, $4, $5, $6)',
+    [action, saleId, 'sale', String(saleId), details ? JSON.stringify(details) : null, actor.username]);
+  const businessDate = async (executor) => (await first(executor, `SELECT (now() AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date::text AS d`)).d;
+
+  // ─── reading ───────────────────────────────────────────────────────────
+  // Money received for the sale, and money received beyond it that is still owed back.
+  async function money(executor, saleId) {
+    const m = await first(executor,
+      `SELECT coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT' AND p.status <> 'VOID'), 0) AS recorded,
+              coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT' AND p.status = 'VERIFIED'), 0) AS verified,
+              coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status <> 'VOID' AND o.kind = 'PAYMENT'), 0) AS refunded,
+              coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'PAYMENT'), 0) AS returned,
+              coalesce(sum(p.amount) FILTER (WHERE p.kind = 'OVERPAYMENT' AND p.status <> 'VOID'), 0)
+                - coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'OVERPAYMENT'), 0) AS extra
+         FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id
+        WHERE p.sale_id = $1`, [saleId]);
+    return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, toMinor(v)]));
+  }
+
+  const activeLines = (executor, saleId) => rows(executor, 'SELECT * FROM sale_lines WHERE sale_id = $1 AND active ORDER BY line_no', [saleId]);
+
+  // What a screen is given. Cost fields are never included.
+  async function view(executor, saleId) {
+    const s = await first(executor, 'SELECT *, sale_date::text AS sale_day FROM sales WHERE id = $1', [saleId]);
+    if (!s) refuse(404, 'SALE_NOT_FOUND', 'Sale not found.');
+    const lines = await rows(executor,
+      `SELECT id, line_no, line_type, physical_inventory_id, artwork_id, artwork_size_id, sku, title, size_label, quantity,
+              list_price, unit_price, discount_amount, discount_reason, taxable, tax_amount, line_total, returned_at
+         FROM sale_lines WHERE sale_id = $1 AND (active OR returned_at IS NOT NULL) ORDER BY line_no`, [saleId]);
+    const payments = await rows(executor,
+      'SELECT id, kind, method, amount, status, reference, received_at, verified_by, verified_at FROM payments WHERE sale_id = $1 ORDER BY id', [saleId]);
+    const m = await money(executor, saleId);
+    const { sale_day, sale_date, ...sale } = s;
+    return {
+      ...sale,
+      sale_date: sale_day,
+      lines,
+      payments,
+      money: {
+        recorded: fromMinor(m.recorded - m.returned), verified: fromMinor(m.verified - m.refunded),
+        balance_due: fromMinor(s.status === 'DRAFT' || s.status === 'OPEN' ? Math.max(toMinor(s.total) - (m.verified - m.refunded), 0) : 0), owed_back: fromMinor(m.extra),
+      },
+    };
+  }
+
+  async function list({ status, limit }) {
+    return rows(pool,
+      `SELECT s.id, s.status, s.channel, s.sale_date::text AS sale_date, s.customer_name, s.total, s.created_by, s.created_at,
+              (SELECT count(*)::int FROM sale_lines l WHERE l.sale_id = s.id AND (l.active OR l.returned_at IS NOT NULL)) AS line_count
+         FROM sales s WHERE ($1::text IS NULL OR s.status = $1) ORDER BY s.id DESC LIMIT $2`, [status, limit]);
+  }
+
+  // ─── lines ─────────────────────────────────────────────────────────────
+  // Catalogue prices are read before the transaction starts (the catalogue code takes its own connection).
+  async function catalogue(lines) {
+    const units = lines.filter((l) => l.physical_inventory_id).map((l) => l.physical_inventory_id);
+    const found = units.length ? await rows(pool, 'SELECT artwork_id FROM physical_inventory WHERE id = ANY($1)', [units]) : [];
+    const ids = [...new Set([...found.map((r) => r.artwork_id), ...lines.map((l) => l.artwork_id).filter(Boolean)])];
+    const out = new Map();
+    for (const id of ids) out.set(id, await db.getArtworkById(id));
+    return out;
+  }
+
+  const listCents = (artwork, sizeId) => {
+    const size = sizeId ? (artwork.sizes || []).find((z) => z.id === sizeId) : null;
+    const price = size ? size.price_usd : (artwork.sizes || []).length ? null : artwork.price_usd;
+    return price === null || price === undefined || !(Number(price) > 0) ? null : Math.round(Number(price) * 100);
+  };
+
+  // Turns a requested line into what is stored. `historical` sales record the price actually charged.
+  async function resolveLine(executor, requested, prices, { actor, saleId, historical }) {
+    const line = { ...requested, sku: null, size_label: null, listMinor: null };
+    if (!isOwner(actor)) {
+      if (line.discountMinor > 0) refuse(403, 'DISCOUNT_OWNER_ONLY', 'Only the owner account can give a discount.');
+      // A custom line naming a catalogue artwork has no list price, so it would sell that artwork at any price.
+      if (line.line_type === 'CUSTOM' && line.artwork_id) refuse(403, 'PRICE_OVERRIDE_OWNER_ONLY', 'Only the owner account can set a price for a catalogue artwork.');
+    }
+    let artwork = null;
+    if (line.line_type === 'UNIT') {
+      const unit = await first(executor, 'SELECT id, artwork_id, artwork_size_id, status FROM physical_inventory WHERE id = $1', [line.physical_inventory_id]);
+      if (!unit) refuse(404, 'UNIT_NOT_FOUND', `Piece #${line.physical_inventory_id} does not exist.`);
+      const other = await first(executor, 'SELECT sale_id FROM sale_lines WHERE physical_inventory_id = $1 AND active AND sale_id <> $2', [unit.id, saleId]);
+      if (other) refuse(409, 'UNIT_IN_ANOTHER_SALE', `Piece #${unit.id} is already on sale #${other.sale_id}.`, { sale_id: other.sale_id, physical_inventory_id: unit.id });
+      if (unit.status !== 'AVAILABLE') refuse(409, 'UNIT_NOT_AVAILABLE', `Piece #${unit.id} is not available (it is ${unit.status}).`, { physical_inventory_id: unit.id });
+      if (unit.artwork_size_id === null && await db.artworkHasDefinedSizes(executor, unit.artwork_id)) {
+        refuse(409, 'SIZE_AMBIGUOUS', `Piece #${unit.id} has no size recorded, but the artwork comes in sizes. Record its size first.`, { physical_inventory_id: unit.id });
+      }
+      line.artwork_id = unit.artwork_id;
+      line.artwork_size_id = unit.artwork_size_id;
+    }
+    if (line.artwork_id) {
+      artwork = prices.get(line.artwork_id) || await first(executor, 'SELECT id, title, sku FROM artworks WHERE id = $1', [line.artwork_id]);
+      if (!artwork) refuse(404, 'ARTWORK_NOT_FOUND', 'The artwork does not exist.');
+      line.sku = artwork.sku || null;
+      line.title = line.title || artwork.title;
+      const sizes = artwork.sizes || [];
+      if (line.line_type === 'MADE_TO_ORDER' && sizes.length && !line.artwork_size_id) refuse(400, 'SIZE_REQUIRED', 'Choose a size for the made-to-order artwork.');
+      if (line.artwork_size_id) {
+        const size = sizes.find((z) => z.id === line.artwork_size_id);
+        if (!size && line.line_type === 'MADE_TO_ORDER') refuse(400, 'UNKNOWN_SIZE', 'That size does not belong to the artwork.');
+        line.size_label = size ? size.size_label : null;
+      }
+      if (line.line_type !== 'CUSTOM') line.listMinor = listCents(artwork, line.artwork_size_id);
+    }
+
+    if (line.unitMinor === null) {
+      if (line.listMinor === null) refuse(400, 'PRICE_REQUIRED', `Enter a price for "${line.title}".`);
+      line.unitMinor = line.listMinor;
+    } else if (!historical && line.listMinor !== null && line.unitMinor !== line.listMinor && !isOwner(actor)) {
+      refuse(403, 'PRICE_OVERRIDE_OWNER_ONLY', `Only the owner account can change the price of "${line.title}".`);
+    }
+    if (line.discountMinor > line.quantity * line.unitMinor) refuse(400, 'DISCOUNT_TOO_LARGE', `The discount on "${line.title}" is more than its price.`);
+    return line;
+  }
+
+  // Inserts the lines (pieces in ascending order, so two sales never wait for each other in a circle).
+  async function writeLines(executor, saleId, computed, firstNumber, actor) {
+    const numbered = computed.map((l, i) => ({ ...l, line_no: firstNumber + i }));
+    for (const l of [...numbered].sort((a, b) => (a.physical_inventory_id || 0) - (b.physical_inventory_id || 0))) {
+      await executor.query(
+        `INSERT INTO sale_lines (sale_id, line_no, line_type, physical_inventory_id, artwork_id, artwork_size_id, sku, title, size_label,
+                                 quantity, list_price, unit_price, discount_amount, discount_reason, taxable, tax_amount, line_total,
+                                 cost_status, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+        [saleId, l.line_no, l.line_type, l.physical_inventory_id, l.artwork_id, l.artwork_size_id, l.sku, l.title, l.size_label,
+          l.quantity, l.listMinor === null ? null : fromMinor(l.listMinor), fromMinor(l.unitMinor), fromMinor(l.discountMinor), l.discountReason,
+          l.taxable, fromMinor(l.taxMinor), fromMinor(l.netMinor),
+          l.line_type === 'DELIVERY' ? 'NOT_APPLICABLE' : 'INCOMPLETE', actor.username]);
+    }
+  }
+
+  const totalsValues = (t) => [t.subtotal, t.discount, t.taxable, t.stateTax, t.localTax, t.tax, t.total].map(fromMinor);
+  const setTotals = (executor, saleId, t) => executor.query(
+    `UPDATE sales SET subtotal=$2, discount_total=$3, taxable_total=$4, state_tax_total=$5, local_tax_total=$6, tax_total=$7, total=$8 WHERE id=$1`,
+    [saleId, ...totalsValues(t)]);
+
+  async function location(executor, id, { retired = false } = {}) {
+    if (!id) return null;
+    const l = await first(executor, 'SELECT * FROM tax_locations WHERE id = $1 AND (active OR $2)', [id, retired]);
+    if (!l) refuse(400, 'UNKNOWN_TAX_LOCATION', 'That tax location does not exist or is no longer used.');
+    return l;
+  }
+  const rateOn = (executor, locationId, date) => first(executor,
+    'SELECT state_rate, local_rate FROM tax_rates WHERE tax_location_id = $1 AND effective_from <= $2 AND (effective_to IS NULL OR effective_to >= $2)',
+    [locationId, date]);
+
+  // Delivery is taxed where the location says so; everything else is taxable (an exempt sale is exempt as a whole).
+  const withTaxable = (lines, place) => lines.map((l) => ({ ...l, taxable: l.line_type === 'DELIVERY' ? !!(place && place.delivery_taxable) : true }));
+
+  // Writes a draft's lines and estimated totals. The rates are fixed only when the sale is held.
+  async function writeCart(executor, saleId, input, prices, firstNumber, actor) {
+    if (input.exemption.exempt && !isOwner(actor)) refuse(403, 'OWNER_ONLY', 'Only the owner account can make a sale tax exempt.');
+    const place = await location(executor, input.tax_location_id);
+    const rate = place ? await rateOn(executor, place.id, await businessDate(executor)) : null;
+    const resolved = [];
+    for (const l of input.lines) resolved.push(await resolveLine(executor, l, prices, { actor, saleId }));
+    const priced = withTaxable(resolved, place);
+    const t = rate
+      ? taxedByRate(priced, { stateRate: rate.state_rate, localRate: rate.local_rate, exempt: input.exemption.exempt })
+      : totals(priced, { taxMinor: 0, stateTaxMinor: 0, exempt: input.exemption.exempt });
+    await writeLines(executor, saleId, t.lines, firstNumber, actor);
+    await executor.query(
+      `UPDATE sales SET tax_location_id=$2, customer_name=$3, customer_email=$4, customer_phone=$5, ship_to_state=$6, ship_to_postal=$7,
+                        tax_exempt=$8, exempt_reference=$9 WHERE id=$1`,
+      [saleId, input.tax_location_id, input.customer.name, input.customer.email, input.customer.phone, input.ship_to.state, input.ship_to.postal,
+        input.exemption.exempt, input.exemption.reference]);
+    await setTotals(executor, saleId, t);
+    return { total: fromMinor(t.total), price_changes: t.lines.filter((l) => l.listMinor !== null && l.unitMinor !== l.listMinor).map((l) => ({ line: l.title, list: fromMinor(l.listMinor), charged: fromMinor(l.unitMinor) })) };
+  }
+
+  // ─── repeating a request ───────────────────────────────────────────────
+  const fingerprint = (input) => crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  async function replay(clientRequestId, hash) {
+    const s = await first(pool, 'SELECT id FROM sales WHERE client_request_id = $1', [clientRequestId]);
+    if (!s) return null;
+    const made = await first(pool, "SELECT details->>'request_hash' AS hash FROM sales_audit WHERE sale_id = $1 AND action IN ('SALE_CREATED', 'HISTORICAL_SALE') ORDER BY id LIMIT 1", [s.id]);
+    if (!made || made.hash !== hash) refuse(409, 'IDEMPOTENCY_CONFLICT', 'That request id was already used for a different sale.', { sale_id: s.id });
+    return { created: false, sale: await view(pool, s.id) };
+  }
+  async function once(input, make) {
+    const hash = fingerprint(input);
+    const earlier = await replay(input.client_request_id, hash);
+    if (earlier) return earlier;
+    try {
+      return { created: true, sale: await make(hash) };
+    } catch (error) {
+      // Two identical submissions at the same moment: the second waits on the request id, then gets the first result.
+      if (error.code === '23505' && error.constraint === 'uq_sales_client_request') return replay(input.client_request_id, hash);
+      throw error;
+    }
+  }
+
+  // ─── inventory ─────────────────────────────────────────────────────────
+  const unitIds = (lines) => lines.filter((l) => l.physical_inventory_id).map((l) => l.physical_inventory_id);
+  async function lockUnits(executor, ids, wanted) {
+    const units = ids.length ? await rows(executor, 'SELECT id, artwork_id, status FROM physical_inventory WHERE id = ANY($1) ORDER BY id FOR UPDATE', [ids]) : [];
+    for (const u of units) {
+      if (u.status !== wanted) refuse(409, 'UNIT_NOT_AVAILABLE', `Piece #${u.id} is ${u.status}, not ${wanted}.`, { physical_inventory_id: u.id });
+    }
+    if (units.length !== ids.length) refuse(409, 'UNIT_NOT_AVAILABLE', 'A piece on this sale no longer exists.');
+    return units;
+  }
+  // Only the sales code may move a unit that is on a sale; the mark lasts for this transaction.
+  async function moveUnits(executor, units, status, movement, saleId, note, actor) {
+    await executor.query("SET LOCAL pos.write = 'on'");
+    for (const u of units) {
+      await executor.query('UPDATE physical_inventory SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [status, u.id]);
+      await db.recordMovement(executor, { physicalInventoryId: u.id, artworkId: u.artwork_id, type: movement, referenceType: 'sale', referenceId: saleId, notes: note, createdBy: actor.username });
+    }
+  }
+
+  async function lockSale(executor, id, version) {
+    const s = await first(executor, 'SELECT * FROM sales WHERE id = $1 FOR UPDATE', [id]);
+    if (!s) refuse(404, 'SALE_NOT_FOUND', 'Sale not found.');
+    if (version !== null && version !== undefined && s.status === 'DRAFT' && s.version !== version) {
+      refuse(409, 'STALE_SALE', 'This sale was changed somewhere else. Reload it.', { version: s.version });
+    }
+    return s;
+  }
+  const bump = (executor, id) => executor.query('UPDATE sales SET version = version + 1 WHERE id = $1', [id]);
+
+  // ─── actions ───────────────────────────────────────────────────────────
+  async function createDraft(input, actor) {
+    const prices = await catalogue(input.lines);
+    return once(input, (hash) => transaction(async (c) => {
+      const { id } = await first(c, 'INSERT INTO sales (client_request_id, channel, created_by) VALUES ($1, $2, $3) RETURNING id',
+        [input.client_request_id, input.channel, actor.username]);
+      const made = await writeCart(c, id, input, prices, 1, actor);
+      await audit(c, 'SALE_CREATED', id, actor, { request_hash: hash, ...made });
+      return view(c, id);
+    }));
+  }
+
+  async function updateDraft(id, version, input, actor) {
+    const prices = await catalogue(input.lines);
+    return transaction(async (c) => {
+      const s = await lockSale(c, id, version);
+      if (s.status !== 'DRAFT') refuse(409, 'NOT_A_DRAFT', 'Only a draft can be changed. Cancel a held sale and start again.');
+      // Replacing the lines would silently drop or alter what the owner decided.
+      if (!isOwner(actor) && (s.tax_exempt || (await activeLines(c, id)).some(ownerPriced))) {
+        refuse(403, 'OWNER_PRICED_DRAFT', 'This draft has a price or exemption set by the owner. Only the owner account can change it.');
+      }
+      await c.query('UPDATE sale_lines SET active = false WHERE sale_id = $1 AND active', [id]);
+      const { n } = await first(c, 'SELECT coalesce(max(line_no), 0) AS n FROM sale_lines WHERE sale_id = $1', [id]);
+      // Totals go to zero first: the new exemption setting and the old figures could contradict each other.
+      await c.query('UPDATE sales SET subtotal=0, discount_total=0, taxable_total=0, state_tax_total=0, local_tax_total=0, tax_total=0, total=0 WHERE id=$1', [id]);
+      const made = await writeCart(c, id, input, prices, n + 1, actor);
+      await bump(c, id);
+      await audit(c, 'SALE_UPDATED', id, actor, made);
+      return view(c, id);
+    });
+  }
+
+  // DRAFT -> OPEN: the pieces are set aside and the tax rates are fixed.
+  async function hold(id, { version, taxLocationId }, actor) {
+    return transaction(async (c) => {
+      const s = await lockSale(c, id, version);
+      if (s.status === 'OPEN') return view(c, id);
+      if (s.status !== 'DRAFT') refuse(409, 'SALE_CLOSED', `This sale is ${s.status}.`);
+      const place = await location(c, taxLocationId || s.tax_location_id);
+      if (!place) refuse(400, 'TAX_LOCATION_REQUIRED', 'Choose where the sale takes place.');
+      const rate = await rateOn(c, place.id, await businessDate(c));
+      if (!rate) refuse(409, 'NO_TAX_RATE', `No tax rate is set up for ${place.name} today.`);
+      const lines = await activeLines(c, id);
+      if (!lines.length) refuse(409, 'EMPTY_SALE', 'The sale has no lines.');
+      const units = await lockUnits(c, unitIds(lines), 'AVAILABLE');
+      for (const l of lines.filter((x) => x.line_type === 'UNIT' && x.artwork_size_id === null)) {
+        if (await db.artworkHasDefinedSizes(c, l.artwork_id)) {
+          refuse(409, 'SIZE_AMBIGUOUS', `Piece #${l.physical_inventory_id} has no size recorded, but the artwork comes in sizes. Record its size first.`);
+        }
+      }
+      const priced = withTaxable(lines.map((l) => ({
+        id: l.id, line_type: l.line_type, quantity: l.quantity, unitMinor: toMinor(l.unit_price), discountMinor: toMinor(l.discount_amount),
+      })), place);
+      const t = taxedByRate(priced, { stateRate: rate.state_rate, localRate: rate.local_rate, exempt: s.tax_exempt });
+      for (const l of t.lines) await c.query('UPDATE sale_lines SET taxable = $2, tax_amount = $3 WHERE id = $1', [l.id, l.taxable, fromMinor(l.taxMinor)]);
+      await setTotals(c, id, t);
+      await c.query("UPDATE sales SET status = 'OPEN', tax_location_id = $2, state_rate = $3, local_rate = $4, county_code = $5, version = version + 1 WHERE id = $1",
+        [id, place.id, rate.state_rate, rate.local_rate, place.county_code]);
+      await moveUnits(c, units, 'RESERVED', 'RESERVED', id, `Held for sale #${id}`, actor);
+      await audit(c, 'SALE_HELD', id, actor, { total: fromMinor(t.total), units: units.map((u) => u.id) });
+      return view(c, id);
+    });
+  }
+
+  async function cancel(id, reason, actor) {
+    return transaction(async (c) => {
+      const s = await lockSale(c, id);
+      if (s.status === 'CANCELLED') return view(c, id);
+      if (s.status !== 'DRAFT' && s.status !== 'OPEN') refuse(409, 'SALE_CLOSED', `This sale is ${s.status}. A completed sale is reversed with a refund.`);
+      const m = await money(c, id);
+      if (m.recorded - m.returned !== 0 || m.extra !== 0) refuse(409, 'PAYMENTS_HELD', 'Money is recorded on this sale. The owner must refund or void it before the sale can be cancelled.');
+      const lines = await activeLines(c, id);
+      // A draft never moved a piece; a piece reserved by a website request stays reserved for that request.
+      const units = s.status === 'OPEN' ? await lockUnits(c, unitIds(lines.filter((l) => !l.was_reserved_by_request)), 'RESERVED') : [];
+      await c.query('UPDATE sale_lines SET active = false WHERE sale_id = $1 AND active', [id]);
+      await moveUnits(c, units, 'AVAILABLE', 'RESERVATION_RELEASED', id, `Sale #${id} cancelled`, actor);
+      await c.query("UPDATE sales SET status = 'CANCELLED', cancelled_by = $2, cancelled_at = now(), cancel_reason = $3, version = version + 1 WHERE id = $1",
+        [id, actor.username, reason]);
+      await audit(c, 'SALE_CANCELLED', id, actor, { reason, released: units.map((u) => u.id) });
+      return view(c, id);
+    });
+  }
+
+  // OPEN -> COMPLETED: only with verified payments equal to the total. Cost, receipt and e-mail never block it.
+  async function complete(id, actor) {
+    return transaction(async (c) => {
+      const s = await lockSale(c, id);
+      if (s.status === 'COMPLETED') return view(c, id);
+      if (s.status !== 'OPEN') refuse(409, 'NOT_OPEN', s.status === 'DRAFT' ? 'Hold the sale before completing it.' : `This sale is ${s.status}.`);
+      const m = await money(c, id);
+      if (m.verified - m.refunded !== toMinor(s.total)) {
+        refuse(409, 'PAYMENT_INCOMPLETE', 'Verified payments must equal the total before the sale can be completed.',
+          { total: s.total, verified: fromMinor(m.verified - m.refunded) });
+      }
+      const units = await lockUnits(c, unitIds(await activeLines(c, id)), 'RESERVED');
+      await moveUnits(c, units, 'SOLD', 'SOLD', id, `Sold on sale #${id}`, actor);
+      await c.query(`UPDATE sales SET status = 'COMPLETED', sale_date = (now() AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date,
+                     completed_by = $2, completed_at = now(), version = version + 1 WHERE id = $1`, [id, actor.username]);
+      await audit(c, 'SALE_COMPLETED', id, actor, { total: s.total, units: units.map((u) => u.id) });
+      return view(c, id);
+    });
+  }
+
+  // Owner only: a sale that already happened, entered in one step with what was actually charged and collected.
+  async function createHistorical(input, actor) {
+    const prices = await catalogue(input.lines);
+    return once(input, (hash) => transaction(async (c) => {
+      const today = await businessDate(c);
+      if (input.sale_date > today) refuse(400, 'FUTURE_DATE', 'A past sale cannot be dated in the future.');
+      if (input.payments.some((p) => p.received_date > today)) refuse(400, 'FUTURE_DATE', 'A payment cannot be dated in the future.');
+      const place = await location(c, input.tax_location_id, { retired: true });
+      const { id } = await first(c,
+        `INSERT INTO sales (client_request_id, status, channel, sale_date, tax_location_id, county_code, customer_name, customer_email,
+                            customer_phone, ship_to_state, ship_to_postal, tax_exempt, exempt_reference, already_reported, created_by)
+         VALUES ($1, 'OPEN', 'HISTORICAL', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+        [input.client_request_id, input.sale_date, input.tax_location_id, place ? place.county_code : null, input.customer.name,
+          input.customer.email, input.customer.phone, input.ship_to.state, input.ship_to.postal, input.exemption.exempt,
+          input.exemption.reference, input.already_reported, actor.username]);
+      const resolved = [];
+      for (const l of input.lines) resolved.push(await resolveLine(c, l, prices, { actor, saleId: id, historical: true }));
+      const priced = withTaxable(resolved, place);
+      const taxMinor = input.stateTaxMinor + input.localTaxMinor;
+      if (taxMinor > 0 && (input.exemption.exempt || !priced.some((l) => l.taxable && net(l) > 0))) {
+        refuse(400, 'TAX_WITHOUT_TAXABLE_LINE', 'Tax was entered, but nothing on this sale is taxable.');
+      }
+      const t = totals(priced, { taxMinor, stateTaxMinor: input.stateTaxMinor, exempt: input.exemption.exempt });
+      const received = input.payments.reduce((a, p) => a + p.amountMinor, 0);
+      if (received !== t.total) {
+        refuse(409, 'PAYMENT_INCOMPLETE', 'The payments must add up to the total of the past sale.', { total: fromMinor(t.total), verified: fromMinor(received) });
+      }
+      const units = await lockUnits(c, unitIds(t.lines), 'AVAILABLE');
+      await writeLines(c, id, t.lines, 1, actor);
+      await setTotals(c, id, t);
+      let n = 0;
+      for (const p of input.payments) {
+        n += 1;
+        await c.query(
+          `INSERT INTO payments (sale_id, kind, method, amount, status, reference, client_request_id, received_at, verified_by, verified_at, note, created_by)
+           VALUES ($1, 'PAYMENT', $2, $3, 'VERIFIED', $4, $5, ($6::date + time '12:00') AT TIME ZONE '${BUSINESS_TIME_ZONE}', $7, now(), 'Entered with a past sale', $7)`,
+          [id, p.method, fromMinor(p.amountMinor), p.reference, `history-${id}-${n}`, p.received_date || input.sale_date, actor.username]);
+      }
+      await moveUnits(c, units, 'SOLD', 'SOLD', id, `Past sale #${id} dated ${input.sale_date}`, actor);
+      await c.query("UPDATE sales SET status = 'COMPLETED', completed_by = $2, completed_at = now() WHERE id = $1", [id, actor.username]);
+      await audit(c, 'HISTORICAL_SALE', id, actor, { request_hash: hash, total: fromMinor(t.total), sale_date: input.sale_date, units: units.map((u) => u.id) });
+      return view(c, id);
+    }));
+  }
+
+  return { list, get: (id) => view(pool, id), createDraft, updateDraft, hold, cancel, complete, createHistorical };
+}
+
+module.exports = { createRepository, BUSINESS_TIME_ZONE };

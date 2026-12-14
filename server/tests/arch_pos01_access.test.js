@@ -28,10 +28,13 @@ const PUBLIC_ROUTES = [
   'get /api/artworks/:id', 'get /api/categories', 'get /api/categories/:id', 'get /api/contact', 'get /settings',
   'post /api/contact/send-message', 'get /api/settings', 'get /api/about', 'get /api/user/location', 'post /api/order-requests',
 ].sort();
-const STAFF_ROUTES = ['get /api/auth/verify'];
+const STAFF_ROUTES = [
+  'get /api/auth/verify', 'get /api/sales', 'get /api/sales/:id', 'post /api/sales', 'post /api/sales/:id/cancel',
+  'post /api/sales/:id/complete', 'post /api/sales/:id/hold', 'put /api/sales/:id',
+];
 
 function registeredRoutes() {
-  const server = fs.readFileSync(path.join(SERVER, 'server.js'), 'utf8');
+  const server = ['server.js', path.join('sales', 'routes.js')].map((f) => fs.readFileSync(path.join(SERVER, f), 'utf8')).join('\n');
   const routes = [];
   for (const m of server.matchAll(/\bapp\.(get|post|put|patch|delete)\(\s*(['"`])([^'"`]+)\2\s*,\s*([A-Za-z_$][\w$]*)?/g)) {
     const guard = m[4] === 'authenticateToken' ? 'owner' : m[4] === 'authenticateAccount' ? 'account' : 'public';
