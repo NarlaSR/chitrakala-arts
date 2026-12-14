@@ -3,6 +3,7 @@
 // only what a person decides is taken from the request.
 const V = require('../invoicing/validate');
 const { toMinor, fromMinor } = require('../invoicing/money');
+const { chaseChannel } = require('./fees');
 
 const { InvError, invalid, blank } = V;
 const LINE_TYPES = ['UNIT', 'MADE_TO_ORDER', 'CUSTOM', 'DELIVERY'];
@@ -118,6 +119,7 @@ function historicalSale(body) {
     const method = V.oneOf(p && p.method, `${label} method`, ['CASH', 'ZELLE', 'CHASE']);
     return {
       method,
+      chase_channel: chaseChannel(method, p.chase_channel), // a past sale may not show how the card was taken
       amountMinor: cents(p.amount, `${label} amount`, { required: true, positive: true }),
       reference: V.text(p.reference, `${label} reference`, 100, { required: method !== 'CASH' }),
       received_date: V.date(p.received_date, `${label} date`),
@@ -161,6 +163,7 @@ function payment(body) {
   if (evidence && evidence.length < 10) throw invalid('Say what shows this is a separate payment (at least 10 characters).', 'duplicate_evidence');
   return {
     ...entry,
+    chase_channel: chaseChannel(entry.method, body.chase_channel, { required: true }),
     changeMinor: tendered === null ? 0 : tendered - entry.amountMinor,
     received_date: V.date(body.received_date, 'Date received'),
     recordExcess: flag(body.record_excess_as_overpayment, 'record_excess_as_overpayment'),

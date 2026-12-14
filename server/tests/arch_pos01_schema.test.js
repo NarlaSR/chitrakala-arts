@@ -279,6 +279,12 @@ describe('POS-2: the sales schema', () => {
 
     const zelle = await pay(sale, '50.00', { method: 'ZELLE', reference: 'ZL 100' });
     await refused(verify(await pay(sale, '1.00', { method: 'CHASE' })), /ck_payments_verified/, 'Zelle and Chase need a reference');
+    await refused(sql(`INSERT INTO payments (sale_id, kind, method, chase_channel, amount, client_request_id, received_at, created_by)
+      VALUES ($1, 'PAYMENT', 'CASH', 'CARD_READER', 1, $2, now(), 'seller')`, [sale.id, `pay-${next()}`]), /ck_payments_channel/, 'only Chase says how the card was taken');
+    for (const [method, way] of [['CHASE', null], ['ZELLE', 'TAP_TO_PAY']]) {
+      await refused(sql(`INSERT INTO payment_fee_rates (method, chase_channel, percent_rate, fixed_amount, effective_from, source_note, created_by)
+        VALUES ($1, $2, 0.01, 0, current_date, 'invented', 'owner')`, [method, way]), /ck_payment_fee_rates_channel/, method);
+    }
     const stray = (await one("SELECT id FROM payments WHERE sale_id=$1 AND method='CHASE'", [sale.id])).id;
     await voidPayment(stray);
     const cash = await pay(sale, '99.80');

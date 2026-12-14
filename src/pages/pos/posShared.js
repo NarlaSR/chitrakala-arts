@@ -11,11 +11,14 @@ export const toCents = (value) => Math.round(Number(value || 0) * 100);
 export const money = (value) => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const centsToText = (cents) => (cents / 100).toFixed(2);
 export const methodName = { CASH: 'Cash', ZELLE: 'Zelle', CHASE: 'Chase' };
+// How Chase takes a card. Each has its own processing fee rate.
+export const chaseChannelName = { TAP_TO_PAY: 'Tap to Pay', CARD_READER: 'Card reader', PAYMENT_LINK: 'Payment link', MANUAL_ENTRY: 'Manual entry' };
+export const methodLabel = (entry) => [methodName[entry.method], chaseChannelName[entry.chase_channel]].filter(Boolean).join(' · ');
 export const statusName = { DRAFT: 'Draft', OPEN: 'Held', COMPLETED: 'Completed', CANCELLED: 'Cancelled', REFUNDED: 'Refunded' };
 export const nextStepName = {
   OWNER_DUPLICATE_APPROVAL: 'Waiting for the owner: possible duplicate payment',
   OWNER_TAX_DECISION: 'Waiting for the owner: the tax rate changed',
-  HOLD_OR_CANCEL: 'Take payment or cancel',
+  HOLD_OR_CANCEL: 'Not reserved yet: open it to hold the pieces, or cancel',
   COLLECT_PAYMENT: 'Collect the rest',
   VERIFY_PAYMENT: 'Verify the payment',
   COMPLETE: 'Complete the sale',
@@ -32,7 +35,8 @@ export function requestIdFor(ref, body) {
 }
 
 export const failure = (error) => {
-  if (!error.response) return { code: 'NO_ANSWER', message: 'No answer from the server, so this may or may not have been saved. Check the connection, then check what is recorded before trying again.' };
+  // A gateway error without a code of ours says nothing about whether the server did the work.
+  if (!error.response || (error.response.status >= 500 && !(error.response.data && error.response.data.code))) return { code: 'NO_ANSWER', message: 'No answer from the server, so this may or may not have been saved. Check the connection, then check what is recorded before trying again.' };
   const data = error.response.data || {};
   return { ...data, code: data.code, message: data.error || 'The request failed. Nothing was changed.' };
 };

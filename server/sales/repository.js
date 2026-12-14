@@ -117,7 +117,7 @@ function createRepository(pool, db) {
               l.list_price, l.unit_price, l.discount_amount, l.discount_reason, l.taxable, l.tax_amount, l.line_total, l.returned_at
          FROM sale_lines l JOIN sales s ON s.id = l.sale_id WHERE l.sale_id = $1 AND ${SHOWN_LINES} ORDER BY l.line_no`, [saleId]);
     const payments = (await rows(executor,
-      `SELECT id, kind, method, amount, status, reference, received_at, note, created_by, verified_by, verified_at, voided_by, voided_at,
+      `SELECT id, kind, method, chase_channel, amount, status, reference, received_at, note, created_by, verified_by, verified_at, voided_by, voided_at,
               void_reason, refunds_payment_id, fee_estimated, fee_amount AS fee_actual, change_given
          FROM payments WHERE sale_id = $1 ORDER BY id`, [saleId]))
       .map((p) => ({ ...p, self_verified: p.kind !== 'REFUND' && p.status === 'VERIFIED' && p.verified_by === p.created_by }));
@@ -612,10 +612,10 @@ function createRepository(pool, db) {
       for (const p of input.payments) {
         n += 1;
         await c.query(
-          `INSERT INTO payments (sale_id, kind, method, amount, status, reference, client_request_id, received_at, verified_by, verified_at, note, created_by, fee_estimated)
-           VALUES ($1, 'PAYMENT', $2, $3, 'VERIFIED', $4, $5, ($6::date + time '12:00') AT TIME ZONE '${BUSINESS_TIME_ZONE}', $7, now(), 'Entered with a past sale', $7, $8)`,
+          `INSERT INTO payments (sale_id, kind, method, amount, status, reference, client_request_id, received_at, verified_by, verified_at, note, created_by, fee_estimated, chase_channel)
+           VALUES ($1, 'PAYMENT', $2, $3, 'VERIFIED', $4, $5, ($6::date + time '12:00') AT TIME ZONE '${BUSINESS_TIME_ZONE}', $7, now(), 'Entered with a past sale', $7, $8, $9)`,
           [id, p.method, fromMinor(p.amountMinor), p.reference, `history.${id}.${n}`, p.received_date || input.sale_date, actor.username,
-            await estimateFee(c, p.method, p.amountMinor, p.received_date || input.sale_date)]);
+            await estimateFee(c, p.method, p.chase_channel, p.amountMinor, p.received_date || input.sale_date), p.chase_channel]);
       }
       await moveUnits(c, units, 'SOLD', 'SOLD', id, `Past sale #${id} dated ${input.sale_date}`, actor);
       await c.query("UPDATE sales SET status = 'COMPLETED', completed_by = $2, completed_at = now() WHERE id = $1", [id, actor.username]);

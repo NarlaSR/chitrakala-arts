@@ -5,10 +5,10 @@ import { Link } from 'react-router-dom';
 import { salesAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import Comparison from './Comparison';
-import { POS, PosShell, Notice, money, toCents, failure, useAction, useRequireSeller, methodName } from './posShared';
+import { POS, PosShell, Notice, money, toCents, failure, useAction, useRequireSeller, methodName, methodLabel, chaseChannelName } from './posShared';
 
 const when = (value) => new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
-const noRate = { method: 'CHASE', percent: '', fixed_amount: '', effective_from: '', source_note: '' };
+const noRate = { method: 'CHASE', chase_channel: '', percent: '', fixed_amount: '', effective_from: '', source_note: '' };
 
 function Duplicate({ r, busy, act }) {
   const [note, setNote] = useState('');
@@ -104,6 +104,7 @@ export default function PosOwnerPage() {
   if (!ready) return null;
   const waiting = (requests || []).filter((r) => r.status === 'PENDING');
   const decided = (requests || []).filter((r) => r.status !== 'PENDING').slice(0, 10);
+  const unrated = rates ? Object.entries(chaseChannelName).filter(([key]) => !rates.some((r) => r.in_force && r.chase_channel === key)).map(([, label]) => label) : [];
 
   return (
     <PosShell title="Owner">
@@ -125,13 +126,14 @@ export default function PosOwnerPage() {
       <ul className="pos-sales">{(changed || []).map((s) => <Changed key={`${s.id}-${s.total}`} sale={s} busy={busy} act={act} run={run} setError={setError} />)}</ul>
 
       <h2>Processing fee rates</h2>
-      <p className="pos-muted">Used to estimate the fee when a payment is recorded. The fee on the statement is entered on the payment itself. A correction is a new entry.</p>
+      <p className="pos-muted">Used to estimate the fee when a payment is recorded. Chase has a separate rate for each way of taking a card. The fee on the statement is entered on the payment itself. A correction is a new entry.</p>
       {rates && !rates.length && <p className="pos-muted">No rate entered, so no fee is estimated.</p>}
+      {unrated.length > 0 && rates?.length > 0 && <p className="pos-muted">No Chase rate in force for: {unrated.join(', ')}. No fee is estimated for these.</p>}
       <ul className="pos-sales">
         {(rates || []).map((r) => (
           <li key={r.id} className="pos-card">
             <div className="pos-line-head">
-              <span>{methodName[r.method]} · from {r.effective_from} {r.in_force ? <span className="pos-badge COMPLETED">In force</span> : null}<small>{r.source_note}</small></span>
+              <span>{methodLabel(r)} {r.in_force ? <span className="pos-badge COMPLETED">In force</span> : null}<small>From {r.effective_from} · {r.source_note}</small></span>
               <strong>{r.percent}%{toCents(r.fixed_amount) ? ` + ${money(r.fixed_amount)}` : ''}</strong>
             </div>
           </li>
@@ -139,7 +141,8 @@ export default function PosOwnerPage() {
       </ul>
       <form className="pos-card" aria-label="Add a fee rate" onSubmit={(e) => {
         e.preventDefault();
-        act(() => salesAPI.addFeeRate(rate), 'Fee rate added.').then((ok) => { if (ok) setRate({ ...noRate, effective_from: businessToday() }); });
+        const { chase_channel, ...entry } = rate;
+        act(() => salesAPI.addFeeRate(rate.method === 'CHASE' ? rate : entry), 'Fee rate added.').then((ok) => { if (ok) setRate({ ...noRate, effective_from: businessToday() }); });
       }}>
         <h3>Add a rate</h3>
         <div className="pos-row">
@@ -148,9 +151,17 @@ export default function PosOwnerPage() {
               {Object.entries(methodName).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
+          {rate.method === 'CHASE' && (
+            <label className="pos-field">Card taken by
+              <select required value={rate.chase_channel} onChange={(e) => setRate({ ...rate, chase_channel: e.target.value })}>
+                <option value="">Choose…</option>
+                {Object.entries(chaseChannelName).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </label>
+          )}
           <label className="pos-field">Percent<input required inputMode="decimal" value={rate.percent} onChange={(e) => setRate({ ...rate, percent: e.target.value })} /></label>
           <label className="pos-field">Fixed fee ($)<input type="number" min="0" step="0.01" inputMode="decimal" value={rate.fixed_amount} onChange={(e) => setRate({ ...rate, fixed_amount: e.target.value })} /></label>
-          <label className="pos-field">From<input type="date" required value={rate.effective_from} onChange={(e) => setRate({ ...rate, effective_from: e.target.value })} /></label>
+          <label className="pos-field">Applies from<input type="date" required value={rate.effective_from} onChange={(e) => setRate({ ...rate, effective_from: e.target.value })} /></label>
         </div>
         <label className="pos-field">Where the rate comes from<input required maxLength={500} value={rate.source_note} onChange={(e) => setRate({ ...rate, source_note: e.target.value })} /></label>
         <button type="submit" className="pos-button primary" disabled={busy}>Add rate</button>

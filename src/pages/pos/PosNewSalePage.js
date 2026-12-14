@@ -64,13 +64,14 @@ export default function PosNewSalePage() {
   const request = useRef(null);
   const latest = useRef(0);
   const cartSection = useRef(null);
-  const [atCheckout, setAtCheckout] = useState(false);
-  // The bar below goes away once the checkout button itself is on screen, so it never covers it.
+  const [cartInView, setCartInView] = useState(false);
+  // The bar below only leads to the cart: once the cart is on screen it goes, so it never covers a field or a button.
   const watcher = useRef(null);
-  const checkoutButton = useCallback((node) => {
+  const watchCart = useCallback((node) => {
+    cartSection.current = node;
     if (watcher.current) watcher.current.disconnect();
     if (!node || !window.IntersectionObserver) return;
-    watcher.current = new window.IntersectionObserver(([entry]) => setAtCheckout(entry.isIntersecting), { threshold: 1 });
+    watcher.current = new window.IntersectionObserver(([entry]) => setCartInView(entry.isIntersecting), { rootMargin: '0px 0px -64px 0px' });
     watcher.current.observe(node);
   }, []);
 
@@ -256,7 +257,7 @@ export default function PosNewSalePage() {
                         const label = sample.size_label ? `${sample.size_label} · ` : '';
                         if (sample.size_missing) return <span key="missing" className="pos-muted">Piece {units.map((u) => `#${u.id}`).join(', ')}: record its size before selling</span>;
                         // No catalogue price: the owner sets it, a seller cannot.
-                        if (!sample.price && !owner) return <span key={sample.size_id || 0} className="pos-muted">{label}no catalogue price: only the owner can sell it</span>;
+                        if (!sample.price && !owner) return <span key={sample.size_id || 0} className="pos-muted">{label}No catalogue price: only the owner can sell it</span>;
                         if (free.length) {
                           return (
                             <button type="button" key={sample.size_id || 0} className="pos-button" onClick={() => addUnit(art, free[0])}>
@@ -266,13 +267,13 @@ export default function PosNewSalePage() {
                         }
                         const held = units.find((u) => u.on_sale_id);
                         return held
-                          ? <button type="button" key={sample.size_id || 0} className="pos-link" onClick={() => navigate(`${POS}/sales/${held.on_sale_id}`)}>{label}on sale #{held.on_sale_id}</button>
-                          : <span key={sample.size_id || 0} className="pos-muted">{label}in the cart</span>;
+                          ? <button type="button" key={sample.size_id || 0} className="pos-link" onClick={() => navigate(`${POS}/sales/${held.on_sale_id}`)}>{label}On sale #{held.on_sale_id}</button>
+                          : <span key={sample.size_id || 0} className="pos-muted">{label}✓ In the cart</span>;
                       })}
                       {art.made_to_order && (art.sizes.length ? art.sizes : [null]).map((size) => {
                         const price = size ? size.price : art.price;
                         const label = size ? `${size.label} · ` : '';
-                        if (!price && !owner) return <span key={`order-${size ? size.id : 0}`} className="pos-muted">{label}made to order, no catalogue price: only the owner can sell it</span>;
+                        if (!price && !owner) return <span key={`order-${size ? size.id : 0}`} className="pos-muted">{label}Made to order, no catalogue price: only the owner can sell it</span>;
                         return (
                           <button type="button" key={`order-${size ? size.id : 0}`} className="pos-button" onClick={() => addMadeToOrder(art, size)}>
                             Order {label}{price ? money(price) : 'price needed'}<small>made to order</small>
@@ -288,7 +289,7 @@ export default function PosNewSalePage() {
           {found.more && <p className="pos-muted">More match. Type more of the title.</p>}
         </section>
 
-        <section className="pos-card" aria-label="Cart" ref={cartSection}>
+        <section className="pos-card" aria-label="Cart" ref={watchCart}>
           <h2>Cart{cart.lines.length ? ` (${cart.lines.length})` : ''}</h2>
           {!cart.lines.length && <p className="pos-muted">Add an artwork from the list.</p>}
           <ul className="pos-lines">
@@ -372,24 +373,25 @@ export default function PosNewSalePage() {
           )}
 
           <div className="pos-total">
-            <span>Before tax</span><strong>{money(centsToText(Math.max(itemsCents, 0) + deliveryCents))}{unpriced ? ' + unpriced' : ''}</strong>
+            <span>Subtotal before tax</span><strong>{money(centsToText(Math.max(itemsCents, 0) + deliveryCents))}{unpriced ? ' + unpriced' : ''}</strong>
           </div>
-          {place && place.rate_today && !cart.exempt && (
-            <p className="pos-muted">Tax at this location today: {place.rate_today.state_rate_percent}% state + {place.rate_today.local_rate_percent}% local. The total is shown next.</p>
-          )}
-          <button type="button" ref={checkoutButton} className="pos-button primary wide" disabled={busy || !cart.lines.length} onClick={() => save(true)}>
+          <p className="pos-muted">
+            {cart.exempt ? 'Marked tax exempt: no sales tax is added at checkout.'
+              : `Sales tax${place && place.rate_today ? ` (${place.rate_today.state_rate_percent}% state + ${place.rate_today.local_rate_percent}% local here today)` : ''} is added at checkout, which shows the total to pay.`}
+          </p>
+          <button type="button" className="pos-button primary wide" disabled={busy || !cart.lines.length} onClick={() => save(true)}>
             {busy ? 'Working…' : 'Hold pieces and take payment'}
           </button>
           <div className="pos-row spread">
             <button type="button" className="pos-link" disabled={busy || !cart.lines.length} onClick={() => save(false)}>Save as draft</button>
-            <button type="button" className="pos-link" disabled={busy} onClick={startOver}>Clear</button>
+            <button type="button" className="pos-link" disabled={busy} onClick={startOver}>Clear cart</button>
           </div>
         </section>
       </div>
       {/* On a phone the cart is below the results: this keeps it one tap away. */}
-      {cart.lines.length > 0 && !atCheckout && (
+      {cart.lines.length > 0 && !cartInView && (
         <button type="button" className="pos-button primary pos-cartbar" onClick={showCart}>
-          Cart ({cart.lines.length}) · {money(centsToText(Math.max(itemsCents, 0) + deliveryCents))} before tax ↓
+          Cart ({cart.lines.length}) · Subtotal before tax {money(centsToText(Math.max(itemsCents, 0) + deliveryCents))} ↓
         </button>
       )}
     </PosShell>

@@ -104,6 +104,8 @@
 
 .pos-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .pos-row.spread { justify-content: space-between; margin-bottom: 0.75rem; }
+/* Fields side by side stay level when one label wraps onto a second line. */
+.pos-row > .pos-field { align-self: flex-end; }
 
 .pos-page .pos-cartbar { position: sticky; bottom: 0.5rem; width: 100%; box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.2); }
 
@@ -132,8 +134,8 @@
 .pos-page .pos-button small { color: inherit; font-weight: 400; font-size: 0.75rem; }
 .pos-page .pos-button.primary,
 .pos-page .pos-button.selected { background: var(--primary-color); color: white; }
-.pos-button.wide { width: 100%; margin-bottom: 0.5rem; }
-.pos-button:disabled { opacity: 0.45; cursor: default; }
+.pos-button.wide { width: 100%; margin: 0.35rem 0 0.5rem; }
+.pos-button:disabled, .pos-link:disabled { opacity: 0.45; cursor: default; }
 
 .pos-link {
   min-height: 44px;
@@ -193,6 +195,7 @@
 .pos-totals { display: grid; grid-template-columns: 1fr auto; gap: 0.3rem 1rem; margin: 0.6rem 0; }
 .pos-totals dd { margin: 0; text-align: right; }
 .pos-totals .total { font-size: 1.25rem; font-weight: 700; }
+.pos-totals .due { font-weight: 700; }
 
 .pos-change { font-size: 1.15rem; margin: 0 0 0.6rem; }
 
@@ -210,6 +213,12 @@
 .pos-next { display: inline-block; margin-right: 0.5rem; font-size: 0.9rem; font-weight: 600; color: var(--primary-color); }
 
 .pos-ask { flex: 1 1 100%; }
+.pos-hint { text-align: center; }
+.pos-unsure { border: 2px solid #c9a227; }
+
+/* The four ways a card is taken: two by two on a phone. */
+.pos-channels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pos-channels > .pos-muted { grid-column: 1 / -1; margin: 0; }
 
 .pos-compare { width: 100%; border-collapse: collapse; margin: 0.5rem 0; }
 .pos-compare th,

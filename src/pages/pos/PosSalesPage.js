@@ -64,7 +64,8 @@ export default function PosSalesPage() {
               <div className="pos-line-head">
                 <span>
                   #{s.id} · {s.customer_name || 'No customer name'}
-                  <small>{[s.items, s.sale_date, `by ${s.created_by}`].filter(Boolean).join(' · ')}</small>
+                  {s.items && <small>{s.items}</small>}
+                  <small>{[s.sale_date, `by ${s.created_by}`].filter(Boolean).join(' · ')}</small>
                 </span>
                 <strong>{money(s.total)}</strong>
               </div>

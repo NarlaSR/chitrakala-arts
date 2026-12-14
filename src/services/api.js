@@ -398,6 +398,7 @@ export const salesAPI = {
   complete: (id, body) => got(api.post(`/sales/${id}/complete`, body || {})),
   cancel: (id, reason) => got(api.post(`/sales/${id}/cancel`, { reason })),
   pay: (id, body) => got(api.post(`/sales/${id}/payments`, body)),
+  paymentOutcome: (id, requestId) => got(api.get(`/sales/${id}/payments/outcome`, { params: { client_request_id: requestId } })),
   verify: (paymentId) => got(api.post(`/payments/${paymentId}/verify`, {})),
   voidPayment: (paymentId, reason) => got(api.post(`/payments/${paymentId}/void`, { reason })),
   refund: (paymentId, body) => got(api.post(`/payments/${paymentId}/refund`, body)),

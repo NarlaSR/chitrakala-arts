@@ -89,8 +89,9 @@ async function mkUnit() {
 const unitSale = async () => { const unit = await mkUnit(); return { unit, sale: await held([{ line_type: 'UNIT', physical_inventory_id: unit }]) }; };
 const unitStatus = async (id) => (await one('SELECT status FROM physical_inventory WHERE id = $1', [id])).status;
 
-const feeRate = (extra = {}) => ({ method: 'CHASE', percent: '2.9', fixed_amount: '0.30', effective_from: '2020-01-01', source_note: 'invented for testing', ...extra });
-const body = (extra = {}) => ({ client_request_id: requestId(), method: 'CASH', amount: '107.00', ...extra });
+const tapped = (extra) => (extra.method === 'CHASE' && !('chase_channel' in extra) ? { chase_channel: 'TAP_TO_PAY', ...extra } : extra);
+const feeRate = (extra = {}) => tapped({ method: 'CHASE', percent: '2.9', fixed_amount: '0.30', effective_from: '2020-01-01', source_note: 'invented for testing', ...extra });
+const body = (extra = {}) => tapped({ client_request_id: requestId(), method: 'CASH', amount: '107.00', ...extra });
 const record = (sale, extra, token = staffToken) => api('POST', `/api/sales/${sale.id}/payments`, body(extra), token);
 const recorded = async (sale, extra, token) => is(await record(sale, extra, token), 201);
 const last = (sale) => sale.payments[sale.payments.length - 1];
@@ -336,13 +337,62 @@ describe('POS-4: payments', () => {
 
     const past = is(await owner('POST', '/api/sales/historical', {
       client_request_id: requestId(), sale_date: '2025-11-02', already_reported: false, state_tax: '0', local_tax: '0',
-      lines: [custom('50.00')], payments: [{ method: 'CHASE', amount: '50.00', reference: reference() }],
+      lines: [custom('50.00')], payments: [{ method: 'CHASE', chase_channel: 'TAP_TO_PAY', amount: '50.00', reference: reference() }],
     }), 201);
     assert.equal((await fee(past.payments[0].id)).fee_estimated, '0.50', 'the rate of the day the money was received');
 
     const rates = is(await owner('GET', '/api/admin/payments/fee-rates'), 200).rates;
     assert.deepEqual(rates.filter((r) => r.in_force).map((r) => [r.method, r.percent, r.fixed_amount]), [['CHASE', '1', '0.00']]);
     await assert.rejects(q('UPDATE payment_fee_rates SET percent_rate = 0'), /POS01/);
+  });
+
+  it('Chase keeps one fee rate for each way of taking the card', async () => {
+    const ways = ['TAP_TO_PAY', 'CARD_READER', 'PAYMENT_LINK', 'MANUAL_ENTRY'];
+    const sale = await held();
+    const take = (chase_channel) => ({ method: 'CHASE', chase_channel, amount: '10.00', reference: reference(), duplicate_evidence: 'synthetic: a separate card each time' });
+    for (const bad of [undefined, '', 'CHEQUE']) is(await record(sale, take(bad), ownerToken), 400, 'INVALID_INPUT', String(bad));
+    is(await record(sale, { chase_channel: 'CARD_READER', amount: '10.00' }), 400, 'INVALID_INPUT', 'only Chase has one');
+    is(await owner('POST', '/api/admin/payments/fee-rates', feeRate({ chase_channel: undefined })), 400, 'INVALID_INPUT');
+    is(await owner('POST', '/api/admin/payments/fee-rates', feeRate({ method: 'ZELLE', chase_channel: 'TAP_TO_PAY' })), 400, 'INVALID_INPUT');
+    assert.equal(await count('payments', 'sale_id = $1', [sale.id]), 0);
+
+    // Entries starting today replace what the earlier tests entered; manual entry is left without a rate.
+    for (const [i, way] of ways.slice(0, 3).entries()) {
+      is(await owner('POST', '/api/admin/payments/fee-rates', feeRate({ chase_channel: way, percent: String(i + 2), fixed_amount: '0', effective_from: today })), 201, null, way);
+    }
+    for (const way of ways) await recorded(sale, take(way), ownerToken);
+    const taken = await q('SELECT chase_channel, fee_estimated FROM payments WHERE sale_id = $1 ORDER BY id', [sale.id]);
+    assert.deepEqual(taken.map((p) => [p.chase_channel, p.fee_estimated]),
+      [['TAP_TO_PAY', '0.20'], ['CARD_READER', '0.30'], ['PAYMENT_LINK', '0.40'], ['MANUAL_ENTRY', null]], 'no rate is borrowed from another way');
+    assert.equal((await read(sale)).payments[1].chase_channel, 'CARD_READER');
+  });
+
+  it('after a lost answer the request can be looked up, and the look-up waits for a request still being written', async () => {
+    const sale = await held();
+    const sent = body({ amount: '10.00' });
+    const look = (id, token = staffToken) => api('GET', `/api/sales/${sale.id}/payments/outcome?client_request_id=${id}`, undefined, token);
+    assert.equal(is(await look(sent.client_request_id), 200).outcome, 'NOT_RECORDED');
+    is(await api('POST', `/api/sales/${sale.id}/payments`, sent), 201);
+    const found = is(await look(sent.client_request_id), 200);
+    assert.deepEqual([found.outcome, found.sale.money.recorded], ['RECORDED', '10.00']);
+    assert.ok(!/fee_(estimated|actual|amount)/.test(JSON.stringify(found)));
+    const second = body({ amount: '10.00', duplicate_evidence: 'synthetic: a second note' });
+    is(await api('POST', `/api/sales/${sale.id}/payments`, second), 202);
+    assert.equal(is(await look(second.client_request_id), 200).outcome, 'WAITING_FOR_OWNER');
+    is(await look('short'), 400, 'INVALID_INPUT');
+    is(await look(sent.client_request_id, null), 401);
+
+    const writing = await db.connect();
+    let answered = false;
+    try {
+      await writing.query('BEGIN');
+      await writing.query('SELECT 1 FROM sales WHERE id = $1 FOR UPDATE', [sale.id]);
+      const asked = look(sent.client_request_id).then((r) => { answered = true; return r; });
+      await new Promise((r) => setTimeout(r, 400));
+      assert.equal(answered, false, 'waits while the sale is being written to');
+      await writing.query('COMMIT');
+      assert.equal(is(await asked, 200).outcome, 'RECORDED');
+    } finally { writing.release(); }
   });
 
   it('cash handed back as change is not money received, and is not money owed', async () => {

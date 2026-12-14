@@ -7,6 +7,20 @@ const { toMinor, fromMinor } = require('../invoicing/money');
 
 const { invalid, blank } = V;
 const METHODS = ['CASH', 'ZELLE', 'CHASE'];
+const CHASE_CHANNELS = ['TAP_TO_PAY', 'CARD_READER', 'PAYMENT_LINK', 'MANUAL_ENTRY'];
+
+// Which way Chase took the card. Only Chase has one.
+function chaseChannel(method, value, { required = false } = {}) {
+  if (method !== 'CHASE') {
+    if (!blank(value)) throw invalid('Only a Chase payment says how the card was taken.', 'chase_channel');
+    return null;
+  }
+  if (blank(value)) {
+    if (required) throw invalid('Say how Chase took the payment: Tap to Pay, card reader, payment link or manual entry.', 'chase_channel');
+    return null;
+  }
+  return V.oneOf(value, 'Chase payment type', CHASE_CHANNELS);
+}
 const MAX_PERCENT = 20; // the database limit
 
 const toPercent = (fraction) => String(Math.round(Number(fraction) * 1000000) / 10000);
@@ -21,8 +35,10 @@ function toFraction(value) {
 function feeRateInput(body) {
   const fixed = V.amount(body.fixed_amount, 'Fixed fee') || '0';
   if (toMinor(fixed) < 0) throw invalid('Fixed fee cannot be negative.', 'fixed_amount');
+  const method = V.oneOf(body.method, 'Payment method', METHODS);
   return {
-    method: V.oneOf(body.method, 'Payment method', METHODS),
+    method,
+    chase_channel: chaseChannel(method, body.chase_channel, { required: true }),
     percent_rate: toFraction(body.percent),
     fixed_amount: fromMinor(toMinor(fixed)),
     effective_from: V.date(body.effective_from, 'Start date', { required: true }),
@@ -31,10 +47,11 @@ function feeRateInput(body) {
 }
 
 // Whole cents, half up, without floating point.
-async function estimateFee(executor, method, cents, day) {
+async function estimateFee(executor, method, channel, cents, day) {
   const r = (await executor.query(
-    `SELECT percent_rate, fixed_amount FROM payment_fee_rates WHERE method = $1 AND effective_from <= $2
-      ORDER BY effective_from DESC, id DESC LIMIT 1`, [method, day])).rows[0];
+    `SELECT percent_rate, fixed_amount FROM payment_fee_rates
+      WHERE method = $1 AND chase_channel IS NOT DISTINCT FROM $3 AND effective_from <= $2
+      ORDER BY effective_from DESC, id DESC LIMIT 1`, [method, day, channel])).rows[0];
   if (!r) return null;
   const millionths = BigInt(r.percent_rate.replace('.', ''));
   return fromMinor(Number((BigInt(cents) * millionths + 500000n) / 1000000n) + toMinor(r.fixed_amount));
@@ -44,12 +61,13 @@ function createFeeRates({ pool, transaction, businessDate }) {
   async function list(executor = pool) {
     const today = await businessDate(executor);
     const found = (await executor.query(
-      `SELECT id, method, percent_rate, fixed_amount, effective_from::text AS effective_from, source_note, created_by, created_at
-         FROM payment_fee_rates ORDER BY method, effective_from DESC, id DESC`)).rows;
+      `SELECT id, method, chase_channel, percent_rate, fixed_amount, effective_from::text AS effective_from, source_note, created_by, created_at
+         FROM payment_fee_rates ORDER BY method, chase_channel, effective_from DESC, id DESC`)).rows;
     const seen = new Set();
     return found.map(({ percent_rate, ...r }) => {
-      const inForce = r.effective_from <= today && !seen.has(r.method);
-      if (inForce) seen.add(r.method);
+      const key = `${r.method}/${r.chase_channel}`;
+      const inForce = r.effective_from <= today && !seen.has(key);
+      if (inForce) seen.add(key);
       return { ...r, percent: toPercent(percent_rate), in_force: inForce };
     });
   }
@@ -57,9 +75,9 @@ function createFeeRates({ pool, transaction, businessDate }) {
   async function add(input, actor) {
     return transaction(async (c) => {
       const { id } = (await c.query(
-        `INSERT INTO payment_fee_rates (method, percent_rate, fixed_amount, effective_from, source_note, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [input.method, input.percent_rate, input.fixed_amount, input.effective_from, input.source_note, actor.username])).rows[0];
+        `INSERT INTO payment_fee_rates (method, chase_channel, percent_rate, fixed_amount, effective_from, source_note, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [input.method, input.chase_channel, input.percent_rate, input.fixed_amount, input.effective_from, input.source_note, actor.username])).rows[0];
       await c.query("INSERT INTO sales_audit (action, sale_id, entity, entity_id, details, created_by) VALUES ('FEE_RATE_ADDED', NULL, 'fee_rate', $1, $2, $3)",
         [String(id), JSON.stringify(input), actor.username]);
       return { rates: await list(c) };
@@ -69,4 +87,4 @@ function createFeeRates({ pool, transaction, businessDate }) {
   return { list, add };
 }
 
-module.exports = { createFeeRates, feeRateInput, estimateFee };
+module.exports = { createFeeRates, feeRateInput, estimateFee, chaseChannel };

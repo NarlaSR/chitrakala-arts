@@ -128,20 +128,33 @@ describe('POS-6 screens', () => {
       assert.equal(await page.getByRole('link', { name: 'Owner' }).count(), 0);
       assert.equal(await page.getByRole('alert').count(), 0, 'no empty error box');
       const bar = page.getByRole('button', { name: /^Cart \(1\)/ });
+      await bar.waitFor({ state: 'detached' }); // the cart is on screen, so nothing floats over it
+      await picture(page, 'phone-1-new-sale-staff');
+      // With many results the cart is far below: the bar leads to it, then gets out of the way.
+      await page.getByRole('searchbox', { name: 'Find artwork' }).fill('POS6 synthetic');
+      await page.waitForFunction(() => document.querySelectorAll('li.pos-result').length >= 6);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await bar.waitFor();
       await page.waitForTimeout(700);
       const box = await bar.boundingBox();
       assert.ok(box && box.y + box.height <= 844, 'the cart is one tap away without scrolling');
-      await shot(page, 'POS6', 'phone-1-new-sale-staff');
-      await fits(page, 'new sale, searched');
       await page.screenshot({ path: path.join(require('../lib/env').EVIDENCE, 'POS6', 'phone-1b-new-sale-viewport.png') });
       await bar.click();
-      await bar.waitFor({ state: 'detached' }); // it never covers the checkout button
+      await bar.waitFor({ state: 'detached' });
+      const checkout = page.getByRole('button', { name: 'Hold pieces and take payment' });
+      await checkout.scrollIntoViewIfNeeded();
+      assert.equal(await checkout.evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        return [r.top + 3, r.bottom - 3].every((y) => b.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+      }), true, 'nothing covers the checkout button');
+      assert.match(await page.locator('.pos-total').innerText(), /Subtotal before tax\s+\$120\.00/);
+      await page.screenshot({ path: path.join(require('../lib/env').EVIDENCE, 'POS6', 'phone-1c-checkout-viewport.png') });
 
       await page.getByRole('button', { name: 'Hold pieces and take payment' }).dblclick();
       await page.getByRole('form', { name: 'Take payment' }).waitFor();
       const id = Number(/sales\/(\d+)/.exec(page.url())[1]);
       assert.equal((await saleOfUnit(work)).length, 1);
-      assert.match(await page.locator('.pos-totals').innerText(), /Total\s+\$128\.40/);
+      assert.match(await page.locator('.pos-totals').innerText(), /Total to pay\s+\$128\.40/);
       assert.equal(await page.getByRole('button', { name: 'Complete sale' }).isDisabled(), true);
 
       await page.getByLabel(/Cash handed over/).fill('140');
@@ -186,8 +199,19 @@ describe('POS-6 screens', () => {
           assert.match(await page.locator('.pos-total').innerText(), /\$40\.00/);
           await picture(page, 'phone-15-delivery-cart');
           const id = await holdSale(page);
-          assert.match(await page.locator('.pos-totals').innerText(), /Before tax\s+\$40\.00\s+Sales tax\s+\$2\.80\s+Total\s+\$42\.80/);
+          assert.match(await page.locator('.pos-totals').innerText(), /Subtotal before tax\s+\$40\.00\s+Sales tax\s+\$2\.80\s+Total to pay\s+\$42\.80/);
           await picture(page, 'phone-16-delivery-held');
+          // Chase: the way the card was taken must be said, because each has its own fee.
+          await page.getByRole('button', { name: 'Chase', exact: true }).click();
+          await page.getByLabel('Chase reference').fill(`SYN-${RUN}-C1`);
+          assert.equal(await page.getByRole('button', { name: 'Record Chase payment' }).isDisabled(), true);
+          await page.getByRole('button', { name: 'Card reader' }).click();
+          await picture(page, 'phone-17-chase-card-types');
+          await page.getByRole('button', { name: 'Record Chase payment' }).click();
+          await page.getByRole('region', { name: 'Payments' }).getByText('Chase · Card reader', { exact: false }).waitFor();
+          const taken = (await pool.query('SELECT id, chase_channel FROM payments WHERE sale_id = $1', [id])).rows;
+          assert.deepEqual(taken.map((p) => p.chase_channel), ['CARD_READER']);
+          await post(`/api/payments/${taken[0].id}/void`, { reason: 'synthetic: finished with it' });
           await post(`/api/sales/${id}/cancel`, { reason: 'synthetic: finished with it' });
         }
         clean(made);
@@ -214,7 +238,7 @@ describe('POS-6 screens', () => {
 
       const id = await holdSale(page);
       // 80 + (200 - 20) + 45 = 305.00, tax 7% = 21.35
-      assert.match(await page.locator('.pos-totals').innerText(), /Total\s+\$326\.35/);
+      assert.match(await page.locator('.pos-totals').innerText(), /Total to pay\s+\$326\.35/);
       await page.getByRole('button', { name: 'Zelle' }).click();
       await page.getByLabel(/Amount \(to collect/).fill('200');
       await page.getByLabel('Zelle reference').fill(`SYN-${RUN}-Z1`);
@@ -246,16 +270,38 @@ describe('POS-6 screens', () => {
       await choosePlace(page);
       await addWork(page, work);
       id = await holdSale(page);
-      // The server records the payment, but its answer never arrives.
-      await page.route(`**/api/sales/${id}/payments`, async (route) => { await route.fetch(); await route.abort('failed'); }, { times: 1 });
+      const sending = `**/api/sales/${id}/payments`;
+      const looking = `**/api/sales/${id}/payments/outcome**`;
+      // The request never reaches the server: the check says so, and the payment can be taken again.
+      await page.route(sending, (route) => route.abort('failed'), { times: 1 });
       await page.getByLabel(/Amount \(to collect/).fill('20');
       await page.getByRole('button', { name: 'Cash received' }).click();
-      await page.getByText('No answer from the server', { exact: false }).waitFor();
-      await page.getByRole('region', { name: 'Payments' }).getByText('Not verified', { exact: false }).waitFor();
-      await picture(page, 'phone-7-no-answer-true-state');
+      await page.getByText('The payment was not saved.', { exact: false }).waitFor();
+      assert.equal((await paymentsOf(id)).length, 0);
+      await picture(page, 'phone-7a-not-saved');
+      // The server records the payment, but neither its answer nor the check gets through.
+      await page.route(sending, async (route) => { await route.fetch(); await route.abort('failed'); }, { times: 1 });
+      await page.route(looking, (route) => route.abort('failed'));
+      await page.getByLabel(/Amount \(to collect/).fill('20');
+      await page.getByRole('button', { name: 'Cash received' }).click();
+      const unsure = page.getByRole('region', { name: 'Payment not confirmed' });
+      await unsure.waitFor();
+      const locked = async () => {
+        assert.equal(await page.getByRole('form', { name: 'Take payment' }).count(), 0, 'no second attempt is offered');
+        assert.equal(await page.getByRole('button', { name: 'Complete sale' }).isDisabled(), true);
+        assert.equal(await page.getByRole('button', { name: 'Cancel sale' }).count(), 0);
+      };
+      await locked();
       await page.reload({ waitUntil: 'networkidle' });
-      await page.getByRole('region', { name: 'Payments' }).getByText('$20.00').waitFor();
+      await page.getByText('Still no answer.', { exact: false }).waitFor();
+      await locked(); // a reload does not forget it
+      await picture(page, 'phone-7-payment-not-confirmed');
+      await page.unroute(looking);
+      await page.getByRole('button', { name: 'Check payment status' }).click();
+      await page.getByText('The payment was saved. Do not take it again', { exact: false }).waitFor();
+      assert.equal(await unsure.count(), 0);
       assert.equal((await paymentsOf(id)).length, 1);
+      await picture(page, 'phone-7b-payment-confirmed');
       await page.getByRole('button', { name: 'Verify: I have the money' }).click();
 
       await page.getByLabel(/Amount \(to collect/).fill('20');
@@ -284,11 +330,14 @@ describe('POS-6 screens', () => {
       await page.getByText('Approved and recorded.').waitFor();
       assert.equal((await paymentsOf(id)).length, 2);
 
+      await page.getByLabel('Card taken by').selectOption({ label: 'Tap to Pay' });
       await page.getByLabel('Percent').fill('2.5');
       await page.getByLabel('Fixed fee ($)').fill('0.10');
       await page.getByLabel('Where the rate comes from').fill('synthetic statement');
       await page.getByRole('button', { name: 'Add rate' }).click();
       await page.getByText('Fee rate added.').waitFor();
+      await page.getByText('Chase · Tap to Pay', { exact: false }).waitFor();
+      await page.getByText('No Chase rate in force for: Card reader, Payment link, Manual entry.', { exact: false }).waitFor();
       await picture(page, 'phone-10-owner-fee-rates');
       clean(owner);
     } finally { await owner.context.close(); }
@@ -348,14 +397,18 @@ describe('POS-6 screens', () => {
       await page.reload({ waitUntil: 'networkidle' });
       await page.getByRole('region', { name: 'Cart' }).getByText(work.title).waitFor();
       await page.getByRole('button', { name: 'Save as draft' }).click();
-      await page.getByText('Not yet held').waitFor();
+      await page.getByText('Draft: not reserved yet').waitFor();
       const id = Number(/sales\/(\d+)/.exec(page.url())[1]);
+      await picture(page, 'desktop-6-draft');
+      await page.setViewportSize({ width: PHONE, height: 844 });
+      await picture(page, 'phone-18-draft');
+      await page.setViewportSize({ width: DESKTOP, height: 844 });
       await page.getByRole('button', { name: 'Change the cart' }).click();
       await page.getByRole('heading', { name: `Change draft #${id}` }).waitFor();
       await page.getByRole('region', { name: 'Cart' }).getByText(work.title).waitFor();
 
       await page.getByRole('link', { name: 'Sales', exact: true }).click();
-      await page.locator('ul.pos-sales li', { hasText: `#${id} ·` }).getByText('Take payment or cancel').waitFor();
+      await page.locator('ul.pos-sales li', { hasText: `#${id} ·` }).getByText('Not reserved yet', { exact: false }).waitFor();
       await picture(page, 'desktop-2-unfinished');
       await page.getByRole('searchbox', { name: 'Search' }).fill('555-0100');
       await page.locator('ul.pos-sales li', { hasText: 'Synthetic Visitor' }).waitFor();

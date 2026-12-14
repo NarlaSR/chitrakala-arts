@@ -205,6 +205,8 @@ CREATE TABLE IF NOT EXISTS payments (
   -- PAYMENT: money for the sale. OVERPAYMENT: money beyond it, owed back. REFUND: money returned, against one of them.
   kind                 VARCHAR(11) NOT NULL CHECK (kind IN ('PAYMENT', 'OVERPAYMENT', 'REFUND')),
   method               VARCHAR(5) NOT NULL CHECK (method IN ('CASH', 'ZELLE', 'CHASE')),
+  -- How Chase took the money; each way has its own processing fee. NULL: not Chase, or a past sale where it is not known.
+  chase_channel        VARCHAR(12) CHECK (chase_channel IN ('TAP_TO_PAY', 'CARD_READER', 'PAYMENT_LINK', 'MANUAL_ENTRY')),
   amount               NUMERIC(14,2) NOT NULL CHECK (amount > 0),
   currency             VARCHAR(3) NOT NULL DEFAULT 'USD' CHECK (currency = 'USD'),
   status               VARCHAR(8) NOT NULL DEFAULT 'RECORDED' CHECK (status IN ('RECORDED', 'VERIFIED', 'VOID')),
@@ -221,6 +223,7 @@ CREATE TABLE IF NOT EXISTS payments (
   fee_amount           NUMERIC(14,2) CHECK (fee_amount >= 0),    -- the fee actually charged
   fee_estimated        NUMERIC(14,2) CHECK (fee_estimated >= 0), -- from the owner's fee rates, or typed by the owner
   change_given         NUMERIC(14,2) CHECK (change_given > 0),   -- cash handed back at once; never part of amount
+  CONSTRAINT ck_payments_channel CHECK (chase_channel IS NULL OR method = 'CHASE'),
   CONSTRAINT ck_payments_change CHECK (change_given IS NULL OR (method = 'CASH' AND kind <> 'REFUND')),
   bank_transaction_id  INTEGER REFERENCES bank_transactions(id),
   note                 VARCHAR(1000),
@@ -248,6 +251,9 @@ CREATE INDEX IF NOT EXISTS idx_payments_sale ON payments(sale_id);
 CREATE TABLE IF NOT EXISTS payment_fee_rates (
   id             SERIAL PRIMARY KEY,
   method         VARCHAR(5) NOT NULL CHECK (method IN ('CASH','ZELLE','CHASE')),
+  -- Chase rates are kept per way of taking the card; other methods have one rate.
+  chase_channel  VARCHAR(12) CHECK (chase_channel IN ('TAP_TO_PAY', 'CARD_READER', 'PAYMENT_LINK', 'MANUAL_ENTRY')),
+  CONSTRAINT ck_payment_fee_rates_channel CHECK ((method = 'CHASE') = (chase_channel IS NOT NULL)),
   percent_rate   NUMERIC(7,6) NOT NULL CHECK (percent_rate >= 0 AND percent_rate <= 0.2),
   fixed_amount   NUMERIC(14,2) NOT NULL CHECK (fixed_amount >= 0 AND fixed_amount <> 'NaN'::numeric),
   effective_from DATE NOT NULL,

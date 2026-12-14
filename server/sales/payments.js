@@ -70,6 +70,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
   // Writes the money: the payment, anything beyond the balance as owed back, and the fee expected on the transfer.
   async function enter(c, s, input, { hash, createdBy, receivedAt = null, actor, details }) {
     const { method, amountMinor, reference, received_date, note, changeMinor } = input;
+    const channel = input.chase_channel || null;
     const m = await money(c, s.id);
     const toCollect = s.status === 'OPEN' ? Math.max(toMinor(s.total) - (m.recorded - m.returned), 0) : 0;
     const excess = Math.max(amountMinor - toCollect, 0);
@@ -79,21 +80,21 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
         { to_collect: fromMinor(toCollect), excess: fromMinor(excess) });
     }
     const day = received_date || (await first(c, `SELECT (coalesce($1::timestamptz, now()) AT TIME ZONE '${timeZone}')::date::text AS day`, [receivedAt])).day;
-    const fee = await estimateFee(c, method, amountMinor, day);
+    const fee = await estimateFee(c, method, channel, amountMinor, day);
     let id = null;
     const insert = async (kind, cents, requestId) => (await first(c,
-      `INSERT INTO payments (sale_id, kind, method, amount, reference, client_request_id, received_at, note, created_by, fee_estimated, change_given)
+      `INSERT INTO payments (sale_id, kind, method, amount, reference, client_request_id, received_at, note, created_by, fee_estimated, change_given, chase_channel)
        VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7::date < (now() AT TIME ZONE '${timeZone}')::date
-                 THEN ($7::date + time '12:00') AT TIME ZONE '${timeZone}' ELSE coalesce($10::timestamptz, now()) END, $8, $9, $11, $12) RETURNING id`,
+                 THEN ($7::date + time '12:00') AT TIME ZONE '${timeZone}' ELSE coalesce($10::timestamptz, now()) END, $8, $9, $11, $12, $13) RETURNING id`,
       [s.id, kind, method, fromMinor(cents), reference, requestId, received_date, note, createdBy, receivedAt,
-        id ? null : fee, id || !changeMinor ? null : fromMinor(changeMinor)])).id;
+        id ? null : fee, id || !changeMinor ? null : fromMinor(changeMinor), channel])).id;
     if (amountMinor > excess) id = await insert('PAYMENT', amountMinor - excess, input.client_request_id);
     if (excess) {
       const extra = await insert('OVERPAYMENT', excess, id ? input.client_request_id + OVER : input.client_request_id);
       id = id || extra;
     }
     await audit(c, 'PAYMENT_RECORDED', s.id, id, actor, {
-      request_hash: hash, method, amount: fromMinor(amountMinor), overpayment: fromMinor(excess),
+      request_hash: hash, method, ...(channel ? { chase_channel: channel } : {}), amount: fromMinor(amountMinor), overpayment: fromMinor(excess),
       change_given: fromMinor(changeMinor), fee_estimated: fee, reference, sale_status: s.status, ...details,
     });
     return id;
@@ -112,7 +113,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
 
   async function record(saleId, input, actor) {
     const { method, amountMinor, reference, received_date, note, changeMinor } = input;
-    const hash = fingerprint({ saleId, method, amountMinor, reference, received_date, note, changeMinor });
+    const hash = fingerprint({ saleId, method, amountMinor, reference, received_date, note, changeMinor, chase_channel: input.chase_channel });
     return transaction(async (c) => {
       const s = await lockSale(c, saleId);
       if (await repeated(c, input.client_request_id, saleId, hash)) return { created: false, sale: await view(c, saleId) };
@@ -142,6 +143,18 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
         await requestAudit(c, 'DUPLICATE_APPROVED', saleId, id, actor, { payment_id: paymentId, evidence: input.evidence, matches });
       }
       return { created: true, sale: await view(c, saleId) };
+    });
+  }
+
+  // What became of a request whose answer never arrived. The sale is locked, so a request still being written finishes
+  // first. Nothing is changed.
+  async function outcome(saleId, requestId) {
+    return transaction(async (c) => {
+      await lockSale(c, saleId);
+      const made = await first(c, 'SELECT 1 FROM payments WHERE sale_id = $1 AND client_request_id IN ($2, $3) LIMIT 1', [saleId, requestId, requestId + OVER]);
+      const asked = made ? null : await first(c, 'SELECT status FROM payment_approvals WHERE sale_id = $1 AND client_request_id = $2', [saleId, requestId]);
+      const found = made ? 'RECORDED' : !asked ? 'NOT_RECORDED' : asked.status === 'PENDING' ? 'WAITING_FOR_OWNER' : 'REJECTED';
+      return { outcome: found, sale: await view(c, saleId) };
     });
   }
 
@@ -348,7 +361,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
     };
   }
 
-  return { record, verify, voidPayment, refund, setFees, unfinished, history, review, approve, reject, approvals };
+  return { record, outcome, verify, voidPayment, refund, setFees, unfinished, history, review, approve, reject, approvals };
 }
 
 module.exports = { createPaymentRepository };

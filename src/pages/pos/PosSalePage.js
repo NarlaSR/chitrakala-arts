@@ -6,7 +6,7 @@ import { salesAPI } from '../../services/api';
 import Comparison from './Comparison';
 import {
   POS, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller,
-  methodName, statusName,
+  methodName, methodLabel, chaseChannelName, statusName,
 } from './posShared';
 
 const METHODS = ['CASH', 'ZELLE', 'CHASE'];
@@ -17,6 +17,21 @@ const paymentState = {
 const flagName = {
   MISSING_LOCATION: 'No tax location recorded', MISSING_COUNTY: 'No county recorded',
   RATE_CHANGED_ACCEPTED: 'Completed at the held rate after the rate changed', RATE_CHANGE_APPLIED: 'Current rate applied after the rate changed',
+};
+const CHANNEL_KEY = 'posChaseChannel'; // the card type used last on this device
+const lastChannel = () => { try { const v = window.localStorage.getItem(CHANNEL_KEY); return chaseChannelName[v] ? v : ''; } catch { return ''; } };
+// A payment sent but not yet answered, kept so that a reload cannot forget that it may have been saved.
+const unsureKey = (id) => `posUnconfirmed:${id}`;
+const unsureStore = {
+  read: (id) => { try { return JSON.parse(window.sessionStorage.getItem(unsureKey(id))); } catch { return null; } },
+  write: (id, value) => { try { window.sessionStorage.setItem(unsureKey(id), JSON.stringify(value)); } catch { /* storage unavailable */ } },
+  clear: (id) => { try { window.sessionStorage.removeItem(unsureKey(id)); } catch { /* storage unavailable */ } },
+};
+const OUTCOME = {
+  RECORDED: ['info', 'The payment was saved. Do not take it again; check it in the list below and verify it.'],
+  WAITING_FOR_OWNER: ['info', 'It was sent to the owner to decide. Do not take it again.'],
+  REJECTED: ['info', 'The owner decided this was not a separate payment. Nothing more was recorded.'],
+  NOT_RECORDED: ['warning', 'The payment was not saved. You can take it again.'],
 };
 const actionName = (a) => a.charAt(0) + a.slice(1).toLowerCase().replace(/_/g, ' ');
 
@@ -30,19 +45,20 @@ function MethodPicker({ value, onChange }) {
   );
 }
 
-function PaymentForm({ sale, busy, onRecord }) {
+function PaymentForm({ sale, busy, onRecord, request }) {
   const toCollect = sale.money.to_collect;
   const [method, setMethod] = useState('CASH');
+  const [channel, setChannel] = useState(lastChannel);
   const [amount, setAmount] = useState(toCollect);
   const [tendered, setTendered] = useState('');
   const [reference, setReference] = useState('');
   const [seen, setSeen] = useState(false);
   const [evidence, setEvidence] = useState('');
   const [problem, setProblem] = useState(null);
-  const request = useRef(null);
   useEffect(() => { setAmount(toCollect); }, [toCollect]);
 
   const cash = method === 'CASH';
+  const card = method === 'CHASE';
   const change = cash && tendered !== '' ? toCents(tendered) - toCents(amount) : 0;
 
   const reset = () => { setTendered(''); setReference(''); setSeen(false); setEvidence(''); request.current = null; };
@@ -51,6 +67,7 @@ function PaymentForm({ sale, busy, onRecord }) {
     const body = {
       method, amount,
       ...(cash ? (change > 0 ? { cash_tendered: tendered } : {}) : { reference }),
+      ...(card ? { chase_channel: channel } : {}),
       ...extra,
     };
     setProblem(null);
@@ -68,6 +85,15 @@ function PaymentForm({ sale, busy, onRecord }) {
     <form className="pos-card" aria-label="Take payment" onSubmit={(e) => { e.preventDefault(); submit(extra); }}>
       <h2>Take payment</h2>
       <MethodPicker value={method} onChange={(m) => { setMethod(m); setProblem(null); }} />
+      {card && (
+        <div className="pos-methods pos-channels" role="group" aria-label="How was the card taken?">
+          <span className="pos-muted">How was the card taken?</span>
+          {Object.entries(chaseChannelName).map(([key, label]) => (
+            <button type="button" key={key} className={`pos-button${channel === key ? ' selected' : ''}`} aria-pressed={channel === key}
+              onClick={() => { setChannel(key); setProblem(null); try { window.localStorage.setItem(CHANNEL_KEY, key); } catch { /* storage unavailable */ } }}>{label}</button>
+          ))}
+        </div>
+      )}
       <div className="pos-row">
         <label className="pos-field">Amount (to collect {money(toCollect)})
           <input type="number" min="0.01" step="0.01" inputMode="decimal" required value={amount} onChange={(e) => { setAmount(e.target.value); setProblem(null); }} />
@@ -96,7 +122,8 @@ function PaymentForm({ sale, busy, onRecord }) {
           Record all of it: {money(problem.excess)} is owed back to the customer
         </button>
       )}
-      <button type="submit" className="pos-button primary wide" disabled={busy || change < 0}>
+      {card && !channel && <p className="pos-muted">Choose how the card was taken.</p>}
+      <button type="submit" className="pos-button primary wide" disabled={busy || change < 0 || (card && !channel)}>
         {busy ? 'Working…' : duplicate ? 'Send with this evidence' : cash ? 'Cash received' : `Record ${methodName[method]} payment`}
       </button>
     </form>
@@ -141,7 +168,7 @@ function Payment({ p, sale, owner, user, busy, act }) {
     <li className={live ? '' : 'pos-void'}>
       <div className="pos-line-head">
         <span>
-          {returned ? 'Money returned' : p.kind === 'OVERPAYMENT' ? 'Above the total (owed back)' : 'Payment'} · {methodName[p.method]}
+          {returned ? 'Money returned' : p.kind === 'OVERPAYMENT' ? 'Above the total (owed back)' : 'Payment'} · {methodLabel(p)}
           <small>{[p.reference, state, `by ${p.created_by}`, when(p.received_at)].filter(Boolean).join(' · ')}</small>
           {p.change_given && <small>Change given: {money(p.change_given)}</small>}
           {p.status === 'VOID' && <small>Voided: {p.void_reason}</small>}
@@ -190,6 +217,29 @@ export default function PosSalePage() {
   const [history, setHistory] = useState(null);
   const [preview, setPreview] = useState(null);
   const [busy, run] = useAction();
+  const [unsure, setUnsure] = useState(null);
+  const [warning, setWarning] = useState(null);
+  const paymentRequest = useRef(null);
+
+  // Asks the server what became of an unanswered payment. Until it says, no other payment is offered.
+  const check = useCallback(async (sent) => {
+    setError(null); setInfo(null); setWarning(null);
+    let found;
+    try {
+      found = await salesAPI.paymentOutcome(id, sent.requestId);
+    } catch (e) {
+      const problem = failure(e);
+      setError(problem.code === 'NO_ANSWER' ? 'Still no answer. Check the connection, then check the payment again.' : problem.message);
+      return;
+    }
+    unsureStore.clear(id);
+    setUnsure(null);
+    setSale(found.sale);
+    // Not saved: the same payment sent again keeps its request id, so a late arrival cannot make a second one.
+    paymentRequest.current = found.outcome === 'NOT_RECORDED' ? { signature: sent.signature, id: sent.requestId } : null;
+    const [kind, text] = OUTCOME[found.outcome];
+    (kind === 'warning' ? setWarning : setInfo)(text);
+  }, [id]);
 
   const load = useCallback(async () => {
     try {
@@ -202,9 +252,11 @@ export default function PosSalePage() {
   useEffect(() => {
     if (!ready) return;
     setSale(null); setHistory(null); setPreview(null);
-    load();
+    const sent = unsureStore.read(id);
+    setUnsure(sent);
+    load().then(() => { if (sent) check(sent); });
     salesAPI.locations().then((d) => setPlaces(d.locations || [])).catch(() => {});
-  }, [ready, load]);
+  }, [ready, load, check, id]);
 
   if (!ready) return null;
   if (!sale) {
@@ -218,7 +270,7 @@ export default function PosSalePage() {
 
   // Runs one action and shows the sale as it is afterwards, whether it worked or not.
   const act = (work) => run(async () => {
-    setError(null); setInfo(null);
+    setError(null); setInfo(null); setWarning(null);
     try {
       await work();
       await load();
@@ -232,18 +284,21 @@ export default function PosSalePage() {
   });
 
   const record = (body, verifyNow) => run(async () => {
-    setError(null); setInfo(null);
+    setError(null); setInfo(null); setWarning(null);
     const before = new Set(sale.payments.map((p) => p.id));
+    const sent = { requestId: body.client_request_id, signature: paymentRequest.current.signature, method: body.method, chase_channel: body.chase_channel, amount: body.amount };
+    unsureStore.write(sale.id, sent);
     let after;
     try {
       after = await salesAPI.pay(sale.id, body);
     } catch (e) {
       const problem = failure(e);
+      if (problem.code === 'NO_ANSWER') { setUnsure(sent); await check(sent); return { unanswered: true }; }
+      unsureStore.clear(sale.id);
       await load();
-      // Said at the top: the form may be gone if the money did arrive.
-      if (problem.code === 'NO_ANSWER') { setError(problem.message); return { unanswered: true }; }
       return { problem };
     }
+    unsureStore.clear(sale.id);
     if (after.pending_approvals.length > sale.pending_approvals.length) {
       setSale(after);
       setInfo('Sent to the owner to decide. Nothing is recorded until then.');
@@ -251,7 +306,10 @@ export default function PosSalePage() {
     }
     const made = after.payments.find((p) => !before.has(p.id) && p.status === 'RECORDED');
     if (made && verifyNow) {
-      try { await salesAPI.verify(made.id); } catch (e) { setError(`The payment is recorded but not verified: ${failure(e).message}`); }
+      try { await salesAPI.verify(made.id); } catch (e) {
+        const problem = failure(e);
+        setError(problem.code === 'NO_ANSWER' ? 'The payment is saved. No answer came back on verifying it: check below whether it shows as verified.' : `The payment is recorded but not verified: ${problem.message}`);
+      }
     }
     await load();
     return {};
@@ -260,7 +318,7 @@ export default function PosSalePage() {
   const { money: m, status } = sale;
   const held = status === 'OPEN';
   const changed = sale.tax_rate_changed;
-  const canComplete = held && toCents(m.to_collect) === 0 && toCents(m.unverified) === 0
+  const canComplete = !unsure && held && toCents(m.to_collect) === 0 && toCents(m.unverified) === 0
     && !sale.pending_approvals.length && toCents(m.verified) >= toCents(sale.total);
   const taxNote = sale.tax_status === 'ESTIMATE' ? 'an estimate until the sale is held'
     : sale.tax_status === 'NOT_CONFIGURED' ? 'not worked out yet: choose a location with a tax rate' : null;
@@ -278,6 +336,14 @@ export default function PosSalePage() {
       </p>
       <Notice>{error}</Notice>
       <Notice kind="info">{info}</Notice>
+      <Notice kind="warning">{warning}</Notice>
+      {unsure && (
+        <section className="pos-card pos-unsure" aria-label="Payment not confirmed">
+          <h2>Payment not confirmed</h2>
+          <p>No answer came back for {money(unsure.amount)} {methodLabel(unsure)}, so it may or may not have been saved. Another payment can be taken once this is checked.</p>
+          <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(() => check(unsure))}>Check payment status</button>
+        </section>
+      )}
       {status === 'COMPLETED' && <Notice kind="success">Sale completed. {money(sale.total)} received.</Notice>}
       {status === 'CANCELLED' && <Notice kind="info">This sale was cancelled{sale.cancel_reason ? `: ${sale.cancel_reason}` : ''}. Its pieces are free to sell.</Notice>}
       {toCents(m.owed_back) > 0 && <Notice kind="warning">{money(m.owed_back)} is owed back to the customer.{owner ? '' : ' The owner returns it.'}</Notice>}
@@ -305,12 +371,12 @@ export default function PosSalePage() {
           </ul>
           <dl className="pos-totals">
             {toCents(sale.discount_total) > 0 && <><dt>Discount included</dt><dd>{money(sale.discount_total)}</dd></>}
-            <dt>Before tax</dt><dd>{money(centsToText(toCents(sale.total) - toCents(sale.tax_total)))}</dd>
+            <dt>Subtotal before tax</dt><dd>{money(centsToText(toCents(sale.total) - toCents(sale.tax_total)))}</dd>
             <dt>Sales tax{sale.tax_exempt ? ' (exempt)' : ''}</dt>
             <dd>{sale.tax_status === 'NOT_CONFIGURED' ? '—' : money(sale.tax_total)}</dd>
-            <dt className="total">Total</dt><dd className="total">{money(sale.total)}</dd>
-            {(held || toCents(m.recorded) > 0) && <><dt>Recorded</dt><dd>{money(m.recorded)}</dd><dt>Verified</dt><dd>{money(m.verified)}</dd></>}
-            {held && <><dt>Still to collect</dt><dd>{money(m.to_collect)}</dd></>}
+            <dt className="total">{held || status === 'DRAFT' ? 'Total to pay' : 'Total'}</dt><dd className="total">{money(sale.total)}</dd>
+            {(held || toCents(m.recorded) > 0) && <><dt>Money recorded</dt><dd>{money(m.recorded)}</dd><dt>Money verified</dt><dd>{money(m.verified)}</dd></>}
+            {held && <><dt className="due">Still to collect</dt><dd className="due">{money(m.to_collect)}</dd></>}
           </dl>
           {taxNote && <p className="pos-muted">Sales tax is {taxNote}.</p>}
           {sale.customer_name || sale.customer_phone || sale.customer_email
@@ -343,8 +409,9 @@ export default function PosSalePage() {
 
           {status === 'DRAFT' && (
             <section className="pos-card" aria-label="Draft">
-              <h2>Not yet held</h2>
-              <p>Its pieces are kept out of other carts, but no payment can be taken until it is held.</p>
+              <h2>Draft: not reserved yet</h2>
+              <p>Next, hold the pieces. That reserves them, fixes the sales tax and shows the total to pay; then you take the money. No payment can be recorded before that.</p>
+              {!sale.tax_location_id && <p>First choose the sales location: it decides the tax.</p>}
               {!sale.tax_location_id && (
                 <label className="pos-field">Sales location
                   <select value={placeId} onChange={(e) => setPlaceId(e.target.value)}>
@@ -361,13 +428,13 @@ export default function PosSalePage() {
             </section>
           )}
 
-          {held && toCents(m.to_collect) > 0 && <PaymentForm key={sale.id} sale={sale} busy={busy} onRecord={record} />}
+          {held && !unsure && toCents(m.to_collect) > 0 && <PaymentForm key={sale.id} sale={sale} busy={busy} onRecord={record} request={paymentRequest} />}
 
           {held && !changed && (
             <section className="pos-card">
               <button type="button" className="pos-button primary wide" disabled={busy || !canComplete} onClick={() => act(() => salesAPI.complete(sale.id, {}))}>Complete sale</button>
-              {!canComplete && <p className="pos-muted">
-                {toCents(m.to_collect) > 0 ? `${money(m.to_collect)} is still to be collected.` : sale.pending_approvals.length ? 'Waiting for the owner’s decision.' : 'Verify the payments first.'}
+              {!canComplete && <p className="pos-muted pos-hint">
+                {unsure ? 'Check the unconfirmed payment first.' : toCents(m.to_collect) > 0 ? `${money(m.to_collect)} is still to be collected.` : sale.pending_approvals.length ? 'Waiting for the owner’s decision.' : 'Verify the payments first.'}
               </p>}
             </section>
           )}
@@ -381,9 +448,10 @@ export default function PosSalePage() {
             </section>
           )}
 
+          {(status === 'COMPLETED' || status === 'CANCELLED') && <Link className="pos-button primary wide" to={POS}>New sale</Link>}
+
           <div className="pos-row spread">
-            {(status === 'COMPLETED' || status === 'CANCELLED') && <Link className="pos-button primary" to={POS}>New sale</Link>}
-            {(status === 'DRAFT' || held) && <Ask kind="danger" label="Cancel sale" confirm="Cancel this sale" busy={busy} onDone={({ reason }) => act(() => salesAPI.cancel(sale.id, reason))} />}
+            {!unsure && (status === 'DRAFT' || held) && <Ask kind="danger" label="Cancel sale" confirm="Cancel this sale" busy={busy} onDone={({ reason }) => act(() => salesAPI.cancel(sale.id, reason))} />}
             {owner && !history && <button type="button" className="pos-link" onClick={() => run(async () => {
               try { setHistory((await salesAPI.history(sale.id)).history); } catch (e) { setError(failure(e).message); }
             })}>Show history</button>}

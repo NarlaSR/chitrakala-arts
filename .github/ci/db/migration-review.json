@@ -121,11 +121,11 @@
     },
     {
       "file": "server/dbMigration/migrate_arch_pos01_sales.sql",
-      "sha256": "44c154c6886fac4967a604ec09d220e115fd0f8ad51737bb8f292231d3f178e0",
+      "sha256": "57792aee10f3e7577ef4fdad8fd731b4569356e1f74384623f8ad2f2a4ce9bf1",
       "operations": [
         "TRUNCATE x13"
       ],
-      "note": "ARCH-POS-01 POS-2 (proposed; the owner reviews it in the pull request). The word appears only in the triggers that FORBID truncating the thirteen new tables. The migration creates new objects only; its one trigger on an existing table (physical_inventory) acts only on a unit that is on an active sale line. No existing column or row changes."
+      "note": "ARCH-POS-01 POS-2 (proposed; the owner reviews it in the pull request). The word appears only in the triggers that FORBID truncating the thirteen new tables. The migration creates new objects only; its one trigger on an existing table (physical_inventory) acts only on a unit that is on an active sale line. No existing column or row changes. Amended before release (POS-6 review) to record how Chase took a card payment."
     },
     {
       "file": "server/dbMigration/rollback_arch_pos01_sales.sql",

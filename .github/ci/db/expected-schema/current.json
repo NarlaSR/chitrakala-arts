@@ -2215,6 +2215,20 @@
       "precision": null
     },
     {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payment_fee_rates",
+      "column": "chase_channel",
+      "length": 12,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "numeric",
       "type": "numeric",
       "scale": 6,
@@ -2224,7 +2238,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 3,
+      "position": 4,
       "generated": "NEVER",
       "precision": 7
     },
@@ -2238,7 +2252,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 4,
+      "position": 5,
       "generated": "NEVER",
       "precision": 14
     },
@@ -2252,7 +2266,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 5,
+      "position": 6,
       "generated": "NEVER",
       "precision": null
     },
@@ -2266,7 +2280,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 6,
+      "position": 7,
       "generated": "NEVER",
       "precision": null
     },
@@ -2280,7 +2294,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 7,
+      "position": 8,
       "generated": "NEVER",
       "precision": null
     },
@@ -2294,7 +2308,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 8,
+      "position": 9,
       "generated": "NEVER",
       "precision": null
     },
@@ -2355,6 +2369,20 @@
       "precision": null
     },
     {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "payments",
+      "column": "chase_channel",
+      "length": 12,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "numeric",
       "type": "numeric",
       "scale": 2,
@@ -2364,7 +2392,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 5,
+      "position": 6,
       "generated": "NEVER",
       "precision": 14
     },
@@ -2378,7 +2406,7 @@
       "default": "'USD'::character varying",
       "identity": "NO",
       "nullable": "NO",
-      "position": 6,
+      "position": 7,
       "generated": "NEVER",
       "precision": null
     },
@@ -2392,7 +2420,7 @@
       "default": "'RECORDED'::character varying",
       "identity": "NO",
       "nullable": "NO",
-      "position": 7,
+      "position": 8,
       "generated": "NEVER",
       "precision": null
     },
@@ -2406,7 +2434,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 8,
+      "position": 9,
       "generated": "NEVER",
       "precision": null
     },
@@ -2420,7 +2448,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 9,
+      "position": 10,
       "generated": "NEVER",
       "precision": null
     },
@@ -2434,7 +2462,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 10,
+      "position": 11,
       "generated": "NEVER",
       "precision": null
     },
@@ -2448,7 +2476,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 11,
+      "position": 12,
       "generated": "NEVER",
       "precision": null
     },
@@ -2462,7 +2490,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 12,
+      "position": 13,
       "generated": "NEVER",
       "precision": null
     },
@@ -2476,7 +2504,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 13,
+      "position": 14,
       "generated": "NEVER",
       "precision": null
     },
@@ -2490,7 +2518,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 14,
+      "position": 15,
       "generated": "NEVER",
       "precision": null
     },
@@ -2504,7 +2532,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 15,
+      "position": 16,
       "generated": "NEVER",
       "precision": null
     },
@@ -2518,7 +2546,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 16,
+      "position": 17,
       "generated": "NEVER",
       "precision": 32
     },
@@ -2532,7 +2560,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 17,
+      "position": 18,
       "generated": "NEVER",
       "precision": 14
     },
@@ -2546,7 +2574,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 18,
+      "position": 19,
       "generated": "NEVER",
       "precision": 14
     },
@@ -2560,7 +2588,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 19,
+      "position": 20,
       "generated": "NEVER",
       "precision": 14
     },
@@ -2574,7 +2602,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 20,
+      "position": 21,
       "generated": "NEVER",
       "precision": 14
     },
@@ -2588,7 +2616,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 21,
+      "position": 22,
       "generated": "NEVER",
       "precision": 32
     },
@@ -2602,7 +2630,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 22,
+      "position": 23,
       "generated": "NEVER",
       "precision": null
     },
@@ -2616,7 +2644,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 23,
+      "position": 24,
       "generated": "NEVER",
       "precision": null
     },
@@ -2630,7 +2658,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 24,
+      "position": 25,
       "generated": "NEVER",
       "precision": null
     },
@@ -8313,6 +8341,18 @@
       "definition": "CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying])::text[])))"
     },
     {
+      "name": "ck_payment_fee_rates_channel",
+      "type": "c",
+      "table": "payment_fee_rates",
+      "definition": "CHECK ((((method)::text = 'CHASE'::text) = (chase_channel IS NOT NULL)))"
+    },
+    {
+      "name": "payment_fee_rates_chase_channel_check",
+      "type": "c",
+      "table": "payment_fee_rates",
+      "definition": "CHECK (((chase_channel)::text = ANY ((ARRAY['TAP_TO_PAY'::character varying, 'CARD_READER'::character varying, 'PAYMENT_LINK'::character varying, 'MANUAL_ENTRY'::character varying])::text[])))"
+    },
+    {
       "name": "payment_fee_rates_fixed_amount_check",
       "type": "c",
       "table": "payment_fee_rates",
@@ -8347,6 +8387,12 @@
       "type": "c",
       "table": "payments",
       "definition": "CHECK (((change_given IS NULL) OR (((method)::text = 'CASH'::text) AND ((kind)::text <> 'REFUND'::text))))"
+    },
+    {
+      "name": "ck_payments_channel",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (((chase_channel IS NULL) OR ((method)::text = 'CHASE'::text)))"
     },
     {
       "name": "ck_payments_not_nan",
@@ -8389,6 +8435,12 @@
       "type": "c",
       "table": "payments",
       "definition": "CHECK ((change_given > (0)::numeric))"
+    },
+    {
+      "name": "payments_chase_channel_check",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (((chase_channel)::text = ANY ((ARRAY['TAP_TO_PAY'::character varying, 'CARD_READER'::character varying, 'PAYMENT_LINK'::character varying, 'MANUAL_ENTRY'::character varying])::text[])))"
     },
     {
       "name": "payments_client_request_id_check",

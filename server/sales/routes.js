@@ -46,13 +46,14 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   const saleId = (req) => V.id(req.params.id, 'sale id');
   const version = (body) => V.whole(body.version, 'version', 1, 999999999);
   // Processing fees, and where an exemption document is filed, are told to the owner only.
-  const send = (res, actor, sale, status = 200) => {
+  const redact = (actor, sale) => {
     if (actor.role !== 'admin') {
       delete sale.exempt_document_ref;
       for (const p of sale.payments) { delete p.fee_estimated; delete p.fee_actual; }
     }
-    return res.status(status).json(sale);
+    return sale;
   };
+  const send = (res, actor, sale, status = 200) => res.status(status).json(redact(actor, sale));
   const answer = (res, actor, result) => send(res, actor, result.sale, result.pending ? 202 : result.created ? 201 : 200);
   const completion = (body) => {
     const acceptHeldRate = body.accept_held_tax_rate === true;
@@ -84,6 +85,10 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   const paymentId = (req) => V.id(req.params.id, 'payment id');
   app.post('/api/sales/:id/payments', authenticateAccount, handle(async (req, res, { actor, body }) =>
     answer(res, actor, await pay.record(saleId(req), input.payment(body), actor))));
+  app.get('/api/sales/:id/payments/outcome', authenticateAccount, handle(async (req, res, { actor }) => {
+    const found = await pay.outcome(saleId(req), input.clientRequestId(req.query.client_request_id));
+    return res.json({ outcome: found.outcome, sale: redact(actor, found.sale) });
+  }));
   app.post('/api/payments/:id/verify', authenticateAccount, handle(async (req, res, { actor, body }) =>
     send(res, actor, await pay.verify(paymentId(req), V.text(body.reference, 'Reference', 100), actor))));
   app.post('/api/payments/:id/void', authenticateAccount, handle(async (req, res, { actor, body }) =>
