@@ -42,12 +42,6 @@ if (JWT_SECRET === 'your-secret-key-change-in-production') {
   }
 }
 
-// Access control (see accessControl.js). `authenticateToken` is OWNER ONLY, so every route that uses it is closed to
-// staff. A route staff may use must say so by using `authenticateAccount`.
-const { requireOwner: authenticateToken, requireAccount: authenticateAccount } = createAccessControl({
-  jwt, secret: JWT_SECRET, findUser: (username) => db.getUserByUsername(username),
-});
-
 // Check if using database or JSON files
 const USE_DATABASE = !!process.env.DATABASE_URL;
 
@@ -138,6 +132,12 @@ app.get('/api/config/maintenance-mode', async (req, res) => {
 app.get('/api/config/maintenance', async (req, res) => {
   const maintenanceMode = await getMaintenanceMode();
   res.json({ maintenanceMode });
+});
+
+// Access control (see accessControl.js). `authenticateToken` is OWNER ONLY, so every route that uses it is closed to
+// staff. A route staff may use must say so by using `authenticateAccount`.
+const { requireOwner: authenticateToken, requireAccount: authenticateAccount } = createAccessControl({
+  jwt, secret: JWT_SECRET, findUser: (username) => db.getUserByUsername(username),
 });
 
 // Admin: read current maintenance mode state and who last changed it
