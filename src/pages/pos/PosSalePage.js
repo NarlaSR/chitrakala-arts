@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { salesAPI } from '../../services/api';
 import Comparison from './Comparison';
+import { SaleReceipts } from './PosReceipt';
 import {
   POS, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller,
   methodName, methodLabel, chaseChannelName, statusName,
@@ -375,6 +376,8 @@ export default function PosSalePage() {
         </Notice>
       ))}
 
+      {status === 'COMPLETED' && <SaleReceipts sale={sale} />}
+
       <div className="pos-columns">
         <section className="pos-card" aria-label="Items">
           <ul className="pos-lines">
@@ -468,6 +471,8 @@ export default function PosSalePage() {
               </ul>
             </section>
           )}
+
+          {status !== 'DRAFT' && status !== 'COMPLETED' && !unsure && <SaleReceipts sale={sale} />}
 
           {(status === 'COMPLETED' || status === 'CANCELLED') && <Link className="pos-button primary wide" to={POS}>New sale</Link>}
 

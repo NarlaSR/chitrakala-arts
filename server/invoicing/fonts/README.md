@@ -1,4 +1,5 @@
-Fonts embedded in invoice PDFs for text the built-in PDF fonts cannot print (see `../pdfFonts.js`).
+Fonts embedded in invoice and sales receipt PDFs for text the built-in PDF fonts cannot print (see `../pdfFonts.js`).
+Telugu is used by sales receipts only.
 
 | File | Version | SHA-256 |
 |---|---|---|
@@ -6,6 +7,8 @@ Fonts embedded in invoice PDFs for text the built-in PDF fonts cannot print (see
 | NotoSans-Bold.ttf | 2.015 | 1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913 |
 | NotoSansDevanagari-Regular.ttf | 2.007 | 4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313 |
 | NotoSansDevanagari-Bold.ttf | 2.007 | 6a09c8d797cfc803d32cdc731e809424d74cbaff59f503de34ade421a08e5bc2 |
+| NotoSansTelugu-Regular.ttf | 2.005 | b274780b69d1d23fe84b55e809a152cb2ac5306d33864b1f87622f6971871aae |
+| NotoSansTelugu-Bold.ttf | 2.005 | ec98c4f82abfe52ebe00be298d39c469deb86cf027929987759ba1eab361fbb4 |
 
 Source: https://github.com/notofonts/notofonts.github.io, revision `265bd13935d6ceead9fd47043e435612dccb7efa`,
 folders `fonts/NotoSans/hinted/ttf` and `fonts/NotoSansDevanagari/hinted/ttf`. Unmodified.
@@ -26,3 +29,8 @@ redistributed unmodified with this notice. The licence texts are kept unchanged 
 
 Both were downloaded on 2026-12-09 from the `OFL.txt` of each font project's default branch. They are the projects' own
 files, not the copies at the font revision above.
+
+The Telugu fonts were downloaded on 2026-12-14 from the same repository and revision, folder
+`fonts/NotoSansTelugu/hinted/ttf`, unmodified, with the owner's approval. Copyright 2022 The Noto Project Authors
+(https://github.com/notofonts/telugu), SIL Open Font License 1.1. `OFL-NotoSansTelugu.txt` is that project's `OFL.txt`
+(SHA-256 58895a85166c3cecf04ed4db39dce60a6aa39dbb3c7ff36b917fb8650f2ddbce).

@@ -29,9 +29,9 @@ const PUBLIC_ROUTES = [
   'post /api/contact/send-message', 'get /api/settings', 'get /api/about', 'get /api/user/location', 'post /api/order-requests',
 ].sort();
 const STAFF_ROUTES = [
-  'get /api/auth/verify', 'get /api/sales', 'get /api/sales/:id', 'get /api/sales/:id/payments/outcome', 'get /api/sales/catalogue', 'get /api/sales/unfinished', 'get /api/tax-locations',
-  'post /api/payments/:id/verify', 'post /api/payments/:id/void', 'post /api/sales', 'post /api/sales/:id/cancel',
-  'post /api/sales/:id/complete', 'post /api/sales/:id/hold', 'post /api/sales/:id/payments', 'put /api/sales/:id',
+  'get /api/auth/verify', 'get /api/receipts/:id', 'get /api/receipts/:id/pdf', 'get /api/sales', 'get /api/sales/:id', 'get /api/sales/:id/payments/outcome', 'get /api/sales/:id/receipts', 'get /api/sales/catalogue', 'get /api/sales/unfinished', 'get /api/tax-locations',
+  'post /api/payments/:id/verify', 'post /api/payments/:id/void', 'post /api/receipts/:id/email', 'post /api/sales', 'post /api/sales/:id/cancel',
+  'post /api/sales/:id/complete', 'post /api/sales/:id/hold', 'post /api/sales/:id/payments', 'post /api/sales/:id/receipts', 'put /api/sales/:id',
 ];
 
 function registeredRoutes() {

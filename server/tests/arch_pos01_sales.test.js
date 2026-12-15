@@ -190,7 +190,7 @@ describe('POS-3: the sales core', () => {
         { movement_type: 'SOLD', reference_type: 'sale', reference_id: String(sale.id) }]);
     }
     assert.deepEqual((await q('SELECT action, created_by FROM sales_audit WHERE sale_id = $1 ORDER BY id', [sale.id])).map((r) => `${r.action} ${r.created_by}`),
-      ['SALE_CREATED pos3owner', 'SALE_HELD pos3seller', 'SALE_COMPLETED pos3seller']);
+      ['SALE_CREATED pos3owner', 'SALE_HELD pos3seller', 'SALE_COMPLETED pos3seller', 'RECEIPT_ISSUED pos3seller']);
     assert.doesNotMatch(JSON.stringify(done), /cost/i, 'no cost is ever sent');
     const listed = is(await api('GET', '/api/sales?status=COMPLETED'), 200);
     assert.equal(listed.sales.find((s) => s.id === sale.id).line_count, 5);

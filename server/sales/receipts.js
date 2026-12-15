@@ -1,0 +1,298 @@
+'use strict';
+// ARCH-POS-01 (POS-7): receipts. A receipt is a numbered, unchangeable copy of what the customer is told: the goods, the
+// tax and the money seen. It is issued on request for a completed sale, or for a held sale with part of the money in.
+// Nothing here changes a sale or its money, so a receipt or e-mail that fails can never undo a sale.
+// Costs, margins, processing fees, staff names, discount reasons and notes are never read into a receipt.
+const crypto = require('node:crypto');
+const V = require('../invoicing/validate');
+const { toMinor, fromMinor } = require('../invoicing/money');
+const { renderReceiptPdf, unprintableOf } = require('./receiptPdf');
+
+const { InvError, invalid } = V;
+const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
+
+// The only business details printed. There is no address or telephone number to print: none has been supplied.
+const BUSINESS = { name: 'Sainar Chitrakala Ventures', operator: 'Sainar Ventures Group LLC', website: 'chitrakala-arts.com' };
+const SENDER = `${BUSINESS.name} <info@chitrakala-arts.com>`; // the address the site already sends from
+const SEND_TIMEOUT_MS = 20000;
+const REPEAT_WINDOW_SECONDS = 60;
+const MAX_SENDS = 10;
+
+const percent = (fraction) => String(Math.round(Number(fraction) * 1000000) / 10000);
+const sum = (rows) => rows.reduce((a, r) => a + toMinor(r.amount), 0);
+
+/** The verified money on a sale: what counts toward it, what is held above the total, and the entries to list. */
+function moneyOf(sale) {
+  const seen = sale.payments.filter((p) => p.status === 'VERIFIED');
+  const kindOf = new Map(sale.payments.map((p) => [p.id, p.kind]));
+  const returned = (kind) => seen.filter((p) => p.kind === 'REFUND' && kindOf.get(p.refunds_payment_id) === kind);
+  const paid = sum(seen.filter((p) => p.kind === 'PAYMENT')) - sum(returned('PAYMENT'));
+  const held = sum(seen.filter((p) => p.kind === 'OVERPAYMENT')) - sum(returned('OVERPAYMENT'));
+  return { seen, paid, held };
+}
+
+/** The kind of receipt the sale can have now; otherwise the reason it can have none. */
+function receiptKind(sale) {
+  if (sale.status === 'COMPLETED') return 'SALE';
+  if (sale.status !== 'OPEN') {
+    refuse(409, 'NO_RECEIPT', sale.status === 'DRAFT' ? 'Nothing has been paid on a draft.' : 'A new receipt cannot be issued for this sale.');
+  }
+  if (sale.pending_approvals.length) refuse(409, 'APPROVAL_PENDING', 'A payment is waiting for the owner to decide. Issue the receipt after that.');
+  if (sale.payments.some((p) => p.status === 'RECORDED')) refuse(409, 'UNVERIFIED_PAYMENT', 'Verify or void the unconfirmed payment first: a receipt lists only money that has been seen.');
+  const { paid } = moneyOf(sale);
+  if (paid <= 0) refuse(409, 'NOTHING_PAID', 'No payment has been received on this sale.');
+  if (paid >= toMinor(sale.total)) refuse(409, 'COMPLETE_FIRST', 'The sale is paid in full. Complete it, then issue the receipt.');
+  return 'DEPOSIT';
+}
+
+// What is new since the receipts already issued for the sale: earlier = { number, paid, ids } of those, or nothing.
+function sinceEarlier(sale, seen, paid, earlier) {
+  if (!earlier) return { received: paid, earlier: null };
+  const kindOf = new Map(sale.payments.map((p) => [p.id, p.kind]));
+  const received = seen.filter((p) => !earlier.ids.has(p.id)).reduce((a, p) => {
+    if (p.kind === 'PAYMENT') return a + toMinor(p.amount);
+    return p.kind === 'REFUND' && kindOf.get(p.refunds_payment_id) === 'PAYMENT' ? a - toMinor(p.amount) : a;
+  }, 0);
+  // "paid" is what the earlier entries still count for; "shown" is what the latest earlier receipt said. They differ
+  // only when an entry listed there has since been voided.
+  return { received, earlier: { number: earlier.number, paid: fromMinor(paid - received), shown: earlier.paid } };
+}
+
+function snapshotOf(sale, kind, { number, issuedAt, location, emails, earlier }) {
+  const { seen, paid, held } = moneyOf(sale);
+  const since = sinceEarlier(sale, seen, paid, earlier);
+  const lines = sale.lines.map((l) => ({
+    type: l.line_type, title: l.title, size: l.size_label || null, sku: l.sku || null, quantity: l.quantity,
+    unit_price: l.unit_price, discount: l.discount_amount, amount: fromMinor(toMinor(l.unit_price) * l.quantity - toMinor(l.discount_amount)),
+  }));
+  const goods = lines.filter((l) => l.type !== 'DELIVERY');
+  const itemsMinor = goods.reduce((a, l) => a + toMinor(l.unit_price) * l.quantity, 0);
+  const discountMinor = goods.reduce((a, l) => a + toMinor(l.discount), 0);
+  const deliveryMinor = lines.filter((l) => l.type === 'DELIVERY').reduce((a, l) => a + toMinor(l.amount), 0);
+  const subtotalMinor = toMinor(sale.total) - toMinor(sale.tax_total);
+  // The figures printed must add up to the figures of the sale, or nothing is printed.
+  if (itemsMinor - discountMinor + deliveryMinor !== subtotalMinor) {
+    refuse(500, 'RECEIPT_TOTALS', 'The lines of this sale do not add up to its total, so no receipt was issued. Tell the owner.');
+  }
+  const rated = sale.state_rate !== null && sale.state_rate !== undefined && !sale.tax_exempt;
+  return {
+    version: 2,
+    kind,
+    number,
+    issued_at: issuedAt,
+    business: { ...BUSINESS, emails },
+    sale: { id: sale.id, date: sale.sale_date || null, location },
+    customer: { name: sale.customer_name || null, email: sale.customer_email || null, phone: sale.customer_phone || null },
+    delivery: sale.ship_to_state ? [sale.ship_to_state, sale.ship_to_postal].filter(Boolean).join(' ') : null,
+    lines,
+    totals: {
+      items: fromMinor(itemsMinor), discount: fromMinor(discountMinor), delivery: fromMinor(deliveryMinor),
+      subtotal: fromMinor(subtotalMinor), tax: sale.tax_total, total: sale.total, tax_exempt: !!sale.tax_exempt,
+      state_percent: rated ? percent(sale.state_rate) : null, local_percent: rated ? percent(sale.local_rate) : null,
+    },
+    // "amount" is the net payment. Where change was handed back, what the customer handed over is stated too.
+    payments: seen.map((p) => ({
+      id: p.id, date: p.received_at, kind: p.kind, method: p.method, channel: p.chase_channel || null, reference: p.reference || null,
+      amount: p.amount, change_given: p.change_given || null,
+      tendered: p.change_given ? fromMinor(toMinor(p.amount) + toMinor(p.change_given)) : null,
+      new: earlier ? !earlier.ids.has(p.id) : true,
+    })),
+    money: {
+      paid: fromMinor(paid), balance: fromMinor(Math.max(toMinor(sale.total) - paid, 0)), held: fromMinor(held),
+      received: fromMinor(since.received), earlier: since.earlier,
+    },
+  };
+}
+
+function emailAddress(value) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (s.length > 254 || !/^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]{2,}$/.test(s)) throw invalid('Enter one e-mail address.', 'to');
+  return s;
+}
+
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+function message(snapshot, to, pdf) {
+  const part = snapshot.kind === 'DEPOSIT';
+  const { money } = snapshot;
+  const partWords = money.earlier
+    ? `Received since your last receipt: $${money.received}. Total paid to date: $${money.paid}. Balance due: $${money.balance}.`
+    : `Amount paid: $${money.paid}. Balance due: $${money.balance}.`;
+  const lines = [
+    snapshot.customer.name ? `Hello ${snapshot.customer.name},` : 'Hello,',
+    part
+      ? `Your part payment receipt ${snapshot.number} is attached. ${partWords}`
+      : `Your receipt ${snapshot.number} for $${snapshot.totals.total} is attached.`,
+    `${BUSINESS.name}, operated by ${BUSINESS.operator}`,
+  ];
+  return {
+    from: SENDER,
+    to: [to],
+    ...(snapshot.business.emails[0] ? { replyTo: snapshot.business.emails[0] } : {}),
+    subject: `${part ? 'Part payment receipt' : 'Your receipt'} ${snapshot.number} from ${BUSINESS.name}`,
+    text: lines.join('\n\n'),
+    html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(''),
+    attachments: [{ filename: `${snapshot.number}.pdf`, content: pdf.toString('base64') }],
+  };
+}
+
+function createReceiptRepository({ pool, transaction, view, lockSale, businessDate, isOwner }, { sendEmail, contact }) {
+  const rows = async (executor, sql, params) => (await executor.query(sql, params)).rows;
+  const first = async (executor, sql, params) => (await rows(executor, sql, params))[0];
+  const audit = (executor, action, saleId, receiptId, actor, details) => executor.query(
+    "INSERT INTO sales_audit (action, sale_id, entity, entity_id, details, created_by) VALUES ($1, $2, 'receipt', $3, $4, $5)",
+    [action, saleId, String(receiptId), JSON.stringify(details), actor.username]);
+  const HEAD = 'id, sale_id, receipt_number, kind, snapshot, created_at';
+  const found = async (id) => (await first(pool, `SELECT ${HEAD} FROM receipts WHERE id = $1`, [id])) || refuse(404, 'RECEIPT_NOT_FOUND', 'Receipt not found.');
+
+  // The PDF is made once from the snapshot and stored. If that fails, the receipt stands and the next request makes it.
+  async function pdfOf(id) {
+    const r = await first(pool, 'SELECT receipt_number, snapshot, pdf FROM receipts WHERE id = $1', [id]);
+    if (!r) refuse(404, 'RECEIPT_NOT_FOUND', 'Receipt not found.');
+    if (r.pdf) return { number: r.receipt_number, pdf: r.pdf };
+    const pdf = renderReceiptPdf(r.snapshot);
+    await pool.query('UPDATE receipts SET pdf = $2, sha256 = $3 WHERE id = $1 AND pdf IS NULL',
+      [id, pdf, crypto.createHash('sha256').update(pdf).digest('hex')]);
+    return { number: r.receipt_number, pdf: (await first(pool, 'SELECT pdf FROM receipts WHERE id = $1', [id])).pdf };
+  }
+
+  // One receipt per state of the money: asking again, at the same moment or later, gives the one already issued.
+  async function issue(saleId, actor) {
+    let emails = [];
+    try { emails = ((await contact())?.emails || []).filter(Boolean).slice(0, 2); } catch { /* printed without */ }
+    const made = await transaction(async (c) => {
+      await lockSale(c, saleId);
+      const sale = await view(c, saleId);
+      const kind = receiptKind(sale);
+      const fingerprint = kind === 'SALE' ? 'sale' : crypto.createHash('sha256')
+        .update(JSON.stringify([sale.total, moneyOf(sale).seen.map((p) => [p.id, p.amount])])).digest('hex');
+      const same = await first(c,
+        `SELECT r.id FROM receipts r JOIN sales_audit a ON a.entity = 'receipt' AND a.entity_id = r.id::text AND a.action = 'RECEIPT_ISSUED'
+          WHERE r.sale_id = $1 AND r.kind = $2 AND a.details->>'fingerprint' = $3`, [saleId, kind, fingerprint]);
+      if (same) return { id: same.id, created: false };
+      const today = await businessDate(c);
+      const year = today.slice(0, 4);
+      const { last_number: n } = await first(c,
+        `INSERT INTO receipt_counters (series, last_number) VALUES ($1, 1)
+           ON CONFLICT (series) DO UPDATE SET last_number = receipt_counters.last_number + 1 RETURNING last_number`, [`R${year}`]);
+      const number = `SCV-${year}-${String(n).padStart(5, '0')}`;
+      const place = sale.tax_location_id ? await first(c, 'SELECT name FROM tax_locations WHERE id = $1', [sale.tax_location_id]) : null;
+      const before = await rows(c, 'SELECT receipt_number, snapshot FROM receipts WHERE sale_id = $1 ORDER BY id', [saleId]);
+      const earlier = before.length ? {
+        number: before[before.length - 1].receipt_number,
+        paid: before[before.length - 1].snapshot.money.paid,
+        ids: new Set(before.flatMap((r) => r.snapshot.payments.map((p) => p.id))),
+      } : null;
+      const snapshot = snapshotOf(sale, kind, { number, issuedAt: today, location: place ? place.name : null, emails, earlier });
+      const { id } = await first(c,
+        'INSERT INTO receipts (sale_id, receipt_number, kind, snapshot, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+        [saleId, number, kind, JSON.stringify(snapshot), actor.username]);
+      await audit(c, 'RECEIPT_ISSUED', saleId, id, actor, { number, kind, fingerprint });
+      return { id, created: true };
+    });
+    try { await pdfOf(made.id); } catch (error) { console.error(`Receipt ${made.id}: PDF not made yet:`, error.message); }
+    return { created: made.created, receipt: await get(made.id) };
+  }
+
+  // Called once a sale has been completed, which is already saved by then: nothing that goes wrong here can undo it, and
+  // the receipt can still be issued from the sale. A past sale entered afterwards gets one only when asked for.
+  async function issueOnCompletion(saleId, actor) {
+    try {
+      const sale = await first(pool, 'SELECT status, channel FROM sales WHERE id = $1', [saleId]);
+      if (sale && sale.status === 'COMPLETED' && sale.channel !== 'HISTORICAL') await issue(saleId, actor);
+    } catch (error) {
+      console.error(`Sale ${saleId}: completed, but no receipt yet:`, error.message);
+    }
+  }
+
+  // Each send attempt with its latest state. SENDING with nothing after it means the result was never written.
+  async function deliveries(receiptId) {
+    const all = await rows(pool,
+      `SELECT DISTINCT ON (details->>'request_id') details->>'to' AS "to", details->>'status' AS status, created_at AS at, created_by AS by,
+              COALESCE((details->>'override')::boolean, false) AS override
+         FROM sales_audit WHERE entity = 'receipt' AND entity_id = $1 AND action = 'RECEIPT_EMAIL'
+        ORDER BY details->>'request_id', id DESC`, [String(receiptId)]);
+    return all.sort((a, b) => b.at - a.at);
+  }
+
+  async function get(id) {
+    const r = await found(id);
+    const sale = await first(pool, 'SELECT status FROM sales WHERE id = $1', [r.sale_id]);
+    return {
+      id: r.id, sale_id: r.sale_id, number: r.receipt_number, kind: r.kind, issued_at: r.created_at, sale_status: sale.status,
+      snapshot: r.snapshot, deliveries: await deliveries(r.id), unprintable: unprintableOf(r.snapshot),
+    };
+  }
+
+  async function list(saleId) {
+    await view(pool, saleId); // 404 for an unknown sale
+    const all = await rows(pool, `SELECT ${HEAD} FROM receipts WHERE sale_id = $1 ORDER BY id DESC`, [saleId]);
+    return {
+      receipts: await Promise.all(all.map(async (r) => ({
+        id: r.id, number: r.receipt_number, kind: r.kind, issued_at: r.created_at,
+        paid: r.snapshot.money.paid, balance: r.snapshot.money.balance,
+        received: r.snapshot.money.earlier ? r.snapshot.money.received : null, deliveries: await deliveries(r.id),
+      }))),
+    };
+  }
+
+  // The two safeguards (a minute between sends to one address, ten sends per receipt) can be passed only by the owner,
+  // giving a reason, which is recorded with the attempt.
+  async function email(id, { requestId, to, overrideReason }, actor) {
+    if (overrideReason && !isOwner(actor)) refuse(403, 'OWNER_ONLY', 'Only the owner can send it again past the limit.');
+    const override = overrideReason ? { override: true, reason: overrideReason } : {};
+    const r = await found(id);
+    const file = await pdfOf(id);
+    // The attempt is written before anything is sent, under the sale lock, so the same tap cannot send twice.
+    const started = await transaction(async (c) => {
+      await lockSale(c, r.sale_id);
+      const before = await first(c,
+        `SELECT details FROM sales_audit WHERE entity = 'receipt' AND entity_id = $1 AND action = 'RECEIPT_EMAIL' AND details->>'request_id' = $2
+          ORDER BY id DESC LIMIT 1`, [String(id), requestId]);
+      if (before) {
+        if (before.details.to !== to) refuse(409, 'IDEMPOTENCY_CONFLICT', 'That request id was already used for another address.');
+        return { repeated: before.details };
+      }
+      const sale = await first(c, 'SELECT status FROM sales WHERE id = $1', [r.sale_id]);
+      if (sale.status === 'CANCELLED') refuse(409, 'SALE_CANCELLED', 'This sale was cancelled, so its receipt is not e-mailed.');
+      // Per request, its latest state; a failed attempt does not count as just sent.
+      const { recent, total } = await first(c,
+        `SELECT count(*) FILTER (WHERE at > now() - make_interval(secs => $3) AND lower(address) = lower($2) AND status <> 'FAILED')::int AS recent,
+                count(*)::int AS total
+           FROM (SELECT DISTINCT ON (details->>'request_id') details->>'to' AS address, details->>'status' AS status, created_at AS at
+                   FROM sales_audit WHERE entity = 'receipt' AND entity_id = $1 AND action = 'RECEIPT_EMAIL'
+                  ORDER BY details->>'request_id', id DESC) latest`,
+        [String(id), to, REPEAT_WINDOW_SECONDS]);
+      if (!overrideReason) {
+        if (recent) refuse(409, 'RECENTLY_SENT', 'This receipt went to that address less than a minute ago. Wait a minute before sending it again.');
+        if (total >= MAX_SENDS) refuse(429, 'SEND_LIMIT', `This receipt has been e-mailed ${MAX_SENDS} times, the most allowed. Download it and send it yourself.`);
+      }
+      await audit(c, 'RECEIPT_EMAIL', r.sale_id, id, actor, { request_id: requestId, to, status: 'SENDING', ...override });
+      return {};
+    });
+    if (started.repeated) return { delivery: { to, status: started.repeated.status }, receipt: await get(id) };
+
+    let status = 'FAILED';
+    let problem = null;
+    let timer;
+    try {
+      const answer = await Promise.race([
+        sendEmail(message(r.snapshot, to, file.pdf), { idempotencyKey: `receipt-${id}-${requestId}` }),
+        new Promise((resolve) => { timer = setTimeout(() => resolve({ error: { name: 'application_error', message: 'timed out' } }), SEND_TIMEOUT_MS); }),
+      ]);
+      // "application_error" is the e-mail library's word for no usable answer: the message may have gone.
+      // Accepted by the e-mail service is all that is known: not that it reached anyone.
+      if (!answer.error) status = 'ACCEPTED';
+      else { status = answer.error.name === 'application_error' ? 'UNKNOWN' : 'FAILED'; problem = answer.error.message; }
+    } catch (error) {
+      problem = error.message;
+    } finally { clearTimeout(timer); }
+    if (problem) console.warn(`Receipt ${id}: e-mail ${status}:`, String(problem).slice(0, 200));
+    await audit(pool, 'RECEIPT_EMAIL', r.sale_id, id, actor, { request_id: requestId, to, status, ...override });
+    return { delivery: { to, status }, receipt: await get(id) };
+  }
+
+  return { issue, issueOnCompletion, get, list, pdf: pdfOf, email };
+}
+
+module.exports = { createReceiptRepository, emailAddress, snapshotOf, receiptKind };

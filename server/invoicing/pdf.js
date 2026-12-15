@@ -4,7 +4,7 @@
 // pdfFonts.js). Any other character cannot be printed: issuing is blocked while an invoice contains one, and this writer
 // refuses to produce a final document with it. Nothing is ever silently replaced.
 // The output depends only on the data passed in, so the same snapshot always produces the same bytes.
-const { byteOf, scriptOf, runsOf, shape, utf16, createEmbeddedFonts } = require('./pdfFonts');
+const { byteOf, scriptOf, runsOf, shape, utf16, createEmbeddedFonts, forReceipt } = require('./pdfFonts');
 
 // The distinct characters of `strings` that the PDF cannot print.
 function unprintable(strings) {
@@ -46,7 +46,8 @@ const builtinWidth = (s, size, bold) => {
   let w = 0;
   for (const ch of encode(s)) {
     const c = ch.charCodeAt(0);
-    w += c >= 32 && c <= 126 ? table[c - 32] : 667;
+    if (c >= 32 && c <= 126) w += table[c - 32];
+    else w += forReceipt() && c === 0x97 ? 1000 : forReceipt() && c === 0xB7 ? 278 : 667;
   }
   return (w * size) / 1000;
 };
@@ -90,11 +91,13 @@ const num = (n) => (Math.round(n * 100) / 100).toString();
 const literal = (s) => `(${encode(s).replace(/[\\()]/g, '\\$&')})`;
 const textString = (s) => (isBuiltin(s) ? literal(s) : `<FEFF${utf16(s)}>`);
 
-function createDocument({ watermark }) {
+// sheet: the paper, in points. The invoice is A4; the receipt asks for US Letter.
+function createDocument({ watermark, sheet = PAGE }) {
   const pages = [];
   let ops = null;
   const missing = new Set(); // every character, in any text drawn, that the fonts cannot print
   const fonts = createEmbeddedFonts();
+  const images = []; // JPEG pictures, each embedded once
   // One line of text that needs an embedded font: shaped glyphs placed one by one, marked with the text they stand for.
   const mixedText = (t, left, y, size, bold, gray) => {
     let x = left;
@@ -125,7 +128,7 @@ function createDocument({ watermark }) {
     newPage() {
       ops = [];
       pages.push(ops);
-      doc.y = PAGE.h - PAGE.margin;
+      doc.y = sheet.h - sheet.margin;
       if (watermark) {
         ops.push(`q 0.82 g BT /F2 44 Tf 0.7071 0.7071 -0.7071 0.7071 120 230 Tm ${literal(watermark)} Tj ET Q`);
       }
@@ -138,6 +141,15 @@ function createDocument({ watermark }) {
       const t = printable(s);
       if (!isBuiltin(t)) mixedText(t, left, y, size, bold, gray);
       else ops.push(`BT ${num(gray)} g /${bold ? 'F2' : 'F1'} ${size} Tf ${num(left)} ${num(y)} Td ${literal(t)} Tj ET`);
+    },
+    // picture: { data: JPEG bytes, width, height in pixels }, drawn w by h points with its lower left corner at x, y.
+    image(picture, x, y, w, h) {
+      let i = images.indexOf(picture);
+      if (i < 0) i = images.push(picture) - 1;
+      ops.push(`q ${num(w)} 0 0 ${num(h)} ${num(x)} ${num(y)} cm /Im${i + 1} Do Q`);
+    },
+    fill(x, y, w, h, rgb) {
+      ops.push(`q ${rgb.map(num).join(' ')} rg ${num(x)} ${num(y)} ${num(w)} ${num(h)} re f Q`);
     },
     rule(x1, y, x2, weight = 0.5) {
       ops.push(`${num(weight)} w 0.4 G ${num(x1)} ${num(y)} m ${num(x2)} ${num(y)} l S`);
@@ -158,12 +170,17 @@ function createDocument({ watermark }) {
         `<< /Title ${textString(printable(title))} /Producer (Chitrakala Arts) >>`,
       ];
       const embedded = fonts.build(objects);
+      const pictures = images.map((p, i) => {
+        objects.push(`<< /Type /XObject /Subtype /Image /Width ${p.width} /Height ${p.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.data.length} >>\nstream\n${p.data.toString('latin1')}\nendstream`);
+        return `/Im${i + 1} ${objects.length} 0 R`;
+      });
+      const xobjects = pictures.length ? ` /XObject << ${pictures.join(' ')} >>` : '';
       const kids = [];
       for (const page of pages) {
         const stream = page.join('\n');
         const contentId = objects.length + 2;
         kids.push(`${objects.length + 1} 0 R`);
-        objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.w} ${PAGE.h}] /Resources << /Font << ${['/F1 3 0 R /F2 4 0 R', ...embedded].join(' ')} >> >> /Contents ${contentId} 0 R >>`);
+        objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${sheet.w} ${sheet.h}] /Resources << /Font << ${['/F1 3 0 R /F2 4 0 R', ...embedded].join(' ')} >>${xobjects} >> /Contents ${contentId} 0 R >>`);
         objects.push(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`);
       }
       objects[1] = `<< /Type /Pages /Count ${pages.length} /Kids [${kids.join(' ')}] >>`;
@@ -440,4 +457,4 @@ function renderInvoicePdf(model, { draft = false } = {}) {
   return doc.build(`Commercial Invoice ${model.invoice_number || 'draft'}`);
 }
 
-module.exports = { renderInvoicePdf, unprintable, codePoint, UnprintableTextError, wrap, widthOf };
+module.exports = { renderInvoicePdf, createDocument, unprintable, codePoint, UnprintableTextError, wrap, widthOf };

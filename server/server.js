@@ -2759,7 +2759,8 @@ app.delete('/api/admin/shipments/:id/items/:item_id', authenticateToken, async (
 registerInvoicingRoutes(app, { authenticateToken, pool, multer });
 
 // ARCH-POS-01: sales (owner or staff; answers 503 until its migration is applied).
-registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db });
+registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db,
+  sendEmail: (message, options) => getResend().emails.send(message, options) });
 
 // 404 handler
 app.use((req, res) => {

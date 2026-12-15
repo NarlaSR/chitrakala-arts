@@ -408,6 +408,11 @@ export const salesAPI = {
   duplicates: () => got(api.get('/admin/payments/duplicates')),
   approveDuplicate: (id, body) => got(api.post(`/admin/payments/duplicates/${id}/approve`, body)),
   rejectDuplicate: (id, body) => got(api.post(`/admin/payments/duplicates/${id}/reject`, body)),
+  receipts: (saleId) => got(api.get(`/sales/${saleId}/receipts`)),
+  issueReceipt: (saleId) => got(api.post(`/sales/${saleId}/receipts`, {})),
+  receipt: (id) => got(api.get(`/receipts/${id}`)),
+  receiptPdf: (id) => got(api.get(`/receipts/${id}/pdf`, { responseType: 'blob' })),
+  emailReceipt: (id, body) => got(api.post(`/receipts/${id}/email`, body)),
   feeRates: () => got(api.get('/admin/payments/fee-rates')),
   addFeeRate: (body) => got(api.post('/admin/payments/fee-rates', body)),
 };

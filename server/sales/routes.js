@@ -9,15 +9,17 @@ const { createSalesProbe } = require('./schema');
 const { createTaxRepository, locationInput, rateInput } = require('./tax');
 const { createPaymentRepository } = require('./payments');
 const { createFeeRates, feeRateInput } = require('./fees');
+const { createReceiptRepository, emailAddress } = require('./receipts');
 
 const { InvError } = V;
 const STATUSES = ['DRAFT', 'OPEN', 'COMPLETED', 'CANCELLED', 'REFUNDED'];
 
-function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db }) {
+function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db, sendEmail }) {
   const repo = createRepository(pool, db);
   const tax = createTaxRepository(pool, repo);
   const pay = createPaymentRepository(repo.core);
   const feeRates = createFeeRates(repo.core);
+  const receipts = createReceiptRepository(repo.core, { sendEmail, contact: () => db.getContact() });
   const available = createSalesProbe(pool);
 
   const handle = (work) => async (req, res) => {
@@ -76,8 +78,13 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
     send(res, actor, await repo.hold(saleId(req), { version: version(body), taxLocationId: input.locationId(body) }, actor))));
   app.post('/api/sales/:id/cancel', authenticateAccount, handle(async (req, res, { actor, body }) =>
     send(res, actor, await repo.cancel(saleId(req), V.text(body.reason, 'Reason', 1000, { required: true }), actor))));
-  app.post('/api/sales/:id/complete', authenticateAccount, handle(async (req, res, { actor, body }) =>
-    send(res, actor, await repo.complete(saleId(req), completion(body), actor))));
+  // The receipt is issued after the completion is saved, so it can never take the sale back. Asked twice, a completion
+  // finds the sale completed and the receipt already there.
+  app.post('/api/sales/:id/complete', authenticateAccount, handle(async (req, res, { actor, body }) => {
+    const sale = await repo.complete(saleId(req), completion(body), actor);
+    await receipts.issueOnCompletion(saleId(req), actor);
+    return send(res, actor, sale);
+  }));
   app.post('/api/sales/historical', authenticateToken, handle(async (req, res, { actor, body }) =>
     answer(res, actor, await repo.createHistorical(input.historicalSale(body), actor))));
   app.get('/api/admin/tax/reconciliation', authenticateToken, handle(async (req, res) => res.json({ sales: await repo.reconciliation() })));
@@ -113,6 +120,26 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   app.get('/api/admin/payments/fee-rates', authenticateToken, handle(async (req, res) => res.json({ rates: await feeRates.list() })));
   app.post('/api/admin/payments/fee-rates', authenticateToken, handle(async (req, res, { actor, body }) =>
     res.status(201).json(await feeRates.add(feeRateInput(body), actor))));
+
+  // Receipts (owner or staff). Nothing in a receipt, or in these answers, carries a cost or a fee.
+  const receiptId = (req) => V.id(req.params.id, 'receipt id');
+  app.post('/api/sales/:id/receipts', authenticateAccount, handle(async (req, res, { actor }) => {
+    const made = await receipts.issue(saleId(req), actor);
+    return res.status(made.created ? 201 : 200).json(made.receipt);
+  }));
+  app.get('/api/sales/:id/receipts', authenticateAccount, handle(async (req, res) => res.json(await receipts.list(saleId(req)))));
+  app.get('/api/receipts/:id', authenticateAccount, handle(async (req, res) => res.json(await receipts.get(receiptId(req)))));
+  app.get('/api/receipts/:id/pdf', authenticateAccount, handle(async (req, res) => {
+    const file = await receipts.pdf(receiptId(req));
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${file.number}.pdf"`, 'Cache-Control': 'no-store' });
+    return res.send(file.pdf);
+  }));
+  app.post('/api/receipts/:id/email', authenticateAccount, handle(async (req, res, { actor, body }) => {
+    const overrideReason = V.text(body.override_reason, 'Reason', 500) || null;
+    if (overrideReason && overrideReason.length < 5) throw V.invalid('Say why it is being sent again.', 'override_reason');
+    res.json(await receipts.email(receiptId(req),
+      { requestId: input.clientRequestId(body.client_request_id), to: emailAddress(body.to), overrideReason }, actor));
+  }));
 
   app.get('/api/tax-locations', authenticateAccount, handle(async (req, res) => res.json({ locations: await tax.offered() })));
   app.get('/api/admin/tax/locations', authenticateToken, handle(async (req, res) => res.json({ locations: await tax.list() })));
