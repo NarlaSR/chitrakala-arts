@@ -434,6 +434,9 @@ describe('POS-8 screens', () => {
       await goto(page, ORDERS);
       await page.locator('tr', { hasText: 'Synthetic Hana' }).first().getByRole('button', { name: 'View' }).click();
       await page.getByRole('link', { name: 'Sell the kept piece' }).waitFor();
+      await page.getByText(`Sold: PI #${gull.id}`).waitFor();
+      await page.getByText(`Reserved: PI #${egret.id}`).waitFor();
+      assert.equal(await page.getByText(`Reserved: PI #${gull.id}`).count(), 0, 'a sold piece is not shown as reserved');
       await picture(page, 'desktop-14-order-requests-part-sold', { wide: true });
       await goto(page, `${POS}/requests`);
       await page.getByText('a piece is kept reserved', { exact: false }).first().waitFor();

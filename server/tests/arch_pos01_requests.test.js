@@ -598,6 +598,19 @@ describe('POS-8: a website request becomes a sale', () => {
     is(await seller('POST', `/api/sales/requests/${request.id}`, body([give(request.items[0], { units: [await mkUnit(art)] }), give(request.items[1], { reserved: true })])), 409, 'REQUEST_CHANGED');
     is(await owner('POST', `/api/sales/requests/${request.id}`, { ...body([give(request.items[1], { reserved: true })]), historical: { sale_date: '2026-03-10', already_reported: false, state_tax: '0', local_tax: '0', payments: [{ method: 'CASH', amount: '100.00' }] } }), 409, 'ALREADY_CONVERTED');
     is(await owner('PATCH', `/api/admin/order-requests/${request.id}/status`, { status: 'FULFILLED' }), 409);
+    // Only the kept piece of this request can be sold: not other stock, not the piece already sold, not another request's piece.
+    const other = await mkUnit(art);
+    is(await seller('POST', `/api/sales/requests/${request.id}`, body([give(request.items[1], { units: [other] })])), 400, 'KEPT_PIECES_ONLY');
+    is(await seller('POST', `/api/sales/requests/${request.id}`, body([give(request.items[0], { reserved: true })])), 409, 'REQUEST_CHANGED');
+    const stranger = await mkRequest([{ artwork: art }]);
+    const strangerUnit = await mkUnit(art); await reserve(stranger, stranger.items[0], strangerUnit);
+    is(await seller('POST', `/api/sales/requests/${request.id}`, body([give(stranger.items[0], { reserved: true })])), 409, 'REQUEST_CHANGED');
+    is(await seller('POST', `/api/sales/requests/${request.id}`, body([{ ...give(request.items[1], { reserved: true }), unit_ids: [strangerUnit] }])), 400, 'KEPT_PIECES_ONLY');
+    assert.deepEqual([await count('sales', 'order_request_id = $1', [request.id]), ...await statuses(sold, other, strangerUnit)], [1, 'SOLD', 'AVAILABLE', 'RESERVED']);
+    // The older screen reports the real status of each linked piece.
+    const shown = is(await owner('GET', `/api/admin/order-requests/${request.id}`), 200).items.map((i) => [i.physical_inventory_id, i.physical_inventory_status]);
+    assert.deepEqual(shown, [[sold, 'SOLD'], [kept, 'RESERVED']]);
+
     // The follow-on sale: one line, the kept piece, at its quoted price; the reservation passes to it without a new hold.
     const asked = body([give(request.items[1], { reserved: true })]);
     const second = is(await seller('POST', `/api/sales/requests/${request.id}`, asked), 201);

@@ -239,6 +239,11 @@ function createRequestRepository(repo, db) {
         const kept = earlier ? await keptItems(c, requestId, everything) : [];
         if (earlier && !kept.length) refuse(409, 'ALREADY_CONVERTED', `This request is already on sale #${earlier.id}.`, { sale_id: earlier.id });
         const items = earlier ? kept : everything;
+        // A follow-on sells only the pieces kept for this customer: no other stock, no made-to-order work.
+        const sameItems = items.length === input.items.length && items.every((i) => input.items.some((x) => x.item_id === i.id));
+        if (earlier && sameItems && input.items.some((x) => (x.unit_ids && x.unit_ids.length) || x.made_to_order > 0)) {
+          refuse(400, 'KEPT_PIECES_ONLY', 'This sale can sell only the pieces kept reserved for the customer.');
+        }
         const chosen = await linesFrom(c, items, input, actor);
         const { lines } = chosen;
         const { id } = await first(c, "INSERT INTO sales (client_request_id, channel, order_request_id, created_by) VALUES ($1, 'WEBSITE', $2, $3) RETURNING id",

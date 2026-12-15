@@ -1205,7 +1205,8 @@ async function getOrderRequestById(id) {
   if (!orderRequest) return null;
 
   const itemsResult = await pool.query(
-    'SELECT * FROM order_request_items WHERE order_request_id = $1 ORDER BY id ASC',
+    // The actual inventory status of the linked piece is shown, so a piece an earlier sale sold is not shown as reserved.
+    'SELECT i.*, u.status AS physical_inventory_status FROM order_request_items i LEFT JOIN physical_inventory u ON u.id = i.physical_inventory_id WHERE i.order_request_id = $1 ORDER BY i.id ASC',
     [id]
   );
   orderRequest.items = itemsResult.rows;

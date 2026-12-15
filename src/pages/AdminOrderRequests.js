@@ -555,7 +555,8 @@ const AdminOrderRequests = () => {
                                     {(detail.items || []).map(item => {
                                       const isReserved = item.physical_inventory_id != null;
                                       const isConfirmed = detail.status === 'CONFIRMED';
-                                      const isFulfilled = detail.status === 'FULFILLED';
+                                      // The piece's real status: one an earlier sale sold stays linked to its item but is Sold, not Reserved.
+                                      const isFulfilled = detail.status === 'FULFILLED' || item.physical_inventory_status === 'SOLD';
                                       const isTerminal = isFulfilled || detail.status === 'CANCELLED';
                                       const pickerKey = `${detail.id}:${item.id}`;
                                       const isPickerOpenForThis =
