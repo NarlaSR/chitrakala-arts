@@ -102,7 +102,7 @@ describe('POS-7 screens', () => {
     const state = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.chitrakala-gate3a-e2e', 'state.json'), 'utf8'));
     await pool.query("INSERT INTO users (id, username, password, role) VALUES ($1, $2, 'not-used-here', 'staff')", [STAFF.id, STAFF.username]);
     staffToken = jwt.sign({ id: STAFF.id, username: STAFF.username, role: 'staff' }, state.jwt, { expiresIn: '1h' });
-    const place = await post('/api/admin/tax/locations', { name: PLACE, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false });
+    const place = await post('/api/admin/tax/locations', { name: PLACE, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Invented: rule checked for the test' });
     await post(`/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing' });
     placeId = place.id;
     mail = http.createServer((req, res) => {

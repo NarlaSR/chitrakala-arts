@@ -4,8 +4,10 @@
 --
 -- ADDITIVE and BACKWARD COMPATIBLE:
 --   * only NEW tables, indexes, functions and triggers; no existing column, constraint or row is changed;
---   * one new trigger on physical_inventory. It acts only on a unit that is on an active sale line, so nothing changes
---     until a sale exists;
+--   * two new triggers on existing tables. One on physical_inventory acts only on a unit that is on an active sale line.
+--     One on order_requests acts only on a status change of a request that is on a sale, or (POS-8) on fulfilling a
+--     request that is not positively non-US after the owner has activated POS (table pos_activation, empty until then).
+--     Nothing changes until a sale exists or the owner activates POS;
 --   * the application works before and after this file (server/sales/schema.js detects the tables);
 --   * idempotent: re-running it is a no-op.
 --
@@ -52,6 +54,9 @@ CREATE TABLE IF NOT EXISTS tax_locations (
   state             VARCHAR(2) NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
   county_code       VARCHAR(10),
   delivery_taxable  BOOLEAN NOT NULL,
+  -- Approved policy: delivery is taxed with taxable artwork. A location that does not tax it is an exception, and the
+  -- owner's note says what was verified (required by the application; not enforced here so that older rows remain valid).
+  delivery_exception_note TEXT,
   active            BOOLEAN NOT NULL DEFAULT true,
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by        VARCHAR(100) NOT NULL
@@ -126,8 +131,9 @@ CREATE TABLE IF NOT EXISTS sales (
   CONSTRAINT ck_sales_completed CHECK (status NOT IN ('COMPLETED', 'REFUNDED') OR (sale_date IS NOT NULL AND completed_at IS NOT NULL AND completed_by IS NOT NULL)),
   CONSTRAINT ck_sales_cancelled CHECK (status <> 'CANCELLED' OR (cancelled_at IS NOT NULL AND cancelled_by IS NOT NULL AND btrim(coalesce(cancel_reason, '')) <> ''))
 );
--- One live sale per website request.
-CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_order_request ON sales(order_request_id) WHERE status <> 'CANCELLED';
+-- One live (draft or held) sale per website request. A later sale for the same request is possible only while the request
+-- still holds a reserved piece the earlier, completed sale left for the customer (guard in pos01_guard_sale below).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_order_request ON sales(order_request_id) WHERE status IN ('DRAFT', 'OPEN');
 CREATE INDEX IF NOT EXISTS idx_sales_status ON sales(status);
 CREATE INDEX IF NOT EXISTS idx_sales_sale_date ON sales(sale_date);
 
@@ -356,6 +362,15 @@ CREATE TABLE IF NOT EXISTS sales_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_sales_audit_sale ON sales_audit(sale_id);
 
+-- POS-8. The owner's explicit decision that sales are recorded here. One row at most, never changed or removed. Until it
+-- exists nothing about the older order screens changes; from then on a US request is fulfilled only through a sale.
+CREATE TABLE IF NOT EXISTS pos_activation (
+  id            SMALLINT PRIMARY KEY CHECK (id = 1),
+  activated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  activated_by  VARCHAR(100) NOT NULL,
+  note          TEXT NOT NULL CHECK (length(btrim(note)) >= 10)
+);
+
 -- ============================================================
 -- Guards
 -- ============================================================
@@ -377,6 +392,7 @@ CREATE OR REPLACE TRIGGER trg_pos01_keep_finance_entries BEFORE DELETE OR TRUNCA
 CREATE OR REPLACE TRIGGER trg_pos01_keep_sales_audit BEFORE UPDATE OR DELETE OR TRUNCATE ON sales_audit FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_payment_fee_rates BEFORE UPDATE OR DELETE OR TRUNCATE ON payment_fee_rates FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_payment_approvals BEFORE DELETE OR TRUNCATE ON payment_approvals FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_pos_activation BEFORE UPDATE OR DELETE OR TRUNCATE ON pos_activation FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 
 -- A request is decided once, and what was asked never changes.
 CREATE OR REPLACE FUNCTION pos01_guard_payment_approval() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -447,6 +463,13 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.status NOT IN ('DRAFT', 'OPEN') THEN
       RAISE EXCEPTION 'POS01: a sale starts as a draft or open' USING ERRCODE = '23514';
+    END IF;
+    -- A request already on a sale (not cancelled) takes another only for a piece the earlier sale left reserved for the customer.
+    IF NEW.order_request_id IS NOT NULL
+       AND EXISTS (SELECT 1 FROM sales s WHERE s.order_request_id = NEW.order_request_id AND s.status <> 'CANCELLED')
+       AND NOT EXISTS (SELECT 1 FROM order_request_items i JOIN physical_inventory u ON u.id = i.physical_inventory_id
+                        WHERE i.order_request_id = NEW.order_request_id AND u.status = 'RESERVED') THEN
+      RAISE EXCEPTION 'POS01: order request % is already on a sale', NEW.order_request_id USING ERRCODE = '23514';
     END IF;
     IF NEW.status = 'OPEN' AND NEW.channel <> 'HISTORICAL' THEN
       PERFORM pos01_check_tax_basis(NEW);
@@ -731,6 +754,41 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER trg_pos01_guard_bank_transaction BEFORE UPDATE ON bank_transactions FOR EACH ROW EXECUTE FUNCTION pos01_guard_bank_transaction();
+
+-- POS-8. Does a request need its sale recorded once POS is active? Yes unless every item was quoted for a country on this
+-- list: real countries other than the US and its territories (Puerto Rico, Guam, the Virgin Islands and so on count as the
+-- US). A blank, malformed, lower-case or unlisted code, or no quote at all, counts as the US, so nothing is let through for
+-- lack of data. to_jsonb(i) keeps this working on a database whose order items have no quote columns.
+CREATE OR REPLACE FUNCTION pos01_request_is_us(request_id INTEGER) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT NOT EXISTS (SELECT 1 FROM order_request_items i WHERE i.order_request_id = request_id)
+      OR EXISTS (SELECT 1 FROM order_request_items i WHERE i.order_request_id = request_id
+                   AND coalesce(to_jsonb(i)->>'quote_country_code', '') <> ALL (ARRAY['AD', 'AE', 'AF', 'AG', 'AI', 'AL', 'AM', 'AO', 'AQ', 'AR', 'AT', 'AU', 'AW', 'AX', 'AZ', 'BA', 'BB', 'BD', 'BE', 'BF', 'BG', 'BH', 'BI', 'BJ', 'BL', 'BM', 'BN', 'BO', 'BQ', 'BR', 'BS', 'BT', 'BV', 'BW', 'BY', 'BZ', 'CA', 'CC', 'CD', 'CF', 'CG', 'CH', 'CI', 'CK', 'CL', 'CM', 'CN', 'CO', 'CR', 'CU', 'CV', 'CW', 'CX', 'CY', 'CZ', 'DE', 'DJ', 'DK', 'DM', 'DO', 'DZ', 'EC', 'EE', 'EG', 'EH', 'ER', 'ES', 'ET', 'FI', 'FJ', 'FK', 'FM', 'FO', 'FR', 'GA', 'GB', 'GD', 'GE', 'GF', 'GG', 'GH', 'GI', 'GL', 'GM', 'GN', 'GP', 'GQ', 'GR', 'GS', 'GT', 'GW', 'GY', 'HK', 'HM', 'HN', 'HR', 'HT', 'HU', 'ID', 'IE', 'IL', 'IM', 'IN', 'IO', 'IQ', 'IR', 'IS', 'IT', 'JE', 'JM', 'JO', 'JP', 'KE', 'KG', 'KH', 'KI', 'KM', 'KN', 'KP', 'KR', 'KW', 'KY', 'KZ', 'LA', 'LB', 'LC', 'LI', 'LK', 'LR', 'LS', 'LT', 'LU', 'LV', 'LY', 'MA', 'MC', 'MD', 'ME', 'MF', 'MG', 'MH', 'MK', 'ML', 'MM', 'MN', 'MO', 'MQ', 'MR', 'MS', 'MT', 'MU', 'MV', 'MW', 'MX', 'MY', 'MZ', 'NA', 'NC', 'NE', 'NF', 'NG', 'NI', 'NL', 'NO', 'NP', 'NR', 'NU', 'NZ', 'OM', 'PA', 'PE', 'PF', 'PG', 'PH', 'PK', 'PL', 'PM', 'PN', 'PS', 'PT', 'PW', 'PY', 'QA', 'RE', 'RO', 'RS', 'RU', 'RW', 'SA', 'SB', 'SC', 'SD', 'SE', 'SG', 'SH', 'SI', 'SJ', 'SK', 'SL', 'SM', 'SN', 'SO', 'SR', 'SS', 'ST', 'SV', 'SX', 'SY', 'SZ', 'TC', 'TD', 'TF', 'TG', 'TH', 'TJ', 'TK', 'TL', 'TM', 'TN', 'TO', 'TR', 'TT', 'TV', 'TW', 'TZ', 'UA', 'UG', 'UY', 'UZ', 'VA', 'VC', 'VE', 'VG', 'VN', 'VU', 'WF', 'WS', 'YE', 'YT', 'ZA', 'ZM', 'ZW']::text[]))
+$$;
+
+-- POS-8. A website request on a sale changes only through the sale. Once the owner has activated POS, a request is not
+-- marked fulfilled without a sale unless every item was quoted for a country other than the US (those are not recorded
+-- here); a request with no quote country is treated as US. The older order actions do not set the mark, so this guards them.
+-- to_jsonb(i) keeps this working on a database whose order items have no quote columns.
+CREATE OR REPLACE FUNCTION pos01_guard_order_request() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_setting('pos.write', true) IS DISTINCT FROM 'on' THEN
+    IF EXISTS (SELECT 1 FROM sales WHERE order_request_id = OLD.id AND status <> 'CANCELLED') THEN
+      RAISE EXCEPTION 'POS01: order request % is on a sale; change it through the sale', OLD.id USING ERRCODE = '23514';
+    END IF;
+    -- Turning sales recording on takes this lock exclusively until it commits (activation.js): a fulfilment that began just
+    -- before it finishes first, one that begins during it waits and then sees it. Nothing slips between the two.
+    IF NEW.status = 'FULFILLED' THEN
+      PERFORM pg_advisory_xact_lock_shared(hashtext('pos01_activation'));
+    END IF;
+    IF NEW.status = 'FULFILLED' AND EXISTS (SELECT 1 FROM pos_activation) AND pos01_request_is_us(OLD.id) THEN
+      RAISE EXCEPTION 'POS01: record a sale to fulfil order request %', OLD.id USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_order_request BEFORE UPDATE OF status ON order_requests FOR EACH ROW
+  WHEN (OLD.status IS DISTINCT FROM NEW.status)
+  EXECUTE FUNCTION pos01_guard_order_request();
 
 -- Inventory guard. It holds even if the application is rolled back to a build that knows nothing about sales.
 CREATE OR REPLACE FUNCTION pos01_guard_unit() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -71,11 +71,42 @@ function Changed({ sale, busy, act, run, setError }) {
   );
 }
 
+// The owner's decision that sales are recorded here. Permanent: from then on a US website request is fulfilled only through a sale.
+function Activation({ state, busy, act }) {
+  const [note, setNote] = useState('');
+  const [sure, setSure] = useState(false);
+  if (!state) return null;
+  if (state.active) {
+    return (
+      <section className="pos-card" aria-label="Sales recording">
+        <h2>Sales recording is on</h2>
+        <p>Turned on by {state.activated_by}, {when(state.activated_at)}: “{state.note}”.</p>
+        <p className="pos-muted">US website requests are fulfilled only by recording their sale. Requests quoted for another country keep the older way. This cannot be switched off.</p>
+      </section>
+    );
+  }
+  return (
+    <section className="pos-card" aria-label="Sales recording">
+      <h2>Sales recording is not on yet</h2>
+      <p>Until you turn it on, website requests are fulfilled the older way, without a sale. Turn it on when you are ready to write every US sale and payment down here.</p>
+      {!state.tax_ready && <Notice kind="warning">First set up a sales location with a tax rate in force today (Sales Tax on the dashboard).</Notice>}
+      <p className="pos-muted">{state.open_us_requests} confirmed US {state.open_us_requests === 1 ? 'request is' : 'requests are'} still open. Each will need its sale recorded (or a past sale entered) once this is on.</p>
+      <label className="pos-field">What you checked before turning it on
+        <input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="For example: tax rates and payment methods verified" />
+      </label>
+      <label className="pos-check"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I understand this cannot be switched off</label>
+      <button type="button" className="pos-button primary" disabled={busy || !state.tax_ready || !sure || note.trim().length < 10}
+        onClick={() => act(() => salesAPI.activate({ confirm: true, note: note.trim() }), 'Sales recording is on.')}>Turn on sales recording</button>
+    </section>
+  );
+}
+
 export default function PosOwnerPage() {
   const { ready } = useRequireSeller({ ownerOnly: true });
   const [requests, setRequests] = useState(null);
   const [changed, setChanged] = useState(null);
   const [rates, setRates] = useState(null);
+  const [activation, setActivation] = useState(null);
   const [rate, setRate] = useState(noRate);
   const [error, setError] = useState(null);
   const [info, setInfo] = useState(null);
@@ -83,7 +114,8 @@ export default function PosOwnerPage() {
 
   const load = useCallback(async () => {
     try {
-      const [d, u, f] = await Promise.all([salesAPI.duplicates(), salesAPI.unfinished(), salesAPI.feeRates()]);
+      const [d, u, f, a] = await Promise.all([salesAPI.duplicates(), salesAPI.unfinished(), salesAPI.feeRates(), salesAPI.activation()]);
+      setActivation(a);
       setRequests(d.requests);
       setChanged(u.sales.filter((s) => s.tax_rate_changed));
       setRates(f.rates);
@@ -110,6 +142,8 @@ export default function PosOwnerPage() {
     <PosShell title="Owner">
       <Notice>{error}</Notice>
       <Notice kind="success">{info}</Notice>
+
+      <Activation state={activation} busy={busy} act={act} />
 
       <h2>Possible duplicate payments{waiting.length ? ` (${waiting.length})` : ''}</h2>
       {requests && !waiting.length && <p className="pos-muted">Nothing is waiting.</p>}

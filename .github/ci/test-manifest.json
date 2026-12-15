@@ -44,7 +44,9 @@
         "server/tests/arch_pos01_tax.test.js",
         "server/tests/arch_pos01_payments.test.js",
         "server/tests/arch_pos01_screens.test.js",
-        "server/tests/arch_pos01_receipts.test.js"
+        "server/tests/arch_pos01_receipts.test.js",
+        "server/tests/arch_pos01_requests.test.js",
+        "server/tests/arch_pos01_activation_race.test.js"
       ]
     },
     "dbExcluded": {
@@ -67,7 +69,8 @@
       "src/__tests__/archInv11Invoicing.test.js",
       "src/__tests__/archInv11Corrections.test.js",
       "src/__tests__/posAccess.test.js",
-      "src/__tests__/posSalesTax.test.js"
+      "src/__tests__/posSalesTax.test.js",
+      "src/__tests__/posRequestPlan.test.js"
     ]
   },
   "browser": {
@@ -75,7 +78,6 @@
       "reason": "Playwright browser acceptance tests (Phase 3). CI runs them, in this order (read-only files first, order-changing files last, the login-limiter test last), against a disposable environment on the runner: a chitrakala_scratch_e2e database built from repository files, the backend under .github/ci/db-safety-guard.cjs, synthetic fixtures and a production build of the frontend served on loopback. The browser may only reach loopback addresses.",
       "files": [
         "e2e/tests/a0_deployment_smoke.test.js",
-        "e2e/tests/pos05_sales_tax.test.js",
         "e2e/tests/f_customer_pages.test.js",
         "e2e/tests/h_responsive.test.js",
         "e2e/tests/admin_screens.test.js",
@@ -86,9 +88,11 @@
         "e2e/tests/c_orders.test.js",
         "e2e/tests/inv11_invoicing.test.js",
         "e2e/tests/inv11_corrections.test.js",
+        "e2e/tests/pos05_sales_tax.test.js",
         "e2e/tests/pos01_access.test.js",
         "e2e/tests/pos06_sales_screens.test.js",
         "e2e/tests/pos07_receipts.test.js",
+        "e2e/tests/pos08_website_requests.test.js",
         "e2e/tests/z_login_limit.test.js"
       ]
     },

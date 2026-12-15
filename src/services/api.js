@@ -388,6 +388,12 @@ export const taxAPI = {
 const got = async (request) => (await request).data;
 export const salesAPI = {
   catalogue: (q) => got(api.get('/sales/catalogue', { params: q ? { q } : {} })),
+  requests: () => got(api.get('/sales/requests')),
+  request: (id) => got(api.get(`/sales/requests/${id}`)),
+  convertRequest: (id, body) => got(api.post(`/sales/requests/${id}`, body)),
+  closeRequest: (id, body) => got(api.post(`/sales/requests/${id}/close`, body)),
+  activation: () => got(api.get('/sales/activation')),
+  activate: (body) => got(api.post('/sales/activation', body)),
   locations: () => got(api.get('/tax-locations')),
   list: (params) => got(api.get('/sales', { params })),
   unfinished: () => got(api.get('/sales/unfinished')),

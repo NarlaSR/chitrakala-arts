@@ -2266,7 +2266,9 @@ app.get('/api/admin/order-requests', authenticateToken, async (req, res) => {
       });
     }
     const orderRequests = await db.getOrderRequestsAdmin(status || null);
-    res.json(orderRequests);
+    // POS-8: the sale each request is on, so the list shows where it stands.
+    const selling = await db.getOrderSaleStates(orderRequests.map((o) => o.id));
+    res.json(orderRequests.map((o) => ({ ...o, sale: selling.sales.get(o.id) || null })));
   } catch (error) {
     console.error('Error fetching order requests:', error);
     res.status(500).json({ error: 'Failed to fetch order requests' });
@@ -2282,7 +2284,8 @@ app.get('/api/admin/order-requests/:id', authenticateToken, async (req, res) => 
     }
     const orderRequest = await db.getOrderRequestById(id);
     if (!orderRequest) return res.status(404).json({ error: 'Order request not found' });
-    res.json(orderRequest);
+    const selling = await db.getOrderSaleStates([id]);
+    res.json({ ...orderRequest, sale: selling.sales.get(id) || null, sales_required: selling.required.has(id) });
   } catch (error) {
     console.error('Error fetching order request:', error);
     res.status(500).json({ error: 'Failed to fetch order request' });
@@ -2309,6 +2312,16 @@ app.patch('/api/admin/order-requests/:id/status', authenticateToken, async (req,
     if (!orderRequest) return res.status(404).json({ error: 'Order request not found' });
     res.json(orderRequest);
   } catch (error) {
+    if (error.code === 'ORDER_ON_SALE' || error.code === 'SALE_REQUIRED') {
+      return res.status(409).json({ error: error.message, code: error.code, ...(error.saleId ? { sale_id: error.saleId } : {}) });
+    }
+    // The database guard answering where the owner turned sales recording on while this was being fulfilled.
+    if (error.code === '23514' && /POS01: record a sale to fulfil/.test(error.message || '')) {
+      return res.status(409).json({ error: 'Sales recording was just turned on. Record the sale to fulfil this request; nothing was changed.', code: 'SALE_REQUIRED' });
+    }
+    if (error.code === '23514' && /POS01: order request \d+ is on a sale/.test(error.message || '')) {
+      return res.status(409).json({ error: 'This request is on a sale. Open the sale to take payment, complete it or cancel it.', code: 'ORDER_ON_SALE' });
+    }
     if (error.code === 'ORDER_ALREADY_TERMINAL' || error.code === 'FULFILLMENT_SIZE_AMBIGUOUS') {
       return res.status(409).json({ error: error.message, ...(error.code === 'FULFILLMENT_SIZE_AMBIGUOUS' ? { code: error.code } : {}) });
     }
@@ -2345,6 +2358,7 @@ app.post('/api/admin/order-requests/:id/reserve', authenticateToken, async (req,
     await db.reservePhysicalInventoryForOrderItem(orderId, itemId, piId, username);
     res.json({ success: true });
   } catch (error) {
+    if (error.code === 'ORDER_ON_SALE') return res.status(409).json({ error: error.message, code: error.code, sale_id: error.saleId });
     if (error.code === 'ORDER_NOT_FOUND' || error.code === 'ITEM_NOT_FOUND' || error.code === 'PI_NOT_FOUND') {
       return res.status(404).json({ error: error.message });
     }
@@ -2384,6 +2398,7 @@ app.post('/api/admin/order-requests/:id/release', authenticateToken, async (req,
     await db.releasePhysicalInventoryForOrderItem(orderId, itemId, username);
     res.json({ success: true });
   } catch (error) {
+    if (error.code === 'ORDER_ON_SALE') return res.status(409).json({ error: error.message, code: error.code, sale_id: error.saleId });
     if (error.code === 'ORDER_NOT_FOUND' || error.code === 'ITEM_NOT_FOUND' || error.code === 'PI_NOT_FOUND') {
       return res.status(404).json({ error: error.message });
     }

@@ -101,7 +101,7 @@ describe('POS-6: the server behind the sales screens', () => {
     ownerToken = (await api('POST', '/api/auth/login', OWNER, null)).body.token;
     staffToken = (await api('POST', '/api/auth/login', STAFF, null)).body.token;
     assert.ok(ownerToken && staffToken);
-    const place = is(await owner('POST', '/api/admin/tax/locations', { name: 'Synthetic fair', kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false }), 201);
+    const place = is(await owner('POST', '/api/admin/tax/locations', { name: 'Synthetic fair', kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests' }), 201);
     venue = is(await owner('POST', `/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented' }), 201);
     sized = await mkArtwork('Synthetic sized work', { price: null });
     const small = (await one("INSERT INTO artwork_sizes (artwork_id, size_label, price) VALUES ($1, 'Small', 40) RETURNING id", [sized])).id;
@@ -213,7 +213,7 @@ describe('POS-6: the server behind the sales screens', () => {
   });
 
   it('the owner can look at what a new rate would do before applying it', async () => {
-    const place = is(await owner('POST', '/api/admin/tax/locations', { name: 'Synthetic hall', kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false }), 201);
+    const place = is(await owner('POST', '/api/admin/tax/locations', { name: 'Synthetic hall', kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests' }), 201);
     const rate = (state, local, from) => ({ state_rate_percent: state, local_rate_percent: local, effective_from: from, source_note: 'invented' });
     const rated = is(await owner('POST', `/api/admin/tax/locations/${place.id}/rates`, rate('5', '2', '2020-01-01')), 201);
     const sale = is(await owner('POST', '/api/sales', cart([custom('100.00')], { tax_location_id: place.id })), 201);

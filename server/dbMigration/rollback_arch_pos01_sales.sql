@@ -14,7 +14,7 @@ DECLARE
   t     text;
   found boolean;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals'] LOOP
+  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals', 'pos_activation'] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       EXECUTE format('LOCK TABLE %I IN ACCESS EXCLUSIVE MODE', t); -- nothing can be added between this check and the drop
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I)', t) INTO found;
@@ -26,7 +26,9 @@ BEGIN
 END $$;
 
 DROP TRIGGER IF EXISTS trg_pos01_guard_unit ON physical_inventory;
+DROP TRIGGER IF EXISTS trg_pos01_guard_order_request ON order_requests;
 
+DROP TABLE IF EXISTS pos_activation;
 DROP TABLE IF EXISTS sales_audit;
 DROP TABLE IF EXISTS finance_entries;
 DROP TABLE IF EXISTS tax_filings;
@@ -43,6 +45,8 @@ DROP TABLE IF EXISTS tax_rates;
 DROP TABLE IF EXISTS tax_locations;
 
 DROP FUNCTION IF EXISTS pos01_guard_unit();
+DROP FUNCTION IF EXISTS pos01_guard_order_request();
+DROP FUNCTION IF EXISTS pos01_request_is_us(INTEGER);
 DROP FUNCTION IF EXISTS pos01_guard_bank_transaction();
 DROP FUNCTION IF EXISTS pos01_guard_finance_entry();
 DROP FUNCTION IF EXISTS pos01_guard_receipt_counter();

@@ -10,6 +10,8 @@ const { createTaxRepository, locationInput, rateInput } = require('./tax');
 const { createPaymentRepository } = require('./payments');
 const { createFeeRates, feeRateInput } = require('./fees');
 const { createReceiptRepository, emailAddress } = require('./receipts');
+const { createRequestRepository } = require('./requests');
+const { createActivation } = require('./activation');
 
 const { InvError } = V;
 const STATUSES = ['DRAFT', 'OPEN', 'COMPLETED', 'CANCELLED', 'REFUNDED'];
@@ -20,6 +22,8 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   const pay = createPaymentRepository(repo.core);
   const feeRates = createFeeRates(repo.core);
   const receipts = createReceiptRepository(repo.core, { sendEmail, contact: () => db.getContact() });
+  const requests = createRequestRepository(repo, db);
+  const activation = createActivation(repo);
   const available = createSalesProbe(pool);
 
   const handle = (work) => async (req, res) => {
@@ -59,7 +63,7 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   const answer = (res, actor, result) => send(res, actor, result.sale, result.pending ? 202 : result.created ? 201 : 200);
   const completion = (body) => {
     const acceptHeldRate = body.accept_held_tax_rate === true;
-    return { acceptHeldRate, reason: acceptHeldRate ? V.text(body.reason, 'Reason', 1000, { required: true }) : null };
+    return { acceptHeldRate, reason: acceptHeldRate ? V.text(body.reason, 'Reason', 1000, { required: true }) : null, fulfilmentConfirmed: body.fulfilment_confirmed === true };
   };
 
   app.get('/api/sales', authenticateAccount, handle(async (req, res) => res.json({
@@ -70,6 +74,25 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   })));
   app.get('/api/sales/catalogue', authenticateAccount, handle(async (req, res) => res.json(await repo.offerings(V.text(req.query.q, 'Search', 100)))));
   app.get('/api/sales/unfinished', authenticateAccount, handle(async (req, res) => res.json(await pay.unfinished())));
+  // POS-8: the owner's decision to record sales here. Registered before /api/sales/:id.
+  app.get('/api/sales/activation', authenticateAccount, handle(async (req, res) => res.json(await activation.status())));
+  app.post('/api/sales/activation', authenticateToken, handle(async (req, res, { actor, body }) => {
+    if (body.confirm !== true) throw V.invalid('Confirm that you understand this cannot be switched off.', 'confirm');
+    const note = V.text(body.note, 'Note', 1000, { required: true });
+    if (note.length < 10) throw V.invalid('Say what you checked before activating (at least 10 characters).', 'note');
+    const { created, ...state } = await activation.activate({ note }, actor);
+    return res.status(created ? 201 : 200).json(state);
+  }));
+  // Website requests (POS-8). Registered before /api/sales/:id.
+  app.get('/api/sales/requests', authenticateAccount, handle(async (req, res) => res.json({ requests: await requests.list() })));
+  app.get('/api/sales/requests/:id', authenticateAccount, handle(async (req, res) => res.json(await requests.preview(V.id(req.params.id, 'request id')))));
+  app.post('/api/sales/requests/:id', authenticateAccount, handle(async (req, res, { actor, body }) => {
+    const asked = input.requestSale(body);
+    const id = V.id(req.params.id, 'request id');
+    return answer(res, actor, asked.historical ? await requests.convertPast(id, asked, actor) : await requests.convert(id, asked, actor));
+  }));
+  app.post('/api/sales/requests/:id/close', authenticateToken, handle(async (req, res, { actor, body }) =>
+    send(res, actor, await requests.closeRemainder(V.id(req.params.id, 'request id'), input.closeRequest(body), actor))));
   app.get('/api/sales/:id', authenticateAccount, handle(async (req, res, { actor }) => send(res, actor, await repo.get(saleId(req)))));
   app.post('/api/sales', authenticateAccount, handle(async (req, res, { actor, body }) => answer(res, actor, await repo.createDraft(input.newSale(body), actor))));
   app.put('/api/sales/:id', authenticateAccount, handle(async (req, res, { actor, body }) =>

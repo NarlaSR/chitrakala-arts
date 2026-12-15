@@ -232,6 +232,13 @@
   .pos-views { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
+/* ARCH-POS-01 (POS-8): a website request becoming a sale. */
+.pos-request-item { border-bottom: none; padding: 0 0 0.25rem; }
+.pos-picks { display: flex; flex-direction: column; align-items: flex-start; }
+.pos-picks .pos-field { flex: none; }
+.pos-page .pos-notice a { color: var(--primary-color); font-weight: 600; text-decoration: underline; }
+.pos-item-total { display: flex; justify-content: space-between; gap: 0.6rem; margin: 0.25rem 0 0; }
+
 /* ARCH-POS-01 (POS-7): receipts. */
 .pos-receipt-link { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; min-height: 44px; color: inherit; text-decoration: none; }
 .pos-receipt-link > span { min-width: 0; flex: 1; }
@@ -279,3 +286,8 @@
 .pos-page .pos-back a { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary-color); text-decoration: underline; }
 .pos-page .pos-back { margin: 0; }
 .pos-paper > p { margin: 0.6rem 0; }
+
+/* POS-8: decisions on a request (a reserved piece not taken, a past sale). */
+.pos-page .pos-decision { border: 1px solid #d9cdbf; border-radius: 8px; margin: 0.6rem 0; padding: 0.5rem 0.75rem; }
+.pos-page .pos-decision legend { font-size: 0.9rem; font-weight: 600; padding: 0 0.3rem; }
+.pos-page .pos-past-payment { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0.5rem; align-items: end; border-top: 1px solid #eee; padding-top: 0.5rem; margin-top: 0.5rem; }

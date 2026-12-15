@@ -121,21 +121,21 @@
     },
     {
       "file": "server/dbMigration/migrate_arch_pos01_sales.sql",
-      "sha256": "57792aee10f3e7577ef4fdad8fd731b4569356e1f74384623f8ad2f2a4ce9bf1",
+      "sha256": "f28d3b30f152c7cfde953cacbbf592fc8c307b9169cc862f0fbb00a961185ff5",
       "operations": [
-        "TRUNCATE x13"
+        "TRUNCATE x14"
       ],
-      "note": "ARCH-POS-01 POS-2 (proposed; the owner reviews it in the pull request). The word appears only in the triggers that FORBID truncating the thirteen new tables. The migration creates new objects only; its one trigger on an existing table (physical_inventory) acts only on a unit that is on an active sale line. No existing column or row changes. Amended before release (POS-6 review) to record how Chase took a card payment."
+      "note": "ARCH-POS-01 POS-2 (proposed; the owner reviews it in the pull request). The word appears only in the triggers that FORBID truncating the fourteen new tables. The migration creates new objects only (POS-8 adds the table pos_activation, the function pos01_request_is_us and the nullable column tax_locations.delivery_exception_note); its two triggers on existing tables act only on a unit that is on an active sale line (physical_inventory) and, on a status change of a website request (order_requests, POS-8), only when the request is on a sale or, after the owner has activated POS (a row in pos_activation, empty until then), is being fulfilled without a sale while not quoted wholly for a listed country other than the US (a blank, invalid or unknown country counts as the US); that fulfilment check takes a shared advisory lock so that activation and the older fulfilment cannot slip past each other. A new sale for a website request that already has a non-cancelled sale is allowed only for a piece the earlier completed sale kept reserved for the customer (the unique index covers draft and held sales only). It keeps working on a database whose order items have no quote columns. No existing column or row changes. Amended before release (POS-6 review) to record how Chase took a card payment."
     },
     {
       "file": "server/dbMigration/rollback_arch_pos01_sales.sql",
-      "sha256": "e814aa3018e53bed856b145033919d585c83f5f48e087a127359f9e18de0a96b",
+      "sha256": "d9ce336caca4d34d8b962b7fa1800060d3518e6ca899bd8f9e9cfcca6ee3ddd6",
       "operations": [
-        "DROP FUNCTION x13",
-        "DROP TABLE x13",
-        "DROP TRIGGER x1"
+        "DROP FUNCTION x15",
+        "DROP TABLE x14",
+        "DROP TRIGGER x2"
       ],
-      "note": "ARCH-POS-01 rollback: refuses, changing nothing, when any of the thirteen tables holds a row; on empty tables removes exactly what the migration created. No existing table, row or column is touched."
+      "note": "ARCH-POS-01 rollback: refuses, changing nothing, when any of the fourteen tables holds a row (the owner's activation row included); on empty tables removes exactly what the migration created. No existing table, row or column is touched."
     }
   ]
 }

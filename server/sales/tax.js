@@ -20,14 +20,20 @@ const toPercent = (fraction) => String(Math.round(Number(fraction) * 1000000) / 
 function locationInput(body) {
   const state = V.text(body.state, 'State', 2, { required: true }).toUpperCase();
   if (!/^[A-Z]{2}$/.test(state)) throw invalid('State must be a two-letter code.', 'state');
-  if (typeof body.delivery_taxable !== 'boolean') throw invalid('Say whether delivery charges are taxable at this location.', 'delivery_taxable');
+  // Approved policy: delivery is taxed with taxable artwork, so a location that says nothing is taxed. Not taxing it is an
+  // exception the owner has verified for that jurisdiction, and says so.
+  if (body.delivery_taxable !== undefined && typeof body.delivery_taxable !== 'boolean') throw invalid('delivery_taxable must be true or false.', 'delivery_taxable');
+  const taxable = body.delivery_taxable === undefined ? true : body.delivery_taxable;
+  const exception = taxable ? null : V.text(body.delivery_exception_note, 'What you verified about delivery tax here', 500, { required: true });
+  if (exception && exception.length < 10) throw invalid('Say what you verified about delivery tax here (at least 10 characters).', 'delivery_exception_note');
   if (body.active !== undefined && typeof body.active !== 'boolean') throw invalid('active must be true or false.', 'active');
   return {
     name: V.text(body.name, 'Name', 200, { required: true }),
     kind: V.oneOf(body.kind, 'Kind', KINDS),
     state,
     county_code: V.text(body.county_code, 'County code', 10),
-    delivery_taxable: body.delivery_taxable,
+    delivery_taxable: taxable,
+    delivery_exception_note: exception,
     active: body.active,
   };
 }
@@ -56,7 +62,7 @@ function createTaxRepository(pool, { transaction, businessDate }) {
   // ─── reading ───────────────────────────────────────────────────────────
   async function locations(executor, id = null) {
     const places = await rows(executor,
-      `SELECT id, name, kind, state, county_code, delivery_taxable, active FROM tax_locations
+      `SELECT id, name, kind, state, county_code, delivery_taxable, delivery_exception_note, active FROM tax_locations
         WHERE $1::int IS NULL OR id = $1 ORDER BY active DESC, name, id`, [id]);
     const rates = await rows(executor,
       `SELECT r.id, r.tax_location_id, r.state_rate, r.local_rate, r.effective_from::text AS effective_from,
@@ -75,7 +81,7 @@ function createTaxRepository(pool, { transaction, businessDate }) {
   // Where a sale can be taken today, for whoever is selling.
   async function offered() {
     const found = await rows(pool,
-      `SELECT t.id, t.name, t.kind, t.state, t.county_code, t.delivery_taxable, r.state_rate, r.local_rate
+      `SELECT t.id, t.name, t.kind, t.state, t.county_code, t.delivery_taxable, t.delivery_exception_note, r.state_rate, r.local_rate
          FROM tax_locations t
          LEFT JOIN tax_rates r ON r.tax_location_id = t.id AND r.effective_from <= $1 AND (r.effective_to IS NULL OR r.effective_to >= $1)
         WHERE t.active ORDER BY t.name, t.id`, [await businessDate(pool)]);
@@ -97,8 +103,8 @@ function createTaxRepository(pool, { transaction, businessDate }) {
     return transaction(async (c) => {
       const made = { ...input, active: input.active !== false };
       const { id } = await first(c,
-        'INSERT INTO tax_locations (name, kind, state, county_code, delivery_taxable, active, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
-        [made.name, made.kind, made.state, made.county_code, made.delivery_taxable, made.active, actor.username]);
+        'INSERT INTO tax_locations (name, kind, state, county_code, delivery_taxable, delivery_exception_note, active, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+        [made.name, made.kind, made.state, made.county_code, made.delivery_taxable, made.delivery_exception_note, made.active, actor.username]);
       await audit(c, 'TAX_LOCATION_CREATED', 'tax_location', id, actor, made);
       return location(c, id);
     });
@@ -112,10 +118,10 @@ function createTaxRepository(pool, { transaction, businessDate }) {
       if (used && ['state', 'county_code', 'kind'].some((k) => before[k] !== after[k])) {
         refuse(409, 'LOCATION_IN_USE', 'Sales have taken place here, so its state, county and kind cannot change. Retire it and add a new location.');
       }
-      await c.query('UPDATE tax_locations SET name=$2, kind=$3, state=$4, county_code=$5, delivery_taxable=$6, active=$7 WHERE id=$1',
-        [id, after.name, after.kind, after.state, after.county_code, after.delivery_taxable, after.active]);
-      const { name, kind, state, county_code, delivery_taxable, active } = before;
-      await audit(c, 'TAX_LOCATION_UPDATED', 'tax_location', id, actor, { before: { name, kind, state, county_code, delivery_taxable, active }, after });
+      await c.query('UPDATE tax_locations SET name=$2, kind=$3, state=$4, county_code=$5, delivery_taxable=$6, delivery_exception_note=$7, active=$8 WHERE id=$1',
+        [id, after.name, after.kind, after.state, after.county_code, after.delivery_taxable, after.delivery_exception_note, after.active]);
+      const { name, kind, state, county_code, delivery_taxable, delivery_exception_note, active } = before;
+      await audit(c, 'TAX_LOCATION_UPDATED', 'tax_location', id, actor, { before: { name, kind, state, county_code, delivery_taxable, delivery_exception_note, active }, after });
       return location(c, id);
     });
   }

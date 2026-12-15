@@ -2831,6 +2831,62 @@
       "precision": null
     },
     {
+      "udt": "int2",
+      "type": "smallint",
+      "scale": 0,
+      "table": "pos_activation",
+      "column": "id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 16
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "pos_activation",
+      "column": "activated_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "pos_activation",
+      "column": "activated_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "text",
+      "type": "text",
+      "scale": null,
+      "table": "pos_activation",
+      "column": "note",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "varchar",
       "type": "character varying",
       "scale": null,
@@ -4791,6 +4847,20 @@
       "precision": null
     },
     {
+      "udt": "text",
+      "type": "text",
+      "scale": null,
+      "table": "tax_locations",
+      "column": "delivery_exception_note",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "bool",
       "type": "boolean",
       "scale": null,
@@ -4800,7 +4870,7 @@
       "default": "true",
       "identity": "NO",
       "nullable": "NO",
-      "position": 7,
+      "position": 8,
       "generated": "NEVER",
       "precision": null
     },
@@ -4814,7 +4884,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 8,
+      "position": 9,
       "generated": "NEVER",
       "precision": null
     },
@@ -4828,7 +4898,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 9,
+      "position": 10,
       "generated": "NEVER",
       "precision": null
     },
@@ -7284,6 +7354,11 @@
       "definition": "CREATE UNIQUE INDEX physical_inventory_pkey ON public.physical_inventory USING btree (id)"
     },
     {
+      "name": "pos_activation_pkey",
+      "table": "pos_activation",
+      "definition": "CREATE UNIQUE INDEX pos_activation_pkey ON public.pos_activation USING btree (id)"
+    },
+    {
       "name": "pricing_settings_pkey",
       "table": "pricing_settings",
       "definition": "CREATE UNIQUE INDEX pricing_settings_pkey ON public.pricing_settings USING btree (key)"
@@ -7351,7 +7426,7 @@
     {
       "name": "uq_sales_order_request",
       "table": "sales",
-      "definition": "CREATE UNIQUE INDEX uq_sales_order_request ON public.sales USING btree (order_request_id) WHERE ((status)::text <> 'CANCELLED'::text)"
+      "definition": "CREATE UNIQUE INDEX uq_sales_order_request ON public.sales USING btree (order_request_id) WHERE ((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'OPEN'::character varying])::text[]))"
     },
     {
       "name": "idx_sales_audit_sale",
@@ -7574,6 +7649,11 @@
       "definition": "CREATE TRIGGER trg_pos01_keep_finance_entries BEFORE DELETE OR TRUNCATE ON public.finance_entries FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     },
     {
+      "name": "trg_pos01_guard_order_request",
+      "table": "order_requests",
+      "definition": "CREATE TRIGGER trg_pos01_guard_order_request BEFORE UPDATE OF status ON public.order_requests FOR EACH ROW WHEN (((old.status)::text IS DISTINCT FROM (new.status)::text)) EXECUTE FUNCTION pos01_guard_order_request()"
+    },
+    {
       "name": "trg_pos01_guard_payment_approval",
       "table": "payment_approvals",
       "definition": "CREATE TRIGGER trg_pos01_guard_payment_approval BEFORE UPDATE ON public.payment_approvals FOR EACH ROW EXECUTE FUNCTION pos01_guard_payment_approval()"
@@ -7602,6 +7682,11 @@
       "name": "trg_pos01_guard_unit",
       "table": "physical_inventory",
       "definition": "CREATE TRIGGER trg_pos01_guard_unit BEFORE UPDATE OF status ON public.physical_inventory FOR EACH ROW WHEN ((((old.status)::text = ANY ((ARRAY['RESERVED'::character varying, 'SOLD'::character varying])::text[])) AND ((new.status)::text IS DISTINCT FROM (old.status)::text))) EXECUTE FUNCTION pos01_guard_unit()"
+    },
+    {
+      "name": "trg_pos01_keep_pos_activation",
+      "table": "pos_activation",
+      "definition": "CREATE TRIGGER trg_pos01_keep_pos_activation BEFORE DELETE OR UPDATE OR TRUNCATE ON public.pos_activation FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     },
     {
       "name": "trg_pos01_guard_receipt_counter",
@@ -7726,6 +7811,11 @@
       "arguments": ""
     },
     {
+      "name": "pos01_guard_order_request",
+      "body_md5": "d9dbe5ff56405782273af4148d7b5726",
+      "arguments": ""
+    },
+    {
       "name": "pos01_guard_payment",
       "body_md5": "1e22106ba14bf25468500d493e4c5b07",
       "arguments": ""
@@ -7747,7 +7837,7 @@
     },
     {
       "name": "pos01_guard_sale",
-      "body_md5": "d073d12c071c7d108b637debc1c055b2",
+      "body_md5": "d697e2e71d738435b78f27a2ece227fd",
       "arguments": ""
     },
     {
@@ -7774,6 +7864,11 @@
       "name": "pos01_keep",
       "body_md5": "b9c456741e14a6cb82a036fda0f8e15c",
       "arguments": ""
+    },
+    {
+      "name": "pos01_request_is_us",
+      "body_md5": "5048a30dc8977d61e85265a31acd9f4c",
+      "arguments": "request_id integer"
     }
   ],
   "sequences": [
@@ -8543,6 +8638,24 @@
       "type": "c",
       "table": "physical_inventory",
       "definition": "CHECK (((status)::text = ANY ((ARRAY['PENDING_SHIPMENT'::character varying, 'IN_TRANSIT'::character varying, 'RECEIVED'::character varying, 'INSPECTION_REQUIRED'::character varying, 'INSPECTED'::character varying, 'AVAILABLE'::character varying, 'RESERVED'::character varying, 'SOLD'::character varying, 'DAMAGED'::character varying, 'ARCHIVED'::character varying])::text[])))"
+    },
+    {
+      "name": "pos_activation_id_check",
+      "type": "c",
+      "table": "pos_activation",
+      "definition": "CHECK ((id = 1))"
+    },
+    {
+      "name": "pos_activation_note_check",
+      "type": "c",
+      "table": "pos_activation",
+      "definition": "CHECK ((length(btrim(note)) >= 10))"
+    },
+    {
+      "name": "pos_activation_pkey",
+      "type": "p",
+      "table": "pos_activation",
+      "definition": "PRIMARY KEY (id)"
     },
     {
       "name": "pricing_settings_pkey",

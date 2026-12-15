@@ -375,9 +375,9 @@ describe('POS-2: the sales schema', () => {
       await refused(sql('UPDATE physical_inventory SET status=$2 WHERE id=$1', [unit.id, status]), /part of a sale/, status);
     }
     const release = await api('POST', `/api/admin/order-requests/${fixture.order}/release`, { item_id: fixture.item });
-    assert.equal(release.status, 500, JSON.stringify(release.body));
+    assert.deepEqual([release.status, release.body.code], [409, 'ORDER_ON_SALE'], JSON.stringify(release.body));
     const cancelled = await api('PATCH', `/api/admin/order-requests/${fixture.order}/status`, { status: 'CANCELLED' });
-    assert.equal(cancelled.status, 500, JSON.stringify(cancelled.body));
+    assert.deepEqual([cancelled.status, cancelled.body.code], [409, 'ORDER_ON_SALE'], JSON.stringify(cancelled.body));
     const fulfilled = await api('PATCH', `/api/admin/order-requests/${fixture.order}/status`, { status: 'FULFILLED' });
     assert.ok(fulfilled.status >= 400, JSON.stringify(fulfilled.body));
     assert.equal(await unitStatus(unit.id), 'RESERVED');
@@ -584,5 +584,25 @@ describe('POS-2: the sales schema', () => {
     const d = compare(await schemaNow(), EXPECTED);
     assert.ok(d.same, JSON.stringify(d));
     assert.deepEqual(await fingerprint([...EXISTING, ...POS_TABLES]), before0);
+  });
+
+  it('the owner\'s activation is permanent, stops a request being fulfilled outside a sale, and is on the rollback\'s list of records to protect', async () => {
+    assert.match(read(ROLLBACK), /'pos_activation'/);
+    const artwork = (await one('SELECT id FROM artworks LIMIT 1')).id;
+    const request = async () => {
+      const id = (await one("INSERT INTO order_requests (customer_name, customer_email, status) VALUES ('Synthetic', 'syn@example.invalid', 'CONFIRMED') RETURNING id")).id;
+      await q("INSERT INTO order_request_items (order_request_id, artwork_id, quantity, snapshot_title) VALUES ($1, $2, 1, 'Synthetic')", [id, artwork]);
+      return id;
+    };
+    const before = await request();
+    await q("UPDATE order_requests SET status = 'FULFILLED' WHERE id = $1", [before]); // the older way, until the owner turns recording on
+    const after = await request();
+    await q("INSERT INTO pos_activation (id, activated_by, note) VALUES (1, 'owner', 'Synthetic: switched on for this test')");
+    await assert.rejects(q("UPDATE order_requests SET status = 'FULFILLED' WHERE id = $1", [after]), /record a sale to fulfil/);
+    await assert.rejects(q("UPDATE pos_activation SET note = 'Synthetic: changed later on'"), /permanent records/);
+    await assert.rejects(q('DELETE FROM pos_activation'), /permanent records/);
+    await assert.rejects(q('TRUNCATE pos_activation'), /permanent records/);
+    await assert.rejects(q("INSERT INTO pos_activation (id, activated_by, note) VALUES (2, 'owner', 'Synthetic: a second row')"), /pos_activation_id_check/);
+    await assert.rejects(q("INSERT INTO pos_activation (id, activated_by, note) VALUES (1, 'owner', 'short')"), /pos_activation_note_check/);
   });
 });

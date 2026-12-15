@@ -48,11 +48,11 @@ it('says so when nothing is set up', async () => {
   expect(container.textContent).toContain('A sale cannot be held until a location with a rate is set up');
 });
 
-it('adds a location with nothing assumed: delivery taxability is left to the owner', async () => {
+it('adds a location with delivery taxed by default (the approved policy); not taxing it is an exception with a note', async () => {
   taxAPI.createLocation.mockResolvedValue({});
   await show([]);
   await click('Add location');
-  expect(container.querySelector('#tax-delivery').value).toBe('');
+  expect(container.querySelector('#tax-delivery').value).toBe('yes');
   type('#tax-name', 'Synthetic fair');
   type('#tax-state', 'zz');
   type('#tax-delivery', 'yes');
@@ -99,4 +99,20 @@ it('lists the sales the accountant has to look at, in words', async () => {
 it('says when nothing needs reconciliation', async () => {
   await show([place()]);
   expect(container.textContent).toContain('No sales need tax reconciliation.');
+});
+
+it('asks what was verified only when delivery is not taxed, and sends it', async () => {
+  taxAPI.createLocation.mockResolvedValue({});
+  await show([]);
+  await click('Add location');
+  expect(container.querySelector('#tax-delivery-note')).toBeNull();
+  type('#tax-name', 'Synthetic fair');
+  type('#tax-state', 'zz');
+  type('#tax-delivery', 'no');
+  expect(container.querySelector('#tax-delivery-note')).not.toBeNull();
+  type('#tax-delivery-note', 'Synthetic: rule checked for this place');
+  await submit();
+  expect(taxAPI.createLocation).toHaveBeenCalledWith({
+    name: 'Synthetic fair', kind: 'VENUE', state: 'zz', county_code: '', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for this place', active: true,
+  });
 });

@@ -93,7 +93,7 @@ describe('POS-6 screens', () => {
     dates = (await pool.query("SELECT d::text AS today, (d - 1)::text AS yesterday FROM (SELECT (now() AT TIME ZONE 'America/New_York')::date AS d) x")).rows[0];
     const rate = (state_, local, from) => ({ state_rate_percent: state_, local_rate_percent: local, effective_from: from, source_note: 'invented for testing' });
     const venue = async (name, delivered = false) => {
-      const place = await post('/api/admin/tax/locations', { name, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: delivered });
+      const place = await post('/api/admin/tax/locations', { name, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: delivered, ...(delivered ? {} : { delivery_exception_note: 'Invented: rule checked for the test' }) });
       const rated = await post(`/api/admin/tax/locations/${place.id}/rates`, rate('5', '2', '2020-01-01'));
       return { id: place.id, rateId: rated.rates[0].id };
     };

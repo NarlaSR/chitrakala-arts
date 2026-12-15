@@ -110,11 +110,73 @@ function newSale(body) {
   return { client_request_id: clientRequestId(body.client_request_id), channel: V.oneOf(body.channel, 'Channel', ['EXHIBITION', 'STORE']), ...cart(body) };
 }
 
-// A sale that already happened: the money and tax are what was actually charged and collected.
-function historicalSale(body) {
-  if (typeof body.already_reported !== 'boolean') throw invalid('Say whether this sale was already included in a filed tax return (already_reported).', 'already_reported');
-  if (!Array.isArray(body.payments) || body.payments.length > 20) throw invalid('List the payments received (at most 20).', 'payments');
-  const payments = body.payments.map((p, i) => {
+// A confirmed website request becoming a sale: what becomes of each requested piece, and where it is sold. The customer,
+// the artworks and the quoted prices come from the request itself.
+function requestSale(body) {
+  if (!Array.isArray(body.items) || !body.items.length || body.items.length > MAX_LINES) throw invalid('List every item of the request.', 'items');
+  const items = body.items.map((raw, i) => {
+    const label = `Item ${i + 1}`;
+    if (!raw || typeof raw !== 'object') throw invalid(`${label} is not an item.`, 'items');
+    const unitList = raw.unit_ids === undefined || raw.unit_ids === null ? [] : raw.unit_ids;
+    if (!Array.isArray(unitList) || unitList.length > MAX_LINES) throw invalid(`${label}: unit_ids must be a list of piece numbers.`, 'unit_ids');
+    const out = {
+      item_id: V.whole(raw.item_id, `${label} id`, 1, 999999999, { required: true }),
+      include_reserved: flag(raw.include_reserved, 'include_reserved'),
+      unit_ids: unitList.map((u) => V.whole(u, `${label} piece`, 1, 999999999, { required: true })),
+      made_to_order: V.whole(raw.made_to_order, `${label} made to order`, 0, 999) || 0,
+      not_sold: V.whole(raw.not_sold, `${label} not sold`, 0, 999) || 0,
+      not_sold_reason: V.text(raw.not_sold_reason, `${label} reason`, 500),
+      customer_agreed: flag(raw.customer_agreed, 'customer_agreed'),
+      reserved_decision: raw.reserved_decision === undefined || raw.reserved_decision === null ? null : V.oneOf(raw.reserved_decision, `${label} decision on the reserved piece`, ['RELEASE', 'KEEP']),
+      priceMinor: cents(raw.unit_price, `${label} price`),
+      discountMinor: cents(raw.discount_amount, `${label} discount`) || 0,
+      discountReason: V.text(raw.discount_reason, `${label} discount reason`, 500),
+    };
+    if (out.discountMinor > 0 && !out.discountReason) throw new InvError(400, 'DISCOUNT_REASON_REQUIRED', `${label}: give a reason for the discount.`, { field: 'discount_reason' });
+    // Leaving a requested quantity out is the customer's agreement, written down; it is never an assumption.
+    if (out.not_sold > 0) {
+      if (!out.customer_agreed) throw new InvError(400, 'EXCLUSION_NOT_AGREED', `${label}: confirm that the customer agreed to leave ${out.not_sold} out.`, { field: 'customer_agreed' });
+      if (!out.not_sold_reason || out.not_sold_reason.length < 5) throw new InvError(400, 'EXCLUSION_REASON_REQUIRED', `${label}: say why ${out.not_sold} are left out (at least 5 characters).`, { field: 'not_sold_reason' });
+    }
+    return out;
+  });
+  if (new Set(items.map((x) => x.item_id)).size !== items.length) throw invalid('An item is listed twice.', 'items');
+  const units = items.flatMap((x) => x.unit_ids);
+  if (new Set(units).size !== units.length) throw invalid('The same piece is chosen twice.', 'unit_ids');
+  return {
+    client_request_id: clientRequestId(body.client_request_id),
+    tax_location_id: locationId(body, { required: true }),
+    ship_to: shipTo(body.ship_to),
+    exemption: exemption(body),
+    deliveryMinor: cents(body.delivery_charge, 'Delivery charge'),
+    historical: body.historical === undefined || body.historical === null ? null : pastDetails(body.historical),
+    items,
+  };
+}
+
+// What makes a request a sale that already happened: its real date, the tax actually collected and each payment with its
+// own date. Read the same way as the owner's existing past-sale entry.
+function pastDetails(raw) {
+  if (typeof raw !== 'object') throw invalid('historical must be an object.', 'historical');
+  if (typeof raw.already_reported !== 'boolean') throw invalid('Say whether this sale was already included in a filed tax return (already_reported).', 'already_reported');
+  return {
+    sale_date: V.date(raw.sale_date, 'Sale date', { required: true }),
+    already_reported: raw.already_reported,
+    fulfilmentConfirmed: flag(raw.fulfilment_confirmed, 'fulfilment_confirmed'),
+    stateTaxMinor: cents(raw.state_tax, 'State tax collected', { required: true }),
+    localTaxMinor: cents(raw.local_tax, 'Local tax collected', { required: true }),
+    payments: pastPayments(raw.payments),
+  };
+}
+
+// Said once: closing what is left of a partly sold request.
+function closeRequest(body) {
+  return { note: V.text(body.note, 'Note', 500, { required: true }) };
+}
+
+function pastPayments(list) {
+  if (!Array.isArray(list) || list.length > 20) throw invalid('List the payments received (at most 20).', 'payments');
+  return list.map((p, i) => {
     const label = `Payment ${i + 1}`;
     const method = V.oneOf(p && p.method, `${label} method`, ['CASH', 'ZELLE', 'CHASE']);
     return {
@@ -125,6 +187,12 @@ function historicalSale(body) {
       received_date: V.date(p.received_date, `${label} date`),
     };
   });
+}
+
+// A sale that already happened: the money and tax are what was actually charged and collected.
+function historicalSale(body) {
+  if (typeof body.already_reported !== 'boolean') throw invalid('Say whether this sale was already included in a filed tax return (already_reported).', 'already_reported');
+  const payments = pastPayments(body.payments);
   return {
     client_request_id: clientRequestId(body.client_request_id),
     sale_date: V.date(body.sale_date, 'Sale date', { required: true }),
@@ -190,4 +258,4 @@ function fees(body) {
   return out;
 }
 
-module.exports = { newSale, cart, historicalSale, locationId, clientRequestId, payment, moneyReturned: moneyEntry, fees, decision };
+module.exports = { newSale, cart, requestSale, closeRequest, historicalSale, locationId, clientRequestId, payment, moneyReturned: moneyEntry, fees, decision };

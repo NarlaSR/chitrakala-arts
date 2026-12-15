@@ -71,7 +71,7 @@ const is = (response, status, code, what) => {
 };
 
 // ─── synthetic configuration, inventory and sales ──────────────────────────
-const locationBody = (extra = {}) => ({ name: `Synthetic venue ${next()}`, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, ...extra });
+const locationBody = (extra = {}) => ({ name: `Synthetic venue ${next()}`, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests', ...extra });
 const rateBody = (extra = {}) => ({ state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing', ...extra });
 const mkLocation = async (extra) => is(await owner('POST', '/api/admin/tax/locations', locationBody(extra)), 201);
 const addRate = async (location, extra) => is(await owner('POST', `/api/admin/tax/locations/${location.id}/rates`, rateBody(extra)), 201);
@@ -147,7 +147,7 @@ describe('POS-5: sales tax locations and rates', () => {
     }
     assert.deepEqual([await count('tax_locations'), await count('tax_rates'), await count('sales_audit')], before);
     const offered = is(await api('GET', '/api/tax-locations'), 200).locations.find((l) => l.id === place.id);
-    assert.deepEqual(offered, { id: place.id, name: place.name, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false,
+    assert.deepEqual(offered, { id: place.id, name: place.name, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests',
       rate_today: { state_rate_percent: '5', local_rate_percent: '2' } });
     is(await api('GET', '/api/tax-locations', undefined, null), 401);
     is(await api('POST', '/api/sales', cart(place, [custom('10.00')], { tax_exempt: true, exempt_reference: 'SYN', exempt_document_ref: 'SYN-DOC' })), 403, 'OWNER_ONLY');
@@ -158,7 +158,7 @@ describe('POS-5: sales tax locations and rates', () => {
 
   it('refuses incomplete or impossible locations and rates, and stores nothing', async () => {
     const place = await mkLocation();
-    const badLocations = [{ name: ' ' }, { kind: 'ONLINE' }, { state: 'Z' }, { state: 'Z1' }, { delivery_taxable: undefined }, { delivery_taxable: 'no' }, { county_code: 'x'.repeat(11) }];
+    const badLocations = [{ name: ' ' }, { kind: 'ONLINE' }, { state: 'Z' }, { state: 'Z1' }, { delivery_taxable: 'no' }, { delivery_taxable: false, delivery_exception_note: undefined }, { delivery_taxable: false, delivery_exception_note: 'short' }, { county_code: 'x'.repeat(11) }];
     for (const extra of badLocations) is(await owner('POST', '/api/admin/tax/locations', locationBody(extra)), 400, 'INVALID_INPUT', JSON.stringify(extra));
     const badRates = [{ state_rate_percent: undefined }, { local_rate_percent: '' }, { state_rate_percent: '-1' }, { state_rate_percent: '20.0001' },
       { state_rate_percent: '5%' }, { local_rate_percent: '1.23456' }, { effective_from: undefined }, { effective_from: '2026-02-30' },

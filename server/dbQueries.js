@@ -1212,6 +1212,42 @@ async function getOrderRequestById(id) {
   return orderRequest;
 }
 
+// ─── ARCH-POS-01 (POS-8): what sales mean for an order request ──────────────────
+// Nothing applies until the sales migration is there. `sale` is the request's sale, unless that was cancelled. `required`
+// is true once the owner has activated POS (an explicit, permanent decision) and the request is not positively non-US:
+// then it is fulfilled only through a sale, so nothing is handed over without its money being written down. A request is
+// non-US when every item was quoted for a listed country other than the US; a blank, invalid, unlisted or missing code counts as US.
+// One definition of "US" (pos01_request_is_us, in the migration) serves the screens, the activation count and the database
+// guard: only a listed non-US country is positively non-US; blank, malformed or unlisted codes count as the US.
+const SALE_REQUIRED_SQL = 'EXISTS (SELECT 1 FROM pos_activation) AND pos01_request_is_us(o.id)';
+async function orderSaleState(executor, orderId) {
+  const ready = await executor.query("SELECT to_regclass('public.pos_activation') IS NOT NULL AS ok");
+  if (!ready.rows[0].ok) return { sale: null, required: false };
+  // A request can have a completed sale and a follow-on for the piece it kept: the live one first, else the latest.
+  const sale = await executor.query("SELECT id, status FROM sales WHERE order_request_id = $1 AND status <> 'CANCELLED' ORDER BY (status IN ('DRAFT', 'OPEN')) DESC, id DESC LIMIT 1", [orderId]);
+  const required = await executor.query(`SELECT (${SALE_REQUIRED_SQL}) AS ok FROM order_requests o WHERE o.id = $1`, [orderId]);
+  return { sale: sale.rows[0] || null, required: !!(required.rows[0] && required.rows[0].ok) };
+}
+
+// The same for the admin screens: per request, the sale it is on and whether it needs one.
+async function getOrderSaleStates(orderIds) {
+  const ready = await pool.query("SELECT to_regclass('public.pos_activation') IS NOT NULL AS ok");
+  if (!ready.rows[0].ok) return { required: new Set(), sales: new Map() };
+  const sales = await pool.query(
+    "SELECT DISTINCT ON (order_request_id) order_request_id, id, status FROM sales WHERE order_request_id = ANY($1) AND status <> 'CANCELLED' ORDER BY order_request_id, (status IN ('DRAFT', 'OPEN')) DESC, id DESC", [orderIds]);
+  const required = await pool.query(`SELECT o.id FROM order_requests o WHERE o.id = ANY($1) AND (${SALE_REQUIRED_SQL})`, [orderIds]);
+  return { required: new Set(required.rows.map((r) => r.id)), sales: new Map(sales.rows.map((r) => [r.order_request_id, { id: r.id, status: r.status }])) };
+}
+
+// Releasing, reserving or re-labelling a request that is on a sale would pull it apart from the sale.
+function refuseIfOnSale({ sale }) {
+  if (!sale) return;
+  const err = new Error(`This request is on sale #${sale.id}. Open the sale to take payment, complete it or cancel it.`);
+  err.code = 'ORDER_ON_SALE';
+  err.saleId = sale.id;
+  throw err;
+}
+
 // ─── ARCH-INV-09: Order fulfillment — RESERVED → SOLD lifecycle ─────────────────
 
 // INV-SIZE-01: true when the artwork currently defines at least one size variant.
@@ -1252,6 +1288,13 @@ async function fulfillOrderRequest(orderId, username) {
         `Cannot fulfill this order: status is ${orderRes.rows[0].status}. Only CONFIRMED orders may be fulfilled.`
       );
       err.code = 'ORDER_NOT_CONFIRMED_FOR_FULFILLMENT';
+      throw err;
+    }
+    const selling = await orderSaleState(client, orderId);
+    refuseIfOnSale(selling);
+    if (selling.required) {
+      const err = new Error('Record the sale to fulfil this request: the payment is written down there, and completing the sale marks the request fulfilled.');
+      err.code = 'SALE_REQUIRED';
       throw err;
     }
 
@@ -1414,6 +1457,8 @@ async function updateOrderRequestStatus(id, status, username) {
         throw err;
       }
 
+      refuseIfOnSale(await orderSaleState(client, id));
+
       const itemsRes = await client.query(
         'SELECT id, physical_inventory_id FROM order_request_items WHERE order_request_id = $1 ORDER BY id ASC FOR UPDATE',
         [id]
@@ -1475,26 +1520,34 @@ async function updateOrderRequestStatus(id, status, username) {
     }
   }
 
-  // All other statuses: atomic update guarded against concurrent terminal-state writes.
-  const result = await pool.query(
-    `UPDATE order_requests
-     SET status = $2, updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1 AND status NOT IN ('FULFILLED', 'CANCELLED')
-     RETURNING *`,
-    [id, status]
-  );
-  if (result.rows.length === 0) {
-    const check = await pool.query('SELECT status FROM order_requests WHERE id = $1', [id]);
-    if (!check.rows[0]) return null;
-    const s = check.rows[0].status;
+  // All other statuses. The request is locked first, so a sale being made of it at the same moment is seen.
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const current = await client.query('SELECT status FROM order_requests WHERE id = $1 FOR UPDATE', [id]);
+    if (current.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const s = current.rows[0].status;
     if (s === 'FULFILLED' || s === 'CANCELLED') {
       const err = new Error(`Cannot change the status of a ${s} order`);
       err.code = 'ORDER_ALREADY_TERMINAL';
       throw err;
     }
-    return null;
+    if (s !== status) refuseIfOnSale(await orderSaleState(client, id));
+    const result = await client.query(
+      'UPDATE order_requests SET status = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *',
+      [id, status]
+    );
+    await client.query('COMMIT');
+    return result.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
-  return result.rows[0];
 }
 
 // ─── ARCH-INV-08: Physical inventory reservation for order request items ────────
@@ -1519,6 +1572,7 @@ async function reservePhysicalInventoryForOrderItem(orderId, itemId, physicalInv
       err.code = 'ORDER_NOT_CONFIRMED';
       throw err;
     }
+    refuseIfOnSale(await orderSaleState(client, orderId));
 
     const itemRes = await client.query(
       `SELECT id, order_request_id, artwork_id, artwork_size_id, physical_inventory_id
@@ -1622,6 +1676,7 @@ async function releasePhysicalInventoryForOrderItem(orderId, itemId, username) {
       err.code = 'ORDER_NOT_FOUND';
       throw err;
     }
+    refuseIfOnSale(await orderSaleState(client, orderId));
 
     const itemRes = await client.query(
       `SELECT id, artwork_id, physical_inventory_id
@@ -2513,6 +2568,7 @@ module.exports = {
   createOrderRequest,
   getOrderRequestsAdmin,
   getOrderRequestById,
+  getOrderSaleStates,
   updateOrderRequestStatus,
   getShipmentsAdmin,
   getShipmentByIdAdmin,

@@ -655,6 +655,9 @@
   font-size: 0.72rem;
   font-weight: 600;
 }
+.or-sale-link { display: block; margin-top: 4px; font-size: 0.8rem; font-weight: 600; }
+.or-sale-exclusions { margin: 8px 0 0 18px; color: #5a4a3a; font-size: 0.9rem; }
+.or-sale-action { display: inline-block; text-decoration: none; }
 .or-quote-total { margin-left: 8px; font-weight: 600; color: #333; font-size: 0.85rem; }
 .or-td-quote { white-space: nowrap; }
 .or-quote-meta { font-size: 0.72rem; color: #666; }

@@ -78,7 +78,7 @@ const is = (response, status, code, what) => {
 // ─── synthetic sales and payments ──────────────────────────────────────────
 const rateBody = (extra = {}) => ({ state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing', ...extra });
 async function mkVenue(rate = {}) {
-  const place = is(await owner('POST', '/api/admin/tax/locations', { name: `Synthetic venue ${next()}`, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false }), 201);
+  const place = is(await owner('POST', '/api/admin/tax/locations', { name: `Synthetic venue ${next()}`, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests' }), 201);
   return is(await owner('POST', `/api/admin/tax/locations/${place.id}/rates`, rateBody(rate)), 201);
 }
 const custom = (price) => ({ line_type: 'CUSTOM', title: 'Synthetic work', unit_price: price });

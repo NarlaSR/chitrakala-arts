@@ -12,7 +12,8 @@ const REASONS = {
   RATE_CHANGED_ACCEPTED: 'Completed at the held rate after the rate changed',
   RATE_CHANGE_APPLIED: 'Current rate applied after the rate changed',
 };
-const NEW_LOCATION = { name: '', kind: 'VENUE', state: '', county_code: '', delivery_taxable: '', active: true };
+// Approved policy: delivery is taxed with taxable artwork, so that is the starting point. "No" is an exception the owner has verified.
+const NEW_LOCATION = { name: '', kind: 'VENUE', state: '', county_code: '', delivery_taxable: 'yes', delivery_exception_note: '', active: true };
 const NEW_RATE = { state_rate_percent: '', local_rate_percent: '', effective_from: '', effective_to: '', source_note: '' };
 
 // Rates are chosen by the business day in New York, as on the server.
@@ -58,7 +59,9 @@ const AdminSalesTaxPage = () => {
     setError('');
     try {
       if (mode === 'newLocation' || mode === 'location') {
-        const body = { ...values, delivery_taxable: values.delivery_taxable === '' ? undefined : values.delivery_taxable === 'yes' };
+        const taxed = values.delivery_taxable === '' ? undefined : values.delivery_taxable === 'yes';
+        const { delivery_exception_note: exception, ...rest } = values;
+        const body = { ...rest, delivery_taxable: taxed, ...(taxed === false ? { delivery_exception_note: exception } : {}) };
         await (mode === 'newLocation' ? taxAPI.createLocation(body) : taxAPI.updateLocation(locationId, body));
       } else {
         const body = { ...values, effective_to: values.effective_to || null };
@@ -95,11 +98,15 @@ const AdminSalesTaxPage = () => {
       <label>County code (optional)<input id="tax-county" value={form.values.county_code} onChange={set('county_code')} maxLength={10} /></label>
       <label>Are delivery charges taxable here?
         <select id="tax-delivery" value={form.values.delivery_taxable} onChange={set('delivery_taxable')}>
-          <option value="">Choose…</option>
-          <option value="yes">Yes</option>
-          <option value="no">No</option>
+          <option value="yes">Yes: taxed with the artwork (our policy)</option>
+          <option value="no">No: an exception I have verified for this place</option>
         </select>
       </label>
+      {form.values.delivery_taxable === 'no' && (
+        <label className="tax-wide">What you verified (the rule for this place)
+          <input id="tax-delivery-note" value={form.values.delivery_exception_note || ''} onChange={set('delivery_exception_note')} maxLength={500} />
+        </label>
+      )}
       {form.mode === 'location' && (
         <label className="tax-check"><input id="tax-active" type="checkbox" checked={form.values.active} onChange={set('active')} /> In use (untick to retire it)</label>
       )}
@@ -141,8 +148,9 @@ const AdminSalesTaxPage = () => {
               <section key={place.id} className={`tax-location${place.active ? '' : ' retired'}`}>
                 <h2>{place.name}{!place.active && <span className="tax-badge">Retired</span>}</h2>
                 <p>
-                  {KINDS[place.kind]} · {place.state}{place.county_code ? ` · county ${place.county_code}` : ''} · delivery charges {place.delivery_taxable ? 'taxable' : 'not taxable'}
+                  {KINDS[place.kind]} · {place.state}{place.county_code ? ` · county ${place.county_code}` : ''} · delivery charges {place.delivery_taxable ? 'taxable' : 'not taxable (exception)'}
                 </p>
+                {!place.delivery_taxable && place.delivery_exception_note && <p className="tax-note">Verified: {place.delivery_exception_note}</p>}
                 {place.active && (current
                   ? <p className="tax-current">Today: {current.state_rate_percent}% state + {current.local_rate_percent}% local = {total(current)}%</p>
                   : <p className="tax-warning">No rate is in force today. Sales cannot be held here.</p>)}
@@ -185,7 +193,7 @@ const AdminSalesTaxPage = () => {
                       mode: 'location', locationId: place.id,
                       values: {
                         name: place.name, kind: place.kind, state: place.state, county_code: place.county_code || '',
-                        delivery_taxable: place.delivery_taxable ? 'yes' : 'no', active: place.active,
+                        delivery_taxable: place.delivery_taxable ? 'yes' : 'no', delivery_exception_note: place.delivery_exception_note || '', active: place.active,
                       },
                     })}>Edit location</button>
                   </div>

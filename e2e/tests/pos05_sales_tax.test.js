@@ -37,6 +37,7 @@ describe('POS-5 screens', () => {
       await page.fill('#tax-name', NAME);
       await page.fill('#tax-state', 'zz');
       await page.selectOption('#tax-delivery', 'no');
+      await page.fill('#tax-delivery-note', 'Invented: rule checked for the test');
       await page.getByRole('button', { name: 'Add location' }).click();
       await section(page).getByText('No rate is in force today').waitFor();
 
@@ -49,7 +50,7 @@ describe('POS-5 screens', () => {
         await section(page).locator('form').getByRole('button', { name: 'Add rate' }).click();
         await section(page).getByRole('cell', { name: from, exact: true }).waitFor();
       }
-      assert.match(await section(page).innerText(), /ZZ · delivery charges not taxable/);
+      assert.match(await section(page).innerText(), /ZZ · delivery charges not taxable \(exception\)/);
       assert.match(await section(page).innerText(), /Today: 5\.125% state \+ 1\.375% local = 6\.5%/);
       assert.deepEqual(await stored(), [
         { state_rate: '0.051250', local_rate: '0.013750', f: '2020-01-01', t: '2034-12-31' },
@@ -105,7 +106,7 @@ describe('POS-5 screens', () => {
     const { today, yesterday } = (await pool.query(
       "SELECT d::text AS today, (d - 1)::text AS yesterday FROM (SELECT (now() AT TIME ZONE 'America/New_York')::date AS d) x")).rows[0];
     const rate = (state, local, from) => ({ state_rate_percent: state, local_rate_percent: local, effective_from: from, source_note: 'invented for testing' });
-    const place = await post('/api/admin/tax/locations', { name: REPRICED, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false });
+    const place = await post('/api/admin/tax/locations', { name: REPRICED, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Invented: rule checked for the test' });
     const rated = await post(`/api/admin/tax/locations/${place.id}/rates`, rate('5', '2', '2020-01-01'));
     const sale = await post('/api/sales', {
       client_request_id: `e2e-pos4-${Date.now()}`, channel: 'EXHIBITION', tax_location_id: place.id,

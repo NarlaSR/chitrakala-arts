@@ -352,7 +352,7 @@ describe('POS-3: the sales core', () => {
     assert.equal(await unitStatus(a.id), 'RESERVED');
   });
 
-  it('a draft never gets in the way of the website: the piece can be reserved, released and fulfilled', async () => {
+  it('a draft never gets in the way of the website: the piece can be reserved and released', async () => {
     const reserve = async (unit) => {
       const order = (await one("INSERT INTO order_requests (customer_name, customer_email, status) VALUES ('POS3 synthetic', 'pos3@example.invalid', 'CONFIRMED') RETURNING id")).id;
       const item = (await one("INSERT INTO order_request_items (order_request_id, artwork_id, quantity, snapshot_title) VALUES ($1, $2, 1, 'POS3') RETURNING id", [order, unit.artwork])).id;
@@ -366,11 +366,12 @@ describe('POS-3: the sales core', () => {
     is(await owner('POST', `/api/admin/order-requests/${first.order}/release`, { item_id: first.item }), 200);
     assert.equal(await unitStatus(a.id), 'AVAILABLE');
     const second = await reserve(a);
-    is(await owner('PATCH', `/api/admin/order-requests/${second.order}/status`, { status: 'FULFILLED' }), 200);
-    assert.equal(await unitStatus(a.id), 'SOLD');
+    // Once the owner has turned sales recording on, the request is fulfilled through a sale of its own (arch_pos01_requests.test.js).
+    is(await owner('POST', '/api/sales/activation', { confirm: true, note: 'Synthetic: set up for the tests' }), 201);
+    is(await owner('PATCH', `/api/admin/order-requests/${second.order}/status`, { status: 'FULFILLED' }), 409, 'SALE_REQUIRED');
     is(await api('POST', `/api/sales/${sale.id}/hold`, {}), 409, 'UNIT_NOT_AVAILABLE');
     is(await api('POST', `/api/sales/${sale.id}/cancel`, { reason: 'synthetic' }), 200);
-    assert.equal(await unitStatus(a.id), 'SOLD', 'cancelling the draft does not touch it');
+    assert.equal(await unitStatus(a.id), 'RESERVED', 'cancelling the draft does not touch it');
   });
 
   it('a submission sent twice, one after the other or at the same moment, makes one sale', async () => {

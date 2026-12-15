@@ -50,6 +50,7 @@ function MethodPicker({ value, onChange }) {
 
 function PaymentForm({ sale, busy, onRecord, request }) {
   const toCollect = sale.money.to_collect;
+  const mayPayInParts = sale.channel === 'WEBSITE' || sale.lines.some((l) => l.line_type === 'MADE_TO_ORDER');
   const [method, setMethod] = useState('CASH');
   const [channel, setChannel] = useState(lastChannel);
   const [typed, setAmount] = useState(null); // null: whatever is still to be collected
@@ -86,6 +87,7 @@ function PaymentForm({ sale, busy, onRecord, request }) {
   return (
     <form className="pos-card" aria-label="Take payment" onSubmit={(e) => { e.preventDefault(); submit(extra); }}>
       <h2>Take payment</h2>
+      {mayPayInParts && <p className="pos-muted">For a deposit, change the amount to what was received. The rest stays to be collected.</p>}
       <MethodPicker value={method} onChange={(m) => { setMethod(m); setProblem(null); }} />
       {card && (
         <div className="pos-methods pos-channels" role="group" aria-label="How was the card taken?">
@@ -156,6 +158,38 @@ function Ask({ label, confirm, fields = [{ name: 'reason', label: 'Reason' }], o
   );
 }
 
+// What was left out of the website request and why, and what became of the piece kept for the customer.
+function RequestRecord({ sale, owner, busy, act }) {
+  const record = sale.request_record;
+  return (
+    <section className="pos-card" aria-label="Website request outcome">
+      <h2>Website request #{sale.order_request_id}</h2>
+      {record.exclusions.map((x) => (
+        <p key={x.item_id}>Not sold, with the customer’s agreement: {x.quantity} × {x.title}. <span className="pos-muted">Reason: {x.reason}</span></p>
+      ))}
+      {record.exclusions.length > 0 && <p className="pos-muted">The request is not treated as if these had been delivered.</p>}
+      {record.follow_on_of && <p>This sale buys the piece kept reserved from <Link to={`${POS}/sales/${record.follow_on_of}`}>sale #{record.follow_on_of}</Link>. That sale and its money are unchanged.</p>}
+      {record.follow_on_sales.map((f) => (
+        <p key={f.id}>The kept piece was bought later on <Link to={`${POS}/sales/${f.id}`}>sale #{f.id}</Link> ({f.status.toLowerCase()}).</p>
+      ))}
+      {record.outcome === 'PART_SOLD' && record.request_status === 'CONFIRMED' && !record.follow_on_sales.some((f) => f.status === 'OPEN' || f.status === 'DRAFT') && (
+        <>
+          <Notice kind="warning">
+            Website request #{sale.order_request_id} is <strong>not fulfilled</strong>. {record.kept.length === 1 ? `Piece #${record.kept[0]} is` : `Pieces ${record.kept.map((k) => `#${k}`).join(', ')} are`} kept reserved
+            for the customer. It stays reserved, and the request stays open, until the customer buys {record.kept.length === 1 ? 'it' : 'them'} or the owner lets {record.kept.length === 1 ? 'it' : 'them'} go.
+          </Notice>
+          <Link className="pos-button primary wide" to={`${POS}/requests/${sale.order_request_id}`}>Sell the kept {record.kept.length === 1 ? 'piece' : 'pieces'} to this customer</Link>
+          {owner
+            ? <Ask label="Let the kept piece go and close the request" confirm="Release it and close the request" busy={busy}
+                fields={[{ name: 'note', label: 'Why is it being let go?' }]} onDone={({ note }) => act(() => salesAPI.closeRequest(sale.order_request_id, { note }))} />
+            : <p className="pos-muted">Only the owner closes it.</p>}
+        </>
+      )}
+      {record.outcome === 'CLOSED' && <p>Closed by the owner: {record.closed_note}. The kept piece went back on sale.</p>}
+    </section>
+  );
+}
+
 function Payment({ p, sale, owner, user, busy, act }) {
   const returned = p.kind === 'REFUND';
   const live = p.status !== 'VOID';
@@ -173,16 +207,22 @@ function Payment({ p, sale, owner, user, busy, act }) {
           {returned ? 'Money returned' : p.kind === 'OVERPAYMENT' ? 'Above the total (owed back)' : 'Payment'} · {methodLabel(p)}
           <small>{[p.reference, state, `by ${p.created_by}`, when(p.received_at)].filter(Boolean).join(' · ')}</small>
           {p.change_given && <small>Change given: {money(p.change_given)}</small>}
-          {p.status === 'VOID' && <small>Voided: {p.void_reason}</small>}
+          {p.status === 'VOID' && <small>Voided (entered by mistake): {p.void_reason}</small>}
           {owner && live && !returned && (p.fee_estimated || p.fee_actual) && (
             <small>Fee: {p.fee_estimated ? `estimated ${money(p.fee_estimated)}` : 'no estimate'}{p.fee_actual ? `, actual ${money(p.fee_actual)}` : ''}</small>
           )}
         </span>
         <strong>{returned ? '−' : ''}{money(p.amount)}</strong>
       </div>
+      {(canVoid || canReturn) && live && !returned && (
+        <small className="pos-muted">
+          {canVoid && 'Void is only for an entry made by mistake: no money moved. '}
+          {canReturn && 'If money was given back to the customer, use Return money.'}
+        </small>
+      )}
       <div className="pos-row">
         {p.status === 'RECORDED' && <button type="button" className="pos-button" disabled={busy} onClick={() => act(() => salesAPI.verify(p.id))}>Verify: I have the money</button>}
-        {canVoid && <Ask label="Void" confirm="Void this entry" busy={busy} onDone={({ reason }) => act(() => salesAPI.voidPayment(p.id, reason))} />}
+        {canVoid && <Ask label="Void" confirm="Void this entry" busy={busy} fields={[{ name: 'reason', label: 'What was wrong with this entry?' }]} onDone={({ reason }) => act(() => salesAPI.voidPayment(p.id, reason))} />}
         {canReturn && (
           <Ask label="Return money" confirm="Record money returned" busy={busy}
             fields={[
@@ -217,6 +257,7 @@ export default function PosSalePage() {
   const [error, setError] = useState(arrived && arrived.problem ? arrived.problem : null);
   const [info, setInfo] = useState(null);
   const [history, setHistory] = useState(null);
+  const [handedOver, setHandedOver] = useState(false);
   const [preview, setPreview] = useState(null);
   const [busy, run] = useAction();
   const [unsure, setUnsure] = useState(null);
@@ -346,8 +387,9 @@ export default function PosSalePage() {
         <span className={`pos-badge ${status}`}>{statusName[status]}</span>
         {held && sale.payment_state && <span className="pos-badge">{paymentState[sale.payment_state]}</span>}
         <span className="pos-muted">
-          {[sale.channel === 'EXHIBITION' ? 'Exhibition' : sale.channel === 'STORE' ? 'Store' : 'Past sale', place && place.name,
-            sale.sale_date, `by ${sale.created_by}`].filter(Boolean).join(' · ')}
+          {[sale.channel === 'EXHIBITION' ? 'Exhibition' : sale.channel === 'STORE' ? 'Store' : sale.channel === 'WEBSITE' ? null : 'Past sale', sale.channel !== 'WEBSITE' && place && place.name,
+            sale.channel === 'WEBSITE' && place && place.name, sale.sale_date, `by ${sale.created_by}`].filter(Boolean).join(' · ')}
+          {sale.order_request_id && <> · <Link to={owner ? `/ckk-secure-admin/order-requests?open=${sale.order_request_id}` : `${POS}/requests/${sale.order_request_id}`}>Website request #{sale.order_request_id}</Link></>}
         </span>
       </p>
       <Notice>{error}</Notice>
@@ -366,8 +408,23 @@ export default function PosSalePage() {
           <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(() => check(unsure))}>Check payment status</button>
         </section>
       )}
-      {status === 'COMPLETED' && <Notice kind="success">Sale completed. {money(sale.total)} received.</Notice>}
-      {status === 'CANCELLED' && <Notice kind="info">This sale was cancelled{sale.cancel_reason ? `: ${sale.cancel_reason}` : ''}. Its pieces are free to sell.</Notice>}
+      {status === 'COMPLETED' && (
+        <Notice kind="success">
+          Sale completed. {money(sale.total)} received.
+          {sale.request_record && sale.request_record.outcome === 'PART_SOLD' && sale.request_record.request_status === 'CONFIRMED'
+            ? ` Website request #${sale.order_request_id} is not fulfilled yet: ${sale.request_record.kept.length === 1 ? `piece #${sale.request_record.kept[0]} is` : 'the kept pieces are'} still reserved for the customer.`
+            : sale.request_record && sale.request_record.outcome === 'FULFILLED' ? ` Website request #${sale.order_request_id} is fulfilled.` : ''}
+        </Notice>
+      )}
+      {status === 'CANCELLED' && (
+        <Notice kind="info">
+          This sale was cancelled{sale.cancel_reason ? `: ${sale.cancel_reason}` : ''}.{' '}
+          {sale.lines.some((l) => l.was_reserved_by_request)
+            ? `The pieces website request #${sale.order_request_id} had reserved stay reserved for it; any others are free to sell.`
+            : 'Its pieces are free to sell.'}
+          {sale.channel === 'WEBSITE' && <> <Link to={`${POS}/requests/${sale.order_request_id}`}>Record the request again</Link></>}
+        </Notice>
+      )}
       {toCents(m.owed_back) > 0 && <Notice kind="warning">{money(m.owed_back)} is owed back to the customer.{owner ? '' : ' The owner returns it.'}</Notice>}
       {sale.pending_approvals.map((a) => (
         <Notice kind="warning" key={a.id}>
@@ -375,6 +432,11 @@ export default function PosSalePage() {
           {owner && <> <Link to={`${POS}/owner`}>Decide</Link></>}
         </Notice>
       ))}
+
+      {sale.request_record && (sale.request_record.exclusions.length > 0 || sale.request_record.outcome === 'PART_SOLD' || sale.request_record.outcome === 'CLOSED'
+        || sale.request_record.follow_on_of || sale.request_record.follow_on_sales.length > 0) && (
+        <RequestRecord sale={sale} owner={owner} busy={busy} act={act} />
+      )}
 
       {status === 'COMPLETED' && <SaleReceipts sale={sale} />}
 
@@ -386,6 +448,8 @@ export default function PosSalePage() {
                 <div className="pos-line-head">
                   <span>{l.title}
                     <small>{[l.size_label, l.physical_inventory_id ? `piece #${l.physical_inventory_id}` : null, l.quantity > 1 ? `${l.quantity} × ${money(l.unit_price)}` : null, l.line_type === 'MADE_TO_ORDER' ? 'made to order' : null].filter(Boolean).join(' · ')}</small>
+                    {l.order_request_item_id && l.list_price !== null && l.list_price !== l.unit_price && <small>Website request price; catalogue price {money(l.list_price)}</small>}
+                    {l.line_type === 'DELIVERY' && !sale.tax_exempt && <small>{l.taxable ? 'Delivery is taxed with the artwork' : 'Delivery is not taxed at this location (a recorded exception)'}</small>}
                     {toCents(l.discount_amount) > 0 && <small>Discount {money(l.discount_amount)}: {l.discount_reason}</small>}
                   </span>
                   <strong>{money(centsToText(toCents(l.unit_price) * l.quantity - toCents(l.discount_amount)))}</strong>
@@ -456,7 +520,20 @@ export default function PosSalePage() {
 
           {held && !changed && (
             <section className="pos-card">
-              <button type="button" className="pos-button primary wide" disabled={busy || !canComplete} onClick={() => act(() => salesAPI.complete(sale.id, {}))}>Complete sale</button>
+              {sale.fulfilment_needed && (
+                <label className="pos-check">
+                  <input type="checkbox" checked={handedOver} onChange={(e) => setHandedOver(e.target.checked)} />
+                  {sale.fulfilment_needed.made_to_order && sale.fulfilment_needed.delivered ? 'The made-to-order artwork is finished and the order has been delivered to the customer'
+                    : sale.fulfilment_needed.made_to_order ? 'The made-to-order artwork is finished and the customer has it'
+                      : 'The order has been delivered to the customer'}
+                </label>
+              )}
+              <button type="button" className="pos-button primary wide" disabled={busy || !canComplete || (!!sale.fulfilment_needed && !handedOver)}
+                onClick={() => act(() => salesAPI.complete(sale.id, sale.fulfilment_needed ? { fulfilment_confirmed: true } : {}))}>Complete sale</button>
+              {sale.channel === 'WEBSITE' && (sale.request_record && sale.request_record.reserved_decisions.some((d) => d.decision === 'KEEP')
+                ? <p className="pos-muted pos-hint">Completing this sale does not fulfil website request #{sale.order_request_id}: {sale.request_record.reserved_decisions.filter((d) => d.decision === 'KEEP').map((d) => `piece #${d.physical_inventory_id}`).join(', ')} stays reserved for the customer and the request stays open until it is bought or the owner closes it.</p>
+                : <p className="pos-muted pos-hint">Completing marks website request #{sale.order_request_id} fulfilled. Complete it when the customer has the artwork.</p>)}
+              {canComplete && sale.fulfilment_needed && !handedOver && <p className="pos-muted pos-hint">Confirm the hand-over above first.</p>}
               {!canComplete && <p className="pos-muted pos-hint">
                 {unsure ? 'Check the unconfirmed payment first.' : toCents(m.to_collect) > 0 ? `${money(m.to_collect)} is still to be collected.` : sale.pending_approvals.length ? 'Waiting for the owner’s decision.' : 'Verify the payments first.'}
               </p>}
@@ -476,6 +553,9 @@ export default function PosSalePage() {
 
           {(status === 'COMPLETED' || status === 'CANCELLED') && <Link className="pos-button primary wide" to={POS}>New sale</Link>}
 
+          {held && toCents(m.recorded) > 0 && (
+            <p className="pos-muted pos-hint">To cancel, the money recorded must first be dealt with: the owner uses Return money for money given back to the customer, or Void for an entry made by mistake.</p>
+          )}
           <div className="pos-row spread">
             {!unsure && (status === 'DRAFT' || held) && <Ask kind="danger" label="Cancel sale" confirm="Cancel this sale" busy={busy} onDone={({ reason }) => act(() => salesAPI.cancel(sale.id, reason))} />}
             {owner && !history && <button type="button" className="pos-link" onClick={() => run(async () => {
