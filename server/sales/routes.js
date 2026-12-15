@@ -134,6 +134,8 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${file.number}.pdf"`, 'Cache-Control': 'no-store' });
     return res.send(file.pdf);
   }));
+  app.post('/api/receipts/:id/wording', authenticateAccount, handle(async (req, res, { actor, body }) =>
+    res.json(await receipts.confirmWording(receiptId(req), body, actor))));
   app.post('/api/receipts/:id/email', authenticateAccount, handle(async (req, res, { actor, body }) => {
     const overrideReason = V.text(body.override_reason, 'Reason', 500) || null;
     if (overrideReason && overrideReason.length < 5) throw V.invalid('Say why it is being sent again.', 'override_reason');

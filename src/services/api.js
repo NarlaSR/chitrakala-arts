@@ -413,6 +413,7 @@ export const salesAPI = {
   receipt: (id) => got(api.get(`/receipts/${id}`)),
   receiptPdf: (id) => got(api.get(`/receipts/${id}/pdf`, { responseType: 'blob' })),
   emailReceipt: (id, body) => got(api.post(`/receipts/${id}/email`, body)),
+  confirmWording: (id, body) => got(api.post(`/receipts/${id}/wording`, body)),
   feeRates: () => got(api.get('/admin/payments/fee-rates')),
   addFeeRate: (body) => got(api.post('/admin/payments/fee-rates', body)),
 };

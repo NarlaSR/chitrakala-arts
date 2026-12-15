@@ -251,6 +251,13 @@ describe('POS-7: receipts', () => {
       ['SALE', '37.00', '70.00', '107.00', '0.00']);
     assert.deepEqual((await listOf(sale)).map((r) => [r.number, r.kind, r.received, r.paid, r.balance]),
       [[full.number, 'SALE', '37.00', '107.00', '0.00'], [second.number, 'DEPOSIT', '30.00', '70.00', '37.00'], [part.number, 'DEPOSIT', null, '40.00', '67.00']]);
+    assert.deepEqual(full.snapshot.payments.map((p) => [p.amount, p.new]), [['40.00', false], ['30.00', false], ['37.00', true]]);
+    const final = pdfText((await pdfOf(full)).buffer);
+    // Each label is followed by its own figure.
+    for (const [label, figure] of [[`Paid on earlier receipts (latest ${second.number})`, '$70.00'], ['New on this receipt', '$37.00'], ['Total paid to date', '$107.00'], ['Balance due', '$0.00']]) {
+      const at = final.lastIndexOf(label);
+      assert.ok(at >= 0 && final.slice(at + label.length).trimStart().startsWith(figure), `${label} ${figure}\n${final}`);
+    }
   });
 
   it('money voided or returned after a receipt is said so on the next one, and the figures still add up', async () => {
@@ -401,7 +408,9 @@ describe('POS-7: receipts', () => {
     const to = 'again@example.invalid';
     const override = (reason, token, id = requestId()) => api('POST', `/api/receipts/${receipt.id}/email`, { client_request_id: id, to, override_reason: reason }, token);
     is(await send(receipt, to), 200);
-    is(await send(receipt, to), 409, 'RECENTLY_SENT');
+    const refused = await send(receipt, to);
+    is(refused, 409, 'RECENTLY_SENT');
+    assert.ok(refused.text.includes('e-mail service accepted this receipt') && refused.text.includes('does not confirm it arrived') && !refused.text.includes('went to'), refused.text);
     const before = mail.sent.length;
     is(await override('synthetic: customer did not get it', staffToken), 403, 'OWNER_ONLY');
     is(await override('no', ownerToken), 400, 'INVALID_INPUT');
@@ -490,7 +499,7 @@ describe('POS-7: receipts', () => {
     // Among them the words on which the shaping library used to fail with this Telugu font.
     const sale = await completed([custom('100.00', 'సంప్రదాయ నెమలి చిత్రం'), custom('50.00', 'Synthetic पेंटिंग Łąka ₹')], { customer: { name: 'శ్రీమతి లక్ష్మీ ప్రసాద్' } });
     const receipt = await issuedOf(sale);
-    assert.deepEqual(receipt.unprintable, []);
+    assert.deepEqual(receipt.wording, { needed: [], confirmed: null });
     const bytes = (await pdfOf(receipt)).buffer;
     const raw = bytes.toString('latin1');
     for (const font of ['NotoSansTelugu', 'NotoSansDevanagari']) assert.ok(new RegExp(`/BaseFont /[A-Z]+\\+${font}`).test(raw), font);
@@ -499,12 +508,53 @@ describe('POS-7: receipts', () => {
     assert.ok(!pdfText(bytes).includes('[U+'));
   });
 
-  it('a script no font here covers is printed as words, never as character codes, and the screen is told', async () => {
-    const sale = await completed([custom('100.00', 'Synthetic 中文 artwork 🎨')], { customer: { name: 'தமிழ் பெயர்' } });
+  it('a script no font here covers is not given out until English wording is confirmed; what was entered is kept', async () => {
+    const title = 'Synthetic 中文 artwork 🎨';
+    const name = 'தமிழ் பெயர்';
+    const sale = await completed([custom('100.00', title)], { customer: { name } });
     const receipt = await issuedOf(sale);
-    assert.ok(receipt.unprintable.includes('中') && receipt.unprintable.includes('த'), receipt.unprintable.join(''));
-    const text = pdfText((await pdfOf(receipt)).buffer);
-    assert.ok(text.includes('Synthetic (text not shown) artwork (text not shown)'), text);
-    assert.ok(!/U\+[0-9A-F]{4}/.test(text), text);
+    assert.deepEqual(receipt.wording, { needed: [{ original: name, what: 'Customer’s name' }, { original: title, what: 'Item' }], confirmed: null });
+    assert.equal((await listOf(sale))[0].needs_wording, true);
+    const stored = () => one('SELECT snapshot, pdf FROM receipts WHERE id = $1', [receipt.id]);
+    const asIssued = await stored();
+    assert.equal(asIssued.pdf, null, 'no PDF is made that says less than was entered');
+
+    const before = mail.sent.length;
+    is(await api('GET', `/api/receipts/${receipt.id}/pdf`), 409, 'WORDING_NEEDED');
+    is(await send(receipt, 'wording@example.invalid'), 409, 'WORDING_NEEDED');
+    assert.equal(mail.sent.length, before);
+    assert.equal((await one("SELECT count(*)::int n FROM sales_audit WHERE entity_id = $1 AND action = 'RECEIPT_EMAIL'", [String(receipt.id)])).n, 0);
+
+    const english = [{ original: name, english: 'Synthetic Tamil Name' }, { original: title, english: 'Synthetic Chinese-style artwork' }];
+    const confirm = (wording, confirmed = true, token = staffToken) => api('POST', `/api/receipts/${receipt.id}/wording`, { wording, confirmed }, token);
+    is(await confirm(english, false), 400, 'INVALID_INPUT');
+    is(await confirm(english.slice(0, 1)), 400, 'INVALID_INPUT');
+    is(await confirm([english[0], { original: title, english: '  ' }]), 400, 'INVALID_INPUT');
+    is(await confirm([english[0], { original: title, english: 'Synthetic 中 artwork' }]), 400, 'INVALID_INPUT');
+    is(await confirm([english[0], { original: title, english: 'सिंथेटिक' }]), 400, 'INVALID_INPUT', 'English letters, not another script');
+    is(await confirm(english, true, null), 401);
+
+    const done = is(await confirm(english), 200);
+    assert.deepEqual([done.wording.confirmed.entries, done.wording.confirmed.by], [english, STAFF.username]);
+    assert.deepEqual([done.printed.customer.name, done.printed.lines[0].title], ['Synthetic Tamil Name', 'Synthetic Chinese-style artwork']);
+    assert.deepEqual([done.snapshot.customer.name, done.snapshot.lines[0].title, done.number], [name, title, receipt.number]);
+    assert.deepEqual((await stored()).snapshot, asIssued.snapshot, 'the receipt’s copy of the sale is unchanged');
+    assert.equal((await read(sale)).lines[0].title, title, 'and so is the sale');
+    const bytes = (await pdfOf(receipt)).buffer;
+    const text = pdfText(bytes);
+    assert.ok(text.includes('Synthetic Tamil Name') && text.includes('Synthetic Chinese-style artwork'), text);
+    assert.ok(!text.includes('(text not shown)') && !/U\+[0-9A-F]{4}/.test(text), text);
+    assert.equal((await listOf(sale))[0].needs_wording, false);
+
+    is(await confirm(english), 200); // sent twice, recorded once
+    is(await confirm([english[0], { original: title, english: 'Another title' }]), 409, 'WORDING_CONFIRMED');
+    assert.equal((await one("SELECT count(*)::int n FROM sales_audit WHERE entity_id = $1 AND action = 'RECEIPT_WORDING'", [String(receipt.id)])).n, 1);
+
+    is(await send(receipt, 'wording@example.invalid'), 200);
+    const sent = JSON.stringify(mail.sent[mail.sent.length - 1]);
+    assert.ok(sent.includes('Hello Synthetic Tamil Name,') && !sent.includes(name), 'the e-mail uses the confirmed wording');
+
+    const plain = await issuedOf(await completed());
+    is(await api('POST', `/api/receipts/${plain.id}/wording`, { wording: [], confirmed: true }), 409, 'NO_WORDING_NEEDED');
   });
 });

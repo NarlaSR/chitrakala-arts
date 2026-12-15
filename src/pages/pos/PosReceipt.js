@@ -74,6 +74,7 @@ export function SaleReceipts({ sale }) {
                   <small>
                     {day(r.issued_at)} · {r.received !== null ? `new ${signed(r.received)}, ` : ''}paid to date {money(r.paid)}{toCents(r.balance) > 0 ? `, balance due ${money(r.balance)}` : ''}
                     {r.deliveries[0] ? ` · e-mail: ${sentShort[r.deliveries[0].status]}` : ''}
+                    {r.needs_wording ? ' · needs English wording before it can be given out' : ''}
                   </small>
                 </span>
                 <strong>Open</strong>
@@ -171,6 +172,32 @@ function Preview({ s }) {
   );
 }
 
+// Asked for when the PDF cannot print what was entered: the person says it in English and checks it, once.
+function Wording({ needed, busy, onConfirm }) {
+  const [words, setWords] = useState({});
+  const [checked, setChecked] = useState(false);
+  return (
+    <form className="pos-card pos-noprint" aria-label="English wording" onSubmit={(e) => {
+      e.preventDefault();
+      onConfirm(needed.map(({ original }) => ({ original, english: (words[original] || '').trim() })), checked);
+    }}>
+      <h2>English wording needed</h2>
+      <p>The receipt cannot print part of what was entered. Ask the customer if you are not sure, and write it in English.
+        It is used on this receipt only and cannot be changed afterwards. The sale keeps what was entered.</p>
+      {needed.map(({ original, what }) => (
+        <label key={original} className="pos-field">{what}: “{original}”
+          <input required maxLength={300} value={words[original] || ''} onChange={(e) => { setWords({ ...words, [original]: e.target.value }); setChecked(false); }} />
+        </label>
+      ))}
+      <label className="pos-check">
+        <input type="checkbox" required checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+        I have checked this English wording
+      </label>
+      <button type="submit" className="pos-button primary wide" disabled={busy}>Confirm wording</button>
+    </form>
+  );
+}
+
 export default function PosReceiptPage() {
   const { ready, owner } = useRequireSeller();
   const { id } = useParams();
@@ -199,7 +226,7 @@ export default function PosReceiptPage() {
       const found = await salesAPI.receipt(id);
       setReceipt(found);
       setTo((typed) => typed || found.snapshot.customer.email || '');
-      fetchFile(found.number).catch(() => {});
+      if (!found.wording.needed.length || found.wording.confirmed) fetchFile(found.number).catch(() => {});
     } catch (e) {
       setError(failure(e).message);
     }
@@ -218,6 +245,8 @@ export default function PosReceiptPage() {
   }
 
   const cancelled = receipt.sale_status === 'CANCELLED';
+  const { needed, confirmed } = receipt.wording;
+  const blocked = needed.length > 0 && !confirmed; // not to be given out yet
   const superseded = receipt.kind === 'DEPOSIT' && receipt.sale_status === 'COMPLETED';
   let canShare = false;
   try { canShare = !!file && !!navigator.canShare && navigator.canShare({ files: [file] }); } catch { /* sharing not offered */ }
@@ -245,6 +274,19 @@ export default function PosReceiptPage() {
       await navigator.share({ files: [file], title: `Receipt ${receipt.number}` });
     } catch (e) {
       if (e.name !== 'AbortError') setError('This phone could not share the file. Download it and send it from your files.');
+    }
+  });
+
+  const confirmWording = (wording, checked) => run(async () => {
+    setError(null);
+    try {
+      const updated = await salesAPI.confirmWording(receipt.id, { wording, confirmed: checked });
+      setReceipt(updated);
+      fetchFile(updated.number).catch(() => {});
+    } catch (e) {
+      const problem = failure(e);
+      if (problem.code === 'WORDING_CONFIRMED') load();
+      else setError(problem.code === 'NO_ANSWER' ? 'No answer from the server. Press Confirm wording again.' : problem.message);
     }
   });
 
@@ -293,11 +335,22 @@ export default function PosReceiptPage() {
       <div className="pos-noprint">
         {cancelled && <Notice kind="warning">This sale was cancelled after the receipt was issued.</Notice>}
         {superseded && <Notice kind="info">This is an earlier part payment receipt. The sale has since been completed: the final receipt is issued from the sale.</Notice>}
-        {receipt.unprintable.length > 0 && <Notice kind="warning">The PDF cannot print some characters ({receipt.unprintable.join(' ')}) and says “(text not shown)” there. Printing from this screen shows them as entered.</Notice>}
+        {confirmed && (
+          <Notice kind="info">
+            English wording confirmed by {confirmed.by}, {when(confirmed.at)}: {confirmed.entries.map((w) => `“${w.original}” is printed as “${w.english}”`).join('; ')}.
+          </Notice>
+        )}
       </div>
-      <div className="pos-columns">
-        <Preview s={receipt.snapshot} />
-        <div className="pos-noprint">
+      {blocked && (
+        <>
+          <p className="pos-print-only">This receipt is not ready to give out: English wording is needed first.</p>
+          <div className="pos-noprint"><Notice>{error}</Notice></div>
+          <Wording key={receipt.id} needed={needed} busy={busy} onConfirm={confirmWording} />
+        </>
+      )}
+      <div className={blocked ? 'pos-columns pos-noprint' : 'pos-columns'}>
+        <Preview s={receipt.printed} />
+        {!blocked && <div className="pos-noprint">
           <section className="pos-card pos-handover" aria-label="Receipt actions">
             <h2>Give it to the customer</h2>
             <Notice>{error}</Notice>
@@ -332,13 +385,15 @@ export default function PosReceiptPage() {
               </ul>
             )}
           </section>
+        </div>}
+      </div>
+      {!blocked && (
+        <div className="pos-actionbar pos-noprint" role="group" aria-label="Give the receipt">
+          <Notice>{error}</Notice>
+          {handOver}
+          {!cancelled && <button type="button" className="pos-button" onClick={goToEmail}>E-mail</button>}
         </div>
-      </div>
-      <div className="pos-actionbar pos-noprint" role="group" aria-label="Give the receipt">
-        <Notice>{error}</Notice>
-        {handOver}
-        {!cancelled && <button type="button" className="pos-button" onClick={goToEmail}>E-mail</button>}
-      </div>
+      )}
     </PosShell>
   );
 }

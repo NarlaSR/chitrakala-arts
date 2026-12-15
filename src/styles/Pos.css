@@ -245,6 +245,8 @@
 .pos-paper-payments { display: flex; justify-content: space-between; gap: 0.6rem; }
 .pos-handover .pos-button { width: 100%; margin: 0.35rem 0 0.5rem; }
 
+.pos-print-only { display: none; }
+
 /* Phone: the ways of handing over a receipt stay at the bottom of the screen, however long the receipt is. */
 .pos-actionbar { display: none; }
 @media screen and (max-width: 799px) {
@@ -267,6 +269,9 @@
   .pos-page .pos-noprint { display: none; }
   .pos-page { max-width: none; padding: 0; }
   .pos-page .pos-columns { display: block; }
+  /* A receipt still waiting for English wording prints as this one line, not as a receipt. */
+  .pos-page .pos-columns.pos-noprint { display: none; }
+  .pos-page .pos-print-only { display: block; }
   .pos-page .pos-paper { box-shadow: none; padding: 0; }
   .pos-paper li { break-inside: avoid; }
   .pos-paper-band { border: 1px solid #999; }

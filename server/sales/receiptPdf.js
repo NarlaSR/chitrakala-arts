@@ -1,7 +1,8 @@
 'use strict';
 // ARCH-POS-01 (POS-7): the receipt as a PDF, drawn from the receipt's snapshot alone by the writer the commercial invoice
 // uses, so the same snapshot always gives the same bytes. US Letter; long sales run on to further pages. Telugu prints
-// as well as Latin and Devanagari; a character no font has is replaced by words, never by its code.
+// as well as Latin and Devanagari. A receipt with any other script is not given out until English wording has been confirmed
+// for it (withWording); words in place of what cannot be printed are only the last resort.
 const fs = require('node:fs');
 const path = require('node:path');
 const { createDocument, wrap, unprintable } = require('../invoicing/pdf');
@@ -57,9 +58,46 @@ const day = (value) => {
 const METHOD = { CASH: 'Cash', ZELLE: 'Zelle', CHASE: 'Card (Chase)' };
 const CHANNEL = { TAP_TO_PAY: 'Tap to Pay', CARD_READER: 'Card reader', PAYMENT_LINK: 'Payment link', MANUAL_ENTRY: 'Keyed in' };
 
-/** The characters the PDF cannot print, among all the text a person or the catalogue supplied. */
-const unprintableOf = (s) => withTelugu(() => unprintable([s.customer.name, s.customer.email, s.customer.phone, s.delivery, s.sale.location,
-  ...s.lines.flatMap((l) => [l.title, l.size, l.sku]), ...s.payments.map((p) => p.reference)]));
+// The text on a receipt that a person or the catalogue supplied, each field passed through "change".
+const eachText = (s, change) => {
+  const at = (value, what) => (value ? change(value, what) : value);
+  return {
+    ...s,
+    customer: { name: at(s.customer.name, 'Customer’s name'), email: at(s.customer.email, 'Customer’s e-mail'), phone: at(s.customer.phone, 'Customer’s telephone') },
+    delivery: at(s.delivery, 'Delivery'),
+    sale: { ...s.sale, location: at(s.sale.location, 'Sold at') },
+    lines: s.lines.map((l) => ({ ...l, title: at(l.title, 'Item'), size: at(l.size, 'Size'), sku: at(l.sku, 'SKU') })),
+    payments: s.payments.map((p) => ({ ...p, reference: at(p.reference, 'Payment reference') })),
+  };
+};
+const cannotPrint = (text) => readable(text) !== text && readable(text).includes(NOT_SHOWN);
+
+/** The fields the PDF cannot print, once each: [{ original, what }]. English wording is needed for these. */
+function wordingNeeded(snapshot) {
+  const collect = () => {
+    const found = new Map();
+    eachText(snapshot, (value, what) => {
+      if (cannotPrint(value) && !found.has(value)) found.set(value, what);
+      return value;
+    });
+    return [...found].map(([original, what]) => ({ original, what }));
+  };
+  // Telugu counts as printable only if this receipt can really be drawn with it.
+  try {
+    return withTelugu(() => { if (/[\u0C00-\u0C7F]/.test(JSON.stringify(snapshot))) draw(readableAll(snapshot)); return collect(); });
+  } catch {
+    return collect();
+  }
+}
+
+/** The receipt as it is given out: the confirmed wording in place of the fields it was confirmed for. */
+const withWording = (snapshot, wording) => {
+  const english = new Map(wording.map((w) => [w.original, w.english]));
+  return eachText(snapshot, (value) => english.get(value) || value);
+};
+
+// English wording is Latin letters, figures and punctuation that the standard fonts can print.
+const isEnglishWording = (text) => !/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(text) && !cannotPrint(text);
 
 // A fault in shaping Telugu must not leave a receipt without its PDF: it is then drawn with words in place of the Telugu.
 function renderReceiptPdf(snapshot) {
@@ -229,4 +267,4 @@ function draw(s) {
   return doc.build(`Receipt ${s.number}`);
 }
 
-module.exports = { renderReceiptPdf, unprintableOf, readable };
+module.exports = { renderReceiptPdf, wordingNeeded, withWording, isEnglishWording, readable };

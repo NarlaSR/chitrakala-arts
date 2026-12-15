@@ -6,7 +6,7 @@
 const crypto = require('node:crypto');
 const V = require('../invoicing/validate');
 const { toMinor, fromMinor } = require('../invoicing/money');
-const { renderReceiptPdf, unprintableOf } = require('./receiptPdf');
+const { renderReceiptPdf, wordingNeeded, withWording, isEnglishWording } = require('./receiptPdf');
 
 const { InvError, invalid } = V;
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
@@ -145,15 +145,57 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
   const HEAD = 'id, sale_id, receipt_number, kind, snapshot, created_at';
   const found = async (id) => (await first(pool, `SELECT ${HEAD} FROM receipts WHERE id = $1`, [id])) || refuse(404, 'RECEIPT_NOT_FOUND', 'Receipt not found.');
 
+  // English wording confirmed for fields the PDF cannot print. It is recorded beside the receipt; the receipt's own copy
+  // of the sale stays as entered.
+  const confirmedWording = async (executor, id) => {
+    const row = await first(executor,
+      `SELECT details, created_at, created_by FROM sales_audit
+        WHERE entity = 'receipt' AND entity_id = $1 AND action = 'RECEIPT_WORDING' ORDER BY id LIMIT 1`, [String(id)]);
+    return row ? { entries: row.details.wording, by: row.created_by, at: row.created_at } : null;
+  };
+  // The receipt as it may be given out, or a refusal while wording is still needed.
+  async function givenOut(id, snapshot) {
+    const needed = wordingNeeded(snapshot);
+    if (!needed.length) return snapshot;
+    const confirmed = await confirmedWording(pool, id);
+    if (!confirmed) refuse(409, 'WORDING_NEEDED', 'Parts of this receipt cannot be printed as entered. Confirm English wording for them first.');
+    return withWording(snapshot, confirmed.entries);
+  }
+
   // The PDF is made once from the snapshot and stored. If that fails, the receipt stands and the next request makes it.
   async function pdfOf(id) {
     const r = await first(pool, 'SELECT receipt_number, snapshot, pdf FROM receipts WHERE id = $1', [id]);
     if (!r) refuse(404, 'RECEIPT_NOT_FOUND', 'Receipt not found.');
-    if (r.pdf) return { number: r.receipt_number, pdf: r.pdf };
-    const pdf = renderReceiptPdf(r.snapshot);
+    const snapshot = await givenOut(id, r.snapshot);
+    if (r.pdf) return { number: r.receipt_number, pdf: r.pdf, snapshot };
+    const pdf = renderReceiptPdf(snapshot);
     await pool.query('UPDATE receipts SET pdf = $2, sha256 = $3 WHERE id = $1 AND pdf IS NULL',
       [id, pdf, crypto.createHash('sha256').update(pdf).digest('hex')]);
-    return { number: r.receipt_number, pdf: (await first(pool, 'SELECT pdf FROM receipts WHERE id = $1', [id])).pdf };
+    return { number: r.receipt_number, pdf: (await first(pool, 'SELECT pdf FROM receipts WHERE id = $1', [id])).pdf, snapshot };
+  }
+
+  // Confirmed once, for every field that needs it, and then as fixed as the rest of the receipt.
+  async function confirmWording(id, { wording, confirmed }, actor) {
+    const r = await found(id);
+    const needed = wordingNeeded(r.snapshot);
+    if (!needed.length) refuse(409, 'NO_WORDING_NEEDED', 'This receipt prints as it is.');
+    if (confirmed !== true) throw invalid('Say that you have checked the English wording.', 'confirmed');
+    const given = new Map((Array.isArray(wording) ? wording : []).map((w) => [w && w.original, w && w.english]));
+    const entries = needed.map(({ original }) => {
+      const english = V.text(given.get(original), 'English wording', 300, { required: true });
+      if (!isEnglishWording(english)) throw invalid('Write the wording in English letters.', 'wording');
+      return { original, english };
+    });
+    await transaction(async (c) => {
+      await lockSale(c, r.sale_id);
+      const before = await confirmedWording(c, id);
+      if (!before) return audit(c, 'RECEIPT_WORDING', r.sale_id, id, actor, { wording: entries });
+      const same = entries.every((e) => before.entries.some((b) => b.original === e.original && b.english === e.english));
+      if (!same) refuse(409, 'WORDING_CONFIRMED', 'Wording was already confirmed for this receipt and cannot be changed.');
+      return null;
+    });
+    try { await pdfOf(id); } catch (error) { console.error(`Receipt ${id}: PDF not made yet:`, error.message); }
+    return get(id);
   }
 
   // One receipt per state of the money: asking again, at the same moment or later, gives the one already issued.
@@ -190,7 +232,8 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
       await audit(c, 'RECEIPT_ISSUED', saleId, id, actor, { number, kind, fingerprint });
       return { id, created: true };
     });
-    try { await pdfOf(made.id); } catch (error) { console.error(`Receipt ${made.id}: PDF not made yet:`, error.message); }
+    // A receipt that needs English wording gets its PDF when that is confirmed.
+    try { await pdfOf(made.id); } catch (error) { if (error.code !== 'WORDING_NEEDED') console.error(`Receipt ${made.id}: PDF not made yet:`, error.message); }
     return { created: made.created, receipt: await get(made.id) };
   }
 
@@ -218,9 +261,13 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
   async function get(id) {
     const r = await found(id);
     const sale = await first(pool, 'SELECT status FROM sales WHERE id = $1', [r.sale_id]);
+    const needed = wordingNeeded(r.snapshot);
+    const confirmed = needed.length ? await confirmedWording(pool, r.id) : null;
     return {
       id: r.id, sale_id: r.sale_id, number: r.receipt_number, kind: r.kind, issued_at: r.created_at, sale_status: sale.status,
-      snapshot: r.snapshot, deliveries: await deliveries(r.id), unprintable: unprintableOf(r.snapshot),
+      // "snapshot" is the sale as entered; "printed" is what the customer is given.
+      snapshot: r.snapshot, printed: confirmed ? withWording(r.snapshot, confirmed.entries) : r.snapshot,
+      wording: { needed, confirmed }, deliveries: await deliveries(r.id),
     };
   }
 
@@ -232,6 +279,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
         id: r.id, number: r.receipt_number, kind: r.kind, issued_at: r.created_at,
         paid: r.snapshot.money.paid, balance: r.snapshot.money.balance,
         received: r.snapshot.money.earlier ? r.snapshot.money.received : null, deliveries: await deliveries(r.id),
+        needs_wording: wordingNeeded(r.snapshot).length > 0 && !(await confirmedWording(pool, r.id)),
       }))),
     };
   }
@@ -256,16 +304,21 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
       const sale = await first(c, 'SELECT status FROM sales WHERE id = $1', [r.sale_id]);
       if (sale.status === 'CANCELLED') refuse(409, 'SALE_CANCELLED', 'This sale was cancelled, so its receipt is not e-mailed.');
       // Per request, its latest state; a failed attempt does not count as just sent.
-      const { recent, total } = await first(c,
+      const { recent, accepted, total } = await first(c,
         `SELECT count(*) FILTER (WHERE at > now() - make_interval(secs => $3) AND lower(address) = lower($2) AND status <> 'FAILED')::int AS recent,
+                count(*) FILTER (WHERE at > now() - make_interval(secs => $3) AND lower(address) = lower($2) AND status = 'ACCEPTED')::int AS accepted,
                 count(*)::int AS total
            FROM (SELECT DISTINCT ON (details->>'request_id') details->>'to' AS address, details->>'status' AS status, created_at AS at
                    FROM sales_audit WHERE entity = 'receipt' AND entity_id = $1 AND action = 'RECEIPT_EMAIL'
                   ORDER BY details->>'request_id', id DESC) latest`,
         [String(id), to, REPEAT_WINDOW_SECONDS]);
       if (!overrideReason) {
-        if (recent) refuse(409, 'RECENTLY_SENT', 'This receipt went to that address less than a minute ago. Wait a minute before sending it again.');
-        if (total >= MAX_SENDS) refuse(429, 'SEND_LIMIT', `This receipt has been e-mailed ${MAX_SENDS} times, the most allowed. Download it and send it yourself.`);
+        if (recent) {
+          refuse(409, 'RECENTLY_SENT', `${accepted
+            ? 'The e-mail service accepted this receipt for that address less than a minute ago. That does not confirm it arrived.'
+            : 'A send to that address was started less than a minute ago, and it is not known whether the e-mail service accepted it.'} Wait a minute before sending it again.`);
+        }
+        if (total >= MAX_SENDS) refuse(429, 'SEND_LIMIT', `There have been ${MAX_SENDS} attempts to e-mail this receipt, the most allowed. Download it and send it yourself.`);
       }
       await audit(c, 'RECEIPT_EMAIL', r.sale_id, id, actor, { request_id: requestId, to, status: 'SENDING', ...override });
       return {};
@@ -277,7 +330,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
     let timer;
     try {
       const answer = await Promise.race([
-        sendEmail(message(r.snapshot, to, file.pdf), { idempotencyKey: `receipt-${id}-${requestId}` }),
+        sendEmail(message(file.snapshot, to, file.pdf), { idempotencyKey: `receipt-${id}-${requestId}` }),
         new Promise((resolve) => { timer = setTimeout(() => resolve({ error: { name: 'application_error', message: 'timed out' } }), SEND_TIMEOUT_MS); }),
       ]);
       // "application_error" is the e-mail library's word for no usable answer: the message may have gone.
@@ -292,7 +345,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
     return { delivery: { to, status }, receipt: await get(id) };
   }
 
-  return { issue, issueOnCompletion, get, list, pdf: pdfOf, email };
+  return { issue, issueOnCompletion, get, list, pdf: pdfOf, email, confirmWording };
 }
 
 module.exports = { createReceiptRepository, emailAddress, snapshotOf, receiptKind };

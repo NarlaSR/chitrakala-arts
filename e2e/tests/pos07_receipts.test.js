@@ -294,19 +294,47 @@ describe('POS-7 screens', () => {
     }
   });
 
-  it('a long receipt with names in another script fits both widths', async () => {
+  it('a receipt the PDF cannot print is given out only after English wording is confirmed; long ones fit', async () => {
     const lines = [...Array.from({ length: 13 }, (_, i) => custom(`POS7 synthetic miniature ${i + 1} पेंटिंग with a long descriptive title that wraps`, '10.00')),
       custom('POS7 synthetic సంప్రదాయ నెమలి చిత్రం 中文', '10.00')];
     const id = await sale(lines, { customer: { name: 'శ్రీమతి లక్ష్మీ ప్రసాద్', email: 'a-very-long-synthetic-address-for-layout-testing@example.invalid' } });
     const issued = await post(`/api/sales/${id}/receipts`, {}, staffToken);
+    const english = 'POS7 synthetic traditional peacock painting';
+    // Until the wording is confirmed there is nothing to hand over with, on either width, and printing gives no receipt.
+    for (const [width, label] of [[DESKTOP, 'desktop'], [PHONE, 'phone']]) {
+      const made = await open(width, `${POS}/receipts/${issued.id}`);
+      const { page, context } = made;
+      try {
+        const form = page.getByRole('form', { name: 'English wording' });
+        await form.waitFor();
+        assert.equal(await page.getByRole('button', { name: /Download|Share|Print|Send|E-mail/ }).count(), 0, 'nothing gives it out yet');
+        await picture(page, `${label}-10-wording-needed`);
+        await page.emulateMedia({ media: 'print' });
+        assert.equal(await page.getByRole('article', { name: 'Receipt preview' }).isVisible(), false);
+        assert.equal(await page.getByText('This receipt is not ready to give out', { exact: false }).isVisible(), true);
+        await page.emulateMedia({ media: 'screen' });
+        if (label === 'phone') {
+          await form.getByLabel(/^Item:/).fill(english);
+          await form.getByRole('button', { name: 'Confirm wording' }).click();
+          await page.waitForTimeout(400);
+          assert.equal(await form.count(), 1, 'not without ticking that it was checked');
+          await form.getByLabel('I have checked this English wording').check();
+          await form.getByRole('button', { name: 'Confirm wording' }).click();
+          await page.getByRole('group', { name: 'Give the receipt' }).waitFor();
+          assert.equal(await form.count(), 0);
+        }
+        clean(made);
+      } finally { await context.close(); }
+    }
     for (const [width, label] of [[PHONE, 'phone'], [DESKTOP, 'desktop']]) {
       const made = await open(width, `${POS}/receipts/${issued.id}`);
       const { page, context } = made;
       try {
-        await page.getByRole('article', { name: 'Receipt preview' }).waitFor();
-        const warning = page.getByText('The PDF cannot print some characters', { exact: false });
-        await warning.waitFor();
-        assert.doesNotMatch(await warning.innerText(), /[\u0C00-\u0C7F]/, 'Telugu prints, so it is not listed');
+        const preview = page.getByRole('article', { name: 'Receipt preview' });
+        await preview.waitFor();
+        const shown = await preview.innerText();
+        assert.ok(shown.includes(english) && shown.includes('శ్రీమతి') && !/[\u4E00-\u9FFF]|text not shown/.test(shown), 'the preview is what the customer gets');
+        await page.getByText('English wording confirmed by', { exact: false }).waitFor();
         await picture(page, `${label}-7-long-receipt`);
         if (label === 'phone') {
           await barStays(page, 'long receipt');
