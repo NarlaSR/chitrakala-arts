@@ -55,7 +55,7 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 
 * **The standards apply from this ticket**, including the separate adversarial reviewer agent for financial, inventory, security and migration changes. It has not yet been used on this programme: earlier reviews were self-review plus the owner's independent review.
 * **D7 is policy, not code.** It is recorded on the branch; its specification (`docs/CHITRAKALA_FUTURE_ENHANCEMENTS.md`, section 2) is uncommitted in the main folder only. D7 does not by itself put repricing into ARCH-POS-11: the ticket defines the scope.
-* **No cost is recorded today.** `sale_lines` has `cost_status` (default INCOMPLETE), `cost_amount` and `cost_basis`, and the schema has `finance_entries` for cost adjustments, but no application code writes them.
+* **No cost figure is recorded today.** A sale line is written with `cost_status` INCOMPLETE (NOT_APPLICABLE for delivery) and nothing fills `cost_amount` or `cost_basis`; no code writes `finance_entries` cost adjustments.
 * A reopened sale keeps its date and tax figures. Rules and the supported correction procedure: journal 19.10. Never a fictitious refund or payment.
 * Still unsupported: a mistaken payment on a completed website-request sale or a sale with a genuine return; unmatching a bank entry; writing off a reopened sale.
 
