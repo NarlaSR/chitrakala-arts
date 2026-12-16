@@ -56,6 +56,13 @@ async function startServer() {
   return { base: `http://127.0.0.1:${port}`, stop: () => child.kill() };
 }
 async function api(method, url, body, token = staffToken) {
+  // POS-9: a refund states why and what the screen had seen; these older tests are about other things, so it is filled in here.
+  const refunding = method === 'POST' && /^\/api\/payments\/(\d+)\/refund$/.exec(url);
+  if (refunding && body) {
+    const row = await one('SELECT sale_id FROM payments WHERE id = $1', [Number(refunding[1])]);
+    const seen = row ? await api('GET', `/api/sales/${row.sale_id}`, undefined, ownerToken) : null;
+    body = { reason: 'Synthetic: money returned', ...(seen && seen.body && !('entries_seen' in body) ? { entries_seen: seen.body.entry_count } : {}), ...body };
+  }
   const paying = method === 'POST' && /^\/api\/sales\/(\d+)\/payments$/.exec(url);
   if (paying && body && !('entries_seen' in body)) {
     const seen = await api('GET', `/api/sales/${paying[1]}`, undefined, ownerToken);
@@ -101,8 +108,8 @@ const record = (sale, extra, token = staffToken) => api('POST', `/api/sales/${sa
 const recorded = async (sale, extra, token) => is(await record(sale, extra, token), 201);
 const last = (sale) => sale.payments[sale.payments.length - 1];
 const verify = (payment, extra = {}, token = staffToken) => api('POST', `/api/payments/${payment.id}/verify`, extra, token);
-const voided = (payment, token = staffToken, reason = 'synthetic: not received') => api('POST', `/api/payments/${payment.id}/void`, { reason }, token);
-const refund = (payment, extra = {}, token = ownerToken) => api('POST', `/api/payments/${payment.id}/refund`, { client_request_id: requestId(), method: 'CASH', amount: payment.amount, ...extra }, token);
+const voided = (payment, token = staffToken, reason = 'synthetic: not received') => api('POST', `/api/payments/${payment.id}/void`, { reason, evidence: 'synthetic: the statement shows nothing moved', confirm_no_money_moved: true }, token);
+const refund = (payment, extra = {}, token = ownerToken) => api('POST', `/api/payments/${payment.id}/refund`, { client_request_id: requestId(), method: payment.method, amount: payment.amount, ...(payment.method !== 'CASH' ? { reference: `SYNRET-${requestId()}` } : {}), ...extra }, token);
 const paid = async (sale, extra = {}) => {
   const after = await recorded(sale, extra);
   return is(await verify(last(after)), 200);
@@ -639,7 +646,7 @@ describe('POS-4: payments', () => {
     is(await api('POST', `/api/sales/${sale.id}/cancel`, { reason: 'synthetic' }), 409, 'PAYMENTS_HELD');
 
     is(await refund(claim, { amount: '107.01' }), 409, 'REFUND_TOO_LARGE');
-    is(await refund(claim, { method: 'ZELLE' }), 400, 'REFERENCE_REQUIRED');
+    is(await refund(claim, { method: 'ZELLE', reference: undefined }), 400, 'REFERENCE_REQUIRED');
     const back = { client_request_id: requestId(), method: 'ZELLE', amount: '7.00', reference: reference() };
     is(await owner('POST', `/api/payments/${claim.id}/refund`, back), 201);
     is(await owner('POST', `/api/payments/${claim.id}/refund`, back), 200);
@@ -665,8 +672,9 @@ describe('POS-4: payments', () => {
     await paid(done.sale);
     const sold = is(await complete(done.sale), 200);
     assert.equal(await unitStatus(done.unit), 'SOLD');
-    is(await voided(sold.payments[0], ownerToken), 409, 'SALE_COMPLETED');
-    is(await refund(sold.payments[0]), 409, 'REFUND_NOT_AVAILABLE');
+    // A payment on a completed sale is voided only as the owner's correction, with the evidence and a confirmation (see the corrections suite).
+    is(await api('POST', `/api/payments/${sold.payments[0].id}/void`, { reason: 'Synthetic: wrong entry' }, ownerToken), 400, 'CONFIRM_NO_MONEY_MOVED');
+    is(await refund(sold.payments[0]), 409, 'NOTHING_OWED'); // money comes back only against a recorded return
   });
 
   it('a rate change never alters money collected: the owner applies the new rate or keeps the held one', async () => {

@@ -168,6 +168,7 @@
 
 .pos-lines > li { padding: 0.6rem 0; border-bottom: 1px solid #eee; }
 .pos-lines > li.pos-void { opacity: 0.6; }
+.pos-card.pos-void, p.pos-void { opacity: 0.6; }
 
 .pos-line-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.6rem; }
 .pos-line-head > span { min-width: 0; flex: 1; }
@@ -291,3 +292,8 @@
 .pos-page .pos-decision { border: 1px solid #d9cdbf; border-radius: 8px; margin: 0.6rem 0; padding: 0.5rem 0.75rem; }
 .pos-page .pos-decision legend { font-size: 0.9rem; font-weight: 600; padding: 0 0.3rem; }
 .pos-page .pos-past-payment { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0.5rem; align-items: end; border-top: 1px solid #eee; padding-top: 0.5rem; margin-top: 0.5rem; }
+
+/* POS-9: a line that has been returned, in whole or part. */
+.pos-lines .pos-returned { color: #8a5a00; font-weight: 600; }
+.pos-methods.pos-stack { flex-direction: column; align-items: stretch; }
+.pos-methods.pos-stack .pos-button { white-space: normal; text-align: left; flex: 0 0 auto; }

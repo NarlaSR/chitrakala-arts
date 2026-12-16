@@ -23,7 +23,8 @@ const sum = (rows) => rows.reduce((a, r) => a + toMinor(r.amount), 0);
 
 /** The verified money on a sale: what counts toward it, what is held above the total, and the entries to list. */
 function moneyOf(sale) {
-  const seen = sale.payments.filter((p) => p.status === 'VERIFIED');
+  // Money returned for goods taken back from a completed sale is on its own refund receipts, not on the sale's.
+  const seen = sale.payments.filter((p) => p.status === 'VERIFIED' && !p.for_return);
   const kindOf = new Map(sale.payments.map((p) => [p.id, p.kind]));
   const returned = (kind) => seen.filter((p) => p.kind === 'REFUND' && kindOf.get(p.refunds_payment_id) === kind);
   const paid = sum(seen.filter((p) => p.kind === 'PAYMENT')) - sum(returned('PAYMENT'));
@@ -104,6 +105,52 @@ function snapshotOf(sale, kind, { number, issuedAt, location, emails, earlier })
   };
 }
 
+/**
+ * A refund receipt: one refund entry, what it was for, and the receipts it relates to. It repeats nothing that is private
+ * (no reason, no cost, no staff name) and it never changes the receipts it refers to.
+ */
+function refundSnapshot(sale, p, { number, issuedAt, location, emails, originals }) {
+  const against = sale.payments.find((x) => x.id === p.refunds_payment_id);
+  const purpose = p.for_return ? 'RETURN' : against && against.kind === 'OVERPAYMENT' ? 'OVERPAYMENT' : 'DEPOSIT';
+  const byLine = new Map(sale.lines.map((l) => [l.id, l]));
+  const upTo = (row) => new Date(row.created_at) <= new Date(p.created_at);
+  const returns = purpose === 'RETURN' ? sale.returns.filter((r) => upTo(r) && !r.reversal_id) : [];
+  const lines = returns.flatMap((r) => r.lines.map((l) => ({
+    type: l.line_type, title: l.title, size: l.size_label || null, sku: (byLine.get(l.sale_line_id) || {}).sku || null,
+    quantity: l.quantity, allowance: l.quantity === 0, goods: l.goods_amount, tax: l.tax_amount, date: r.returned_on,
+  })));
+  const owedMinor = returns.reduce((a, r) => a + toMinor(r.refund_due), 0);
+  const refundedMinor = purpose === 'RETURN'
+    ? sale.payments.filter((x) => x.kind === 'REFUND' && x.status === 'VERIFIED' && x.for_return && x.id <= p.id).reduce((a, x) => a + toMinor(x.amount), 0) : toMinor(p.amount);
+  const kindOf = new Map(sale.payments.map((x) => [x.id, x.kind]));
+  const kept = sale.payments.filter((x) => x.status === 'VERIFIED' && x.id <= p.id)
+    .reduce((a, x) => a + (x.kind === 'PAYMENT' ? toMinor(x.amount) : x.kind === 'REFUND' && kindOf.get(x.refunds_payment_id) === 'PAYMENT' ? -toMinor(x.amount) : 0), 0);
+  const amount = toMinor(p.amount);
+  const tax = toMinor(p.refund_tax_amount || 0);
+  return {
+    version: 2,
+    kind: 'REFUND',
+    number,
+    issued_at: issuedAt,
+    business: { ...BUSINESS, emails },
+    sale: { id: sale.id, date: sale.sale_date || null, location },
+    customer: { name: sale.customer_name || null, email: sale.customer_email || null, phone: sale.customer_phone || null },
+    delivery: sale.ship_to_state ? [sale.ship_to_state, sale.ship_to_postal].filter(Boolean).join(' ') : null,
+    lines,
+    totals: { total: sale.total, tax: sale.tax_total, tax_exempt: !!sale.tax_exempt },
+    payments: [{ id: p.id, date: p.received_at, kind: 'REFUND', method: p.method, channel: null, reference: p.reference || null, amount: p.amount, tax: p.refund_tax_amount, new: true }],
+    refund: {
+      purpose, amount: p.amount, tax: p.refund_tax_amount || '0.00', goods: fromMinor(amount - tax), date: p.received_at, method: p.method, reference: p.reference || null,
+      owed_to_date: purpose === 'RETURN' ? fromMinor(owedMinor) : null,
+      still_to_return: purpose === 'RETURN' ? fromMinor(Math.max(owedMinor - refundedMinor, 0)) : '0.00',
+      refunded_to_date: fromMinor(refundedMinor),
+      sale_cancelled: purpose === 'DEPOSIT' && sale.status === 'CANCELLED',
+    },
+    originals,
+    money: { paid: fromMinor(Math.max(kept, 0)), balance: '0.00', held: '0.00', received: fromMinor(amount), earlier: null },
+  };
+}
+
 function emailAddress(value) {
   const s = typeof value === 'string' ? value.trim() : '';
   if (s.length > 254 || !/^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]{2,}$/.test(s)) throw invalid('Enter one e-mail address.', 'to');
@@ -115,6 +162,22 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;',
 function message(snapshot, to, pdf) {
   const part = snapshot.kind === 'DEPOSIT';
   const { money } = snapshot;
+  if (snapshot.kind === 'REFUND') {
+    const lines = [
+      snapshot.customer.name ? `Hello ${snapshot.customer.name},` : 'Hello,',
+      `Your refund receipt ${snapshot.number} is attached. Refund: $${snapshot.refund.amount}.${snapshot.refund.purpose === 'RETURN' && Number(snapshot.refund.still_to_return) > 0 ? ` Still to be returned to you: $${snapshot.refund.still_to_return}.` : ''}`,
+      `${BUSINESS.name}, operated by ${BUSINESS.operator}`,
+    ];
+    return {
+      from: SENDER,
+      to: [to],
+      ...(snapshot.business.emails[0] ? { replyTo: snapshot.business.emails[0] } : {}),
+      subject: `Refund receipt ${snapshot.number} from ${BUSINESS.name}`,
+      text: lines.join('\n\n'),
+      html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(''),
+      attachments: [{ filename: `${snapshot.number}.pdf`, content: pdf.toString('base64') }],
+    };
+  }
   const partWords = money.earlier
     ? `Received since your last receipt: $${money.received}. Total paid to date: $${money.paid}. Balance due: $${money.balance}.`
     : `Amount paid: $${money.paid}. Balance due: $${money.balance}.`;
@@ -211,7 +274,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
       const same = await first(c,
         `SELECT r.id FROM receipts r JOIN sales_audit a ON a.entity = 'receipt' AND a.entity_id = r.id::text AND a.action = 'RECEIPT_ISSUED'
           WHERE r.sale_id = $1 AND r.kind = $2 AND a.details->>'fingerprint' = $3`, [saleId, kind, fingerprint]);
-      if (same) return { id: same.id, created: false };
+      if (same && !(await notCurrent(same.id))) return { id: same.id, created: false };
       const today = await businessDate(c);
       const year = today.slice(0, 4);
       const { last_number: n } = await first(c,
@@ -219,7 +282,10 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
            ON CONFLICT (series) DO UPDATE SET last_number = receipt_counters.last_number + 1 RETURNING last_number`, [`R${year}`]);
       const number = `SCV-${year}-${String(n).padStart(5, '0')}`;
       const place = sale.tax_location_id ? await first(c, 'SELECT name FROM tax_locations WHERE id = $1', [sale.tax_location_id]) : null;
-      const before = await rows(c, 'SELECT receipt_number, snapshot FROM receipts WHERE sale_id = $1 ORDER BY id', [saleId]);
+      const before = [];
+      for (const r of await rows(c, "SELECT id, receipt_number, snapshot FROM receipts WHERE sale_id = $1 AND kind <> 'REFUND' ORDER BY id", [saleId])) {
+        if (!(await notCurrent(r.id))) before.push(r);
+      }
       const earlier = before.length ? {
         number: before[before.length - 1].receipt_number,
         paid: before[before.length - 1].snapshot.money.paid,
@@ -234,6 +300,93 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
     });
     // A receipt that needs English wording gets its PDF when that is confirmed.
     try { await pdfOf(made.id); } catch (error) { if (error.code !== 'WORDING_NEEDED') console.error(`Receipt ${made.id}: PDF not made yet:`, error.message); }
+    return { created: made.created, receipt: await get(made.id) };
+  }
+
+  const nextNumber = async (c) => {
+    const today = await businessDate(c);
+    const year = today.slice(0, 4);
+    const { last_number: n } = await first(c,
+      `INSERT INTO receipt_counters (series, last_number) VALUES ($1, 1)
+         ON CONFLICT (series) DO UPDATE SET last_number = receipt_counters.last_number + 1 RETURNING last_number`, [`R${year}`]);
+    return { today, number: `SCV-${year}-${String(n).padStart(5, '0')}` };
+  };
+  const contactEmails = async () => {
+    try { return ((await contact())?.emails || []).filter(Boolean).slice(0, 2); } catch { return []; }
+  };
+
+  // One refund receipt per refund entry: asked again, at the same moment or later, it gives the one already issued. It
+  // lists the receipts it relates to and changes none of them.
+  async function issueRefund(paymentId, actor) {
+    const emails = await contactEmails();
+    const made = await transaction(async (c) => {
+      const found = await first(c, 'SELECT sale_id FROM payments WHERE id = $1', [paymentId]);
+      if (!found) refuse(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
+      await lockSale(c, found.sale_id);
+      const p = await first(c, 'SELECT * FROM payments WHERE id = $1', [paymentId]);
+      if (p.kind !== 'REFUND' || p.status !== 'VERIFIED') refuse(409, 'NO_RECEIPT', 'A refund receipt is for money that was returned and recorded.');
+      const same = await first(c, 'SELECT id FROM receipts WHERE payment_id = $1 AND corrects_receipt_id IS NULL', [paymentId]);
+      if (same) return { id: same.id, created: false };
+      const sale = await view(c, p.sale_id);
+      const { today, number } = await nextNumber(c);
+      const place = sale.tax_location_id ? await first(c, 'SELECT name FROM tax_locations WHERE id = $1', [sale.tax_location_id]) : null;
+      const originals = (await rows(c,
+        `SELECT r.receipt_number AS number, r.kind, r.snapshot->>'issued_at' AS issued_at FROM receipts r
+          WHERE r.sale_id = $1 AND r.kind IN ('SALE', 'DEPOSIT') AND NOT EXISTS (SELECT 1 FROM receipts x WHERE x.corrects_receipt_id = r.id) ORDER BY r.id`, [p.sale_id]));
+      const snapshot = refundSnapshot(sale, p, { number, issuedAt: today, location: place ? place.name : null, emails, originals });
+      const { id } = await first(c,
+        'INSERT INTO receipts (sale_id, receipt_number, kind, snapshot, created_by, payment_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+        [p.sale_id, number, 'REFUND', JSON.stringify(snapshot), actor.username, paymentId]);
+      await audit(c, 'RECEIPT_ISSUED', p.sale_id, id, actor, { number, kind: 'REFUND', payment_id: paymentId });
+      return { id, created: true };
+    });
+    try { await pdfOf(made.id); } catch (error) { if (error.code !== 'WORDING_NEEDED') console.error(`Receipt ${made.id}: PDF not made yet:`, error.message); }
+    return { created: made.created, receipt: await get(made.id) };
+  }
+  // Called once a refund is saved: nothing that goes wrong here can undo it, and the receipt can still be issued from the sale.
+  async function issueOnRefund(paymentId, actor) {
+    try { await issueRefund(paymentId, actor); } catch (error) { console.error(`Refund ${paymentId}: recorded, but no receipt yet:`, error.message); }
+  }
+
+  // A corrected receipt replaces one whose confirmed English wording was wrong. It is a new, numbered receipt that says
+  // which one it replaces; the earlier receipt is not changed, only marked in listings as replaced. Owner only.
+  async function correct(id, { reason, wording, confirmed }, actor) {
+    const r = await first(pool, 'SELECT id, sale_id, receipt_number, kind, snapshot, payment_id FROM receipts WHERE id = $1', [id]);
+    if (!r) refuse(404, 'RECEIPT_NOT_FOUND', 'Receipt not found.');
+    const needed = wordingNeeded(r.snapshot);
+    if (!needed.length) refuse(409, 'NO_WORDING_NEEDED', 'This receipt prints as it is, so it has no English wording to correct. A mistake in the money is corrected with a refund or a return.');
+    const before = await confirmedWording(pool, id);
+    if (!before) refuse(409, 'WORDING_NOT_CONFIRMED', 'No English wording has been confirmed for this receipt yet. Confirm it; a correction replaces wording already confirmed.');
+    if (confirmed !== true) throw invalid('Say that you have checked the corrected English wording.', 'confirmed');
+    const given = new Map(wording.map((w) => [w.original, w.english]));
+    const entries = needed.map(({ original }) => {
+      const english = V.text(given.get(original), 'English wording', 300, { required: true });
+      if (!isEnglishWording(english)) throw invalid('Write the wording in English letters.', 'wording');
+      return { original, english };
+    });
+    const same = (a, b) => a.length === b.length && a.every((e) => b.some((x) => x.original === e.original && x.english === e.english));
+    const emails = await contactEmails();
+    const made = await transaction(async (c) => {
+      await lockSale(c, r.sale_id);
+      const earlier = await first(c, 'SELECT id, correction_reason FROM receipts WHERE corrects_receipt_id = $1', [id]);
+      if (earlier) {
+        const then = await confirmedWording(c, earlier.id);
+        if (then && same(entries, then.entries) && earlier.correction_reason === reason) return { id: earlier.id, created: false };
+        refuse(409, 'ALREADY_CORRECTED', 'This receipt has already been replaced by a corrected receipt. Correct that one instead.');
+      }
+      if (same(entries, before.entries)) refuse(409, 'NOTHING_CHANGED', 'That is the wording already confirmed for this receipt.');
+      const { today, number } = await nextNumber(c);
+      const snapshot = { ...r.snapshot, number, issued_at: today, business: { ...r.snapshot.business, emails: emails.length ? emails : r.snapshot.business.emails },
+        correction: { replaces: { number: r.receipt_number, issued_at: r.snapshot.issued_at } } };
+      const { id: newId } = await first(c,
+        'INSERT INTO receipts (sale_id, receipt_number, kind, snapshot, created_by, payment_id, corrects_receipt_id, correction_reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
+        [r.sale_id, number, r.kind, JSON.stringify(snapshot), actor.username, r.payment_id, id, reason]);
+      await audit(c, 'RECEIPT_ISSUED', r.sale_id, newId, actor, { number, kind: r.kind, corrects: id, replaces: r.receipt_number });
+      await audit(c, 'RECEIPT_WORDING', r.sale_id, newId, actor, { wording: entries });
+      await audit(c, 'RECEIPT_CORRECTED', r.sale_id, id, actor, { replaced_by: newId, number, reason, before: before.entries, after: entries });
+      return { id: newId, created: true };
+    });
+    try { await pdfOf(made.id); } catch (error) { console.error(`Receipt ${made.id}: PDF not made yet:`, error.message); }
     return { created: made.created, receipt: await get(made.id) };
   }
 
@@ -258,13 +411,46 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
     return all.sort((a, b) => b.at - a.at);
   }
 
+  // Why a receipt is no longer the one to give to a customer, or null while it is. The receipt and its PDF stay on file as issued.
+  async function notCurrent(id) {
+    const link = await first(pool,
+      `SELECT (SELECT x.id FROM receipts x WHERE x.corrects_receipt_id = r.id) AS replaced_by_id,
+              (SELECT x.receipt_number FROM receipts x WHERE x.corrects_receipt_id = r.id) AS replaced_by_number,
+              (SELECT p.status FROM payments p WHERE p.id = r.payment_id) AS payment_status,
+              (SELECT p.id FROM payments p WHERE p.sale_id = r.sale_id AND r.kind = 'SALE' AND p.kind IN ('PAYMENT', 'OVERPAYMENT') AND p.status = 'VOID'
+                  AND p.voided_at > r.created_at AND p.created_at <= r.created_at LIMIT 1) AS voided_payment_id
+         FROM receipts r WHERE r.id = $1`, [id]);
+    if (!link) return null;
+    if (link.replaced_by_id) return { reason: 'REPLACED', replaced_by: { id: link.replaced_by_id, number: link.replaced_by_number },
+      message: `This receipt was replaced by ${link.replaced_by_number}. Give the customer ${link.replaced_by_number}; this one stays on file for the record.` };
+    if (link.payment_status === 'VOID') return { reason: 'REFUND_VOIDED', replaced_by: null,
+      message: 'The refund this receipt was made for was voided: no money was returned. This receipt is not to be given to the customer; it stays on file for the record.' };
+    // A payment it shows was entered by mistake and voided afterwards: the receipt acknowledged money that was never received.
+    if (link.voided_payment_id) return { reason: 'PAYMENT_VOIDED', replaced_by: null,
+      message: 'A payment this receipt shows was entered by mistake and voided: no money was received for it. This receipt is not to be given to the customer; it stays on file for the record.' };
+    return null;
+  }
+
   async function get(id) {
     const r = await found(id);
     const sale = await first(pool, 'SELECT status FROM sales WHERE id = $1', [r.sale_id]);
     const needed = wordingNeeded(r.snapshot);
     const confirmed = needed.length ? await confirmedWording(pool, r.id) : null;
+    const link = await first(pool,
+      `SELECT (SELECT x.id FROM receipts x WHERE x.corrects_receipt_id = r.id) AS replaced_by_id,
+              (SELECT x.receipt_number FROM receipts x WHERE x.corrects_receipt_id = r.id) AS replaced_by_number,
+              r.corrects_receipt_id, (SELECT x.receipt_number FROM receipts x WHERE x.id = r.corrects_receipt_id) AS corrects_number,
+              r.correction_reason, r.payment_id, (SELECT p.status FROM payments p WHERE p.id = r.payment_id) AS payment_status
+         FROM receipts r WHERE r.id = $1`, [r.id]);
     return {
       id: r.id, sale_id: r.sale_id, number: r.receipt_number, kind: r.kind, issued_at: r.created_at, sale_status: sale.status,
+      payment_id: link.payment_id,
+      // A refund entry made by mistake is voided, never deleted; its receipt is not changed, but it is not to be sent.
+      entry_voided: link.payment_status === 'VOID',
+      // Not the receipt to hand over any more: kept for audit only (replaced, or its refund was voided).
+      not_current: await notCurrent(r.id),
+      replaced_by: link.replaced_by_id ? { id: link.replaced_by_id, number: link.replaced_by_number } : null,
+      corrects: link.corrects_receipt_id ? { id: link.corrects_receipt_id, number: link.corrects_number, reason: link.correction_reason } : null,
       // "snapshot" is the sale as entered; "printed" is what the customer is given.
       snapshot: r.snapshot, printed: confirmed ? withWording(r.snapshot, confirmed.entries) : r.snapshot,
       wording: { needed, confirmed }, deliveries: await deliveries(r.id),
@@ -277,6 +463,10 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
     return {
       receipts: await Promise.all(all.map(async (r) => ({
         id: r.id, number: r.receipt_number, kind: r.kind, issued_at: r.created_at,
+        refunded: r.kind === 'REFUND' ? r.snapshot.refund.amount : null,
+        replaced_by: (await first(pool, 'SELECT id, receipt_number AS number FROM receipts WHERE corrects_receipt_id = $1', [r.id])) || null,
+        not_current: await notCurrent(r.id),
+        corrects: r.snapshot.correction ? r.snapshot.correction.replaces.number : null,
         paid: r.snapshot.money.paid, balance: r.snapshot.money.balance,
         received: r.snapshot.money.earlier ? r.snapshot.money.received : null, deliveries: await deliveries(r.id),
         needs_wording: wordingNeeded(r.snapshot).length > 0 && !(await confirmedWording(pool, r.id)),
@@ -302,7 +492,14 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
         return { repeated: before.details };
       }
       const sale = await first(c, 'SELECT status FROM sales WHERE id = $1', [r.sale_id]);
-      if (sale.status === 'CANCELLED') refuse(409, 'SALE_CANCELLED', 'This sale was cancelled, so its receipt is not e-mailed.');
+      if (sale.status === 'CANCELLED' && r.kind !== 'REFUND') refuse(409, 'SALE_CANCELLED', 'This sale was cancelled, so its receipt is not e-mailed.');
+      const replacement = await first(c, 'SELECT receipt_number FROM receipts WHERE corrects_receipt_id = $1', [id]);
+      if (replacement) refuse(409, 'SUPERSEDED', `This receipt was replaced by ${replacement.receipt_number}. Send that one.`);
+      const retired = await notCurrent(id);
+      if (retired && retired.reason === 'PAYMENT_VOIDED') refuse(409, 'ENTRY_VOIDED', 'A payment this receipt shows was voided, so the receipt is not sent.');
+      if (await first(c, "SELECT 1 FROM receipts x JOIN payments p ON p.id = x.payment_id WHERE x.id = $1 AND p.status = 'VOID'", [id])) {
+        refuse(409, 'ENTRY_VOIDED', 'The refund this receipt is for was voided, so the receipt is not sent.');
+      }
       // Per request, its latest state; a failed attempt does not count as just sent.
       const { recent, accepted, total } = await first(c,
         `SELECT count(*) FILTER (WHERE at > now() - make_interval(secs => $3) AND lower(address) = lower($2) AND status <> 'FAILED')::int AS recent,
@@ -345,7 +542,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
     return { delivery: { to, status }, receipt: await get(id) };
   }
 
-  return { issue, issueOnCompletion, get, list, pdf: pdfOf, email, confirmWording };
+  return { issue, issueOnCompletion, issueRefund, issueOnRefund, correct, get, list, pdf: pdfOf, notCurrent, email, confirmWording };
 }
 
-module.exports = { createReceiptRepository, emailAddress, snapshotOf, receiptKind };
+module.exports = { createReceiptRepository, emailAddress, snapshotOf, receiptKind, refundSnapshot };

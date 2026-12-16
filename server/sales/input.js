@@ -258,4 +258,103 @@ function fees(body) {
   return out;
 }
 
-module.exports = { newSale, cart, requestSale, closeRequest, historicalSale, locationId, clientRequestId, payment, moneyReturned: moneyEntry, fees, decision };
+// POS-9. Money sent back: what was sent, how, the day it really went, and why. The entry count is what the screen had seen.
+const reasonText = (value, label = 'Reason') => {
+  const t = V.text(value, label, 1000, { required: true });
+  if (t.length < 5) throw invalid(`${label}: say a little more (at least 5 characters).`, label);
+  return t;
+};
+function refundEntry(body) {
+  return {
+    ...moneyEntry(body),
+    reason: reasonText(body.reason, 'Reason for the refund'),
+    refunded_date: V.date(body.refunded_date, 'Date the money was returned'),
+    entries_seen: V.whole(body.entries_seen, 'entries_seen', 0, 999999, { required: true }),
+    override: flag(body.override_non_refundable, 'override_non_refundable'),
+    // Money goes back by the method it came by; another method is the owner's recorded exception, with its reason.
+    methodException: body.method_exception === undefined || body.method_exception === null || body.method_exception === '' ? null : reasonText(body.method_exception, 'Reason for returning it another way'),
+  };
+}
+
+// Voiding an entry: the reason, and for money returned by mistake the evidence and the owner's confirmation that no money moved.
+function voidRequest(body) {
+  const evidence = V.text(body.evidence, 'Evidence', 1000) || null;
+  if (evidence && evidence.length < 10) throw invalid('Say what shows that no money moved (at least 10 characters).', 'evidence');
+  return { reason: V.text(body.reason, 'Reason', 1000, { required: true }), evidence, confirmedNoMoneyMoved: body.confirm_no_money_moved === true };
+}
+
+// A return or a kept deposit entered by mistake: the reason, what shows it was a mistake, and the owner's confirmation.
+function reversal(body) {
+  if (body.confirm !== true) throw invalid('Confirm that this was entered by mistake.', 'confirm');
+  const evidence = reasonText(body.evidence, 'What shows it was a mistake');
+  if (evidence.length < 10) throw invalid('Say what shows it was a mistake (at least 10 characters).', 'evidence');
+  return {
+    client_request_id: clientRequestId(body.client_request_id),
+    reason: reasonText(body.reason, 'Reason'),
+    evidence,
+    entries_seen: V.whole(body.entries_seen, 'entries_seen', 0, 999999, { required: true }),
+  };
+}
+
+// A return, an allowance (part of the price given back, goods kept) or the reversal of a whole sale entered wrongly.
+function returnRequest(body, { forPreview = false } = {}) {
+  const kind = V.oneOf(body.kind || 'RETURN', 'Kind', ['RETURN', 'ALLOWANCE', 'CORRECTION']);
+  const raw = Array.isArray(body.items) ? body.items : [];
+  if (raw.length > MAX_LINES) throw invalid('Too many lines.', 'items');
+  const items = kind === 'CORRECTION' ? [] : raw.map((item, i) => {
+    const label = `Item ${i + 1}`;
+    if (!item || typeof item !== 'object') throw invalid(`${label} is not valid.`, 'items');
+    const line_id = V.id(item.line_id, `${label} line`);
+    if (kind === 'ALLOWANCE') return { line_id, amount: cents(item.amount, `${label} amount`, { required: true, positive: true }) };
+    return { line_id, quantity: V.whole(item.quantity === undefined ? 1 : item.quantity, `${label} quantity`, 1, 100000, { required: true }) };
+  });
+  if (kind !== 'CORRECTION' && !items.length) throw invalid('Choose at least one line.', 'items');
+  const out = { kind, items, returned_on: V.date(body.returned_on, 'Date of the return') };
+  if (forPreview) return out;
+  return {
+    ...out,
+    client_request_id: clientRequestId(body.client_request_id),
+    reason: reasonText(body.reason, 'Reason for the return'),
+    entries_seen: V.whole(body.entries_seen, 'entries_seen', 0, 999999, { required: true }),
+    confirm: body.confirm === true,
+  };
+}
+
+// A deposit the owner keeps. The owner says so twice: the amount, and the confirmation.
+function forfeiture(body) {
+  const id = clientRequestId(body.client_request_id);
+  if (body.confirm !== true) throw invalid('Confirm that you are keeping this money.', 'confirm');
+  return {
+    client_request_id: id,
+    amountMinor: cents(body.amount, 'Amount kept', { required: true, positive: true }),
+    reason: reasonText(body.reason, 'Reason for keeping the deposit'),
+    forfeited_on: V.date(body.forfeited_on, 'Date'),
+    entries_seen: V.whole(body.entries_seen, 'entries_seen', 0, 999999, { required: true }),
+    override: flag(body.override_terms, 'override_terms'),
+  };
+}
+function depositTerms(body) {
+  const terms = body.terms === 'NONE' || body.terms === null ? null : V.oneOf(body.terms, 'Terms', ['REFUNDABLE', 'NON_REFUNDABLE']);
+  return {
+    terms,
+    note: terms ? V.text(body.note, 'What the customer was told', 500, { required: true }) : null,
+    // The day the customer agreed, and the owner's confirmation that they did: needed to change terms or record them late.
+    agreedOn: V.date(body.agreed_on, 'Day the customer agreed'),
+    confirmed: body.confirm_customer_agreed === true,
+  };
+}
+function taxReview(body) {
+  return { note: reasonText(body.note, 'What was decided'), adjustmentMinor: cents(body.tax_adjustment, 'Tax adjustment', { positive: false }) };
+}
+// A corrected receipt: the English wording that replaces what was confirmed, and why.
+function receiptCorrection(body) {
+  const wording = Array.isArray(body.wording) ? body.wording : [];
+  return {
+    reason: reasonText(body.reason, 'Reason for the correction'),
+    wording: wording.map((w) => ({ original: String((w && w.original) || ''), english: String((w && w.english) || '') })),
+    confirmed: body.confirmed === true,
+  };
+}
+
+module.exports = { newSale, cart, requestSale, closeRequest, historicalSale, locationId, clientRequestId, payment, moneyReturned: refundEntry, fees, decision,
+  returnRequest, forfeiture, depositTerms, taxReview, receiptCorrection, voidRequest, reversal };

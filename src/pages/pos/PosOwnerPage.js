@@ -71,6 +71,126 @@ function Changed({ sale, busy, act, run, setError }) {
   );
 }
 
+// Returned pieces wait here until they have been inspected; the refund report lists money returned, returns and deposits kept.
+const pieceState = { INSPECTION_REQUIRED: 'Waiting for inspection', INSPECTED: 'Inspected, not made available', DAMAGED: 'Marked damaged' };
+function ReturnedPieces({ pieces }) {
+  return (
+    <>
+      <h2>Returned pieces{pieces && pieces.length ? ` (${pieces.length})` : ''}</h2>
+      <p className="pos-muted">A returned piece is never offered for sale until you have inspected it and made it available in the physical inventory.</p>
+      {pieces && !pieces.length && <p className="pos-muted">None waiting.</p>}
+      <ul className="pos-sales">
+        {(pieces || []).map((p) => (
+          <li key={p.id} className="pos-card">
+            <div className="pos-line-head">
+              <span>Piece #{p.id} · {p.title}<small>{pieceState[p.status] || p.status} · came back from <Link to={`${POS}/sales/${p.sale_id}`}>sale #{p.sale_id}</Link>, {when(p.returned_at)}</small></span>
+              <Link className="pos-button" to="/ckk-secure-admin/physical-inventory">Inspect</Link>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function RefundReport() {
+  const [from, setFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toLocaleDateString('en-CA'); });
+  const [to, setTo] = useState(() => businessToday());
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, run] = useAction();
+  const show = (e) => {
+    if (e) e.preventDefault();
+    return run(async () => {
+      setError(null);
+      try { setReport(await salesAPI.refundReport({ from, to })); } catch (err) { setReport(null); setError(failure(err).message); }
+    });
+  };
+  return (
+    <section aria-label="Refunds report">
+      <h2>Refunds and returns report</h2>
+      <p className="pos-muted">Money actually returned, by the day it was sent, with the sales tax in it. Voided refunds are not money returned: they are listed apart, below. Returns and kept deposits that were reversed are marked and no longer count.</p>
+      <form className="pos-row" onSubmit={show}>
+        <label className="pos-field">From<input type="date" required value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="pos-field">To<input type="date" required value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <button type="submit" className="pos-button" disabled={busy}>Show</button>
+      </form>
+      <Notice>{error}</Notice>
+      {report && (
+        <>
+          <dl className="pos-totals">
+            <dt>Money returned</dt><dd>{money(report.totals.refunded)}</dd>
+            <dt>of which sales tax</dt><dd>{money(report.totals.tax_refunded)}</dd>
+            <dt>of which price</dt><dd>{money(report.totals.goods_refunded)}</dd>
+            {Object.entries(report.totals.by_method).map(([k, v]) => <React.Fragment key={k}><dt>{methodName[k] || k}</dt><dd>{money(v)}</dd></React.Fragment>)}
+            <dt>Deposits kept (standing)</dt><dd>{money(report.totals.kept)}</dd>
+          </dl>
+          <h3>Bank matching</h3>
+          <dl className="pos-totals" aria-label="Bank matching">
+            <dt>Cash refunds (no bank transaction expected)</dt><dd>{report.totals.cash_refunds}</dd>
+            <dt>Zelle and Chase refunds (the bank should show them)</dt><dd>{report.totals.bank_expected}</dd>
+            <dt>of which matched to a bank transaction</dt><dd>{report.totals.matched_to_bank}</dd>
+            <dt className={report.totals.unmatched_to_bank > 0 ? 'due' : ''}>of which not yet matched</dt><dd className={report.totals.unmatched_to_bank > 0 ? 'due' : ''}>{report.totals.unmatched_to_bank}</dd>
+            {report.totals.other_method_refunds > 0 && <><dt>Returned another way than the money came (owner’s exception)</dt><dd>{report.totals.other_method_refunds}</dd></>}
+          </dl>
+          <h3>Net of refunds, for these dates</h3>
+          <dl className="pos-totals" aria-label="Net of refunds">
+            <dt>Money received (verified)</dt><dd>{money(report.net.money_received)}</dd>
+            <dt>Money returned</dt><dd>−{money(report.net.money_returned)}</dd>
+            <dt className="total">Net money kept</dt><dd className="total">{money(report.net.net_money)}</dd>
+            <dt>Sales completed</dt><dd>{report.net.sales} · {money(report.net.sales_total)}</dd>
+            <dt>Sales tax charged</dt><dd>{money(report.net.sales_tax_charged)}</dd>
+            <dt>Sales tax returned with refunds</dt><dd>−{money(report.net.sales_tax_refunded)}</dd>
+            <dt className="total">Net sales tax charged</dt><dd className="total">{money(report.net.net_sales_tax)}</dd>
+          </dl>
+          <p className="pos-muted">These are the shop’s own records of the dates chosen, not a tax return. The basis on which sales tax is reported, and the tax on deposits that are kept, are still to be confirmed with the Georgia Department of Revenue.</p>
+          {report.totals.tax_reviews_pending > 0 && <Notice kind="warning">{report.totals.tax_reviews_pending} kept {report.totals.tax_reviews_pending === 1 ? 'deposit has' : 'deposits have'} no sales tax review yet.</Notice>}
+          {report.reopened_sales.some((x) => x.status !== 'COMPLETED' && x.status !== 'REFUNDED') && (
+            <Notice kind="warning">
+              Sales dated in these days that were reopened and are not completed again, so they are not in the figures above:{' '}
+              {report.reopened_sales.filter((x) => x.status !== 'COMPLETED' && x.status !== 'REFUNDED').map((x) => `#${x.sale_id} (${x.sale_date}, ${money(x.total)}, tax ${money(x.tax_total)}, ${x.status === 'CANCELLED' ? 'cancelled' : 'held'})`).join('; ')}.
+            </Notice>
+          )}
+          {report.totals.tax_adjustment_reviews_pending > 0 && <Notice kind="warning">{report.totals.tax_adjustment_reviews_pending} reversed {report.totals.tax_adjustment_reviews_pending === 1 ? 'deposit needs its' : 'deposits need their'} tax adjustment reviewed again.</Notice>}
+          {(report.totals.returns_reversed > 0 || report.totals.kept_reversed > 0) && <p className="pos-muted">Reversed in these dates: {report.totals.returns_reversed} {report.totals.returns_reversed === 1 ? 'return' : 'returns'}, {report.totals.kept_reversed} kept {report.totals.kept_reversed === 1 ? 'deposit' : 'deposits'}. No money moved with a reversal.</p>}
+          <ul className="pos-sales">
+            {report.refunds.map((r) => (
+              <li key={r.id} className="pos-card">
+                <div className="pos-line-head">
+                  <span>{r.refunded_on} · <Link to={`${POS}/sales/${r.sale_id}`}>Sale #{r.sale_id}</Link>{r.customer_name ? ` · ${r.customer_name}` : ''}
+                    <small>{[methodName[r.method], r.reference, r.for_return ? 'goods returned' : r.against === 'OVERPAYMENT' ? 'overpayment' : 'deposit', r.receipt_number, `sales tax ${money(r.tax)}`].filter(Boolean).join(' · ')}{r.bank_expected ? (r.bank_matched ? ' · matched to the bank' : ' · not yet matched to the bank') : ' · cash'}{r.method_exception ? ' · returned another way: owner’s exception' : ''}</small>
+                    <small>{r.reason}</small></span>
+                  <strong>{money(r.amount)}</strong>
+                </div>
+              </li>
+            ))}
+            {report.voided_refunds.map((v) => (
+              <li key={`void-${v.id}`} className="pos-card pos-void">
+                <div className="pos-line-head">
+                  <span>Voided refund · <Link to={`${POS}/sales/${v.sale_id}`}>Sale #{v.sale_id}</Link> · no money moved
+                    <small>{[methodName[v.method], v.reference, v.receipt_number ? `receipt ${v.receipt_number} kept, not for the customer` : null].filter(Boolean).join(' · ')}</small>
+                    <small>{v.reason} · evidence: {v.evidence} · by {v.voided_by}</small></span>
+                  <strong><s>{money(v.amount)}</s></strong>
+                </div>
+              </li>
+            ))}
+            {report.kept.map((k) => (
+              <li key={`kept-${k.id}`} className={`pos-card${k.reversed ? ' pos-void' : ''}`}>
+                <div className="pos-line-head">
+                  <span>{k.forfeited_on} · <Link to={`${POS}/sales/${k.sale_id}`}>Sale #{k.sale_id}</Link> · deposit kept{k.reversed ? ' · reversed' : ''}
+                    <small>{k.reason} · approved by {k.approved_by} · tax review {k.tax_review === 'PENDING' ? 'not done' : 'done'}{k.tax_adjustment_review === 'PENDING' ? ' · reversed: tax adjustment to be reviewed again' : ''}</small></span>
+                  <strong>{money(k.amount)}</strong>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {!report.refunds.length && !report.kept.length && !report.voided_refunds.length && <p className="pos-muted">No money was returned or kept in these dates.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
 // The owner's decision that sales are recorded here. Permanent: from then on a US website request is fulfilled only through a sale.
 function Activation({ state, busy, act }) {
   const [note, setNote] = useState('');
@@ -107,6 +227,7 @@ export default function PosOwnerPage() {
   const [changed, setChanged] = useState(null);
   const [rates, setRates] = useState(null);
   const [activation, setActivation] = useState(null);
+  const [pieces, setPieces] = useState(null);
   const [rate, setRate] = useState(noRate);
   const [error, setError] = useState(null);
   const [info, setInfo] = useState(null);
@@ -114,8 +235,9 @@ export default function PosOwnerPage() {
 
   const load = useCallback(async () => {
     try {
-      const [d, u, f, a] = await Promise.all([salesAPI.duplicates(), salesAPI.unfinished(), salesAPI.feeRates(), salesAPI.activation()]);
+      const [d, u, f, a, p] = await Promise.all([salesAPI.duplicates(), salesAPI.unfinished(), salesAPI.feeRates(), salesAPI.activation(), salesAPI.returnedPieces()]);
       setActivation(a);
+      setPieces(p.pieces);
       setRequests(d.requests);
       setChanged(u.sales.filter((s) => s.tax_rate_changed));
       setRates(f.rates);
@@ -158,6 +280,10 @@ export default function PosOwnerPage() {
       <h2>Held sales with a changed tax rate{changed && changed.length ? ` (${changed.length})` : ''}</h2>
       {changed && !changed.length && <p className="pos-muted">None.</p>}
       <ul className="pos-sales">{(changed || []).map((s) => <Changed key={`${s.id}-${s.total}`} sale={s} busy={busy} act={act} run={run} setError={setError} />)}</ul>
+
+      <ReturnedPieces pieces={pieces} />
+
+      <RefundReport />
 
       <h2>Processing fee rates</h2>
       <p className="pos-muted">Used to estimate the fee when a payment is recorded. Chase has a separate rate for each way of taking a card. The fee on the statement is entered on the payment itself. A correction is a new entry.</p>

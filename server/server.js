@@ -2528,6 +2528,7 @@ app.patch('/api/admin/physical-inventory/:id/status', authenticateToken, async (
   } catch (error) {
     if (error.code === 'INVALID_PI_TRANSITION' ||
         error.code === 'RECOVERY_NOTES_REQUIRED' ||
+        error.code === 'RETURN_NOTES_REQUIRED' ||
         error.code === 'RECOVERY_INSPECTION_REQUIRED') {
       return res.status(400).json({ error: error.message, code: error.code });
     }

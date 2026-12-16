@@ -70,7 +70,14 @@ function createRepository(pool, db) {
               coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status <> 'VOID' AND o.kind = 'PAYMENT'), 0) AS refunded,
               coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'PAYMENT'), 0) AS returned,
               coalesce(sum(p.amount) FILTER (WHERE p.kind = 'OVERPAYMENT' AND p.status <> 'VOID'), 0)
-                - coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'OVERPAYMENT'), 0) AS extra
+                - coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'OVERPAYMENT'), 0) AS extra,
+              -- POS-9: money returned for goods taken back (back), what the returns owe (due, and the tax inside it), the tax
+              -- already refunded, and deposit kept by the owner.
+              coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND p.for_return), 0) AS back,
+              coalesce(sum(p.refund_tax_amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED'), 0) AS tax_back,
+              (SELECT coalesce(sum(r.refund_due), 0) FROM sale_returns_live r WHERE r.sale_id = $1) AS due,
+              (SELECT coalesce(sum(r.tax_amount), 0) FROM sale_returns_live r WHERE r.sale_id = $1) AS tax_due,
+              (SELECT coalesce(sum(f.amount), 0) FROM deposit_forfeitures_live f WHERE f.sale_id = $1) AS forfeited
          FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id
         WHERE p.sale_id = $1`, [saleId]);
     return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, toMinor(v)]));
@@ -145,11 +152,16 @@ function createRepository(pool, db) {
     const lines = await rows(executor,
       `SELECT l.id, l.line_no, l.line_type, l.physical_inventory_id, l.artwork_id, l.artwork_size_id, l.sku, l.title, l.size_label, l.quantity,
               l.list_price, l.unit_price, l.discount_amount, l.discount_reason, l.taxable, l.tax_amount, l.line_total, l.returned_at,
-              l.order_request_item_id, l.was_reserved_by_request
+              l.order_request_item_id, l.was_reserved_by_request, l.return_reason,
+              coalesce((SELECT sum(r.quantity) FROM sale_return_lines_live r WHERE r.sale_line_id = l.id), 0)::int AS returned_quantity,
+              coalesce((SELECT sum(r.goods_amount) FROM sale_return_lines_live r WHERE r.sale_line_id = l.id), 0) AS returned_goods,
+              coalesce((SELECT sum(r.tax_amount) FROM sale_return_lines_live r WHERE r.sale_line_id = l.id), 0) AS returned_tax,
+              (SELECT u.status FROM physical_inventory u WHERE u.id = l.physical_inventory_id) AS unit_status
          FROM sale_lines l JOIN sales s ON s.id = l.sale_id WHERE l.sale_id = $1 AND ${SHOWN_LINES} ORDER BY l.line_no`, [saleId]);
     const payments = (await rows(executor,
       `SELECT id, kind, method, chase_channel, amount, status, reference, received_at, note, created_by, verified_by, verified_at, voided_by, voided_at,
-              void_reason, refunds_payment_id, fee_estimated, fee_amount AS fee_actual, change_given
+              void_reason, void_evidence, refunds_payment_id, fee_estimated, fee_amount AS fee_actual, change_given, refund_reason, refund_method_exception,
+              for_return, refund_tax_amount, bank_transaction_id IS NOT NULL AS bank_matched
          FROM payments WHERE sale_id = $1 ORDER BY id`, [saleId]))
       .map((p) => ({ ...p, self_verified: p.kind !== 'REFUND' && p.status === 'VERIFIED' && p.verified_by === p.created_by }));
     const m = await money(executor, saleId);
@@ -159,9 +171,35 @@ function createRepository(pool, db) {
     // Every entry ever made on the sale, voided and decided ones included, so it only grows. A payment says what it was
     // entered against, and one that arrives after another entry is refused.
     const { entries } = await first(executor, 'SELECT count(*)::int AS entries FROM payment_approvals WHERE sale_id = $1', [saleId]);
+    const returns = await rows(executor,
+      `SELECT r.id, r.kind, r.returned_on::text AS returned_on, r.reason, r.goods_amount, r.tax_amount, r.refund_due, r.created_by, r.created_at,
+              v.id AS reversal_id, v.reason AS reversal_reason, v.evidence AS reversal_evidence, v.created_by AS reversed_by, v.created_at AS reversed_at,
+              v.units_restored, v.units_not_restored
+         FROM sale_returns r LEFT JOIN sale_return_reversals v ON v.return_id = r.id WHERE r.sale_id = $1 ORDER BY r.id`, [saleId]);
+    const returnLines = returns.length ? await rows(executor,
+      `SELECT rl.return_id, rl.sale_line_id, rl.quantity, rl.goods_amount, rl.tax_amount, l.title, l.size_label, l.line_type, l.physical_inventory_id,
+              (SELECT u.status FROM physical_inventory u WHERE u.id = l.physical_inventory_id) AS unit_status
+         FROM sale_return_lines rl JOIN sale_lines l ON l.id = rl.sale_line_id WHERE rl.return_id = ANY($1) ORDER BY rl.id`, [returns.map((r) => r.id)]) : [];
+    const forfeitures = (await rows(executor,
+      `SELECT f.id, f.amount, f.forfeited_on::text AS forfeited_on, f.reason, f.terms, f.overrides_terms, f.approved_by, f.approved_at, f.tax_review, f.tax_review_note,
+              f.tax_adjustment, f.tax_reviewed_by, f.tax_reviewed_at,
+              v.id AS reversal_id, v.reason AS reversal_reason, v.evidence AS reversal_evidence, v.created_by AS reversed_by, v.created_at AS reversed_at,
+              v.tax_review_at_reversal, t.id AS reversal_tax_review_id, t.note AS reversal_tax_note, t.tax_adjustment AS reversal_tax_adjustment,
+              t.reviewed_by AS reversal_tax_reviewed_by, t.reviewed_at AS reversal_tax_reviewed_at
+         FROM deposit_forfeitures f LEFT JOIN deposit_forfeiture_reversals v ON v.forfeiture_id = f.id
+              LEFT JOIN deposit_reversal_tax_reviews t ON t.reversal_id = v.id WHERE f.sale_id = $1 ORDER BY f.id`, [saleId]))
+      // After a reversal of a deposit whose tax had been reviewed, the owner reviews the tax again (PENDING until recorded).
+      .map((f) => ({ ...f, tax_adjustment_review: !f.reversal_id || f.tax_review_at_reversal !== 'REVIEWED' ? null : f.reversal_tax_review_id ? 'REVIEWED' : 'PENDING' }));
+    // What the customer was told, each time it was recorded: the audit only grows.
+    const termsHistory = await rows(executor,
+      `SELECT details->>'before' AS before, details->>'after' AS after, details->>'note' AS note, details->>'agreed_on' AS agreed_on,
+              details->>'money_held' AS money_held, created_by AS by, created_at AS at
+         FROM sales_audit WHERE sale_id = $1 AND action = 'DEPOSIT_TERMS_SET' ORDER BY id`, [saleId]);
+    const reversals = (await first(executor, 'SELECT (SELECT count(*) FROM sale_return_reversals WHERE sale_id = $1) + (SELECT count(*) FROM deposit_forfeiture_reversals WHERE sale_id = $1) AS n', [saleId])).n;
     const total = toMinor(s.total);
-    const net = m.recorded - m.returned;
-    const seen = m.verified - m.refunded;
+    // Money returned for goods taken back from a completed sale does not make the sale less paid: it is shown as refunds.
+    const net = m.recorded - (m.returned - m.back);
+    const seen = m.verified - (m.refunded - m.back);
     let paymentState = null;
     if (s.status === 'OPEN' || s.status === 'COMPLETED') {
       paymentState = seen >= total ? 'PAID' : net >= total ? 'AWAITING_VERIFICATION' : net > 0 ? 'PARTIALLY_PAID' : 'UNPAID';
@@ -174,19 +212,32 @@ function createRepository(pool, db) {
       sale_date: sale_day,
       tax_date: tax_day,
       tax_status: await taxStatus(executor, s),
-      tax_rate_changed: s.status === 'OPEN' && !!await rateChange(executor, s),
+      tax_rate_changed: s.status === 'OPEN' && !s.reopened_at && !!await rateChange(executor, s),
       tax_flags: taxFlags(s),
       lines,
       payments,
+      returns: returns.map((r) => ({ ...r, lines: returnLines.filter((l) => l.return_id === r.id) })),
+      forfeitures,
+      deposit_terms_history: termsHistory,
       payment_state: paymentState,
       pending_approvals: pendingApprovals,
-      entry_count: payments.length + entries,
+      entry_count: payments.length + entries + returns.length + forfeitures.length + Number(reversals),
       // recorded: entered and not voided; verified: seen; to_collect: still to take; balance_due: not yet verified.
       money: {
         recorded: fromMinor(net), verified: fromMinor(seen), unverified: fromMinor(net - seen),
-        to_collect: fromMinor(s.status === 'OPEN' ? Math.max(total - net, 0) : 0),
-        balance_due: fromMinor(s.status === 'DRAFT' || s.status === 'OPEN' ? Math.max(total - seen, 0) : 0),
-        owed_back: fromMinor(m.extra + (s.status === 'CANCELLED' ? net : 0)),
+        // A sale with a deposit kept takes no more money: nothing is left to collect, and it can only be cancelled.
+        to_collect: fromMinor(s.status === 'OPEN' && !m.forfeited ? Math.max(total - net, 0) : 0),
+        balance_due: fromMinor((s.status === 'DRAFT' || s.status === 'OPEN') && !m.forfeited ? Math.max(total - seen, 0) : 0),
+        owed_back: fromMinor(m.extra + (s.status === 'CANCELLED' ? net - m.forfeited : 0) + Math.max(m.due - m.back, 0)),
+        // POS-9: what the returns on a completed sale owe, what has gone back for them (and the tax in it), and deposit kept.
+        refund_due: fromMinor(m.due),
+        refund_tax_due: fromMinor(m.tax_due),
+        refunded_for_returns: fromMinor(m.back),
+        tax_refunded: fromMinor(m.tax_back),
+        refund_still_owed: fromMinor(Math.max(m.due - m.back, 0)),
+        forfeited: fromMinor(m.forfeited),
+        // A held sale whose deposit was kept: what was kept, what is still to go back to the customer before it is cancelled.
+        kept_to_return: fromMinor(s.status === 'OPEN' && m.forfeited ? Math.max(net - m.forfeited, 0) : 0),
       },
     };
   }
@@ -516,7 +567,7 @@ function createRepository(pool, db) {
     await audit(c, 'SALE_HELD', id, actor, { total: fromMinor(t.total), units: units.map((u) => u.id) });
   }
 
-  async function cancel(id, reason, actor) {
+  async function cancel(id, reason, actor, { recoveryConfirmed, recoveryNote } = {}) {
     return transaction(async (c) => {
       const s = await lockSale(c, id);
       if (s.status === 'CANCELLED') return view(c, id);
@@ -525,15 +576,26 @@ function createRepository(pool, db) {
       }
       if (s.status !== 'DRAFT' && s.status !== 'OPEN') refuse(409, 'SALE_CLOSED', `This sale is ${s.status}. A completed sale is reversed with a refund.`);
       const m = await money(c, id);
-      if (m.recorded - m.returned !== 0 || m.extra !== 0) refuse(409, 'PAYMENTS_HELD', 'Money is recorded on this sale. Before it can be cancelled, the owner returns money that was given back to the customer, or voids an entry that was made by mistake.');
+      if (m.recorded - m.returned - m.forfeited !== 0 || m.extra !== 0) refuse(409, 'PAYMENTS_HELD', 'Money is recorded on this sale. Before it can be cancelled, the owner returns money that was given back to the customer, keeps a deposit, or voids an entry that was made by mistake.');
       const lines = await activeLines(c, id);
       // A draft never moved a piece; a piece reserved by a website request stays reserved for that request.
       const units = s.status === 'OPEN' ? await lockUnits(c, unitIds(lines.filter((l) => !l.was_reserved_by_request)), 'RESERVED') : [];
+      // A reopened sale was completed once, so the customer may still have the pieces. They are released only when someone
+      // with the authority says they are physically back, and then they wait for inspection.
+      const recovering = !!s.reopened_at && units.length > 0;
+      if (recovering) {
+        if (!isOwner(actor)) refuse(403, 'OWNER_ONLY', 'This sale was completed before, so only the owner can cancel it, once the pieces are back.');
+        if (!recoveryConfirmed) refuse(400, 'CONFIRM_PIECES_RECOVERED', 'Confirm that the pieces are physically back. While the customer may still have them, the sale stays held.');
+        if (!recoveryNote || recoveryNote.length < 10) refuse(400, 'RECOVERY_NOTE_REQUIRED', 'Say how and when the pieces came back (or what shows they never left).');
+      }
       await c.query('UPDATE sale_lines SET active = false WHERE sale_id = $1 AND active', [id]);
-      await moveUnits(c, units, 'AVAILABLE', 'RESERVATION_RELEASED', id, `Sale #${id} cancelled`, actor);
-      await c.query("UPDATE sales SET status = 'CANCELLED', cancelled_by = $2, cancelled_at = now(), cancel_reason = $3, version = version + 1 WHERE id = $1",
-        [id, actor.username, reason]);
-      await audit(c, 'SALE_CANCELLED', id, actor, { reason, released: units.map((u) => u.id) });
+      await moveUnits(c, units, recovering ? 'INSPECTION_REQUIRED' : 'AVAILABLE', recovering ? 'RETURNED' : 'RESERVATION_RELEASED', id,
+        recovering ? `Sale #${id} cancelled: piece confirmed back (${recoveryNote}); to be inspected` : `Sale #${id} cancelled`, actor);
+      await c.query(`UPDATE sales SET status = 'CANCELLED', cancelled_by = $2, cancelled_at = now(), cancel_reason = $3,
+                     recovery_confirmed_by = $4, recovery_note = $5, version = version + 1 WHERE id = $1`,
+        [id, actor.username, reason, recovering ? actor.username : null, recovering ? recoveryNote : null]);
+      await audit(c, 'SALE_CANCELLED', id, actor, { reason, released: recovering ? [] : units.map((u) => u.id),
+        ...(recovering ? { recovered_for_inspection: units.map((u) => u.id), recovery_note: recoveryNote } : {}), ...(m.forfeited ? { deposit_kept: fromMinor(m.forfeited) } : {}) });
       return view(c, id);
     });
   }
@@ -564,7 +626,8 @@ function createRepository(pool, db) {
       }
       // Rates cannot change under this sale while the location is locked.
       if (s.tax_location_id) await c.query('SELECT 1 FROM tax_locations WHERE id = $1 FOR SHARE', [s.tax_location_id]);
-      const change = await rateChange(c, s);
+      // A reopened sale is the same transaction: it keeps the rate and the date it was first completed with.
+      const change = s.reopened_at ? null : await rateChange(c, s);
       if (change) {
         if (!acceptHeldRate) {
           refuse(409, 'TAX_RATE_CHANGED', 'The tax rate has changed since this sale was held. Nothing has been changed. The owner must apply the current rate or accept the held figures.',
@@ -581,7 +644,7 @@ function createRepository(pool, db) {
       const units = await lockUnits(c, unitIds(lines), 'RESERVED');
       await moveUnits(c, units, 'SOLD', 'SOLD', id, `Sold on sale #${id}`, actor);
       if (request) await finishRequest(c, request.id, lines, id, actor, await decisionsOf(c, id));
-      await c.query(`UPDATE sales SET status = 'COMPLETED', sale_date = (now() AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date,
+      await c.query(`UPDATE sales SET status = 'COMPLETED', sale_date = CASE WHEN reopened_at IS NULL THEN (now() AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date ELSE sale_date END,
                      completed_by = $2, completed_at = now(), version = version + 1 WHERE id = $1`, [id, actor.username]);
       await audit(c, 'SALE_COMPLETED', id, actor, { total: s.total, units: units.map((u) => u.id), ...(needed ? { fulfilment_confirmed: needed } : {}) });
       return view(c, id);
@@ -630,6 +693,7 @@ function createRepository(pool, db) {
       const s = await lockSale(c, id);
       if (s.status !== 'OPEN') refuse(409, 'NOT_OPEN', 'Only a held sale can take the current rate.');
       await location(c, s.tax_location_id, { lock: true });
+      if (s.reopened_at) refuse(409, 'REOPENED_SALE', 'This sale was completed before and keeps the rate it was completed with.');
       const change = await rateChange(c, s);
       if (!change) refuse(409, 'RATE_UNCHANGED', 'The rate of this sale is the rate in force today.');
       if (!change.current) refuse(409, 'NO_TAX_RATE', 'No tax rate is set up for this location today.');

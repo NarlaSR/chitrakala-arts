@@ -23,6 +23,7 @@ export const nextStepName = {
   VERIFY_PAYMENT: 'Verify the payment',
   COMPLETE: 'Complete the sale',
   RETURN_MONEY: 'Money to return (owner)',
+  CANCEL_KEPT_DEPOSIT: 'Deposit kept: cancel the sale',
 };
 
 // Unique per action, so a repeated tap or a retry after a lost connection is recognised by the server.

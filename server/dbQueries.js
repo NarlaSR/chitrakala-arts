@@ -2335,6 +2335,18 @@ async function updatePhysicalInventoryStatusAdmin(piId, newStatus, username, con
       throw _piError('RECOVERY_NOTES_REQUIRED',
         'This unit was damaged. A new inspection must be documented: condition_notes is required to record the recovery inspection.');
     }
+    // POS-9: a piece that came back from a sale is inspected, with notes, before it can be offered again. This only reads the
+    // movement history, so it changes nothing for a database that has never had a sale.
+    if (newStatus === 'INSPECTED' && !conditionNotes) {
+      const back = await client.query(
+        `SELECT EXISTS (SELECT 1 FROM inventory_movements r WHERE r.physical_inventory_id = $1 AND r.movement_type = 'RETURNED'
+                 AND NOT EXISTS (SELECT 1 FROM inventory_movements i WHERE i.physical_inventory_id = $1 AND i.movement_type = 'INSPECTED' AND i.id > r.id)) AS pending`, [piId]);
+      if (back.rows[0].pending) {
+        await client.query('ROLLBACK');
+        throw _piError('RETURN_NOTES_REQUIRED',
+          'This piece was returned by a customer. Document its inspection: condition_notes is required before it can be offered again.');
+      }
+    }
     if (newStatus === 'AVAILABLE' && recovery.pending) {
       await client.query('ROLLBACK');
       throw _piError('RECOVERY_INSPECTION_REQUIRED',

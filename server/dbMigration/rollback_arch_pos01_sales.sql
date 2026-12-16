@@ -14,7 +14,7 @@ DECLARE
   t     text;
   found boolean;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals', 'pos_activation'] LOOP
+  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals', 'pos_activation', 'sale_returns', 'sale_return_lines', 'deposit_forfeitures', 'sale_return_reversals', 'deposit_forfeiture_reversals', 'deposit_reversal_tax_reviews'] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       EXECUTE format('LOCK TABLE %I IN ACCESS EXCLUSIVE MODE', t); -- nothing can be added between this check and the drop
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I)', t) INTO found;
@@ -29,6 +29,15 @@ DROP TRIGGER IF EXISTS trg_pos01_guard_unit ON physical_inventory;
 DROP TRIGGER IF EXISTS trg_pos01_guard_order_request ON order_requests;
 
 DROP TABLE IF EXISTS pos_activation;
+DROP VIEW IF EXISTS deposit_forfeitures_live;
+DROP VIEW IF EXISTS sale_return_lines_live;
+DROP VIEW IF EXISTS sale_returns_live;
+DROP TABLE IF EXISTS deposit_reversal_tax_reviews;
+DROP TABLE IF EXISTS deposit_forfeiture_reversals;
+DROP TABLE IF EXISTS sale_return_reversals;
+DROP TABLE IF EXISTS deposit_forfeitures;
+DROP TABLE IF EXISTS sale_return_lines;
+DROP TABLE IF EXISTS sale_returns;
 DROP TABLE IF EXISTS sales_audit;
 DROP TABLE IF EXISTS finance_entries;
 DROP TABLE IF EXISTS tax_filings;
@@ -51,6 +60,16 @@ DROP FUNCTION IF EXISTS pos01_guard_bank_transaction();
 DROP FUNCTION IF EXISTS pos01_guard_finance_entry();
 DROP FUNCTION IF EXISTS pos01_guard_receipt_counter();
 DROP FUNCTION IF EXISTS pos01_guard_receipt();
+DROP FUNCTION IF EXISTS pos01_guard_receipt_new();
+DROP FUNCTION IF EXISTS pos01_guard_reversal_tax_review();
+DROP FUNCTION IF EXISTS pos01_guard_forfeiture_reversal();
+DROP FUNCTION IF EXISTS pos01_guard_return_reversal();
+DROP FUNCTION IF EXISTS pos01_guard_forfeiture();
+DROP FUNCTION IF EXISTS pos01_check_paid();
+DROP FUNCTION IF EXISTS pos01_check_recovered();
+DROP FUNCTION IF EXISTS pos01_check_return();
+DROP FUNCTION IF EXISTS pos01_guard_return_line();
+DROP FUNCTION IF EXISTS pos01_guard_return();
 DROP FUNCTION IF EXISTS pos01_guard_payment_approval();
 DROP FUNCTION IF EXISTS pos01_guard_payment();
 DROP FUNCTION IF EXISTS pos01_guard_sale_line();

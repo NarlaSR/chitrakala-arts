@@ -149,11 +149,34 @@ async function pay(sale, amount, { method = 'CASH', reference = null, status = '
     [sale.id, method, amount, status, reference, `pay-${next()}`, status === 'VERIFIED' ? 'seller' : null, status === 'VERIFIED' ? new Date() : null, kind]);
   return res.rows[0].id;
 }
-async function refund(sale, against, amount, taxAmount, { method = 'CASH' } = {}) {
+// Everything on the sale taken back in one return (POS-9): refunds of a completed sale are only for what returns owe.
+async function returnAll(sale, { kind = 'RETURN' } = {}) {
+  const lines = (await db.query('SELECT id, quantity, line_total, tax_amount FROM sale_lines WHERE sale_id=$1 AND active ORDER BY id', [sale.id])).rows;
+  const cents = (rows, key) => rows.reduce((a, r) => a + Math.round(Number(r[key]) * 100), 0);
+  const goods = cents(lines, 'line_total'); const tax = cents(lines, 'tax_amount');
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+    const head = await c.query(
+      `INSERT INTO sale_returns (sale_id, client_request_id, request_hash, kind, returned_on, reason, goods_amount, tax_amount, refund_due, created_by)
+       SELECT $1, $2, 'hash', $3, sale_date, 'synthetic return', $4, $5, $6, 'owner' FROM sales WHERE id = $1 RETURNING id`,
+      [sale.id, `ret-${next()}`, kind, money(goods), money(tax), money(goods + tax)]);
+    for (const l of lines) {
+      await c.query('INSERT INTO sale_return_lines (return_id, sale_line_id, quantity, goods_amount, tax_amount) VALUES ($1,$2,$3,$4,$5)',
+        [head.rows[0].id, l.id, l.quantity, l.line_total, l.tax_amount]);
+    }
+    await c.query('COMMIT');
+    return head.rows[0].id;
+  } catch (error) { await c.query('ROLLBACK'); throw error; } finally { c.release(); }
+}
+async function refund(sale, against, amount, taxAmount, { method, forReturn } = {}) {
+  const meta = await one('SELECT s.status, p.kind, p.method FROM sales s, payments p WHERE s.id=$1 AND p.id=$2', [sale.id, against]);
+  method = method || meta.method; // money goes back by the method it came by
+  if (forReturn === undefined) forReturn = meta.status === 'COMPLETED' && meta.kind === 'PAYMENT';
   const res = await sql(
-    `INSERT INTO payments (sale_id, kind, method, amount, status, reference, client_request_id, received_at, refunds_payment_id, refund_tax_amount, created_by)
-     VALUES ($1,'REFUND',$2,$3,'RECORDED',$4,$5,now(),$6,$7,'owner') RETURNING id`,
-    [sale.id, method, amount, method === 'CASH' ? null : `refund-${next()}`, `ref-${next()}`, against, taxAmount]);
+    `INSERT INTO payments (sale_id, kind, method, amount, status, reference, client_request_id, received_at, refunds_payment_id, refund_tax_amount, refund_reason, for_return, created_by)
+     VALUES ($1,'REFUND',$2,$3,'RECORDED',$4,$5,now(),$6,$7,'synthetic reason',$8,'owner') RETURNING id`,
+    [sale.id, method, amount, method === 'CASH' ? null : `refund-${next()}`, `ref-${next()}`, against, taxAmount, forReturn]);
   return res.rows[0].id;
 }
 const verify = (id, reference) => sql("UPDATE payments SET status='VERIFIED', reference=coalesce($2, reference), verified_by='seller', verified_at=now() WHERE id=$1", [id, reference || null]);
@@ -304,7 +327,7 @@ describe('POS-2: the sales schema', () => {
       ["county_code = '000'", 'county'], ["channel = 'STORE'", 'channel'], ['completed_by = $$someone$$', 'who completed']]) {
       await refused(sql(`UPDATE sales SET ${change} WHERE id=$1`, [sale.id]), /closed sale cannot be changed/, what);
     }
-    await refused(sql("UPDATE sales SET status='OPEN' WHERE id=$1", [sale.id]), /cannot go from COMPLETED to OPEN/);
+    await refused(sql("UPDATE sales SET status='OPEN' WHERE id=$1", [sale.id]), /fully paid is not reopened/);
     await refused(cancel(sale.id), /cannot go from COMPLETED to CANCELLED/);
     await sql("UPDATE sales SET customer_email='new@example.invalid', version=version+1 WHERE id=$1", [sale.id]);
     await refused(addLine(sale.id, 3, { price: 1 }), /cannot be added to a closed sale/);
@@ -313,7 +336,7 @@ describe('POS-2: the sales schema', () => {
     for (const change of ['amount = amount + 1', "method = 'CHASE'", "reference = 'other'", "verified_by = 'other'", "status = 'RECORDED'", 'received_at = now()']) {
       await refused(sql(`UPDATE payments SET ${change} WHERE id=$1`, [zelle]), /cannot change|cannot become unverified/, change);
     }
-    await refused(voidPayment(zelle), /corrected with a refund/);
+    await refused(voidPayment(zelle), /only with the evidence that no money moved/);
     await refused(pay(sale, '1.00'), /recorded on an open sale/);
     await sql("UPDATE payments SET fee_amount='1.25', note='fee from statement' WHERE id=$1", [zelle]);
   });
@@ -326,16 +349,18 @@ describe('POS-2: the sales schema', () => {
     await refused(refund(sale, fixture.zelle, '50.01', '0.00'), /exceed the money received/);
     await refused(refund(sale, fixture.cash, '99.00', '9.81'), /exceed the tax charged/);
     await refused(sql("UPDATE sales SET status='REFUNDED' WHERE id=$1", [sale.id]), /not fully refunded/);
+    await refused(refund(sale, fixture.zelle, '50.00', '3.27', { method: 'ZELLE' }), /recorded against its returns|more than the returns/, 'no return recorded yet');
+    await returnAll(sale);
     const r1 = await refund(sale, fixture.zelle, '50.00', '3.27', { method: 'ZELLE' });
     await refused(refund(sale, fixture.zelle, '0.01', '0.00'), /exceed the money received/, 'same payment twice');
     await verify(r1);
     const r2 = await refund(sale, fixture.cash, '99.80', '6.53');
     await verify(r2);
     await sql("UPDATE sales SET status='REFUNDED' WHERE id=$1", [sale.id]);
-    await refused(voidPayment(r2), /refunds of a refunded sale/);
+    await refused(sql("UPDATE payments SET status='VOID', voided_by='owner', voided_at=now(), void_reason='synthetic', void_evidence='synthetic evidence' WHERE id=$1", [r2.id || r2]), /refunded sale stays fully refunded/);
     await refused(sql('UPDATE sale_lines SET active=false, returned_at=now() WHERE id=$1', [sale.lines[0]]), /ck_sale_lines_returned/, 'a return needs a reason');
     await sql("UPDATE sale_lines SET active=false, returned_at=now(), return_reason='synthetic' WHERE id=$1", [sale.lines[0]]);
-    await refused(sql('UPDATE sale_lines SET active=true, returned_at=NULL, return_reason=NULL WHERE id=$1', [sale.lines[0]]), /lines of a closed sale/);
+    await refused(sql('UPDATE sale_lines SET active=true, returned_at=NULL, return_reason=NULL WHERE id=$1', [sale.lines[0]]), /lines of a closed sale|only a line whose return was reversed/);
     await sql("UPDATE physical_inventory SET status='INSPECTION_REQUIRED' WHERE id=$1", [fixture.soldUnit.id]);
     const again = await mkSale([{ unit: fixture.soldUnit, price: 80 }]);
     assert.ok(again.id, 'a returned piece can be sold again; the earlier sale keeps its line');
@@ -345,12 +370,12 @@ describe('POS-2: the sales schema', () => {
     const unit = await mkUnit('RESERVED');
     const sale = await mkSale([{ unit, price: 100 }]);
     const deposit = await pay(sale, '30.00', { status: 'VERIFIED' });
-    await refused(cancel(sale.id), /refund or void the payments/);
+    await refused(cancel(sale.id), /refund, void or forfeit the payments/);
     await refused(sql('UPDATE sales SET subtotal=10, taxable_total=10, state_tax_total=0.40, local_tax_total=0.30, tax_total=0.70, total=10.70 WHERE id=$1', [sale.id]),
       /cannot be less than the money already received/);
     await refused(sql('UPDATE payments SET amount=1 WHERE id=$1', [deposit]), /cannot change/);
     const back = await refund(sale, deposit, '30.00', '0.00');
-    await refused(cancel(sale.id), /refund or void the payments/, 'refund not yet confirmed');
+    await refused(cancel(sale.id), /refund, void or forfeit the payments/, 'refund not yet confirmed');
     await verify(back);
     await refused(cancel(sale.id), /release the lines/);
     await sql('UPDATE sale_lines SET active=false WHERE sale_id=$1', [sale.id]);
@@ -359,7 +384,7 @@ describe('POS-2: the sales schema', () => {
     await refused(sql('UPDATE sales SET total=0, subtotal=0, taxable_total=0, tax_total=0, state_tax_total=0, local_tax_total=0 WHERE id=$1', [sale.id]), /closed sale cannot be changed/);
     await refused(sql("UPDATE sales SET status='OPEN' WHERE id=$1", [sale.id]), /cannot go from CANCELLED to OPEN/);
     await refused(addLine(sale.id, 2, { price: 1 }), /cannot be added to a closed sale/);
-    await refused(sql('UPDATE sale_lines SET active=true WHERE sale_id=$1', [sale.id]), /lines of a closed sale/);
+    await refused(sql('UPDATE sale_lines SET active=true WHERE sale_id=$1', [sale.id]), /lines of a closed sale|only a line whose return was reversed/);
     await refused(pay(sale, '1.00'), /recorded on an open sale/);
     await refused(sql("INSERT INTO sales (client_request_id, status, channel, created_by) VALUES ('born-complete', 'COMPLETED', 'STORE', 'x')"), /starts as a draft or open/);
     const voided = await mkSale([{ price: 10 }]);
@@ -458,6 +483,7 @@ describe('POS-2: the sales schema', () => {
     const sale = await mkSale([{ price: 100 }]);
     const paid = await pay(sale, '107.00', { status: 'VERIFIED' });
     await complete(sale.id);
+    await returnAll(sale);
     await verify(await refund(sale, paid, '107.00', '0.00'));
     await refused(sql("UPDATE sales SET status='REFUNDED' WHERE id=$1", [sale.id]), /all of its tax/);
   });
@@ -480,6 +506,7 @@ describe('POS-2: the sales schema', () => {
     await refused(refund(sale, extra, '50.01', '0.00'), /exceed the money received/);
     await verify(await refund(sale, extra, '50.00', '0.00'));
     await refused(sql("UPDATE sales SET status='REFUNDED' WHERE id=$1", [sale.id]), /not fully refunded/, 'returning the excess is not a refund of the sale');
+    await returnAll(sale);
     await verify(await refund(sale, paid, '107.00', '7.00'));
     await sql("UPDATE sales SET status='REFUNDED' WHERE id=$1", [sale.id]);
 
@@ -494,7 +521,7 @@ describe('POS-2: the sales schema', () => {
     const change = await pay(held, '1.00', { kind: 'OVERPAYMENT', status: 'VERIFIED' });
     await verify(await refund(held, cash, '10.70', '0.00'));
     await sql('UPDATE sale_lines SET active=false WHERE sale_id=$1', [held.id]);
-    await refused(cancel(held.id), /refund or void the payments/, 'the excess is still owed');
+    await refused(cancel(held.id), /refund, void or forfeit the payments/, 'the excess is still owed');
     await verify(await refund(held, change, '1.00', '0.00'));
     await cancel(held.id);
   });

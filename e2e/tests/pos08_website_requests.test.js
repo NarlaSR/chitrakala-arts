@@ -246,6 +246,8 @@ describe('POS-8 screens', () => {
         await owner.page.getByText('If money was given back to the customer, use Return money.').waitFor();
         await owner.page.getByText('Void is only for an entry made by mistake: no money moved.').waitFor();
         await owner.page.getByRole('button', { name: 'Return money' }).click();
+        // POS-9: a refund states why it is made; the date it was sent is today.
+        await owner.page.getByLabel(/^Why is it being returned/).fill('synthetic: the customer changed their mind');
         await picture(owner.page, 'phone-4b-owner-returns-the-deposit');
         await owner.page.getByRole('button', { name: 'Record money returned' }).click();
         await owner.page.getByText(/Money returned · Cash/).first().waitFor();

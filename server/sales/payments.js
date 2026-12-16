@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { InvError } = require('../invoicing/validate');
 const { toMinor, fromMinor } = require('../invoicing/money');
 const { estimateFee } = require('./fees');
+const { refundTax } = require('./returns');
 
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
 const sameAs = (column, value) => `upper(regexp_replace(${column}, '\\s', '', 'g')) = upper(regexp_replace(${value}, '\\s', '', 'g'))`;
@@ -15,7 +16,7 @@ const fingerprint = (value) => crypto.createHash('sha256').update(JSON.stringify
 const OVER = '.over';
 const transferId = (p) => p.client_request_id.replace(/\.over$/, '');
 
-function createPaymentRepository({ pool, transaction, view, lockSale, money, businessDate, isOwner, shownLines, timeZone }) {
+function createPaymentRepository({ pool, transaction, view, lockSale, money, businessDate, isOwner, shownLines, timeZone }, returns, cart) {
   const rows = async (executor, sql, params) => (await executor.query(sql, params)).rows;
   const first = async (executor, sql, params) => (await rows(executor, sql, params))[0];
   const audit = (executor, action, saleId, paymentId, actor, details) => executor.query(
@@ -41,6 +42,15 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
       [method, reference, returned, except]);
   }
   const usedMessage = 'That payment reference is already recorded.';
+  // A reference of money sent back is one transfer. It may appear once against a payment, and again against another payment of the
+  // same sale (one transfer settling both); never on another sale, and never twice against the same payment.
+  async function refundReferenceProblem(executor, method, reference, saleId, paymentId) {
+    const found = await rows(executor,
+      `SELECT sale_id, refunds_payment_id FROM payments WHERE kind = 'REFUND' AND method = $1 AND status <> 'VOID' AND reference IS NOT NULL AND ${sameAs('reference', '$2')}`, [method, reference]);
+    if (found.some((x) => x.sale_id !== saleId)) return 'That reference of money sent back is already recorded on another sale.';
+    if (found.some((x) => x.refunds_payment_id === paymentId)) return 'That reference of money sent back is already recorded against this payment. One transfer is entered once; if it settled two payments of this sale, enter it once against each.';
+    return null;
+  }
 
   // Runs one action on a payment with its sale locked.
   const withPayment = (paymentId, work) => transaction(async (c) => {
@@ -72,6 +82,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
     const { method, amountMinor, reference, received_date, note, changeMinor } = input;
     const channel = input.chase_channel || null;
     const m = await money(c, s.id);
+    if (m.forfeited > 0) refuse(409, 'DEPOSIT_KEPT', 'A deposit was kept on this sale, so it takes no more money. It can only be cancelled (the owner can reverse the kept deposit if it was a mistake).');
     const toCollect = s.status === 'OPEN' ? Math.max(toMinor(s.total) - (m.recorded - m.returned), 0) : 0;
     const excess = Math.max(amountMinor - toCollect, 0);
     if (excess && !input.recordExcess) {
@@ -240,7 +251,14 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
   }
 
   // The entry was wrong, or the money never arrived. It stays in the history; nothing is released.
-  async function voidPayment(paymentId, reason, actor) {
+  // A refund entered by mistake, and a payment entered by mistake on a completed sale, are voided only by the owner, who confirms
+  // that no money actually moved and gives the evidence; one already matched to a bank transaction cannot be voided. Their
+  // receipts stay on file as issued but are no longer to be given to the customer.
+  //  * Voiding the refund of a fully refunded sale completes the sale again: the refund is owed once more.
+  //  * Voiding a payment of a completed sale reopens the sale: it is not paid, so it is not completed. Its pieces are held for it
+  //    again, and nothing else changes. It is refused while returns are recorded, for a sale that ended a website request, or
+  //    when a piece is no longer exactly as the sale left it.
+  async function voidPayment(paymentId, { reason, evidence, confirmedNoMoneyMoved }, actor) {
     return withPayment(paymentId, async (c, s, p) => {
       const live = (await transfer(c, p)).filter((x) => x.status !== 'VOID');
       if (!live.length) return view(c, s.id);
@@ -248,7 +266,29 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
         refuse(403, 'OWNER_ONLY', 'Staff can void only a payment they recorded that is not yet verified.');
       }
       const payment = live.some((x) => x.kind === 'PAYMENT');
-      if (payment && (s.status === 'COMPLETED' || s.status === 'REFUNDED')) refuse(409, 'SALE_COMPLETED', 'A payment on a completed sale is corrected with a refund, not voided.');
+      if (payment && s.status === 'REFUNDED') refuse(409, 'SALE_REFUNDED', 'This sale was fully refunded: the money was received and went back, so its payments are not voided. If a refund was entered by mistake, void that refund instead.');
+      const onCompleted = payment && s.status === 'COMPLETED';
+      const refunds = live.filter((x) => x.kind === 'REFUND');
+      if (refunds.length || onCompleted) {
+        if (!confirmedNoMoneyMoved) {
+          refuse(400, 'CONFIRM_NO_MONEY_MOVED', onCompleted
+            ? 'Confirm that no money was actually received for this payment. A payment that really arrived is not voided: it stays recorded.'
+            : 'Confirm that no money actually moved. Money that was really sent back is not voided: it stays recorded.');
+        }
+        if (!evidence || evidence.length < 10) {
+          refuse(400, 'EVIDENCE_REQUIRED', onCompleted
+            ? 'Say what shows that no money was received (for example: the Zelle or bank statement was checked and shows nothing from this customer).'
+            : 'Say what shows that no money moved (for example: the Zelle or bank statement was checked and shows nothing sent).');
+        }
+        if (refunds.some((x) => x.bank_transaction_id)) refuse(409, 'REFUND_RECONCILED', 'This refund is matched to a bank transaction, so money did move. It cannot be voided.');
+      }
+      if (onCompleted) {
+        if (live.some((x) => x.bank_transaction_id)) refuse(409, 'PAYMENT_RECONCILED', 'This payment is matched to a bank transaction, so the money did arrive. It cannot be voided.');
+        if (s.order_request_id) refuse(409, 'SALE_FROM_REQUEST', 'This sale ended a website request, so it cannot be reopened here. Nothing was changed.');
+        if (await first(c, 'SELECT 1 FROM sale_returns_live WHERE sale_id = $1 LIMIT 1', [s.id])) {
+          refuse(409, 'RETURNS_RECORDED', 'Returns are recorded on this sale. Reverse them first (a return entered by mistake is reversed with its reason and evidence); then the payment can be voided.');
+        }
+      }
       const ids = live.map((x) => x.id);
       if (await first(c, "SELECT 1 FROM payments WHERE refunds_payment_id = ANY($1) AND status <> 'VOID' LIMIT 1", [ids])) {
         refuse(409, 'HAS_REFUND', 'Money from this payment was returned. Void that entry first.');
@@ -257,40 +297,119 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
         const own = live.filter((x) => x.kind === 'OVERPAYMENT').reduce((a, x) => a + toMinor(x.amount), 0);
         if ((await money(c, s.id)).extra > own) refuse(409, 'OVERPAYMENT_HELD', 'Money beyond the total is held on this sale. Deal with that entry first.');
       }
-      for (const id of [...ids].reverse()) {
-        await c.query("UPDATE payments SET status = 'VOID', voided_by = $2, voided_at = now(), void_reason = $3 WHERE id = $1", [id, actor.username, reason]);
+      // The pieces of a completed sale must still be exactly sold, or the sale cannot be held again; checked before anything is written.
+      let units = [];
+      if (onCompleted) {
+        const lines = await rows(c, 'SELECT physical_inventory_id FROM sale_lines WHERE sale_id = $1 AND active AND physical_inventory_id IS NOT NULL ORDER BY physical_inventory_id', [s.id]);
+        try {
+          units = await cart.lockUnits(c, lines.map((l) => l.physical_inventory_id), 'SOLD');
+        } catch (error) {
+          if (error.code !== 'UNIT_NOT_AVAILABLE') throw error;
+          refuse(409, 'PIECE_MOVED', `${error.message} The sale cannot be reopened until that is sorted out in the inventory screens. Nothing was changed.`);
+        }
       }
-      await audit(c, 'PAYMENT_VOIDED', s.id, p.id, actor, { payment_ids: ids, reason });
+      for (const id of [...ids].reverse()) {
+        await c.query("UPDATE payments SET status = 'VOID', voided_by = $2, voided_at = now(), void_reason = $3, void_evidence = $4 WHERE id = $1", [id, actor.username, reason, evidence || null]);
+      }
+      const invalid = refunds.length ? (await rows(c, 'SELECT receipt_number FROM receipts WHERE payment_id = ANY($1) ORDER BY id', [refunds.map((x) => x.id)])).map((r) => r.receipt_number) : [];
+      await audit(c, 'PAYMENT_VOIDED', s.id, p.id, actor, {
+        payment_ids: ids, reason, ...(evidence ? { evidence } : {}),
+        ...(refunds.length || onCompleted ? { confirmed_no_money_moved: true } : {}),
+        ...(refunds.length ? { receipts_no_longer_to_be_given: invalid } : {}),
+      });
+      if (refunds.length && s.status === 'REFUNDED') {
+        await c.query("UPDATE sales SET status = 'COMPLETED', version = version + 1 WHERE id = $1", [s.id]);
+        await cart.audit(c, 'SALE_REFUND_CORRECTED', s.id, actor, {
+          reason, evidence, voided_refund_ids: refunds.map((x) => x.id), status_before: 'REFUNDED', status_after: 'COMPLETED',
+          money: 'No money moved. The refund is owed again; the returns, the sale and its receipts stand as they were.',
+        });
+      }
+      if (onCompleted) {
+        const m = await money(c, s.id);
+        if (m.verified - (m.refunded - m.back) < toMinor(s.total)) {
+          await cart.moveUnits(c, units, 'RESERVED', 'RESERVED', s.id,
+            `Sale #${s.id} was reopened: a payment entered by mistake was voided (${reason}). The piece is held for the sale again.`, actor);
+          // The sale keeps its date and figures: recompleting it cannot move revenue or tax to another reporting period.
+          const original = await first(c, 'SELECT sale_date::text AS sale_date, completed_at, completed_by, total, tax_total FROM sales WHERE id = $1', [s.id]);
+          await c.query(`UPDATE sales SET status = 'OPEN', completed_by = NULL, completed_at = NULL, reopened_at = now(), version = version + 1 WHERE id = $1`, [s.id]);
+          await cart.audit(c, 'SALE_REOPENED', s.id, actor, {
+            reason, evidence, voided_payment_ids: ids, status_before: 'COMPLETED', status_after: 'OPEN', pieces_held_again: units.map((u) => u.id), original,
+            money: 'No money moved. The sale is not paid, so it is no longer completed; collect the right payment and complete it again.',
+          });
+        }
+      }
       return view(c, s.id);
     });
   }
 
   // ─── returning (owner) ─────────────────────────────────────────────────
-  // Money sent back from an unfinished sale or from money held beyond a total. It carries no tax; a completed sale is
-  // reversed with refunds and returns (a later ticket). The application records the money; it does not send it.
+  // Money the owner has sent back: from an unfinished sale, from money held beyond a total, or (POS-9) for goods taken
+  // back from a completed sale, up to what the recorded returns owe. The application records the money; it does not send
+  // it, so the reference, the day it really went back and the reason are what the owner types after doing it. A refund
+  // against a completed sale carries the sales tax inside it, worked out from the returns (refundTax).
   async function refund(paymentId, input, actor) {
-    const { method, amountMinor, reference, note } = input;
-    const hash = fingerprint({ paymentId, method, amountMinor, reference, note });
+    const { method, amountMinor, reference, note, reason, refunded_date: given, override, methodException } = input;
+    const hash = fingerprint({ paymentId, method, amountMinor, reference, note, reason, given, override, methodException });
     return withPayment(paymentId, async (c, s, p) => {
-      if (await repeated(c, input.client_request_id, s.id, hash)) return { created: false, sale: await view(c, s.id) };
+      if (await repeated(c, input.client_request_id, s.id, hash)) return { created: false, sale: await view(c, s.id), payment_id: (await first(c, 'SELECT id FROM payments WHERE client_request_id = $1', [input.client_request_id])).id };
+      // A request typed on a screen that has not seen the latest entry is not recorded; after the request id, so a
+      // repeat of the same request still finds what it did.
+      if (input.entries_seen !== (await view(c, s.id)).entry_count) {
+        refuse(409, 'PAYMENTS_CHANGED', 'This sale changed while the refund was being entered, so nothing was recorded. Look at the entries again: do not send the money twice without checking.');
+      }
       if (p.kind === 'REFUND') refuse(409, 'NOT_REFUNDABLE', 'That entry is itself money returned.');
       if (p.status !== 'VERIFIED') refuse(409, 'NOT_VERIFIED', 'Verify the payment first, or void it if the money never arrived.');
+      const m = await money(c, s.id);
+      let tax = 0;
+      let forReturn = false;
       if (p.kind === 'PAYMENT') {
-        if (s.status !== 'OPEN' && s.status !== 'CANCELLED') refuse(409, 'REFUND_NOT_AVAILABLE', 'Refunds of completed sales are not available yet.');
-        if ((await money(c, s.id)).extra > 0) refuse(409, 'OVERPAYMENT_HELD', 'Return the money held beyond the total first.');
+        if (s.status === 'REFUNDED') refuse(409, 'REFUND_NOT_AVAILABLE', 'This sale has already been fully refunded.');
+        if (s.status !== 'OPEN' && s.status !== 'CANCELLED' && s.status !== 'COMPLETED') refuse(409, 'REFUND_NOT_AVAILABLE', 'Money cannot be returned from a sale that is not held.');
+        if (m.extra > 0) refuse(409, 'OVERPAYMENT_HELD', 'Return the money held beyond the total first.');
+        if (s.status === 'OPEN' && s.deposit_terms === 'NON_REFUNDABLE' && !override) {
+          refuse(409, 'NON_REFUNDABLE_DEPOSIT', 'This deposit was recorded as non-refundable. Returning it needs the owner to confirm that it is being returned as an exception.');
+        }
+        if (s.status === 'COMPLETED') {
+          forReturn = true;
+          const owing = m.due - m.back;
+          if (owing <= 0) refuse(409, 'NOTHING_OWED', 'No return recorded on this sale is waiting for a refund. Record the return first.');
+          if (amountMinor > owing) refuse(409, 'REFUND_EXCEEDS_RETURNS', `The returns recorded on this sale owe ${fromMinor(owing)} more, so that is the most that can be refunded.`, { owing: fromMinor(owing) });
+          tax = refundTax({ amount: amountMinor, due: m.due, back: m.back, tax: m.tax_due, taxPaid: m.tax_back });
+        } else if (m.forfeited && amountMinor > m.verified - m.refunded - m.forfeited) {
+          refuse(409, 'REFUND_TOO_LARGE', 'Part of this money was kept as a deposit and cannot be returned.');
+        }
       }
       const { sum } = await first(c, "SELECT coalesce(sum(amount), 0) AS sum FROM payments WHERE refunds_payment_id = $1 AND status <> 'VOID'", [p.id]);
       const left = toMinor(p.amount) - toMinor(sum);
-      if (amountMinor > left) refuse(409, 'REFUND_TOO_LARGE', `Only ${fromMinor(left)} of this payment is left to return.`);
+      if (amountMinor > left) refuse(409, 'REFUND_TOO_LARGE', `Only ${fromMinor(left)} of this payment is left to return.`, { left: fromMinor(left) });
+      // Money goes back by the method it came by. Returning it another way is the owner's recorded, audited exception.
+      const other = method !== p.method;
+      if (other && !methodException) {
+        refuse(409, 'METHOD_MISMATCH', `This money was received by ${p.method === 'CASH' ? 'cash' : p.method === 'ZELLE' ? 'Zelle' : 'Chase'} and goes back the same way. To return it another way, record why (the owner's exception).`, { received_by: p.method });
+      }
       if (method !== 'CASH' && !reference) refuse(400, 'REFERENCE_REQUIRED', 'Enter the reference of the money sent.');
-      if (reference && await referenceUsed(c, method, reference, { returned: true })) refuse(409, 'REFERENCE_USED', usedMessage);
+      if (reference) {
+        const problem = await refundReferenceProblem(c, method, reference, s.id, p.id);
+        if (problem) refuse(409, 'REFERENCE_USED', problem);
+      }
+      const sentOn = given || await businessDate(c);
+      if (sentOn > await businessDate(c)) refuse(400, 'FUTURE_DATE', 'Money cannot be recorded as returned on a day that has not come.');
+      const { paid_on } = await first(c, `SELECT (received_at AT TIME ZONE '${timeZone}')::date::text AS paid_on FROM payments WHERE id = $1`, [p.id]);
+      if (sentOn < paid_on) refuse(400, 'DATE_BEFORE_PAYMENT', 'Money cannot be returned before it was received.');
       const { id } = await first(c,
         `INSERT INTO payments (sale_id, kind, method, amount, status, reference, client_request_id, received_at, verified_by, verified_at,
-                               refunds_payment_id, refund_tax_amount, note, created_by)
-         VALUES ($1, 'REFUND', $2, $3, 'VERIFIED', $4, $5, now(), $6, now(), $7, 0, $8, $6) RETURNING id`,
-        [s.id, method, fromMinor(amountMinor), reference, input.client_request_id, actor.username, p.id, note]);
-      await audit(c, 'MONEY_RETURNED', s.id, id, actor, { request_hash: hash, refunds_payment_id: p.id, method, amount: fromMinor(amountMinor), reference });
-      return { created: true, sale: await view(c, s.id) };
+                               refunds_payment_id, refund_tax_amount, refund_reason, for_return, note, created_by, refund_method_exception)
+         VALUES ($1, 'REFUND', $2, $3, 'VERIFIED', $4, $5,
+                 CASE WHEN $9::date < (now() AT TIME ZONE '${timeZone}')::date THEN ($9::date + time '12:00') AT TIME ZONE '${timeZone}' ELSE now() END,
+                 $6, now(), $7, $10, $8, $11, $12, $6, $13) RETURNING id`,
+        [s.id, method, fromMinor(amountMinor), reference, input.client_request_id, actor.username, p.id, reason, sentOn, fromMinor(tax), forReturn, note, other ? methodException : null]);
+      await audit(c, 'MONEY_RETURNED', s.id, id, actor, {
+        request_hash: hash, refunds_payment_id: p.id, method, amount: fromMinor(amountMinor), reference, reason, returned_on: sentOn,
+        tax_in_refund: fromMinor(tax), for_return: forReturn, sale_status: s.status, ...(override ? { override_non_refundable: true } : {}),
+        ...(other ? { method_exception: methodException, received_by: p.method } : {}),
+      });
+      const settled = forReturn ? await returns.settle(c, s.id, actor) : false;
+      return { created: true, sale: await view(c, s.id), payment_id: id, settled };
     });
   }
 
@@ -321,7 +440,12 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
            OR (s.status = 'CANCELLED' AND
                (SELECT coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT' AND p.status <> 'VOID'), 0)
                        - coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'PAYMENT'), 0)
+                       - (SELECT coalesce(sum(f.amount), 0) FROM deposit_forfeitures_live f WHERE f.sale_id = s.id)
                   FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id WHERE p.sale_id = s.id) > 0)
+           OR (s.status = 'COMPLETED' AND
+               (SELECT coalesce(sum(r.refund_due), 0) FROM sale_returns_live r WHERE r.sale_id = s.id)
+                 > (SELECT coalesce(sum(p.amount), 0) FROM payments p WHERE p.sale_id = s.id AND p.for_return AND p.status <> 'VOID'))
+
            OR (SELECT coalesce(sum(p.amount) FILTER (WHERE p.kind = 'OVERPAYMENT' AND p.status <> 'VOID'), 0)
                       - coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'OVERPAYMENT'), 0)
                  FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id WHERE p.sale_id = s.id) > 0
@@ -340,6 +464,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
     if (s.pending_approvals.length) return 'OWNER_DUPLICATE_APPROVAL';
     if (s.status === 'DRAFT') return 'HOLD_OR_CANCEL';
     if (s.status === 'OPEN') {
+      if (toMinor(s.money.forfeited) > 0) return toMinor(s.money.kept_to_return) > 0 ? 'RETURN_MONEY' : 'CANCEL_KEPT_DEPOSIT';
       if (s.tax_rate_changed) return 'OWNER_TAX_DECISION';
       if (toMinor(s.money.to_collect) > 0) return 'COLLECT_PAYMENT';
       return toMinor(s.money.unverified) > 0 ? 'VERIFY_PAYMENT' : 'COMPLETE';

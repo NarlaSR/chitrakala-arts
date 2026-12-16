@@ -110,6 +110,7 @@ function renderReceiptPdf(snapshot) {
 }
 
 function draw(s) {
+  if (s.kind === 'REFUND') return drawRefund(s);
   const part = s.kind === 'DEPOSIT';
   const title = part ? 'PART PAYMENT RECEIPT' : 'SALES RECEIPT';
   const doc = createDocument({ watermark: null, sheet: SHEET });
@@ -138,6 +139,7 @@ function draw(s) {
     ...(s.sale.date ? [['Sale date', day(s.sale.date)]] : [])];
   const top = doc.y;
   doc.text(title, left, top, { size: 17, bold: true });
+  if (s.correction) doc.text(`CORRECTED RECEIPT — replaces receipt ${s.correction.replaces.number} issued ${day(s.correction.replaces.issued_at)}`, left, top - 18, { size: 9.5, bold: true });
   meta.forEach(([k, v], i) => {
     doc.text(k, right - 110, top + 2 - i * 13, { size: 9, gray: GRAY, align: 'right' });
     doc.text(v, right, top + 2 - i * 13, { size: 9, bold: true, align: 'right' });
@@ -259,6 +261,138 @@ function draw(s) {
   }
   doc.y -= 10;
   doc.text(part ? 'This receipt is for part of the price only. The balance shown above has not been paid.' : 'Thank you for your purchase.', left, doc.y, { size: 9, gray: GRAY });
+
+  doc.footer((page, count) => {
+    doc.text(`${s.business.name}  ·  Receipt ${s.number}`, left, 30, { size: 8, gray: GRAY });
+    doc.text(`Page ${page} of ${count}`, right, 30, { size: 8, gray: GRAY, align: 'right' });
+  });
+  return doc.build(`Receipt ${s.number}`);
+}
+
+// A refund receipt: what came back, the sales tax with it, how the money was returned, and what is still to be returned.
+// It never changes the receipt it refers to, and it does not print the reason: that is the shop's own record.
+function drawRefund(s) {
+  const title = 'REFUND RECEIPT';
+  const doc = createDocument({ watermark: null, sheet: SHEET });
+  const { left, right } = PAGE;
+  const { refund } = s;
+  const need = (space, onNew) => {
+    if (doc.y - space >= PAGE.bottom) return;
+    doc.newPage();
+    doc.text(`${s.business.name}  ·  ${title} ${s.number} (continued)`, left, PAGE.top - 8, { size: 9, gray: GRAY });
+    doc.y = PAGE.top - 34;
+    if (onNew) onNew();
+  };
+  const logoHeight = 66;
+  const logoWidth = (logoHeight * LOGO.width) / LOGO.height;
+  doc.image(LOGO, left, PAGE.top - logoHeight, logoWidth, logoHeight);
+  const x = left + logoWidth + 14;
+  doc.text(s.business.name, x, PAGE.top - 16, { size: 15, bold: true });
+  [`Operated by ${s.business.operator}`, ...s.business.emails, s.business.website]
+    .forEach((v, i) => doc.text(v, x, PAGE.top - 31 - i * 11, { size: 9, gray: GRAY }));
+  doc.y = PAGE.top - logoHeight - 12;
+  doc.rule(left, doc.y, right, 1);
+  doc.y -= 22;
+
+  const originals = s.originals || [];
+  const meta = [['Receipt number', s.number], ['Issued', day(s.issued_at)], ['Sale number', `#${s.sale.id}`],
+    ...(s.sale.date ? [['Sale date', day(s.sale.date)]] : []),
+    ...originals.slice(0, 3).map((o, i) => [i === 0 ? 'Original receipt' : '', o.number])];
+  const top = doc.y;
+  doc.text(title, left, top, { size: 17, bold: true });
+  if (s.correction) doc.text(`CORRECTED RECEIPT — replaces receipt ${s.correction.replaces.number} issued ${day(s.correction.replaces.issued_at)}`, left, top - 18, { size: 9.5, bold: true });
+  meta.forEach(([k, v], i) => {
+    if (k) doc.text(k, right - 110, top + 2 - i * 13, { size: 9, gray: GRAY, align: 'right' });
+    doc.text(v, right, top + 2 - i * 13, { size: 9, bold: true, align: 'right' });
+  });
+  doc.y = top - meta.length * 13 - 4;
+
+  doc.fill(left, doc.y - 20, right - left, 28, PALE);
+  doc.text('MONEY RETURNED TO YOU', left + 10, doc.y - 10, { size: 11, bold: true });
+  doc.text(dollars(refund.amount), right - 10, doc.y - 10, { size: 11, bold: true, align: 'right' });
+  doc.y -= 38;
+
+  const customer = [s.customer.name, s.customer.email, s.customer.phone].filter(Boolean).flatMap((v) => wrap(v, 9, 260));
+  const where = s.sale.location ? wrap(s.sale.location, 9, 235) : [];
+  if (customer.length) doc.text('CUSTOMER', left, doc.y, { size: 8, bold: true, gray: GRAY });
+  if (where.length) doc.text('SOLD AT', 330, doc.y, { size: 8, bold: true, gray: GRAY });
+  customer.forEach((v, i) => doc.text(v, left, doc.y - 13 - i * 12, { size: 9 }));
+  where.forEach((v, i) => doc.text(v, 330, doc.y - 13 - i * 12, { size: 9 }));
+  if (customer.length || where.length) doc.y -= 24 + Math.max(customer.length, where.length) * 12;
+
+  // What came back (not for a deposit or an overpayment returned).
+  if (s.lines.length) {
+    const at = { qty: right - 215, price: right - 140, tax: right - 70 };
+    const noGoods = s.lines.every((l) => l.allowance); // a price adjustment only: nothing came back, so there is no quantity
+    const columns = [['Description', left, 'left'], ...(noGoods ? [] : [['Qty back', at.qty, 'right']]), ['Price refunded', at.price, 'right'], ['Sales tax', at.tax, 'right'], ['Total', right, 'right']];
+    const header = () => {
+      for (const [name, cx, align] of columns) doc.text(name, cx, doc.y, { size: 8, bold: true, gray: GRAY, align });
+      doc.y -= 6;
+      doc.rule(left, doc.y, right, 0.8);
+      doc.y -= 14;
+    };
+    need(60);
+    header();
+    for (const l of s.lines) {
+      const name = wrap(l.allowance ? `${l.title} (price adjustment: nothing was returned; the piece stays with you)` : l.title, 9.5, 250);
+      const facts = [l.size, l.sku ? `SKU ${l.sku}` : null, l.date ? `${l.allowance ? 'Adjusted' : 'Returned'} ${day(l.date)}` : null].filter(Boolean).join('  ·  ');
+      const detail = facts ? wrap(facts, 8, 250) : [];
+      const height = name.length * 12 + detail.length * 10 + 8;
+      need(height, header);
+      name.forEach((v, i) => doc.text(v, left, doc.y - i * 12, { size: 9.5 }));
+      detail.forEach((v, i) => doc.text(v, left, doc.y - name.length * 12 - i * 10 + 1, { size: 8, gray: GRAY }));
+      if (!noGoods) doc.text(l.allowance ? '—' : String(l.quantity), at.qty, doc.y, { align: 'right' });
+      doc.text(dollars(l.goods), at.price, doc.y, { align: 'right' });
+      doc.text(dollars(l.tax), at.tax, doc.y, { align: 'right' });
+      doc.text(dollars(((Math.round(Number(l.goods) * 100) + Math.round(Number(l.tax) * 100)) / 100).toFixed(2)), right, doc.y, { align: 'right' });
+      doc.y -= height;
+    }
+    doc.rule(left, doc.y + 8, right);
+    doc.y -= 8;
+  }
+
+  const label = right - 95;
+  const allowanceOnly = s.lines.length > 0 && s.lines.every((l) => l.allowance);
+  const mixed = s.lines.some((l) => l.allowance) && !allowanceOnly;
+  // What is recorded as owed is kept apart from the money that has actually been returned.
+  const owedLabel = allowanceOnly ? 'Refund owed for the price adjustment, to date' : mixed ? 'Refund owed for returns and price adjustments, to date' : 'Refund owed for goods returned, to date';
+  const rows = [
+    ...(refund.purpose === 'RETURN' ? [[owedLabel, dollars(refund.owed_to_date)], ['Money actually returned to you, to date (including this refund)', dollars(refund.refunded_to_date)]] : []),
+    ...(refund.purpose === 'RETURN' ? [[allowanceOnly ? 'Price refunded in this refund (nothing was returned)' : 'Price in this refund', dollars(refund.goods)],
+      ['Sales tax in this refund', dollars(refund.tax)]] : []),
+  ];
+  need(rows.length * 14 + 120);
+  for (const [k, v] of rows) {
+    doc.text(k, label, doc.y, { size: 9.5, align: 'right' });
+    doc.text(v, right, doc.y, { size: 9.5, align: 'right' });
+    doc.y -= 14;
+  }
+  doc.rule(316, doc.y + 8, right, 1);
+  doc.text('Total refunded', label, doc.y - 6, { size: 12, bold: true, align: 'right' });
+  doc.text(dollars(refund.amount), right, doc.y - 6, { size: 12, bold: true, align: 'right' });
+  doc.y -= 30;
+  if (refund.purpose === 'RETURN' && Number(refund.still_to_return) > 0) {
+    doc.text('Still to be returned to you', label, doc.y, { size: 10, bold: true, align: 'right' });
+    doc.text(dollars(refund.still_to_return), right, doc.y, { size: 10, bold: true, align: 'right' });
+    doc.y -= 20;
+  }
+
+  // How it was returned.
+  need(70);
+  doc.text('HOW THE MONEY WAS RETURNED', left, doc.y, { size: 8, bold: true, gray: GRAY });
+  doc.y -= 6;
+  doc.rule(left, doc.y, right, 0.8);
+  doc.y -= 14;
+  const way = [['Date', day(refund.date)], ['Method', METHOD[refund.method] || refund.method],
+    ...(refund.reference ? [['Reference', refund.reference]] : []),
+    ['For', refund.purpose === 'RETURN' ? (allowanceOnly ? 'Price adjustment (nothing was returned)' : mixed ? 'Goods returned and a price adjustment' : 'Goods returned') : refund.purpose === 'OVERPAYMENT' ? 'Money paid above the total' : refund.sale_cancelled ? 'A deposit, the sale having been cancelled' : 'A deposit']];
+  for (const [k, v] of way) {
+    doc.text(k, left, doc.y, { size: 9, gray: GRAY });
+    wrap(v, 9, 380).forEach((line, i) => doc.text(line, left + 90, doc.y - i * 11, { size: 9 }));
+    doc.y -= 15;
+  }
+  doc.y -= 6;
+  doc.text('This receipt records a refund. It does not change the receipt it refers to.', left, doc.y, { size: 9, gray: GRAY });
 
   doc.footer((page, count) => {
     doc.text(`${s.business.name}  ·  Receipt ${s.number}`, left, 30, { size: 8, gray: GRAY });

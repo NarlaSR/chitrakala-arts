@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { salesAPI } from '../../services/api';
 import Comparison from './Comparison';
 import { SaleReceipts } from './PosReceipt';
+import { ReturnsPanel, DepositPanel } from './PosReturns';
 import {
   POS, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller,
   methodName, methodLabel, chaseChannelName, statusName,
@@ -143,13 +144,17 @@ function Ask({ label, confirm, fields = [{ name: 'reason', label: 'Reason' }], o
   }
   return (
     <form className="pos-ask" onSubmit={async (e) => { e.preventDefault(); if (await onDone(values)) setOpen(false); }}>
-      {fields.map((f) => (
+      {fields.filter((f) => !f.showIf || f.showIf(values)).map((f) => (f.type === 'checkbox' ? (
+        <label className="pos-check" key={f.name}>
+          <input type="checkbox" required={!!f.required} checked={!!values[f.name]} onChange={(e) => setValues({ ...values, [f.name]: e.target.checked })} /> {f.label}
+        </label>
+      ) : (
         <label className="pos-field" key={f.name}>{f.label}
           {f.options
             ? <select value={values[f.name]} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}>{f.options.map((o) => <option key={o} value={o}>{methodName[o] || o}</option>)}</select>
             : <input type={f.type || 'text'} step={f.type === 'number' ? '0.01' : undefined} min={f.type === 'number' ? '0' : undefined} required={!f.optional} value={values[f.name]} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })} maxLength={1000} />}
         </label>
-      ))}
+      )))}
       <div className="pos-row">
         <button type="submit" className="pos-button primary" disabled={busy}>{confirm || label}</button>
         <button type="button" className="pos-link" onClick={() => setOpen(false)}>Back</button>
@@ -194,10 +199,17 @@ function Payment({ p, sale, owner, user, busy, act }) {
   const returned = p.kind === 'REFUND';
   const live = p.status !== 'VOID';
   const mine = p.created_by === user.username;
-  // A payment on a completed sale is corrected with a refund, not voided.
-  const settled = p.kind === 'PAYMENT' && (sale.status === 'COMPLETED' || sale.status === 'REFUNDED');
-  const canVoid = live && !settled && (owner || (!returned && p.status === 'RECORDED' && mine));
-  const canReturn = owner && !returned && p.status === 'VERIFIED' && !(sale.status === 'COMPLETED' && p.kind === 'PAYMENT');
+  // A payment on a refunded sale, or on a sale that has returns or came from a website request, is not voided here: its money went
+  // back, or the sale cannot simply be held again. On a completed sale the owner may void a payment entered by mistake, on evidence.
+  const onCompleted = p.kind !== 'REFUND' && sale.status === 'COMPLETED';
+  const settled = p.kind === 'PAYMENT' && (sale.status === 'REFUNDED' || (onCompleted && (!owner || p.bank_matched || sale.order_request_id || (sale.returns || []).some((r) => !r.reversal_id))));
+  const evidenceNeeded = returned || onCompleted;
+  // A refund the bank statement already shows is final; the refunds of a refunded sale are corrected by the owner with the bank record, not here.
+  const reconciled = returned && p.bank_matched;
+  // Money kept as a deposit on a cancelled sale is dealt with by reversing the kept deposit, not by voiding or returning the payment.
+  const keptDone = p.kind === 'PAYMENT' && sale.status === 'CANCELLED' && sale.forfeitures.some((f) => !f.reversal_id);
+  const canVoid = live && !settled && !reconciled && !keptDone && (owner || (!returned && p.status === 'RECORDED' && mine));
+  const canReturn = owner && !returned && !keptDone && p.status === 'VERIFIED' && !(sale.status === 'COMPLETED' && p.kind === 'PAYMENT') && sale.status !== 'REFUNDED';
   const refundRequest = useRef(null);
   const state = p.status === 'RECORDED' ? 'Not verified' : p.status === 'VERIFIED' ? 'Verified' : 'Voided';
   return (
@@ -207,14 +219,20 @@ function Payment({ p, sale, owner, user, busy, act }) {
           {returned ? 'Money returned' : p.kind === 'OVERPAYMENT' ? 'Above the total (owed back)' : 'Payment'} · {methodLabel(p)}
           <small>{[p.reference, state, `by ${p.created_by}`, when(p.received_at)].filter(Boolean).join(' · ')}</small>
           {p.change_given && <small>Change given: {money(p.change_given)}</small>}
-          {p.status === 'VOID' && <small>Voided (entered by mistake): {p.void_reason}</small>}
+          {returned && p.refund_reason && <small>Why: {p.refund_reason}{p.for_return ? ' · returned for goods' : ''}{toCents(p.refund_tax_amount) > 0 ? ` · includes ${money(p.refund_tax_amount)} sales tax` : ''}</small>}
+          {returned && p.refund_method_exception && <small>Returned another way than it came (the owner’s exception): {p.refund_method_exception}</small>}
+          {p.status === 'VOID' && <small>Voided (entered by mistake{returned ? ': the money was not sent' : ': no money was received'}): {p.void_reason}{p.void_evidence ? ` · Evidence: ${p.void_evidence}` : ''}{returned ? ' · Its receipt is kept for the record but is not to be given to the customer.' : ''}</small>}
+          {reconciled && live && <small>Matched to a bank statement line, so it cannot be voided.</small>}
           {owner && live && !returned && (p.fee_estimated || p.fee_actual) && (
             <small>Fee: {p.fee_estimated ? `estimated ${money(p.fee_estimated)}` : 'no estimate'}{p.fee_actual ? `, actual ${money(p.fee_actual)}` : ''}</small>
           )}
         </span>
         <strong>{returned ? '−' : ''}{money(p.amount)}</strong>
       </div>
-      {(canVoid || canReturn) && live && !returned && (
+      {keptDone && live && <small className="pos-muted">This money was kept as a deposit. If that was a mistake, reverse the kept deposit above.</small>}
+      {canVoid && live && returned && <small className="pos-muted">Void is only for a refund entered by mistake, when no money was sent. The money is then owed again{sale.status === 'REFUNDED' ? ', and the sale is completed again' : ''}.</small>}
+      {canVoid && live && onCompleted && <small className="pos-muted">Void is only for a payment entered by mistake, when no money was received. The sale is then held again and unpaid, and its piece is held for it until it is paid. The receipt it was printed on is kept for the record but is not to be given to the customer.</small>}
+      {(canVoid || canReturn) && live && !returned && !onCompleted && (
         <small className="pos-muted">
           {canVoid && 'Void is only for an entry made by mistake: no money moved. '}
           {canReturn && 'If money was given back to the customer, use Return money.'}
@@ -222,16 +240,31 @@ function Payment({ p, sale, owner, user, busy, act }) {
       )}
       <div className="pos-row">
         {p.status === 'RECORDED' && <button type="button" className="pos-button" disabled={busy} onClick={() => act(() => salesAPI.verify(p.id))}>Verify: I have the money</button>}
-        {canVoid && <Ask label="Void" confirm="Void this entry" busy={busy} fields={[{ name: 'reason', label: 'What was wrong with this entry?' }]} onDone={({ reason }) => act(() => salesAPI.voidPayment(p.id, reason))} />}
+        {canVoid && (evidenceNeeded
+          ? <Ask label={returned ? 'Void: no money was sent' : 'Void: no money was received'} confirm={returned ? 'Void this refund' : 'Void this payment and hold the sale again'} busy={busy}
+              fields={[
+                { name: 'reason', label: 'What was wrong with this entry?' },
+                { name: 'evidence', label: returned ? 'What shows that no money moved? (for example, the account shows nothing sent)' : 'What shows that no money was received? (for example, the account shows nothing arrived)' },
+                { name: 'confirm', type: 'checkbox', required: true, label: returned ? 'I confirm that no money was actually sent for this refund' : 'I confirm that no money was actually received for this payment' },
+              ]}
+              onDone={({ reason, evidence, confirm }) => act(() => salesAPI.voidPayment(p.id, reason, { evidence, confirm_no_money_moved: !!confirm }))} />
+          : <Ask label="Void" confirm="Void this entry" busy={busy} fields={[{ name: 'reason', label: 'What was wrong with this entry?' }]} onDone={({ reason }) => act(() => salesAPI.voidPayment(p.id, reason))} />)}
         {canReturn && (
           <Ask label="Return money" confirm="Record money returned" busy={busy}
             fields={[
-              { name: 'method', label: 'Returned by', options: METHODS, value: p.method },
+              { name: 'method', label: `Returned by (it came by ${methodName[p.method] || p.method}, and goes back the same way)`, options: METHODS, value: p.method },
+              { name: 'method_exception', label: 'Why is it being returned another way than it came? (your exception, kept in the record)', showIf: (v) => v.method !== p.method },
               { name: 'amount', label: 'Amount', type: 'number', value: p.amount },
-              { name: 'reference', label: 'Reference (Zelle or Chase)', optional: true },
+              { name: 'refunded_date', label: 'Date the money was sent', type: 'date', value: new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) },
+              { name: 'reference', label: 'Reference (Zelle or Chase): one reference per real transfer', optional: true },
+              { name: 'reason', label: 'Why is it being returned? (kept in the record)' },
               { name: 'note', label: 'Note', optional: true },
+              ...(sale.deposit_terms === 'NON_REFUNDABLE' ? [{ name: 'override', type: 'checkbox', label: 'This deposit was agreed as non-refundable; I am returning it as my own decision' }] : []),
             ]}
-            onDone={(v) => act(() => salesAPI.refund(p.id, { client_request_id: requestIdFor(refundRequest, { id: p.id, ...v }), ...v }))} />
+            onDone={({ override, method_exception: exception, ...v }) => act(() => salesAPI.refund(p.id, {
+              client_request_id: requestIdFor(refundRequest, { id: p.id, ...v, exception: v.method !== p.method ? exception : '', override: !!override }), entries_seen: sale.entry_count, ...v,
+              ...(v.method !== p.method ? { method_exception: exception } : {}), ...(override ? { override_non_refundable: true } : {}),
+            }))} />
         )}
         {owner && live && !returned && (
           <Ask label="Fees" confirm="Save fees" busy={busy}
@@ -374,8 +407,9 @@ export default function PosSalePage() {
 
   const { money: m, status } = sale;
   const held = status === 'OPEN';
+  const kept = sale.forfeitures.some((f) => !f.reversal_id); // a deposit was kept (and not reversed): the sale can only be cancelled now
   const changed = sale.tax_rate_changed;
-  const canComplete = !unsure && held && toCents(m.to_collect) === 0 && toCents(m.unverified) === 0
+  const canComplete = !unsure && held && !kept && toCents(m.to_collect) === 0 && toCents(m.unverified) === 0
     && !sale.pending_approvals.length && toCents(m.verified) >= toCents(sale.total);
   const taxNote = sale.tax_status === 'ESTIMATE' ? 'an estimate until the sale is held'
     : sale.tax_status === 'NOT_CONFIGURED' ? 'not worked out yet: choose a location with a tax rate' : null;
@@ -410,10 +444,17 @@ export default function PosSalePage() {
       )}
       {status === 'COMPLETED' && (
         <Notice kind="success">
-          Sale completed. {money(sale.total)} received.
+          Sale completed. {money(sale.total)} received.{sale.returns.length > 0 ? ` ${money(sale.money.refund_due)} of it is owed back for returns; ${money(sale.money.refunded_for_returns)} has been returned.` : ''}
           {sale.request_record && sale.request_record.outcome === 'PART_SOLD' && sale.request_record.request_status === 'CONFIRMED'
             ? ` Website request #${sale.order_request_id} is not fulfilled yet: ${sale.request_record.kept.length === 1 ? `piece #${sale.request_record.kept[0]} is` : 'the kept pieces are'} still reserved for the customer.`
             : sale.request_record && sale.request_record.outcome === 'FULFILLED' ? ` Website request #${sale.order_request_id} is fulfilled.` : ''}
+        </Notice>
+      )}
+      {status === 'REFUNDED' && <Notice kind="info">Everything on this sale was returned and refunded. {money(m.refunded_for_returns)} went back to the customer, including {money(m.tax_refunded)} sales tax. The original records and receipts are unchanged.</Notice>}
+      {status === 'OPEN' && sale.reopened_at && (
+        <Notice kind="warning">
+          This sale was completed on {sale.sale_date} and is held again because a payment was entered by mistake. It keeps that date and its sales tax.
+          Collect the right payment and complete it. If the customer still has the artwork, leave the sale held: it is cancelled only after the artwork is back.
         </Notice>
       )}
       {status === 'CANCELLED' && (
@@ -421,7 +462,7 @@ export default function PosSalePage() {
           This sale was cancelled{sale.cancel_reason ? `: ${sale.cancel_reason}` : ''}.{' '}
           {sale.lines.some((l) => l.was_reserved_by_request)
             ? `The pieces website request #${sale.order_request_id} had reserved stay reserved for it; any others are free to sell.`
-            : 'Its pieces are free to sell.'}
+            : sale.recovery_confirmed_by ? `The pieces were confirmed back by ${sale.recovery_confirmed_by} (${sale.recovery_note}) and wait for inspection before they can be sold.` : 'Its pieces are free to sell.'}
           {sale.channel === 'WEBSITE' && <> <Link to={`${POS}/requests/${sale.order_request_id}`}>Record the request again</Link></>}
         </Notice>
       )}
@@ -438,7 +479,7 @@ export default function PosSalePage() {
         <RequestRecord sale={sale} owner={owner} busy={busy} act={act} />
       )}
 
-      {status === 'COMPLETED' && <SaleReceipts sale={sale} />}
+      {(status === 'COMPLETED' || status === 'REFUNDED') && <SaleReceipts sale={sale} />}
 
       <div className="pos-columns">
         <section className="pos-card" aria-label="Items">
@@ -451,6 +492,10 @@ export default function PosSalePage() {
                     {l.order_request_item_id && l.list_price !== null && l.list_price !== l.unit_price && <small>Website request price; catalogue price {money(l.list_price)}</small>}
                     {l.line_type === 'DELIVERY' && !sale.tax_exempt && <small>{l.taxable ? 'Delivery is taxed with the artwork' : 'Delivery is not taxed at this location (a recorded exception)'}</small>}
                     {toCents(l.discount_amount) > 0 && <small>Discount {money(l.discount_amount)}: {l.discount_reason}</small>}
+                    {(l.returned_quantity > 0 || toCents(l.returned_goods) > 0) && (
+                      <small className="pos-returned">{l.returned_quantity > 0 ? `${l.returned_quantity} of ${l.quantity} returned` : 'Part of the price refunded'}{l.returned_at ? ' (all)' : ''}
+                        {l.unit_status && l.physical_inventory_id && l.returned_quantity > 0 ? ` · piece #${l.physical_inventory_id}: ${l.unit_status === 'INSPECTION_REQUIRED' ? 'waiting for inspection, not for sale' : l.unit_status.toLowerCase().replace(/_/g, ' ')}` : ''}</small>
+                    )}
                   </span>
                   <strong>{money(centsToText(toCents(l.unit_price) * l.quantity - toCents(l.discount_amount)))}</strong>
                 </div>
@@ -464,7 +509,9 @@ export default function PosSalePage() {
             <dd>{sale.tax_status === 'NOT_CONFIGURED' ? '—' : money(sale.tax_total)}</dd>
             <dt className="total">{held || status === 'DRAFT' ? 'Total to pay' : 'Total'}</dt><dd className="total">{money(sale.total)}</dd>
             {(held || toCents(m.recorded) > 0) && <><dt>Money recorded</dt><dd>{money(m.recorded)}</dd><dt>Money verified</dt><dd>{money(m.verified)}</dd></>}
-            {held && <><dt className="due">Still to collect</dt><dd className="due">{money(m.to_collect)}</dd></>}
+            {held && !kept && <><dt className="due">Still to collect</dt><dd className="due">{money(m.to_collect)}</dd></>}
+            {kept && <><dt>Deposit kept by you</dt><dd>{money(sale.forfeitures.filter((f) => !f.reversal_id).reduce((a, f) => centsToText(toCents(a) + toCents(f.amount)), '0.00'))}</dd></>}
+            {kept && <><dt className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>Still to return to the customer</dt><dd className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>{money(m.kept_to_return)}</dd></>}
           </dl>
           {taxNote && <p className="pos-muted">Sales tax is {taxNote}.</p>}
           {sale.customer_name || sale.customer_phone || sale.customer_email
@@ -516,9 +563,16 @@ export default function PosSalePage() {
             </section>
           )}
 
-          {held && !unsure && toCents(m.to_collect) > 0 && <PaymentForm key={sale.id} sale={sale} busy={busy} onRecord={record} request={paymentRequest} />}
+          {(status === 'COMPLETED' || status === 'REFUNDED' || sale.returns.length > 0) && (
+            <ReturnsPanel sale={sale} owner={owner} busy={busy} run={run} reload={async () => { await load(); setHistory(null); }} />
+          )}
+          {(held || sale.forfeitures.length > 0) && (
+            <DepositPanel sale={sale} owner={owner} busy={busy} run={run} reload={async () => { await load(); setHistory(null); }} />
+          )}
 
-          {held && !changed && (
+          {held && !kept && !unsure && toCents(m.to_collect) > 0 && <PaymentForm key={sale.id} sale={sale} busy={busy} onRecord={record} request={paymentRequest} />}
+
+          {held && !changed && !kept && (
             <section className="pos-card">
               {sale.fulfilment_needed && (
                 <label className="pos-check">
@@ -549,15 +603,24 @@ export default function PosSalePage() {
             </section>
           )}
 
-          {status !== 'DRAFT' && status !== 'COMPLETED' && !unsure && <SaleReceipts sale={sale} />}
+          {status !== 'DRAFT' && status !== 'COMPLETED' && status !== 'REFUNDED' && !unsure && <SaleReceipts sale={sale} />}
 
-          {(status === 'COMPLETED' || status === 'CANCELLED') && <Link className="pos-button primary wide" to={POS}>New sale</Link>}
+          {(status === 'COMPLETED' || status === 'CANCELLED' || status === 'REFUNDED') && <Link className="pos-button primary wide" to={POS}>New sale</Link>}
 
-          {held && toCents(m.recorded) > 0 && (
-            <p className="pos-muted pos-hint">To cancel, the money recorded must first be dealt with: the owner uses Return money for money given back to the customer, or Void for an entry made by mistake.</p>
+          {held && toCents(m.recorded) > toCents(m.forfeited) && (
+            <p className="pos-muted pos-hint">To cancel, the money recorded must first be dealt with: the owner uses Return money for money given back to the customer, Keep the deposit if it is being kept, or Void for an entry made by mistake.</p>
           )}
           <div className="pos-row spread">
-            {!unsure && (status === 'DRAFT' || held) && <Ask kind="danger" label="Cancel sale" confirm="Cancel this sale" busy={busy} onDone={({ reason }) => act(() => salesAPI.cancel(sale.id, reason))} />}
+            {!unsure && (status === 'DRAFT' || held) && !(sale.reopened_at && sale.lines.some((l) => l.physical_inventory_id)) && <Ask kind="danger" label="Cancel sale" confirm="Cancel this sale" busy={busy} onDone={({ reason }) => act(() => salesAPI.cancel(sale.id, reason))} />}
+            {!unsure && held && sale.reopened_at && sale.lines.some((l) => l.physical_inventory_id) && (owner
+              ? <Ask kind="danger" label="Cancel sale: the artwork is back" confirm="Cancel this sale" busy={busy}
+                  fields={[
+                    { name: 'reason', label: 'Reason' },
+                    { name: 'recovery_note', label: 'How and when did the artwork come back?' },
+                    { name: 'confirm', type: 'checkbox', required: true, label: 'I have the artwork back. It will wait for inspection before it can be sold.' },
+                  ]}
+                  onDone={({ reason, recovery_note: note, confirm }) => act(() => salesAPI.cancel(sale.id, reason, { recovery_note: note, confirm_pieces_recovered: !!confirm }))} />
+              : <small className="pos-muted">Only the owner can cancel this sale, after the artwork is back.</small>)}
             {owner && !history && <button type="button" className="pos-link" onClick={() => run(async () => {
               try { setHistory((await salesAPI.history(sale.id)).history); } catch (e) { setError(failure(e).message); }
             })}>Show history</button>}

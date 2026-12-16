@@ -23,7 +23,9 @@
 --   * payments can never exceed a sale's total, nor refunds the money received;
 --   * money received beyond the total is recorded as kind OVERPAYMENT: held for the customer until returned, never part
 --     of the sale, and returned without tax. Revenue comes from the sale's lines, never from payments;
---   * only a completed sale's refunds carry tax, and a sale is REFUNDED only when all its money and tax went back;
+--   * only a completed sale's refunds carry tax, and a sale is REFUNDED only when all its money and tax went back; a refund
+--     voided afterwards completes the sale again, and a payment voided on a completed sale reopens it (checked at commit);
+--   * the lines of a return are written with the return and never added afterwards;
 --   * a completed sale's money, tax, date and lines, a payment's amount, method and reference, issued receipts, filed
 --     tax figures and the audit history cannot be changed;
 --   * a unit on an active sale line cannot leave RESERVED or SOLD except through the sales code, which marks its
@@ -116,6 +118,20 @@ CREATE TABLE IF NOT EXISTS sales (
   cancelled_by       VARCHAR(100),
   cancelled_at       TIMESTAMPTZ,
   cancel_reason      VARCHAR(1000),
+  -- POS-9. What the customer was told about money paid before the sale is finished. NULL: not stated. Owner only. No
+  -- tax is worked out from it: the deposit tax treatment is still to be confirmed with Georgia DOR.
+  deposit_terms      VARCHAR(14) CHECK (deposit_terms IN ('REFUNDABLE', 'NON_REFUNDABLE')),
+  deposit_terms_note VARCHAR(500),
+  deposit_terms_by   VARCHAR(100),
+  deposit_terms_at   TIMESTAMPTZ,
+  -- The day the customer agreed to the terms. Terms already recorded, or recorded after money was taken, change only with this
+  -- and a new note (the customer's documented agreement).
+  deposit_terms_agreed_on DATE,
+  -- POS-9 final. Set when a completed sale is held again because a payment on it was entered by mistake. It is never removed:
+  -- the sale keeps its date and tax figures, and it is cancelled only once the pieces are confirmed to be back.
+  reopened_at           TIMESTAMPTZ,
+  recovery_confirmed_by VARCHAR(100),
+  recovery_note         VARCHAR(1000),
   version            INTEGER NOT NULL DEFAULT 1,
   created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by         VARCHAR(100) NOT NULL,
@@ -233,9 +249,21 @@ CREATE TABLE IF NOT EXISTS payments (
   CONSTRAINT ck_payments_change CHECK (change_given IS NULL OR (method = 'CASH' AND kind <> 'REFUND')),
   bank_transaction_id  INTEGER REFERENCES bank_transactions(id),
   note                 VARCHAR(1000),
+  -- POS-9. Money returned says why, and whether it settles goods taken back from a completed sale (for_return). For a
+  -- refund, received_at is the day the money actually went back.
+  refund_reason        VARCHAR(1000),
+  for_return           BOOLEAN NOT NULL DEFAULT false,
+  -- An entry made by mistake says what shows that no money moved (a refund); money returned by a method other than the one
+  -- it came by says why (the owner's audited exception).
+  void_evidence        VARCHAR(1000),
+  refund_method_exception VARCHAR(500),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by           VARCHAR(100) NOT NULL,
   CONSTRAINT uq_payments_client_request UNIQUE (client_request_id),
+  CONSTRAINT ck_payments_refund_reason CHECK (kind <> 'REFUND' OR btrim(coalesce(refund_reason, '')) <> ''),
+  CONSTRAINT ck_payments_for_return CHECK (NOT for_return OR kind = 'REFUND'),
+  CONSTRAINT ck_payments_void_evidence CHECK (kind <> 'REFUND' OR status <> 'VOID' OR btrim(coalesce(void_evidence, '')) <> ''),
+  CONSTRAINT ck_payments_method_exception CHECK (refund_method_exception IS NULL OR (kind = 'REFUND' AND btrim(refund_method_exception) <> '')),
   CONSTRAINT ck_payments_not_nan CHECK ('NaN'::numeric NOT IN (amount, refund_tax_amount, fee_amount, fee_estimated, change_given)),
   CONSTRAINT ck_payments_refund CHECK (CASE WHEN kind = 'REFUND'
     THEN refunds_payment_id IS NOT NULL AND refund_tax_amount IS NOT NULL AND refund_tax_amount >= 0 AND refund_tax_amount <= amount
@@ -247,7 +275,135 @@ CREATE TABLE IF NOT EXISTS payments (
 -- One transfer larger than the total is split into a PAYMENT and an OVERPAYMENT with the same reference.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_reference ON payments(kind, method, upper(regexp_replace(reference, '\s', '', 'g')))
   WHERE kind <> 'REFUND' AND status <> 'VOID' AND method <> 'CASH' AND reference IS NOT NULL;
+-- A Zelle or Chase reference of money sent back is recorded once against one payment. One transfer may settle several payments
+-- of the same sale (a split), so the reference may repeat across payments, never on another sale (pos01_guard_payment).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_refund_reference ON payments(method, upper(regexp_replace(reference, '\s', '', 'g')), refunds_payment_id)
+  WHERE kind = 'REFUND' AND status <> 'VOID' AND method <> 'CASH' AND reference IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_payments_sale ON payments(sale_id);
+
+-- ============================================================
+-- POS-9. Returns, price allowances and forfeited deposits
+-- ============================================================
+-- A return records what came back from a COMPLETED sale and what is owed to the customer for it (goods, then the sales tax
+-- on them). It moves no money: refunds are entered against it afterwards, one per transfer. Rows are never changed.
+--   RETURN: pieces or quantities taken back.  ALLOWANCE: part of the price given back, goods kept.
+--   CORRECTION: the whole sale reversed because it was entered wrongly; a new sale is then entered.
+CREATE TABLE IF NOT EXISTS sale_returns (
+  id                 SERIAL PRIMARY KEY,
+  sale_id            INTEGER NOT NULL REFERENCES sales(id),
+  client_request_id  VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash       VARCHAR(64) NOT NULL,
+  kind               VARCHAR(10) NOT NULL CHECK (kind IN ('RETURN', 'ALLOWANCE', 'CORRECTION')),
+  returned_on        DATE NOT NULL,
+  reason             VARCHAR(1000) NOT NULL CHECK (btrim(reason) <> ''),
+  goods_amount       NUMERIC(14,2) NOT NULL CHECK (goods_amount >= 0),
+  tax_amount         NUMERIC(14,2) NOT NULL CHECK (tax_amount >= 0),
+  refund_due         NUMERIC(14,2) NOT NULL,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by         VARCHAR(100) NOT NULL,
+  -- The transaction that wrote the return. Its lines are written in that transaction and never afterwards (see pos01_guard_return_line).
+  created_txid       xid8 NOT NULL DEFAULT pg_current_xact_id(),
+  CONSTRAINT uq_sale_returns_request UNIQUE (client_request_id),
+  CONSTRAINT ck_sale_returns_due CHECK (refund_due = goods_amount + tax_amount),
+  CONSTRAINT ck_sale_returns_not_nan CHECK ('NaN'::numeric NOT IN (goods_amount, tax_amount, refund_due))
+);
+CREATE INDEX IF NOT EXISTS idx_sale_returns_sale ON sale_returns(sale_id);
+
+CREATE TABLE IF NOT EXISTS sale_return_lines (
+  id            SERIAL PRIMARY KEY,
+  return_id     INTEGER NOT NULL REFERENCES sale_returns(id),
+  sale_line_id  INTEGER NOT NULL REFERENCES sale_lines(id),
+  quantity      INTEGER NOT NULL CHECK (quantity >= 0), -- taken back; 0 for a price allowance
+  goods_amount  NUMERIC(14,2) NOT NULL CHECK (goods_amount >= 0), -- the price given back, after the line's discount
+  tax_amount    NUMERIC(14,2) NOT NULL CHECK (tax_amount >= 0),
+  CONSTRAINT uq_sale_return_lines UNIQUE (return_id, sale_line_id),
+  CONSTRAINT ck_sale_return_lines_something CHECK (quantity > 0 OR goods_amount > 0),
+  CONSTRAINT ck_sale_return_lines_not_nan CHECK ('NaN'::numeric NOT IN (goods_amount, tax_amount))
+);
+CREATE INDEX IF NOT EXISTS idx_sale_return_lines_line ON sale_return_lines(sale_line_id);
+
+-- Money from an unfinished sale that the owner has decided to keep. The sale is then cancelled with nothing owed back.
+-- No tax is reversed or adjusted automatically: tax_review stays PENDING until the owner records what was decided.
+CREATE TABLE IF NOT EXISTS deposit_forfeitures (
+  id                 SERIAL PRIMARY KEY,
+  sale_id            INTEGER NOT NULL REFERENCES sales(id),
+  client_request_id  VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash       VARCHAR(64) NOT NULL,
+  amount             NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+  forfeited_on       DATE NOT NULL,
+  reason             VARCHAR(1000) NOT NULL CHECK (btrim(reason) <> ''),
+  terms              VARCHAR(14) CHECK (terms IN ('REFUNDABLE', 'NON_REFUNDABLE')), -- the terms on the sale when it was kept
+  overrides_terms    BOOLEAN NOT NULL DEFAULT false,
+  approved_by        VARCHAR(100) NOT NULL,
+  approved_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  tax_review         VARCHAR(8) NOT NULL DEFAULT 'PENDING' CHECK (tax_review IN ('PENDING', 'REVIEWED')),
+  tax_review_note    VARCHAR(1000),
+  tax_adjustment     NUMERIC(14,2) CHECK (tax_adjustment >= 0), -- the owner's own figure after review; never calculated
+  tax_reviewed_by    VARCHAR(100),
+  tax_reviewed_at    TIMESTAMPTZ,
+  CONSTRAINT uq_deposit_forfeitures_request UNIQUE (client_request_id),
+  CONSTRAINT ck_deposit_forfeitures_review CHECK ((tax_review = 'REVIEWED') = (tax_reviewed_by IS NOT NULL AND tax_reviewed_at IS NOT NULL AND btrim(coalesce(tax_review_note, '')) <> '')),
+  CONSTRAINT ck_deposit_forfeitures_not_nan CHECK ('NaN'::numeric NOT IN (amount, tax_adjustment))
+);
+CREATE INDEX IF NOT EXISTS idx_deposit_forfeitures_sale ON deposit_forfeitures(sale_id);
+
+-- POS-9 final. A return or a kept deposit entered by mistake is not edited or deleted: a reversal is recorded beside it, with
+-- the reason and what shows it was a mistake, and the original stays. A reversal moves no money. For a return it also says
+-- which pieces went back to the sale (only those still exactly where the return left them) and which were not touched.
+CREATE TABLE IF NOT EXISTS sale_return_reversals (
+  id                 SERIAL PRIMARY KEY,
+  return_id          INTEGER NOT NULL REFERENCES sale_returns(id),
+  sale_id            INTEGER NOT NULL REFERENCES sales(id),
+  client_request_id  VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash       VARCHAR(64) NOT NULL,
+  reason             VARCHAR(1000) NOT NULL CHECK (btrim(reason) <> ''),
+  evidence           VARCHAR(1000) NOT NULL CHECK (btrim(evidence) <> ''),
+  units_restored     INTEGER[] NOT NULL DEFAULT '{}',
+  units_not_restored INTEGER[] NOT NULL DEFAULT '{}',
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by         VARCHAR(100) NOT NULL,
+  CONSTRAINT uq_sale_return_reversals_return UNIQUE (return_id),
+  CONSTRAINT uq_sale_return_reversals_request UNIQUE (client_request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sale_return_reversals_sale ON sale_return_reversals(sale_id);
+
+CREATE TABLE IF NOT EXISTS deposit_forfeiture_reversals (
+  id                     SERIAL PRIMARY KEY,
+  forfeiture_id          INTEGER NOT NULL REFERENCES deposit_forfeitures(id),
+  sale_id                INTEGER NOT NULL REFERENCES sales(id),
+  client_request_id      VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash           VARCHAR(64) NOT NULL,
+  reason                 VARCHAR(1000) NOT NULL CHECK (btrim(reason) <> ''),
+  evidence               VARCHAR(1000) NOT NULL CHECK (btrim(evidence) <> ''),
+  tax_review_at_reversal VARCHAR(8) NOT NULL CHECK (tax_review_at_reversal IN ('PENDING', 'REVIEWED')),
+  created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by             VARCHAR(100) NOT NULL,
+  CONSTRAINT uq_deposit_forfeiture_reversals_forfeiture UNIQUE (forfeiture_id),
+  CONSTRAINT uq_deposit_forfeiture_reversals_request UNIQUE (client_request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_deposit_forfeiture_reversals_sale ON deposit_forfeiture_reversals(sale_id);
+
+-- POS-9 final. A kept deposit whose tax the owner had already reviewed, and which was then reversed, needs the owner's review of
+-- that tax again: the review is derived (reversal.tax_review_at_reversal = 'REVIEWED' and no row here) and recorded once. The
+-- software works nothing out: it keeps what the owner decided.
+CREATE TABLE IF NOT EXISTS deposit_reversal_tax_reviews (
+  id              SERIAL PRIMARY KEY,
+  reversal_id     INTEGER NOT NULL REFERENCES deposit_forfeiture_reversals(id),
+  sale_id         INTEGER NOT NULL REFERENCES sales(id),
+  note            VARCHAR(1000) NOT NULL CHECK (btrim(note) <> ''),
+  tax_adjustment  NUMERIC(14,2) CHECK (tax_adjustment >= 0 AND tax_adjustment <> 'NaN'::numeric), -- the owner's own figure; never calculated
+  reviewed_by     VARCHAR(100) NOT NULL,
+  reviewed_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_deposit_reversal_tax_reviews_reversal UNIQUE (reversal_id)
+);
+
+-- What still stands: everything except what a reversal has taken back. Money, quotas and quantities are read from these.
+CREATE OR REPLACE VIEW sale_returns_live AS
+  SELECT r.* FROM sale_returns r WHERE NOT EXISTS (SELECT 1 FROM sale_return_reversals v WHERE v.return_id = r.id);
+CREATE OR REPLACE VIEW sale_return_lines_live AS
+  SELECT l.* FROM sale_return_lines l WHERE NOT EXISTS (SELECT 1 FROM sale_return_reversals v WHERE v.return_id = l.return_id);
+CREATE OR REPLACE VIEW deposit_forfeitures_live AS
+  SELECT f.* FROM deposit_forfeitures f WHERE NOT EXISTS (SELECT 1 FROM deposit_forfeiture_reversals v WHERE v.forfeiture_id = f.id);
 
 -- ============================================================
 -- Receipts
@@ -305,12 +461,21 @@ CREATE TABLE IF NOT EXISTS receipts (
   snapshot        JSONB NOT NULL,
   pdf             BYTEA,
   sha256          VARCHAR(64),
+  -- POS-9. A refund receipt is for one refund entry. A corrected receipt is a new receipt that replaces one issued
+  -- earlier; the earlier one is never changed.
+  payment_id          INTEGER REFERENCES payments(id),
+  corrects_receipt_id INTEGER REFERENCES receipts(id),
+  correction_reason   VARCHAR(500),
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by      VARCHAR(100) NOT NULL,
   CONSTRAINT uq_receipts_number UNIQUE (receipt_number),
-  CONSTRAINT ck_receipts_pdf CHECK ((pdf IS NULL) = (sha256 IS NULL))
+  CONSTRAINT ck_receipts_pdf CHECK ((pdf IS NULL) = (sha256 IS NULL)),
+  CONSTRAINT ck_receipts_payment CHECK ((kind = 'REFUND') = (payment_id IS NOT NULL)),
+  CONSTRAINT ck_receipts_correction CHECK (corrects_receipt_id IS NULL OR btrim(coalesce(correction_reason, '')) <> '')
 );
 CREATE INDEX IF NOT EXISTS idx_receipts_sale ON receipts(sale_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receipts_refund_entry ON receipts(payment_id) WHERE corrects_receipt_id IS NULL AND payment_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receipts_corrected ON receipts(corrects_receipt_id) WHERE corrects_receipt_id IS NOT NULL;
 
 -- ============================================================
 -- Tax filings, expenses and adjustments, audit history
@@ -393,6 +558,12 @@ CREATE OR REPLACE TRIGGER trg_pos01_keep_sales_audit BEFORE UPDATE OR DELETE OR 
 CREATE OR REPLACE TRIGGER trg_pos01_keep_payment_fee_rates BEFORE UPDATE OR DELETE OR TRUNCATE ON payment_fee_rates FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_payment_approvals BEFORE DELETE OR TRUNCATE ON payment_approvals FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_pos_activation BEFORE UPDATE OR DELETE OR TRUNCATE ON pos_activation FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_sale_returns BEFORE UPDATE OR DELETE OR TRUNCATE ON sale_returns FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_sale_return_lines BEFORE UPDATE OR DELETE OR TRUNCATE ON sale_return_lines FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_deposit_forfeitures BEFORE DELETE OR TRUNCATE ON deposit_forfeitures FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_sale_return_reversals BEFORE UPDATE OR DELETE OR TRUNCATE ON sale_return_reversals FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_deposit_forfeiture_reversals BEFORE UPDATE OR DELETE OR TRUNCATE ON deposit_forfeiture_reversals FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_deposit_reversal_tax_reviews BEFORE UPDATE OR DELETE OR TRUNCATE ON deposit_reversal_tax_reviews FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 
 -- A request is decided once, and what was asked never changes.
 CREATE OR REPLACE FUNCTION pos01_guard_payment_approval() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -459,10 +630,17 @@ DECLARE
   returned numeric; -- refunds of payments, verified
   taxback  numeric; -- tax in those verified refunds
   extra    numeric; -- overpayments still held
+  forfeited numeric; -- deposit the owner has kept
+  nonreturn numeric; -- refunds of payments, not voided, that are not for goods taken back
+  ignored  text[];
+  has_money boolean;
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.status NOT IN ('DRAFT', 'OPEN') THEN
       RAISE EXCEPTION 'POS01: a sale starts as a draft or open' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.reopened_at IS NOT NULL OR NEW.recovery_confirmed_by IS NOT NULL OR NEW.recovery_note IS NOT NULL THEN
+      RAISE EXCEPTION 'POS01: a new sale has no reopening or recovery' USING ERRCODE = '23514';
     END IF;
     -- A request already on a sale (not cancelled) takes another only for a piece the earlier sale left reserved for the customer.
     IF NEW.order_request_id IS NOT NULL
@@ -480,7 +658,7 @@ BEGIN
   IF ROW(NEW.id, NEW.client_request_id, NEW.created_at, NEW.created_by) IS DISTINCT FROM ROW(OLD.id, OLD.client_request_id, OLD.created_at, OLD.created_by) THEN
     RAISE EXCEPTION 'POS01: the identity of a sale cannot change' USING ERRCODE = '23514';
   END IF;
-  IF NEW.status <> OLD.status AND (OLD.status || '>' || NEW.status) NOT IN ('DRAFT>OPEN', 'DRAFT>CANCELLED', 'OPEN>CANCELLED', 'OPEN>COMPLETED', 'COMPLETED>REFUNDED') THEN
+  IF NEW.status <> OLD.status AND (OLD.status || '>' || NEW.status) NOT IN ('DRAFT>OPEN', 'DRAFT>CANCELLED', 'OPEN>CANCELLED', 'OPEN>COMPLETED', 'COMPLETED>REFUNDED', 'COMPLETED>OPEN', 'REFUNDED>COMPLETED') THEN
     RAISE EXCEPTION 'POS01: a sale cannot go from % to %', OLD.status, NEW.status USING ERRCODE = '23514';
   END IF;
 
@@ -498,10 +676,48 @@ BEGIN
     PERFORM pos01_check_tax_basis(NEW);
   END IF;
 
-  -- Closed sales: only the customer's contact details (and, for a completed sale, the move to REFUNDED) may change.
+  -- POS-9 final. The reopening mark is set only by reopening; a reopened sale keeps the date and the tax figures of the
+  -- original sale, so that correcting a payment never moves revenue or tax to another period.
+  IF NEW.reopened_at IS DISTINCT FROM OLD.reopened_at
+     AND NOT (OLD.status = 'COMPLETED' AND NEW.status = 'OPEN' AND NEW.reopened_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'POS01: the record that a sale was reopened is not changed' USING ERRCODE = '23514';
+  END IF;
+  IF OLD.reopened_at IS NOT NULL
+     AND ROW(NEW.sale_date, NEW.tax_location_id, NEW.tax_rate_id, NEW.tax_date, NEW.state_rate, NEW.local_rate, NEW.county_code, NEW.tax_exempt,
+             NEW.subtotal, NEW.discount_total, NEW.taxable_total, NEW.state_tax_total, NEW.local_tax_total, NEW.tax_total, NEW.total, NEW.channel)
+         IS DISTINCT FROM
+         ROW(OLD.sale_date, OLD.tax_location_id, OLD.tax_rate_id, OLD.tax_date, OLD.state_rate, OLD.local_rate, OLD.county_code, OLD.tax_exempt,
+             OLD.subtotal, OLD.discount_total, OLD.taxable_total, OLD.state_tax_total, OLD.local_tax_total, OLD.tax_total, OLD.total, OLD.channel) THEN
+    RAISE EXCEPTION 'POS01: a reopened sale keeps its original date and figures' USING ERRCODE = '23514';
+  END IF;
+  IF ROW(NEW.recovery_confirmed_by, NEW.recovery_note) IS DISTINCT FROM ROW(OLD.recovery_confirmed_by, OLD.recovery_note)
+     AND NOT (OLD.status = 'OPEN' AND NEW.status = 'CANCELLED' AND OLD.reopened_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'POS01: recovery is recorded when a reopened sale is cancelled' USING ERRCODE = '23514';
+  END IF;
+
+  -- Closed sales: only the customer's contact details and the move between statuses may change (a completed sale reopened
+  -- because a payment on it was voided also drops its completion).
+  ignored := '{status,customer_email,customer_phone,version}';
+  IF OLD.status = 'COMPLETED' AND NEW.status = 'OPEN' THEN
+    ignored := ignored || '{reopened_at,completed_at,completed_by}'::text[];
+  END IF;
   IF OLD.status IN ('COMPLETED', 'REFUNDED', 'CANCELLED')
-     AND to_jsonb(NEW) - '{status,customer_email,customer_phone,version}'::text[] IS DISTINCT FROM to_jsonb(OLD) - '{status,customer_email,customer_phone,version}'::text[] THEN
+     AND to_jsonb(NEW) - ignored IS DISTINCT FROM to_jsonb(OLD) - ignored THEN
     RAISE EXCEPTION 'POS01: a closed sale cannot be changed' USING ERRCODE = '23514';
+  END IF;
+
+  -- POS-9. What the customer was told about money paid in advance is not changed silently: once recorded, or once money has
+  -- been taken, a change carries the customer's documented agreement (the day, and a new note), and is never removed.
+  IF OLD.status IN ('DRAFT', 'OPEN') AND NEW.deposit_terms IS DISTINCT FROM OLD.deposit_terms THEN
+    IF NEW.deposit_terms IS NULL THEN
+      RAISE EXCEPTION 'POS01: recorded deposit terms are not removed' USING ERRCODE = '23514';
+    END IF;
+    SELECT EXISTS (SELECT 1 FROM payments WHERE sale_id = OLD.id AND kind IN ('PAYMENT', 'OVERPAYMENT') AND status <> 'VOID') INTO has_money;
+    IF (OLD.deposit_terms IS NOT NULL OR has_money)
+       AND (NEW.deposit_terms_agreed_on IS NULL OR btrim(coalesce(NEW.deposit_terms_note, '')) = ''
+            OR NEW.deposit_terms_note IS NOT DISTINCT FROM OLD.deposit_terms_note) THEN
+      RAISE EXCEPTION 'POS01: deposit terms that were recorded, or are recorded after money was taken, change only with the customer''s documented agreement' USING ERRCODE = '23514';
+    END IF;
   END IF;
 
   -- o is the payment a refund is against.
@@ -515,6 +731,10 @@ BEGIN
     INTO paid, verified, refunded, returned, taxback, extra
     FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id
    WHERE p.sale_id = OLD.id;
+  SELECT coalesce(sum(amount), 0) INTO forfeited FROM deposit_forfeitures_live WHERE sale_id = OLD.id;
+  SELECT coalesce(sum(p.amount), 0) INTO nonreturn
+    FROM payments p JOIN payments o ON o.id = p.refunds_payment_id
+   WHERE p.sale_id = OLD.id AND p.kind = 'REFUND' AND p.status <> 'VOID' AND o.kind = 'PAYMENT' AND NOT p.for_return;
 
   IF OLD.status IN ('DRAFT', 'OPEN') AND NEW.total <> OLD.total AND paid - returned > NEW.total THEN
     RAISE EXCEPTION 'POS01: the total cannot be less than the money already received' USING ERRCODE = '23514';
@@ -524,15 +744,22 @@ BEGIN
   END IF;
 
   IF NEW.status = 'CANCELLED' AND OLD.status <> 'CANCELLED' THEN
-    IF paid - returned <> 0 OR extra <> 0 THEN
-      RAISE EXCEPTION 'POS01: refund or void the payments before cancelling' USING ERRCODE = '23514';
+    IF paid - returned - forfeited <> 0 OR extra <> 0 THEN
+      RAISE EXCEPTION 'POS01: refund, void or forfeit the payments before cancelling' USING ERRCODE = '23514';
     END IF;
     IF EXISTS (SELECT 1 FROM sale_lines WHERE sale_id = OLD.id AND active) THEN
       RAISE EXCEPTION 'POS01: release the lines before cancelling' USING ERRCODE = '23514';
     END IF;
+    IF OLD.reopened_at IS NOT NULL AND EXISTS (SELECT 1 FROM sale_lines WHERE sale_id = OLD.id AND physical_inventory_id IS NOT NULL)
+       AND (btrim(coalesce(NEW.recovery_confirmed_by, '')) = '' OR btrim(coalesce(NEW.recovery_note, '')) = '') THEN
+      RAISE EXCEPTION 'POS01: a reopened sale is cancelled only once its pieces are confirmed to be back' USING ERRCODE = '23514';
+    END IF;
   END IF;
 
-  IF NEW.status = 'COMPLETED' AND OLD.status <> 'COMPLETED' THEN
+  IF NEW.status = 'COMPLETED' AND OLD.status = 'OPEN' THEN
+    IF forfeited > 0 THEN
+      RAISE EXCEPTION 'POS01: a deposit on this sale was forfeited, so it can only be cancelled' USING ERRCODE = '23514';
+    END IF;
     IF EXISTS (SELECT 1 FROM payment_approvals WHERE sale_id = OLD.id AND status = 'PENDING') THEN
       RAISE EXCEPTION 'POS01: a payment is waiting for the owner to decide' USING ERRCODE = '23514';
     END IF;
@@ -559,6 +786,33 @@ BEGIN
       RAISE EXCEPTION 'POS01: a fully refunded sale returns all of its tax' USING ERRCODE = '23514';
     END IF;
   END IF;
+
+  -- POS-9 final. A refund entered by mistake was voided: the sale is no longer fully refunded, so it is completed again, with
+  -- the refund still owed. It cannot go back while it is in fact still fully refunded.
+  -- (A sale that took no money, and whose only return was reversed, has its pieces back on it: it is completed again too.)
+  IF OLD.status = 'REFUNDED' AND NEW.status = 'COMPLETED' AND paid - returned <= 0 AND taxback = NEW.tax_total
+     AND NOT EXISTS (SELECT 1 FROM sale_lines WHERE sale_id = OLD.id AND active) THEN
+    RAISE EXCEPTION 'POS01: the sale is still fully refunded; a refund entered by mistake is voided first' USING ERRCODE = '23514';
+  END IF;
+
+  -- POS-9 final. A payment entered by mistake on a completed sale was voided: the sale is not paid, so it is no longer completed.
+  -- It is held again with its pieces. Returns, money returned for them and a website request that the sale ended come first.
+  IF OLD.status = 'COMPLETED' AND NEW.status = 'OPEN' THEN
+    IF OLD.order_request_id IS NOT NULL THEN
+      RAISE EXCEPTION 'POS01: a sale that ended a website request is not reopened' USING ERRCODE = '23514';
+    END IF;
+    IF EXISTS (SELECT 1 FROM sale_returns_live WHERE sale_id = OLD.id)
+       OR EXISTS (SELECT 1 FROM payments WHERE sale_id = OLD.id AND for_return AND status <> 'VOID') THEN
+      RAISE EXCEPTION 'POS01: a sale with returns is not reopened; reverse the returns first' USING ERRCODE = '23514';
+    END IF;
+    IF verified - nonreturn >= OLD.total THEN
+      RAISE EXCEPTION 'POS01: a sale that is fully paid is not reopened' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.reopened_at IS NULL OR NEW.completed_at IS NOT NULL OR NEW.completed_by IS NOT NULL
+       OR NEW.sale_date IS DISTINCT FROM OLD.sale_date THEN
+      RAISE EXCEPTION 'POS01: a reopened sale is marked, carries no completion and keeps its date' USING ERRCODE = '23514';
+    END IF;
+  END IF;
   RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER trg_pos01_guard_sale BEFORE INSERT OR UPDATE ON sales FOR EACH ROW EXECUTE FUNCTION pos01_guard_sale();
@@ -580,10 +834,24 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     RAISE EXCEPTION 'POS01: lines cannot be added to a closed sale' USING ERRCODE = '23514';
   END IF;
-  -- Closed sale: the only change is one return of an active line on a completed or refunded sale.
+  -- Closed sale. A returned line comes back to the sale only when its return was reversed (POS-9) and what still stands of
+  -- its returns is less than what was sold.
+  IF NOT OLD.active AND NEW.active THEN
+    IF sale_status NOT IN ('COMPLETED', 'REFUNDED') OR NEW.returned_at IS NOT NULL OR NEW.return_reason IS NOT NULL
+       OR to_jsonb(NEW) - '{active,returned_at,return_reason}'::text[] IS DISTINCT FROM to_jsonb(OLD) - '{active,returned_at,return_reason}'::text[]
+       OR NOT EXISTS (SELECT 1 FROM sale_return_reversals v JOIN sale_return_lines rl ON rl.return_id = v.return_id WHERE rl.sale_line_id = OLD.id)
+       OR (SELECT coalesce(sum(quantity), 0) FROM sale_return_lines_live WHERE sale_line_id = OLD.id) >= OLD.quantity THEN
+      RAISE EXCEPTION 'POS01: only a line whose return was reversed comes back to the sale' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  -- Otherwise the only change is one return of an active line on a completed or refunded sale.
   IF sale_status = 'CANCELLED' OR NOT OLD.active OR NEW.active OR NEW.returned_at IS NULL
      OR to_jsonb(NEW) - '{active,returned_at,return_reason}'::text[] IS DISTINCT FROM to_jsonb(OLD) - '{active,returned_at,return_reason}'::text[] THEN
     RAISE EXCEPTION 'POS01: the lines of a closed sale cannot be changed' USING ERRCODE = '23514';
+  END IF;
+  IF (SELECT coalesce(sum(quantity), 0) FROM sale_return_lines_live WHERE sale_line_id = OLD.id) <> OLD.quantity THEN
+    RAISE EXCEPTION 'POS01: a line is returned only when every piece of it has been returned' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END $$;
@@ -599,6 +867,11 @@ DECLARE
   against  numeric;
   taxback  numeric;
   against_kind text; -- kind of the payment a refund is against
+  refunds_all numeric; -- refunds of payments, not voided
+  forfeited numeric;
+  due      numeric;
+  due_tax  numeric;
+  sofar    numeric;
 BEGIN
   -- One Zelle or Chase reference belongs to one sale, whichever kind of entry it is. The lock makes two sales take turns.
   IF NEW.kind <> 'REFUND' AND NEW.method <> 'CASH' AND NEW.reference IS NOT NULL AND NEW.status <> 'VOID' THEN
@@ -609,11 +882,22 @@ BEGIN
     END IF;
   END IF;
 
+  -- POS-9. One Zelle or Chase reference of money sent back is one transfer: it is recorded once against a payment and never on
+  -- another sale. A transfer that settles several payments of one sale repeats the reference, once per payment.
+  IF NEW.kind = 'REFUND' AND NEW.method <> 'CASH' AND NEW.reference IS NOT NULL AND NEW.status <> 'VOID' THEN
+    PERFORM pg_advisory_xact_lock(hashtext('pos01-refund-ref:' || NEW.method || ':' || upper(regexp_replace(NEW.reference, '\s', '', 'g'))));
+    IF EXISTS (SELECT 1 FROM payments p WHERE p.kind = 'REFUND' AND p.status <> 'VOID' AND p.method = NEW.method AND p.id <> NEW.id
+                AND upper(regexp_replace(p.reference, '\s', '', 'g')) = upper(regexp_replace(NEW.reference, '\s', '', 'g'))
+                AND (p.sale_id <> NEW.sale_id OR p.refunds_payment_id = NEW.refunds_payment_id)) THEN
+      RAISE EXCEPTION 'POS01: that reference is already recorded for money sent back' USING ERRCODE = '23505', CONSTRAINT = 'uq_payments_refund_reference';
+    END IF;
+  END IF;
+
   SELECT status, total, tax_total INTO s FROM sales WHERE id = NEW.sale_id FOR NO KEY UPDATE;
 
   IF TG_OP = 'UPDATE' THEN
-    IF to_jsonb(NEW) - '{status,reference,verified_by,verified_at,voided_by,voided_at,void_reason,fee_amount,fee_estimated,bank_transaction_id,note}'::text[]
-       IS DISTINCT FROM to_jsonb(OLD) - '{status,reference,verified_by,verified_at,voided_by,voided_at,void_reason,fee_amount,fee_estimated,bank_transaction_id,note}'::text[] THEN
+    IF to_jsonb(NEW) - '{status,reference,verified_by,verified_at,voided_by,voided_at,void_reason,void_evidence,fee_amount,fee_estimated,bank_transaction_id,note}'::text[]
+       IS DISTINCT FROM to_jsonb(OLD) - '{status,reference,verified_by,verified_at,voided_by,voided_at,void_reason,void_evidence,fee_amount,fee_estimated,bank_transaction_id,note}'::text[] THEN
       RAISE EXCEPTION 'POS01: the amount, method and details of a payment cannot change' USING ERRCODE = '23514';
     END IF;
     IF OLD.reference IS NOT NULL AND NEW.reference IS DISTINCT FROM OLD.reference THEN
@@ -630,18 +914,28 @@ BEGIN
     END IF;
     IF NEW.status = 'VOID' AND OLD.status <> 'VOID' THEN
       IF NEW.kind <> 'REFUND' THEN
-        IF NEW.kind = 'PAYMENT' AND s.status IN ('COMPLETED', 'REFUNDED') THEN
-          RAISE EXCEPTION 'POS01: a payment on a completed sale is corrected with a refund, not voided' USING ERRCODE = '23514';
+        IF NEW.kind = 'PAYMENT' AND s.status = 'REFUNDED' THEN
+          RAISE EXCEPTION 'POS01: a payment on a fully refunded sale cannot be voided: its money went back' USING ERRCODE = '23514';
+        END IF;
+        -- POS-9 final. A payment entered by mistake on a completed sale is voided only on evidence that no money moved, never one
+        -- the bank has matched; the sale is then reopened in the same transaction (checked at commit).
+        IF NEW.kind = 'PAYMENT' AND s.status = 'COMPLETED' THEN
+          IF btrim(coalesce(NEW.void_evidence, '')) = '' THEN
+            RAISE EXCEPTION 'POS01: a payment on a completed sale is voided only with the evidence that no money moved' USING ERRCODE = '23514';
+          END IF;
+          IF OLD.bank_transaction_id IS NOT NULL THEN
+            RAISE EXCEPTION 'POS01: a payment matched to a bank transaction cannot be voided' USING ERRCODE = '23514';
+          END IF;
         END IF;
         IF EXISTS (SELECT 1 FROM payments WHERE refunds_payment_id = NEW.id AND status <> 'VOID') THEN
           RAISE EXCEPTION 'POS01: this payment has a refund; void the refund first' USING ERRCODE = '23514';
         END IF;
       ELSE
+        IF OLD.bank_transaction_id IS NOT NULL THEN
+          RAISE EXCEPTION 'POS01: a refund matched to a bank transaction cannot be voided' USING ERRCODE = '23514';
+        END IF;
         SELECT kind INTO against_kind FROM payments WHERE id = NEW.refunds_payment_id;
         IF against_kind = 'PAYMENT' THEN
-          IF s.status = 'REFUNDED' THEN
-            RAISE EXCEPTION 'POS01: the refunds of a refunded sale cannot be voided' USING ERRCODE = '23514';
-          END IF;
           SELECT coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT' AND p.status <> 'VOID'), 0),
                  coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'PAYMENT' AND p.id <> NEW.id), 0)
             INTO paid, returned
@@ -661,10 +955,16 @@ BEGIN
   END IF;
   SELECT coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT' AND p.status <> 'VOID'), 0),
          coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'PAYMENT'), 0),
-         coalesce(sum(p.refund_tax_amount) FILTER (WHERE p.status <> 'VOID'), 0)
-    INTO paid, returned, taxback
+         coalesce(sum(p.refund_tax_amount) FILTER (WHERE p.status <> 'VOID'), 0),
+         coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status <> 'VOID' AND o.kind = 'PAYMENT'), 0)
+    INTO paid, returned, taxback, refunds_all
     FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id
    WHERE p.sale_id = NEW.sale_id;
+  SELECT coalesce(sum(amount), 0) INTO forfeited FROM deposit_forfeitures_live WHERE sale_id = NEW.sale_id;
+
+  IF NEW.kind IN ('PAYMENT', 'OVERPAYMENT') AND forfeited > 0 THEN
+    RAISE EXCEPTION 'POS01: a deposit was kept on this sale, so it takes no more money' USING ERRCODE = '23514';
+  END IF;
 
   IF NEW.kind = 'PAYMENT' THEN
     IF s.status <> 'OPEN' THEN
@@ -678,9 +978,13 @@ BEGIN
       RAISE EXCEPTION 'POS01: the sale is not fully paid; record it as a payment' USING ERRCODE = '23514';
     END IF;
   ELSE
-    SELECT sale_id, kind, status, amount INTO source FROM payments WHERE id = NEW.refunds_payment_id;
+    SELECT sale_id, kind, status, amount, received_at, method INTO source FROM payments WHERE id = NEW.refunds_payment_id;
     IF source.sale_id IS DISTINCT FROM NEW.sale_id OR source.kind = 'REFUND' OR source.status <> 'VERIFIED' THEN
       RAISE EXCEPTION 'POS01: a refund must be against a verified payment of the same sale' USING ERRCODE = '23514';
+    END IF;
+    -- Money goes back by the method it came by. Another method is an audited exception of the owner, with its reason.
+    IF (NEW.method <> source.method) <> (NEW.refund_method_exception IS NOT NULL) THEN
+      RAISE EXCEPTION 'POS01: money goes back by the method it came by; another method needs the owner''s recorded exception, and only then' USING ERRCODE = '23514';
     END IF;
     -- CANCELLED: a return recorded before cancelling was voided (it never arrived) and the money must still go back.
     IF source.kind = 'PAYMENT' AND s.status NOT IN ('OPEN', 'COMPLETED', 'CANCELLED') THEN
@@ -695,6 +999,28 @@ BEGIN
     END IF;
     IF taxback + NEW.refund_tax_amount > s.tax_total THEN
       RAISE EXCEPTION 'POS01: refunded tax would exceed the tax charged' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.received_at < source.received_at THEN
+      RAISE EXCEPTION 'POS01: money cannot be returned before it was received' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.for_return IS DISTINCT FROM (source.kind = 'PAYMENT' AND s.status = 'COMPLETED') THEN
+      RAISE EXCEPTION 'POS01: money returned for a completed sale is recorded against its returns, and only then' USING ERRCODE = '23514';
+    END IF;
+    IF source.kind = 'PAYMENT' THEN
+      IF refunds_all + forfeited + NEW.amount > paid THEN
+        RAISE EXCEPTION 'POS01: that money is already returned or kept' USING ERRCODE = '23514';
+      END IF;
+      IF s.status = 'COMPLETED' THEN
+        -- Only what the recorded returns owe the customer can go back, and only the tax on those goods.
+        SELECT coalesce(sum(refund_due), 0), coalesce(sum(tax_amount), 0) INTO due, due_tax FROM sale_returns_live WHERE sale_id = NEW.sale_id;
+        SELECT coalesce(sum(amount), 0) INTO sofar FROM payments WHERE sale_id = NEW.sale_id AND for_return AND status <> 'VOID';
+        IF sofar + NEW.amount > due THEN
+          RAISE EXCEPTION 'POS01: a refund cannot be more than the returns recorded on the sale owe' USING ERRCODE = '23514';
+        END IF;
+        IF taxback + NEW.refund_tax_amount > due_tax THEN
+          RAISE EXCEPTION 'POS01: refunded tax would exceed the tax on the goods returned' USING ERRCODE = '23514';
+        END IF;
+      END IF;
     END IF;
   END IF;
   RETURN NEW;
@@ -789,6 +1115,267 @@ END $$;
 CREATE OR REPLACE TRIGGER trg_pos01_guard_order_request BEFORE UPDATE OF status ON order_requests FOR EACH ROW
   WHEN (OLD.status IS DISTINCT FROM NEW.status)
   EXECUTE FUNCTION pos01_guard_order_request();
+
+-- POS-9. A return is recorded only on a completed sale, no earlier than the sale. Its lines are checked as they are
+-- written and its totals once they all are (at commit).
+CREATE OR REPLACE FUNCTION pos01_guard_return() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  s record;
+BEGIN
+  SELECT status, sale_date INTO s FROM sales WHERE id = NEW.sale_id FOR NO KEY UPDATE;
+  IF s.status IS DISTINCT FROM 'COMPLETED' THEN
+    RAISE EXCEPTION 'POS01: only a completed sale can take a return' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.returned_on < s.sale_date THEN
+    RAISE EXCEPTION 'POS01: a return cannot be dated before the sale' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_return BEFORE INSERT ON sale_returns FOR EACH ROW EXECUTE FUNCTION pos01_guard_return();
+
+CREATE OR REPLACE FUNCTION pos01_guard_return_line() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  l record;
+  r record;
+  q numeric;
+  g numeric;
+  t numeric;
+BEGIN
+  SELECT sale_id, kind, created_txid INTO r FROM sale_returns WHERE id = NEW.return_id;
+  -- POS-9 final. The lines of a return are written in the transaction that writes the return, and never afterwards. Matching
+  -- money alone does not protect a committed return: a line worth nothing would still add up.
+  IF r.created_txid IS DISTINCT FROM pg_current_xact_id() THEN
+    RAISE EXCEPTION 'POS01: the lines of a return are written with the return and cannot be added afterwards' USING ERRCODE = '23514';
+  END IF;
+  SELECT sale_id, quantity, line_total, tax_amount, active, returned_at, line_type INTO l FROM sale_lines WHERE id = NEW.sale_line_id FOR NO KEY UPDATE;
+  IF l.sale_id IS DISTINCT FROM r.sale_id THEN
+    RAISE EXCEPTION 'POS01: a return takes lines of its own sale only' USING ERRCODE = '23514';
+  END IF;
+  IF NOT l.active THEN
+    RAISE EXCEPTION 'POS01: that line is not on the sale any more' USING ERRCODE = '23514';
+  END IF;
+  IF (r.kind = 'ALLOWANCE') <> (NEW.quantity = 0) THEN
+    RAISE EXCEPTION 'POS01: an allowance takes no pieces back, and a return takes at least one' USING ERRCODE = '23514';
+  END IF;
+  SELECT coalesce(sum(quantity), 0), coalesce(sum(goods_amount), 0), coalesce(sum(tax_amount), 0) INTO q, g, t
+    FROM sale_return_lines_live WHERE sale_line_id = NEW.sale_line_id;
+  IF q + NEW.quantity > l.quantity OR g + NEW.goods_amount > l.line_total OR t + NEW.tax_amount > l.tax_amount THEN
+    RAISE EXCEPTION 'POS01: that is more than was sold on the line' USING ERRCODE = '23514';
+  END IF;
+  -- The last piece takes the rest of the price and of the tax, so a fully returned line returns exactly what was charged.
+  IF q + NEW.quantity = l.quantity AND (g + NEW.goods_amount <> l.line_total OR t + NEW.tax_amount <> l.tax_amount) THEN
+    RAISE EXCEPTION 'POS01: returning the last piece returns the rest of the price and tax of the line' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_return_line BEFORE INSERT ON sale_return_lines FOR EACH ROW EXECUTE FUNCTION pos01_guard_return_line();
+
+-- Run for a new return and for every line written, at commit: a line added to a return later, in another transaction or by
+-- direct SQL, no longer adds up to its header and is refused.
+CREATE OR REPLACE FUNCTION pos01_check_return() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  h   record;
+  rid integer;
+  n   numeric;
+  g   numeric;
+  t   numeric;
+BEGIN
+  IF TG_TABLE_NAME = 'sale_returns' THEN
+    rid := NEW.id;
+  ELSE
+    rid := NEW.return_id;
+  END IF;
+  SELECT id, goods_amount, tax_amount INTO h FROM sale_returns WHERE id = rid;
+  SELECT count(*), coalesce(sum(goods_amount), 0), coalesce(sum(tax_amount), 0) INTO n, g, t FROM sale_return_lines WHERE return_id = h.id;
+  IF n = 0 OR g <> h.goods_amount OR t <> h.tax_amount THEN
+    RAISE EXCEPTION 'POS01: the return does not match its lines' USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_pos01_check_return ON sale_returns;
+CREATE CONSTRAINT TRIGGER trg_pos01_check_return AFTER INSERT ON sale_returns DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pos01_check_return();
+DROP TRIGGER IF EXISTS trg_pos01_check_return_line ON sale_return_lines;
+CREATE CONSTRAINT TRIGGER trg_pos01_check_return_line AFTER INSERT ON sale_return_lines DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pos01_check_return();
+
+-- POS-9 final. A return is reversed only on a completed sale, on its own sale, and only when no money has been returned since it
+-- was recorded: money that really went back is not undone here (a refund entered by mistake is voided first, with evidence).
+CREATE OR REPLACE FUNCTION pos01_guard_return_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  s    record;
+  r    record;
+  due  numeric;
+  back numeric;
+BEGIN
+  SELECT status INTO s FROM sales WHERE id = NEW.sale_id FOR NO KEY UPDATE;
+  SELECT sale_id, created_at INTO r FROM sale_returns WHERE id = NEW.return_id;
+  IF r.sale_id IS DISTINCT FROM NEW.sale_id THEN
+    RAISE EXCEPTION 'POS01: a return is reversed on its own sale' USING ERRCODE = '23514';
+  END IF;
+  IF s.status NOT IN ('COMPLETED', 'REFUNDED') THEN
+    RAISE EXCEPTION 'POS01: a return is reversed while its sale is completed' USING ERRCODE = '23514';
+  END IF;
+  -- A sale refunded in full is reversed only when it took no money (nothing went back for the return).
+  IF s.status = 'REFUNDED' AND EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = NEW.sale_id AND p.for_return AND p.status <> 'VOID') THEN
+    RAISE EXCEPTION 'POS01: money went back for this refunded sale; a refund entered by mistake is voided first' USING ERRCODE = '23514';
+  END IF;
+  IF EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = NEW.sale_id AND p.for_return AND p.status <> 'VOID' AND p.created_at >= r.created_at) THEN
+    RAISE EXCEPTION 'POS01: money was returned after this return was recorded; that money is not reversed here' USING ERRCODE = '23514';
+  END IF;
+  SELECT coalesce(sum(refund_due), 0) INTO due FROM sale_returns_live WHERE sale_id = NEW.sale_id AND id <> NEW.return_id;
+  SELECT coalesce(sum(amount), 0) INTO back FROM payments WHERE sale_id = NEW.sale_id AND for_return AND status <> 'VOID';
+  IF back > due THEN
+    RAISE EXCEPTION 'POS01: more money was returned than the remaining returns owe' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_return_reversal BEFORE INSERT ON sale_return_reversals FOR EACH ROW EXECUTE FUNCTION pos01_guard_return_reversal();
+
+-- POS-9 final. When a payment or a refund is voided, the sale it belongs to must be put in the state that is now true before the
+-- work is committed: a completed sale stays fully paid (otherwise it is reopened) and a refunded sale stays fully refunded
+-- (otherwise it is completed again). Checked at commit, so the sale can be changed after the entry in the same transaction.
+CREATE OR REPLACE FUNCTION pos01_check_paid() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  s        record;
+  seen     numeric;
+  paid     numeric;
+  returned numeric;
+  taxback  numeric;
+BEGIN
+  SELECT status, total, tax_total INTO s FROM sales WHERE id = NEW.sale_id;
+  IF s.status = 'COMPLETED' THEN
+    SELECT coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT' AND p.status = 'VERIFIED'), 0)
+           - coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status <> 'VOID' AND o.kind = 'PAYMENT' AND NOT p.for_return), 0)
+      INTO seen
+      FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id WHERE p.sale_id = NEW.sale_id;
+    IF seen < s.total THEN
+      RAISE EXCEPTION 'POS01: a completed sale stays fully paid; when a payment is voided the sale is reopened' USING ERRCODE = '23514';
+    END IF;
+  ELSIF s.status = 'REFUNDED' THEN
+    SELECT coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT' AND p.status <> 'VOID'), 0),
+           coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND o.kind = 'PAYMENT'), 0),
+           coalesce(sum(p.refund_tax_amount) FILTER (WHERE p.status = 'VERIFIED'), 0)
+      INTO paid, returned, taxback
+      FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id WHERE p.sale_id = NEW.sale_id;
+    IF paid - returned > 0 OR taxback <> s.tax_total THEN
+      RAISE EXCEPTION 'POS01: a refunded sale stays fully refunded; when a refund is voided the sale is completed again' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_pos01_check_paid ON payments;
+CREATE CONSTRAINT TRIGGER trg_pos01_check_paid AFTER UPDATE OF status ON payments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (NEW.status = 'VOID' AND OLD.status IS DISTINCT FROM 'VOID') EXECUTE FUNCTION pos01_check_paid();
+
+-- POS-9 final. When a reopened sale is cancelled its pieces have come back from the customer: they wait for inspection and
+-- are never put straight back into stock.
+CREATE OR REPLACE FUNCTION pos01_check_recovered() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM sale_lines l JOIN physical_inventory u ON u.id = l.physical_inventory_id
+              WHERE l.sale_id = NEW.id AND u.status <> 'INSPECTION_REQUIRED') THEN
+    RAISE EXCEPTION 'POS01: pieces recovered from a reopened sale wait for inspection' USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_pos01_check_recovered ON sales;
+CREATE CONSTRAINT TRIGGER trg_pos01_check_recovered AFTER UPDATE OF status ON sales DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (NEW.status = 'CANCELLED' AND OLD.status IS DISTINCT FROM 'CANCELLED' AND NEW.reopened_at IS NOT NULL) EXECUTE FUNCTION pos01_check_recovered();
+
+-- A kept deposit is reversed from an open sale, or from a cancelled one (the money is then owed back to the customer).
+CREATE OR REPLACE FUNCTION pos01_guard_forfeiture_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  s record;
+  f record;
+BEGIN
+  SELECT status INTO s FROM sales WHERE id = NEW.sale_id FOR NO KEY UPDATE;
+  SELECT sale_id, tax_review INTO f FROM deposit_forfeitures WHERE id = NEW.forfeiture_id;
+  IF f.sale_id IS DISTINCT FROM NEW.sale_id THEN
+    RAISE EXCEPTION 'POS01: a kept deposit is reversed on its own sale' USING ERRCODE = '23514';
+  END IF;
+  IF s.status NOT IN ('OPEN', 'CANCELLED') THEN
+    RAISE EXCEPTION 'POS01: a kept deposit is reversed from a held or cancelled sale' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.tax_review_at_reversal IS DISTINCT FROM f.tax_review THEN
+    RAISE EXCEPTION 'POS01: the reversal states the tax review as it stands' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_forfeiture_reversal BEFORE INSERT ON deposit_forfeiture_reversals FOR EACH ROW EXECUTE FUNCTION pos01_guard_forfeiture_reversal();
+
+-- The review of the tax after a reversal is recorded once, and only for a reversal of a deposit whose tax had been reviewed.
+CREATE OR REPLACE FUNCTION pos01_guard_reversal_tax_review() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  v record;
+BEGIN
+  SELECT sale_id, tax_review_at_reversal INTO v FROM deposit_forfeiture_reversals WHERE id = NEW.reversal_id;
+  IF v.sale_id IS DISTINCT FROM NEW.sale_id THEN
+    RAISE EXCEPTION 'POS01: the review belongs to the reversal''s own sale' USING ERRCODE = '23514';
+  END IF;
+  IF v.tax_review_at_reversal IS DISTINCT FROM 'REVIEWED' THEN
+    RAISE EXCEPTION 'POS01: only a reversed deposit whose tax had been reviewed needs this review' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_reversal_tax_review BEFORE INSERT ON deposit_reversal_tax_reviews FOR EACH ROW EXECUTE FUNCTION pos01_guard_reversal_tax_review();
+
+-- POS-9. A deposit is kept only from an open sale, and only money that was seen and has not gone back. Once written, a
+-- forfeiture changes in one way only: the owner's review of its tax, recorded once.
+CREATE OR REPLACE FUNCTION pos01_guard_forfeiture() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  s record;
+  available numeric;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    SELECT status INTO s FROM sales WHERE id = NEW.sale_id FOR NO KEY UPDATE;
+    IF s.status IS DISTINCT FROM 'OPEN' THEN
+      RAISE EXCEPTION 'POS01: a deposit is kept only from a held sale' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.terms IS DISTINCT FROM 'NON_REFUNDABLE' AND NOT NEW.overrides_terms THEN
+      RAISE EXCEPTION 'POS01: a deposit not recorded as non-refundable is kept only as the owner''s own decision' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.tax_review <> 'PENDING' THEN
+      RAISE EXCEPTION 'POS01: a forfeiture starts with its tax review pending' USING ERRCODE = '23514';
+    END IF;
+    SELECT coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT' AND p.status = 'VERIFIED'), 0)
+           - coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status <> 'VOID' AND o.kind = 'PAYMENT'), 0)
+      INTO available
+      FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id WHERE p.sale_id = NEW.sale_id;
+    available := available - (SELECT coalesce(sum(amount), 0) FROM deposit_forfeitures_live WHERE sale_id = NEW.sale_id);
+    IF NEW.amount > available THEN
+      RAISE EXCEPTION 'POS01: only verified money that has not gone back can be kept' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.tax_review <> 'PENDING'
+     OR to_jsonb(NEW) - '{tax_review,tax_review_note,tax_adjustment,tax_reviewed_by,tax_reviewed_at}'::text[]
+        IS DISTINCT FROM to_jsonb(OLD) - '{tax_review,tax_review_note,tax_adjustment,tax_reviewed_by,tax_reviewed_at}'::text[] THEN
+    RAISE EXCEPTION 'POS01: a forfeiture is a permanent record; only its tax review is added, once' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_forfeiture BEFORE INSERT OR UPDATE ON deposit_forfeitures FOR EACH ROW EXECUTE FUNCTION pos01_guard_forfeiture();
+
+-- POS-9. A refund receipt is for a verified refund of its own sale; a correction replaces a receipt of the same sale and
+-- kind, once.
+CREATE OR REPLACE FUNCTION pos01_guard_receipt_new() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  p record;
+  o record;
+BEGIN
+  IF NEW.payment_id IS NOT NULL THEN
+    SELECT sale_id, kind, status INTO p FROM payments WHERE id = NEW.payment_id;
+    IF p.sale_id IS DISTINCT FROM NEW.sale_id OR p.kind <> 'REFUND' OR p.status <> 'VERIFIED' THEN
+      RAISE EXCEPTION 'POS01: a refund receipt is for a refund of its own sale' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  IF NEW.corrects_receipt_id IS NOT NULL THEN
+    SELECT sale_id, kind, payment_id INTO o FROM receipts WHERE id = NEW.corrects_receipt_id;
+    IF o.sale_id IS DISTINCT FROM NEW.sale_id OR o.kind <> NEW.kind OR o.payment_id IS DISTINCT FROM NEW.payment_id THEN
+      RAISE EXCEPTION 'POS01: a corrected receipt replaces a receipt of the same sale and kind' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_receipt_new BEFORE INSERT ON receipts FOR EACH ROW EXECUTE FUNCTION pos01_guard_receipt_new();
 
 -- Inventory guard. It holds even if the application is rolled back to a build that knows nothing about sales.
 CREATE OR REPLACE FUNCTION pos01_guard_unit() RETURNS trigger LANGUAGE plpgsql AS $$

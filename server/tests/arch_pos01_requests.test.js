@@ -56,6 +56,13 @@ async function startServer() {
   return { base: `http://127.0.0.1:${port}`, stop: () => child.kill() };
 }
 async function api(method, url, body, token = staffToken) {
+  // POS-9: a refund states why and what the screen had seen; these older tests are about other things, so it is filled in here.
+  const refunding = method === 'POST' && /^\/api\/payments\/(\d+)\/refund$/.exec(url);
+  if (refunding && body) {
+    const row = await one('SELECT sale_id FROM payments WHERE id = $1', [Number(refunding[1])]);
+    const seen = row ? await api('GET', `/api/sales/${row.sale_id}`, undefined, ownerToken) : null;
+    body = { reason: 'Synthetic: money returned', ...(seen && seen.body && !('entries_seen' in body) ? { entries_seen: seen.body.entry_count } : {}), ...body };
+  }
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const r = await fetch(server.base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
