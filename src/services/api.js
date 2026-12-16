@@ -407,6 +407,21 @@ export const financeAPI = {
   stock: () => got(api.get('/admin/finance/stock')),
   writeOff: (body) => got(api.post('/admin/finance/write-offs', body)),
   reverseWriteOff: (id, body) => got(api.post(`/admin/finance/write-offs/${id}/reverse`, body)),
+  // POS-11: bank and card statements. A statement file is sent as text to this server and nowhere else.
+  bankColumns: (body) => got(api.post('/admin/finance/bank/imports/columns', body)),
+  bankPreview: (body) => got(api.post('/admin/finance/bank/imports/preview', body)),
+  bankImport: (body) => got(api.post('/admin/finance/bank/imports', body)),
+  bankImports: () => got(api.get('/admin/finance/bank/imports')),
+  excludeImport: (id, body) => got(api.post(`/admin/finance/bank/imports/${id}/exclude`, body)),
+  excludeLine: (id, body) => got(api.post(`/admin/finance/bank/lines/${id}/exclude`, body)),
+  restoreLine: (id, body = {}) => got(api.post(`/admin/finance/bank/lines/${id}/restore`, body)),
+  bankWorkspace: (params) => got(api.get('/admin/finance/bank/workspace', { params })),
+  bankLines: (params) => got(api.get('/admin/finance/bank/lines', { params })),
+  bankSummary: (params) => got(api.get('/admin/finance/bank/summary', { params })),
+  bankMatches: (params) => got(api.get('/admin/finance/bank/matches', { params })),
+  previewMatch: (body) => got(api.post('/admin/finance/bank/matches/preview', body)),
+  createMatch: (body) => got(api.post('/admin/finance/bank/matches', body)),
+  reverseMatch: (id, body) => got(api.post(`/admin/finance/bank/matches/${id}/reverse`, body)),
 };
 
 export const salesAPI = {

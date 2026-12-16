@@ -5,6 +5,7 @@ import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import { POS, Notice, money, failure, useAction, requestIdFor } from './posShared';
 import { signedMoney, minus, inCurrency, categoryName, natureName, Field } from './financeShared';
+import { reviewName, leftAsName } from './bankShared';
 
 const monthStart = (day) => `${day.slice(0, 7)}-01`;
 const percentText = (value) => (value === null || value === undefined ? '—' : `${value}%`);
@@ -226,6 +227,31 @@ export default function FinanceReport({ openCosts }) {
                 <p className="pos-muted">{report.cash.note}</p>
               </div>
             </>
+          )}
+
+          {report.statements && (report.statements.review.length > 0 || report.statements.unexplained.lines > 0 || report.statements.set_aside_deductions > 0 || report.statements.left_out_rows > 0) && (
+            <div className="pos-card" data-testid="statement-open">
+              <h2>From your bank and card statements</h2>
+              <ul>
+                {report.statements.review.map((x) => <li key={x.line_id}>{x.date} · {x.description} · {signedMoney(x.amount)}: {reviewName[x.review]}</li>)}
+                {report.statements.unexplained.lines > 0 && (
+                  <li>{report.statements.unexplained.lines} other statement line(s) in this period are not explained yet ({signedMoney(report.statements.unexplained.money_in)} in, {signedMoney(report.statements.unexplained.money_out)} out). A charge among them is not counted until it is recorded as an expense.</li>
+                )}
+                {report.statements.set_aside_deductions > 0 && (
+                  <li>
+                    {report.statements.set_aside_deductions} line(s) of money out in this period are not counted as a cost:
+                    <ul>{report.statements.set_aside.map((x) => <li key={`${x.line_id}-${x.how}`}>{x.date} · {x.description} · {signedMoney(x.amount)} · {leftAsName(x.how)}: {x.reason}</li>)}</ul>
+                  </li>
+                )}
+                {report.statements.left_out_rows > 0 && (
+                  <li>
+                    {report.statements.left_out_rows} row(s) of the files for this period were left out and are not recorded:
+                    <ul>{report.statements.left_out.map((x) => <li key={`${x.import_id}-${x.row}`}>{x.file_name || 'File'}, row {x.row} · {x.text}: {x.reason}</li>)}</ul>
+                  </li>
+                )}
+              </ul>
+              <p className="pos-muted">Match them on the Bank tab.</p>
+            </div>
           )}
 
           {(open.reopened_sales.length > 0 || open.returns_to_reconcile > 0 || review.archived > 0 || unfeed.length > 0

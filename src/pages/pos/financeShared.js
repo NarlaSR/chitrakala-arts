@@ -14,7 +14,7 @@ export const CostBadge = ({ status }) => <span className={`pos-badge cost-${stat
 
 export const categoryName = {
   SHIPPING: 'Shipping', PACKAGING: 'Packaging', EXHIBITION: 'Exhibitions', MARKETING: 'Marketing', SOFTWARE: 'Software',
-  PAYMENT_PROCESSING: 'Payment processing (not on a payment)', GENERAL: 'General operating',
+  PAYMENT_PROCESSING: 'Payment processing (not on a payment)', CHARGEBACK: 'Chargeback lost (money taken back)', GENERAL: 'General operating',
 };
 export const natureName = {
   OPERATING: 'Operating expense', INVENTORY_PURCHASE: 'Purchase of inventory', CAPITALIZED_FREIGHT: 'Freight or duty in inventory cost',

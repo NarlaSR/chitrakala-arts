@@ -200,6 +200,26 @@ CREATE INDEX IF NOT EXISTS idx_sale_lines_artwork ON sale_lines(artwork_id);
 -- ============================================================
 -- Money received and returned
 -- ============================================================
+-- POS-11. One approved statement file. Rows: the file's digest and the column mapping the owner approved, never changed.
+CREATE TABLE IF NOT EXISTS bank_imports (
+  id                  SERIAL PRIMARY KEY,
+  source              VARCHAR(5) NOT NULL CHECK (source IN ('BANK', 'CHASE')),
+  account_ref         VARCHAR(60) NOT NULL CHECK (btrim(account_ref) <> ''), -- a name for the account, never its number
+  account_last4       VARCHAR(4) NOT NULL CHECK (account_last4 ~ '^[0-9]{4}$'), -- with source, what tells accounts apart
+  file_name           VARCHAR(255),
+  file_sha256         VARCHAR(64) NOT NULL,
+  mapping             JSONB NOT NULL,
+  summary             JSONB NOT NULL,
+  client_request_id   VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash        VARCHAR(64) NOT NULL,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by          VARCHAR(100) NOT NULL,
+  CONSTRAINT uq_bank_imports_request UNIQUE (client_request_id),
+  CONSTRAINT ck_bank_imports_no_number CHECK (account_ref !~ '[0-9]([ .-]?[0-9]){4}')
+);
+
+-- A statement line. BANK: a line of a bank account statement. CHASE: a line of the card processing report, where amount is
+-- the gross, fee_amount the fee charged (negative: fee given back) and the net is amount less fee.
 CREATE TABLE IF NOT EXISTS bank_transactions (
   id                  SERIAL PRIMARY KEY,
   source              VARCHAR(5) NOT NULL CHECK (source IN ('BANK', 'CHASE')),
@@ -211,15 +231,27 @@ CREATE TABLE IF NOT EXISTS bank_transactions (
   fee_amount          NUMERIC(14,2),
   currency            VARCHAR(3) NOT NULL DEFAULT 'USD' CHECK (currency = 'USD'),
   external_reference  VARCHAR(100),
-  status              VARCHAR(10) NOT NULL DEFAULT 'UNMATCHED' CHECK (status IN ('UNMATCHED', 'MATCHED', 'EXCLUDED')),
-  difference_amount   NUMERIC(14,2),
+  status              VARCHAR(10) NOT NULL DEFAULT 'UNMATCHED' CHECK (status IN ('UNMATCHED', 'PARTIAL', 'MATCHED', 'EXCLUDED')),
+  difference_amount   NUMERIC(14,2), -- what no match accounts for yet
   exclude_reason      VARCHAR(500),
+  import_id           INTEGER REFERENCES bank_imports(id),
+  account_ref         VARCHAR(60) NOT NULL DEFAULT '',
+  line_type           VARCHAR(12) CHECK (line_type IN ('SALE', 'REFUND', 'CHARGEBACK', 'FEE', 'ADJUSTMENT')),
+  batch_ref           VARCHAR(100), -- the settlement batch or deposit id the processor gives
+  source_row          INTEGER,
+  raw                 JSONB, -- the chosen columns of the file row, account and card numbers cut to their last four digits
+  note                VARCHAR(500),
+  account_last4       VARCHAR(4) NOT NULL DEFAULT '',
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by          VARCHAR(100) NOT NULL,
   CONSTRAINT uq_bank_transactions_row UNIQUE (source, row_hash),
   CONSTRAINT ck_bank_transactions_not_nan CHECK ('NaN'::numeric NOT IN (amount, fee_amount, difference_amount)),
-  CONSTRAINT ck_bank_transactions_excluded CHECK (status <> 'EXCLUDED' OR btrim(coalesce(exclude_reason, '')) <> '')
+  CONSTRAINT ck_bank_transactions_type CHECK (line_type IS NULL OR source = 'CHASE'),
+  CONSTRAINT ck_bank_transactions_excluded CHECK (status <> 'EXCLUDED' OR btrim(coalesce(exclude_reason, '')) <> ''),
+  -- Money out of an imported statement is set aside only with a fuller reason.
+  CONSTRAINT ck_bank_transactions_deduction CHECK (status <> 'EXCLUDED' OR import_id IS NULL OR amount >= 0 OR length(btrim(coalesce(exclude_reason, ''))) >= 20)
 );
+CREATE INDEX IF NOT EXISTS idx_bank_transactions_date ON bank_transactions(txn_date);
 
 CREATE TABLE IF NOT EXISTS payments (
   id                   SERIAL PRIMARY KEY,
@@ -242,10 +274,11 @@ CREATE TABLE IF NOT EXISTS payments (
   void_reason          VARCHAR(1000),
   refunds_payment_id   INTEGER REFERENCES payments(id),
   refund_tax_amount    NUMERIC(14,2),
-  fee_amount           NUMERIC(14,2) CHECK (fee_amount >= 0),    -- the fee actually charged
+  fee_amount           NUMERIC(14,2),                            -- the fee actually charged (a refund may get a fee back)
   fee_estimated        NUMERIC(14,2) CHECK (fee_estimated >= 0), -- from the owner's fee rates, or typed by the owner
   change_given         NUMERIC(14,2) CHECK (change_given > 0),   -- cash handed back at once; never part of amount
   CONSTRAINT ck_payments_channel CHECK (chase_channel IS NULL OR method = 'CHASE'),
+  CONSTRAINT ck_payments_fee CHECK (fee_amount >= 0 OR kind = 'REFUND'),
   CONSTRAINT ck_payments_change CHECK (change_given IS NULL OR (method = 'CASH' AND kind <> 'REFUND')),
   bank_transaction_id  INTEGER REFERENCES bank_transactions(id),
   note                 VARCHAR(1000),
@@ -603,6 +636,75 @@ CREATE INDEX IF NOT EXISTS idx_finance_entries_date ON finance_entries(entry_dat
 CREATE UNIQUE INDEX IF NOT EXISTS uq_finance_entries_request ON finance_entries(client_request_id) WHERE client_request_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_finance_entries_line ON finance_entries(sale_line_id) WHERE sale_line_id IS NOT NULL;
 
+-- ============================================================
+-- POS-11. Reconciliation: which statement lines stand for which recorded money
+-- ============================================================
+-- A match moves no money and creates no sale, payment, refund, expense or cost. It is never edited: a wrong one is reversed
+-- with a reason and made again.
+--   RECORDS: lines to payments, refunds and expenses.  SETTLEMENT: a bank deposit to card processing lines, net.
+--   OFFSET: lines that cancel each other.              NO_RECORD: money that is no sale or expense (a transfer, owner money).
+CREATE TABLE IF NOT EXISTS bank_matches (
+  id                 SERIAL PRIMARY KEY,
+  kind               VARCHAR(10) NOT NULL CHECK (kind IN ('RECORDS', 'SETTLEMENT', 'OFFSET', 'NO_RECORD')),
+  classification     VARCHAR(20) CHECK (classification IN ('INTERNAL_TRANSFER', 'OWNER_FUNDING', 'OWNER_WITHDRAWAL', 'CASH_NOT_FROM_SALES', 'NOT_BUSINESS', 'OTHER')),
+  note               VARCHAR(500),
+  client_request_id  VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash       VARCHAR(64) NOT NULL,
+  created_txid       BIGINT NOT NULL DEFAULT txid_current(), -- its items are written in the same transaction, then sealed
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by         VARCHAR(100) NOT NULL,
+  reversed_at        TIMESTAMPTZ,
+  reversed_by        VARCHAR(100),
+  reversal_reason    VARCHAR(1000),
+  CONSTRAINT uq_bank_matches_request UNIQUE (client_request_id),
+  CONSTRAINT ck_bank_matches_class CHECK ((kind = 'NO_RECORD') = (classification IS NOT NULL)),
+  CONSTRAINT ck_bank_matches_note CHECK (kind <> 'NO_RECORD' OR btrim(coalesce(note, '')) <> ''),
+  CONSTRAINT ck_bank_matches_reversal CHECK ((reversed_at IS NULL) = (reversed_by IS NULL) AND (reversed_at IS NULL) = (btrim(coalesce(reversal_reason, '')) = ''))
+);
+
+-- Signed like the thing it takes from: money in is positive. face says which figure of a line is used: its amount (GROSS) or,
+-- for a card processing line settled by a deposit, its net. fee is the processing fee this item stands for: on a card
+-- processing line, the part of its fee this match takes; on a payment, the part that falls to it.
+CREATE TABLE IF NOT EXISTS bank_match_items (
+  id                   SERIAL PRIMARY KEY,
+  match_id             INTEGER NOT NULL REFERENCES bank_matches(id),
+  bank_transaction_id  INTEGER REFERENCES bank_transactions(id),
+  face                 VARCHAR(5) CHECK (face IN ('GROSS', 'NET')),
+  payment_id           INTEGER REFERENCES payments(id),
+  finance_entry_id     INTEGER REFERENCES finance_entries(id),
+  amount               NUMERIC(14,2) NOT NULL CHECK (amount <> 0),
+  fee                  NUMERIC(14,2),
+  CONSTRAINT ck_bank_match_items_one CHECK (num_nonnulls(bank_transaction_id, payment_id, finance_entry_id) = 1),
+  CONSTRAINT ck_bank_match_items_face CHECK ((bank_transaction_id IS NULL) = (face IS NULL)),
+  CONSTRAINT ck_bank_match_items_fee CHECK (fee IS NULL OR payment_id IS NOT NULL OR face = 'GROSS'),
+  CONSTRAINT ck_bank_match_items_not_nan CHECK ('NaN'::numeric NOT IN (amount, fee))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_bank_match_items_line ON bank_match_items(match_id, bank_transaction_id, face) WHERE bank_transaction_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_bank_match_items_payment ON bank_match_items(match_id, payment_id) WHERE payment_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_bank_match_items_entry ON bank_match_items(match_id, finance_entry_id) WHERE finance_entry_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_bank_match_items_line ON bank_match_items(bank_transaction_id) WHERE bank_transaction_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_bank_match_items_payment ON bank_match_items(payment_id) WHERE payment_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_bank_match_items_entry ON bank_match_items(finance_entry_id) WHERE finance_entry_id IS NOT NULL;
+
+-- The estimated fee replaced by the statement's, and what it replaced. payment_date is the period the fee belongs to;
+-- created_at is when it changed, for periods already closed.
+CREATE TABLE IF NOT EXISTS bank_fee_adjustments (
+  id            SERIAL PRIMARY KEY,
+  payment_id    INTEGER NOT NULL REFERENCES payments(id),
+  match_id      INTEGER NOT NULL REFERENCES bank_matches(id),
+  fee_before    NUMERIC(14,2), -- the actual fee recorded before, if any
+  estimate      NUMERIC(14,2), -- the estimate that was counted before
+  fee_after     NUMERIC(14,2) NOT NULL,
+  payment_date  DATE NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by    VARCHAR(100) NOT NULL,
+  reversed_at   TIMESTAMPTZ,
+  reversed_by   VARCHAR(100),
+  CONSTRAINT ck_bank_fee_adjustments_reversal CHECK ((reversed_at IS NULL) = (reversed_by IS NULL)),
+  CONSTRAINT ck_bank_fee_adjustments_not_nan CHECK ('NaN'::numeric NOT IN (fee_before, estimate, fee_after))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_bank_fee_adjustments_live ON bank_fee_adjustments(payment_id) WHERE reversed_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS sales_audit (
   id          SERIAL PRIMARY KEY,
   action      VARCHAR(60) NOT NULL,
@@ -637,6 +739,10 @@ CREATE OR REPLACE TRIGGER trg_pos01_keep_tax_rates BEFORE DELETE OR TRUNCATE ON 
 CREATE OR REPLACE TRIGGER trg_pos01_keep_sales BEFORE DELETE OR TRUNCATE ON sales FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_sale_lines BEFORE DELETE OR TRUNCATE ON sale_lines FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_bank_transactions BEFORE DELETE OR TRUNCATE ON bank_transactions FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_bank_imports BEFORE UPDATE OR DELETE OR TRUNCATE ON bank_imports FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_bank_matches BEFORE DELETE OR TRUNCATE ON bank_matches FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_bank_match_items BEFORE UPDATE OR DELETE OR TRUNCATE ON bank_match_items FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_bank_fee_adjustments BEFORE DELETE OR TRUNCATE ON bank_fee_adjustments FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_payments BEFORE DELETE OR TRUNCATE ON payments FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_receipt_counters BEFORE DELETE OR TRUNCATE ON receipt_counters FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_receipts BEFORE DELETE OR TRUNCATE ON receipts FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
@@ -1011,6 +1117,10 @@ BEGIN
       RAISE EXCEPTION 'POS01: a verified payment cannot become unverified' USING ERRCODE = '23514';
     END IF;
     IF NEW.status = 'VOID' AND OLD.status <> 'VOID' THEN
+      -- POS-11. A live bank match says the money moved: it is unmatched first, by the owner, with a reason.
+      IF EXISTS (SELECT 1 FROM bank_match_items i JOIN bank_matches m ON m.id = i.match_id WHERE i.payment_id = OLD.id AND m.reversed_at IS NULL) THEN
+        RAISE EXCEPTION 'POS01: this entry is matched to a bank transaction; unmatch it first' USING ERRCODE = '23514';
+      END IF;
       IF NEW.kind <> 'REFUND' THEN
         IF NEW.kind = 'PAYMENT' AND s.status = 'REFUNDED' THEN
           RAISE EXCEPTION 'POS01: a payment on a fully refunded sale cannot be voided: its money went back' USING ERRCODE = '23514';
@@ -1159,6 +1269,9 @@ BEGIN
     RETURN NEW;
   END IF;
   IF NEW.reverses_id IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM bank_match_items i JOIN bank_matches m ON m.id = i.match_id WHERE i.finance_entry_id = NEW.reverses_id AND m.reversed_at IS NULL) THEN
+      RAISE EXCEPTION 'POS01: this entry is matched to a bank transaction; unmatch it first' USING ERRCODE = '23514';
+    END IF;
     SELECT kind, amount, reverses_id, sale_line_id, nature, category, original_amount, original_currency, entry_date
       INTO original FROM finance_entries WHERE id = NEW.reverses_id;
     IF original.reverses_id IS NOT NULL OR NEW.kind IS DISTINCT FROM original.kind OR NEW.amount IS DISTINCT FROM -original.amount
@@ -1208,9 +1321,332 @@ BEGIN
   IF to_jsonb(NEW) - '{status,difference_amount,exclude_reason}'::text[] IS DISTINCT FROM to_jsonb(OLD) - '{status,difference_amount,exclude_reason}'::text[] THEN
     RAISE EXCEPTION 'POS01: an imported bank line cannot be changed' USING ERRCODE = '23514';
   END IF;
+  IF NEW.status = 'EXCLUDED' AND OLD.status <> 'EXCLUDED'
+     AND EXISTS (SELECT 1 FROM bank_match_items i JOIN bank_matches m ON m.id = i.match_id WHERE i.bank_transaction_id = OLD.id AND m.reversed_at IS NULL) THEN
+    RAISE EXCEPTION 'POS01: a matched line is unmatched before it is set aside' USING ERRCODE = '23514';
+  END IF;
   RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER trg_pos01_guard_bank_transaction BEFORE UPDATE ON bank_transactions FOR EACH ROW EXECUTE FUNCTION pos01_guard_bank_transaction();
+
+-- POS-11. No line, payment or entry is ever matched for more than it holds. The thing taken from is locked, so two matches
+-- are checked one after the other.
+CREATE OR REPLACE FUNCTION pos01_guard_match_item() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  m      record;
+  x      record;
+  total  numeric;
+  used   numeric;
+BEGIN
+  SELECT kind, created_txid, reversed_at INTO m FROM bank_matches WHERE id = NEW.match_id;
+  IF m.created_txid IS DISTINCT FROM txid_current() OR m.reversed_at IS NOT NULL THEN
+    RAISE EXCEPTION 'POS01: a match is complete when it is made' USING ERRCODE = '23514';
+  END IF;
+
+  IF NEW.bank_transaction_id IS NOT NULL THEN
+    SELECT source, amount, fee_amount, status INTO x FROM bank_transactions WHERE id = NEW.bank_transaction_id FOR NO KEY UPDATE;
+    IF x.status = 'EXCLUDED' THEN
+      RAISE EXCEPTION 'POS01: an excluded line is not matched' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.face = 'NET' AND (m.kind <> 'SETTLEMENT' OR x.source <> 'CHASE') THEN
+      RAISE EXCEPTION 'POS01: only a card processing line is settled net, by a deposit' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.face = 'GROSS' AND m.kind = 'SETTLEMENT' AND x.source <> 'BANK' THEN
+      RAISE EXCEPTION 'POS01: a settlement is a bank deposit' USING ERRCODE = '23514';
+    END IF;
+    total := CASE WHEN NEW.face = 'NET' THEN x.amount - coalesce(x.fee_amount, 0) ELSE x.amount END;
+    SELECT coalesce(sum(i.amount), 0) INTO used FROM bank_match_items i JOIN bank_matches b ON b.id = i.match_id
+     WHERE i.bank_transaction_id = NEW.bank_transaction_id AND i.face = NEW.face AND b.reversed_at IS NULL;
+  ELSIF NEW.payment_id IS NOT NULL THEN
+    SELECT kind, method, amount, status INTO x FROM payments WHERE id = NEW.payment_id FOR NO KEY UPDATE;
+    IF m.kind <> 'RECORDS' OR x.status = 'VOID' THEN
+      RAISE EXCEPTION 'POS01: only a standing payment or refund is matched' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.fee IS NOT NULL AND x.method <> 'CHASE' THEN
+      RAISE EXCEPTION 'POS01: only a card payment has a processing fee' USING ERRCODE = '23514';
+    END IF;
+    total := CASE WHEN x.kind = 'REFUND' THEN -x.amount ELSE x.amount END;
+    SELECT coalesce(sum(i.amount), 0) INTO used FROM bank_match_items i JOIN bank_matches b ON b.id = i.match_id
+     WHERE i.payment_id = NEW.payment_id AND b.reversed_at IS NULL;
+  ELSE
+    SELECT e.kind, e.nature, e.amount, e.reverses_id, EXISTS (SELECT 1 FROM finance_entries r WHERE r.reverses_id = e.id) AS reversed
+      INTO x FROM finance_entries e WHERE e.id = NEW.finance_entry_id FOR NO KEY UPDATE;
+    IF m.kind <> 'RECORDS' OR x.kind <> 'EXPENSE' OR x.reverses_id IS NOT NULL OR x.reversed OR x.amount IS NULL THEN
+      RAISE EXCEPTION 'POS01: only a standing expense with a dollar amount is matched' USING ERRCODE = '23514';
+    END IF;
+    total := CASE WHEN x.nature = 'OWNER_FUNDING' THEN x.amount ELSE -x.amount END;
+    SELECT coalesce(sum(i.amount), 0) INTO used FROM bank_match_items i JOIN bank_matches b ON b.id = i.match_id
+     WHERE i.finance_entry_id = NEW.finance_entry_id AND b.reversed_at IS NULL;
+  END IF;
+
+  IF sign(NEW.amount) <> sign(total) OR abs(used + NEW.amount) > abs(total) THEN
+    RAISE EXCEPTION 'POS01: that is more than is left to match' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_match_item BEFORE INSERT ON bank_match_items FOR EACH ROW EXECUTE FUNCTION pos01_guard_match_item();
+
+-- The only later change of a match is its reversal, once.
+CREATE OR REPLACE FUNCTION pos01_guard_match() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.reversed_at IS NOT NULL OR NEW.created_txid <> txid_current() THEN
+      RAISE EXCEPTION 'POS01: a match cannot be created reversed' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.reversed_at IS NOT NULL
+     OR to_jsonb(NEW) - '{reversed_at,reversed_by,reversal_reason}'::text[] IS DISTINCT FROM to_jsonb(OLD) - '{reversed_at,reversed_by,reversal_reason}'::text[] THEN
+    RAISE EXCEPTION 'POS01: a match is a permanent record; it is only reversed, once' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_match BEFORE INSERT OR UPDATE ON bank_matches FOR EACH ROW EXECUTE FUNCTION pos01_guard_match();
+
+CREATE OR REPLACE FUNCTION pos01_guard_fee_adjustment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.reversed_at IS NOT NULL OR to_jsonb(NEW) - '{reversed_at,reversed_by}'::text[] IS DISTINCT FROM to_jsonb(OLD) - '{reversed_at,reversed_by}'::text[] THEN
+    RAISE EXCEPTION 'POS01: a fee adjustment is a permanent record; it is only reversed, once' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_fee_adjustment BEFORE UPDATE ON bank_fee_adjustments FOR EACH ROW EXECUTE FUNCTION pos01_guard_fee_adjustment();
+
+-- Writes on each line what is still unaccounted for, and on each payment and entry whether a live match holds it.
+CREATE OR REPLACE FUNCTION pos01_sync_match(match INTEGER) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE bank_transactions t SET
+         status = CASE WHEN u.used = 0 THEN 'UNMATCHED' WHEN u.used = t.amount THEN 'MATCHED' ELSE 'PARTIAL' END,
+         difference_amount = t.amount - u.used
+    FROM (SELECT l.id, coalesce((SELECT sum(i.amount) FROM bank_match_items i JOIN bank_matches b ON b.id = i.match_id
+                                  WHERE i.bank_transaction_id = l.id AND i.face = 'GROSS' AND b.reversed_at IS NULL), 0) AS used
+            FROM (SELECT DISTINCT bank_transaction_id AS id FROM bank_match_items WHERE match_id = match AND face = 'GROSS') l) u
+   WHERE t.id = u.id AND t.status <> 'EXCLUDED';
+
+  UPDATE payments p SET bank_transaction_id = (
+           SELECT min(line.bank_transaction_id) FROM bank_match_items i
+             JOIN bank_matches b ON b.id = i.match_id AND b.reversed_at IS NULL
+             JOIN bank_match_items line ON line.match_id = b.id AND line.bank_transaction_id IS NOT NULL
+            WHERE i.payment_id = p.id)
+   WHERE p.id IN (SELECT payment_id FROM bank_match_items WHERE match_id = match AND payment_id IS NOT NULL);
+
+  UPDATE finance_entries e SET bank_transaction_id = (
+           SELECT min(line.bank_transaction_id) FROM bank_match_items i
+             JOIN bank_matches b ON b.id = i.match_id AND b.reversed_at IS NULL
+             JOIN bank_match_items line ON line.match_id = b.id AND line.bank_transaction_id IS NOT NULL
+            WHERE i.finance_entry_id = e.id)
+   WHERE e.id IN (SELECT finance_entry_id FROM bank_match_items WHERE match_id = match AND finance_entry_id IS NOT NULL);
+END $$;
+
+-- One account, one name: a second name for the same digits, or the same name for other digits, would split or mix the books.
+CREATE OR REPLACE FUNCTION pos01_guard_bank_import() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM bank_imports i WHERE i.source = NEW.source
+              AND (i.account_last4 = NEW.account_last4) <> (upper(i.account_ref) = upper(NEW.account_ref))) THEN
+    RAISE EXCEPTION 'POS01: an account keeps one name and one set of last four digits' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_bank_import BEFORE INSERT ON bank_imports FOR EACH ROW EXECUTE FUNCTION pos01_guard_bank_import();
+
+CREATE OR REPLACE FUNCTION pos01_guard_imported_line() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.import_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bank_imports i WHERE i.id = NEW.import_id AND i.source = NEW.source
+                                                AND i.account_last4 = NEW.account_last4 AND i.account_ref = NEW.account_ref) THEN
+    RAISE EXCEPTION 'POS01: a statement line belongs to the account of its file' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_imported_line BEFORE INSERT ON bank_transactions FOR EACH ROW EXECUTE FUNCTION pos01_guard_imported_line();
+
+-- Words for money taken back in a dispute (server/finance/bankStatement.js says the same).
+CREATE OR REPLACE FUNCTION pos01_dispute(description text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT coalesce(description, '') ~* '(charge|chg)[[:space:]_-]*(back|bks?(?![a-z]))|dispute'
+$$;
+
+-- What kind of record may explain a statement line (server/finance/lineRules.js says the same). Disputed money, processing
+-- fees and other costs are kept apart.
+CREATE OR REPLACE FUNCTION pos01_explains(source text, line_type text, description text, line_amount numeric,
+                                          payment_kind text, entry_nature text, entry_category text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE
+    WHEN source <> 'CHASE' THEN
+      CASE WHEN line_amount < 0 AND pos01_dispute(description)
+           THEN coalesce(payment_kind = 'REFUND', false) OR coalesce(entry_nature = 'OPERATING' AND entry_category IN ('CHARGEBACK', 'PAYMENT_PROCESSING'), false)
+           ELSE true END
+    WHEN coalesce(description, '') LIKE 'Fee on: %' OR line_type = 'FEE' THEN coalesce(entry_nature = 'OPERATING' AND entry_category = 'PAYMENT_PROCESSING', false)
+    WHEN line_type = 'SALE' THEN coalesce(payment_kind <> 'REFUND', false)
+    WHEN line_type = 'REFUND' THEN coalesce(payment_kind = 'REFUND', false)
+    WHEN line_type = 'CHARGEBACK' THEN coalesce(payment_kind = 'REFUND', false) OR coalesce(entry_nature = 'OPERATING' AND entry_category = 'CHARGEBACK', false)
+    ELSE coalesce(payment_kind = 'REFUND', false) OR coalesce(entry_nature = 'OPERATING', false)
+  END
+$$;
+
+-- The fee of a payment that a live match took from the card statement is not typed over.
+CREATE OR REPLACE FUNCTION pos01_guard_statement_fee() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM bank_fee_adjustments a WHERE a.payment_id = NEW.id AND a.reversed_at IS NULL AND a.fee_after IS DISTINCT FROM NEW.fee_amount) THEN
+    RAISE EXCEPTION 'POS01: the fee of this payment comes from the card statement; unmatch it first' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_statement_fee BEFORE UPDATE OF fee_amount ON payments FOR EACH ROW
+  WHEN (OLD.fee_amount IS DISTINCT FROM NEW.fee_amount) EXECUTE FUNCTION pos01_guard_statement_fee();
+
+-- At commit: every match balances exactly. What a line or a record is not used for stays visibly unmatched on it.
+CREATE OR REPLACE FUNCTION pos01_check_match() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  t    record;
+  mid  integer;
+  what text;
+BEGIN
+  -- Run for the match and for every item: an item added after the match was checked is checked too.
+  IF TG_TABLE_NAME = 'bank_matches' THEN
+    mid := NEW.id;
+  ELSE
+    mid := NEW.match_id;
+  END IF;
+  SELECT kind INTO what FROM bank_matches WHERE id = mid;
+  SELECT count(*) FILTER (WHERE i.bank_transaction_id IS NOT NULL) AS lines,
+         count(*) FILTER (WHERE i.bank_transaction_id IS NULL) AS records,
+         count(DISTINCT x.source) AS sources, min(x.source) AS source,
+         count(*) FILTER (WHERE i.face = 'GROSS') AS gross_lines, count(*) FILTER (WHERE i.face = 'NET') AS net_lines,
+         coalesce(sum(i.amount) FILTER (WHERE i.bank_transaction_id IS NOT NULL), 0) AS line_total,
+         coalesce(sum(i.amount) FILTER (WHERE i.face = 'GROSS'), 0) AS gross_total,
+         coalesce(sum(i.amount) FILTER (WHERE i.face = 'NET'), 0) AS net_total,
+         coalesce(sum(i.amount) FILTER (WHERE i.bank_transaction_id IS NULL), 0) AS record_total,
+         coalesce(sum(i.fee) FILTER (WHERE i.payment_id IS NOT NULL), 0) AS fees,
+         count(*) FILTER (WHERE p.method IS NOT NULL AND x2.source = 'CHASE' AND p.method <> 'CHASE') AS wrong_method,
+         -- Card sales, refunds and fees are never cancelled against each other; only a deduction and what undoes it.
+         count(*) FILTER (WHERE x.source = 'CHASE' AND (x.line_type NOT IN ('CHARGEBACK', 'ADJUSTMENT') OR (i.amount > 0 AND x.line_type <> 'ADJUSTMENT'))) AS not_offsettable
+    INTO t
+    FROM bank_match_items i
+    LEFT JOIN bank_transactions x ON x.id = i.bank_transaction_id
+    LEFT JOIN payments p ON p.id = i.payment_id
+    LEFT JOIN LATERAL (SELECT y.source FROM bank_match_items j JOIN bank_transactions y ON y.id = j.bank_transaction_id
+                        WHERE j.match_id = i.match_id LIMIT 1) x2 ON true
+   WHERE i.match_id = mid;
+
+  IF what = 'RECORDS' AND NOT (t.lines > 0 AND t.records > 0 AND t.sources = 1 AND t.wrong_method = 0
+       -- A card processing line shows the gross, so its fee does not reduce it; a bank deposit of card money arrives net.
+       AND t.line_total = t.record_total - CASE WHEN t.source = 'BANK' THEN t.fees ELSE 0 END) THEN
+    RAISE EXCEPTION 'POS01: the statement lines and the records of a match must balance' USING ERRCODE = '23514';
+  ELSIF what = 'SETTLEMENT' AND NOT (t.records = 0 AND t.gross_lines > 0 AND t.net_lines > 0 AND t.gross_total = t.net_total) THEN
+    RAISE EXCEPTION 'POS01: a deposit must equal the net of the card lines it settles' USING ERRCODE = '23514';
+  ELSIF what = 'OFFSET' AND NOT (t.records = 0 AND t.gross_lines >= 2 AND t.net_lines = 0 AND t.line_total = 0 AND t.not_offsettable = 0) THEN
+    RAISE EXCEPTION 'POS01: lines that offset each other add up to nothing' USING ERRCODE = '23514';
+  ELSIF what = 'NO_RECORD' AND NOT (t.records = 0 AND t.gross_lines > 0 AND t.net_lines = 0) THEN
+    RAISE EXCEPTION 'POS01: setting money aside takes statement lines only' USING ERRCODE = '23514';
+  END IF;
+
+  -- Each record is of a kind that can explain each line beside it.
+  IF what = 'RECORDS' AND EXISTS (
+       SELECT 1 FROM bank_match_items i
+         JOIN bank_transactions x ON x.id = i.bank_transaction_id
+         JOIN bank_match_items j ON j.match_id = i.match_id AND j.bank_transaction_id IS NULL
+         LEFT JOIN payments p ON p.id = j.payment_id
+         LEFT JOIN finance_entries e ON e.id = j.finance_entry_id
+        WHERE i.match_id = mid AND NOT pos01_explains(x.source, x.line_type, x.description, i.amount, p.kind, e.nature, e.category)) THEN
+    RAISE EXCEPTION 'POS01: that record cannot explain that statement line' USING ERRCODE = '23514';
+  END IF;
+
+  -- Card money and disputed money are never set aside as a transfer or as nothing to do with the business; money out that is
+  -- called no cost carries a fuller note.
+  IF what = 'NO_RECORD' AND EXISTS (
+       SELECT 1 FROM bank_match_items i JOIN bank_transactions x ON x.id = i.bank_transaction_id JOIN bank_matches m ON m.id = i.match_id
+        WHERE i.match_id = mid AND (
+              (x.source = 'CHASE' AND NOT coalesce(x.line_type = 'ADJUSTMENT' AND i.amount > 0 AND m.classification = 'OTHER', false))
+           OR (x.source = 'BANK' AND i.amount < 0 AND pos01_dispute(x.description))
+           OR (i.amount < 0 AND length(btrim(coalesce(m.note, ''))) < 20))) THEN
+    RAISE EXCEPTION 'POS01: that money cannot be set aside like that' USING ERRCODE = '23514';
+  END IF;
+  IF what = 'OFFSET' AND EXISTS (SELECT 1 FROM bank_matches m WHERE m.id = mid AND length(btrim(coalesce(m.note, ''))) < 20) THEN
+    RAISE EXCEPTION 'POS01: lines that cancel each other carry a note of why' USING ERRCODE = '23514';
+  END IF;
+  IF what = 'OFFSET' AND EXISTS (
+       SELECT 1 FROM bank_match_items i JOIN bank_transactions x ON x.id = i.bank_transaction_id
+        WHERE i.match_id = mid AND x.source = 'BANK' AND i.amount < 0 AND pos01_dispute(x.description))
+     AND EXISTS (
+       SELECT 1 FROM bank_match_items i JOIN bank_transactions x ON x.id = i.bank_transaction_id
+        WHERE i.match_id = mid AND NOT pos01_dispute(x.description)) THEN
+    RAISE EXCEPTION 'POS01: disputed money is cancelled only by the line that gives it back' USING ERRCODE = '23514';
+  END IF;
+
+  -- Fees. Only a match of records takes a fee. A card line gives out no more than its fee, and exactly its fee once all of it
+  -- is used; the payments of the match take what its card lines give. A deposit fee is stated for a whole payment.
+  IF EXISTS (SELECT 1 FROM bank_match_items i LEFT JOIN bank_transactions x ON x.id = i.bank_transaction_id
+              WHERE i.match_id = mid AND i.fee IS NOT NULL AND (what <> 'RECORDS' OR (x.id IS NOT NULL AND (x.source <> 'CHASE' OR x.fee_amount IS NULL)))) THEN
+    RAISE EXCEPTION 'POS01: that item has no processing fee' USING ERRCODE = '23514';
+  END IF;
+  IF what = 'RECORDS' AND EXISTS (
+       SELECT 1 FROM bank_transactions x
+         JOIN (SELECT j.bank_transaction_id AS id, sum(j.amount) AS amount, coalesce(sum(j.fee), 0) AS fee
+                 FROM bank_match_items j JOIN bank_matches b ON b.id = j.match_id AND b.reversed_at IS NULL
+                WHERE j.face = 'GROSS' AND j.bank_transaction_id IN (SELECT k.bank_transaction_id FROM bank_match_items k WHERE k.match_id = mid)
+                GROUP BY j.bank_transaction_id) u ON u.id = x.id
+        WHERE x.source = 'CHASE' AND x.fee_amount IS NOT NULL
+          AND (u.fee * x.fee_amount < 0 OR abs(u.fee) > abs(x.fee_amount) OR (u.amount = x.amount AND u.fee <> x.fee_amount))) THEN
+    RAISE EXCEPTION 'POS01: the fee taken from a card line must add to its fee' USING ERRCODE = '23514';
+  END IF;
+  IF what = 'RECORDS' AND t.source = 'CHASE' AND EXISTS (
+       SELECT 1 FROM (
+         SELECT bool_and(x.fee_amount IS NOT NULL) FILTER (WHERE i.bank_transaction_id IS NOT NULL) AS known,
+                bool_and(i.fee IS NOT NULL) FILTER (WHERE i.bank_transaction_id IS NOT NULL) AS taken,
+                coalesce(sum(i.fee) FILTER (WHERE i.bank_transaction_id IS NOT NULL), 0) AS from_lines,
+                coalesce(sum(i.fee) FILTER (WHERE i.payment_id IS NOT NULL), 0) AS to_payments,
+                count(i.fee) FILTER (WHERE i.payment_id IS NOT NULL) AS payments_with_fee,
+                count(*) FILTER (WHERE i.payment_id IS NOT NULL AND sign(i.amount) = sign(t.line_total)) AS along
+           FROM bank_match_items i LEFT JOIN bank_transactions x ON x.id = i.bank_transaction_id
+          WHERE i.match_id = mid) f
+        WHERE (f.known AND NOT f.taken)
+           OR (f.known AND f.along > 0 AND (f.payments_with_fee = 0 OR f.to_payments <> f.from_lines))
+           OR ((NOT f.known OR f.along = 0) AND f.payments_with_fee > 0)) THEN
+    RAISE EXCEPTION 'POS01: the payments must take exactly the fee of their card lines' USING ERRCODE = '23514';
+  END IF;
+  IF what = 'RECORDS' AND t.source = 'BANK' AND EXISTS (
+       SELECT 1 FROM bank_match_items i JOIN payments p ON p.id = i.payment_id
+        WHERE i.match_id = mid AND i.fee IS NOT NULL
+          AND (i.amount <> CASE WHEN p.kind = 'REFUND' THEN -p.amount ELSE p.amount END OR abs(i.fee) > p.amount OR (p.kind <> 'REFUND' AND i.fee < 0))) THEN
+    RAISE EXCEPTION 'POS01: a deposit fee is stated only for a whole payment, and is no more than it' USING ERRCODE = '23514';
+  END IF;
+  PERFORM pos01_sync_match(mid);
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_pos01_check_match ON bank_matches;
+-- A statement fee stands only on live matches: unmatching takes it off in the same transaction, and a fee adjustment that is
+-- withdrawn without another puts the earlier figure back.
+CREATE OR REPLACE FUNCTION pos01_check_fee_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'bank_matches' THEN
+    IF NEW.reversed_at IS NOT NULL AND EXISTS (SELECT 1 FROM bank_fee_adjustments a JOIN bank_match_items i ON i.payment_id = a.payment_id
+                                                WHERE i.match_id = NEW.id AND a.reversed_at IS NULL) THEN
+      RAISE EXCEPTION 'POS01: unmatching takes the statement fee off the payment' USING ERRCODE = '23514';
+    END IF;
+  ELSIF NEW.reversed_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM bank_fee_adjustments a WHERE a.payment_id = NEW.payment_id AND a.reversed_at IS NULL)
+        AND EXISTS (SELECT 1 FROM payments p WHERE p.id = NEW.payment_id AND p.fee_amount IS DISTINCT FROM NEW.fee_before) THEN
+    RAISE EXCEPTION 'POS01: withdrawing a statement fee puts the earlier fee back' USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_pos01_fee_on_unmatch ON bank_matches;
+CREATE CONSTRAINT TRIGGER trg_pos01_fee_on_unmatch AFTER UPDATE ON bank_matches DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION pos01_check_fee_reversal();
+DROP TRIGGER IF EXISTS trg_pos01_fee_withdrawn ON bank_fee_adjustments;
+CREATE CONSTRAINT TRIGGER trg_pos01_fee_withdrawn AFTER UPDATE ON bank_fee_adjustments DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION pos01_check_fee_reversal();
+
+CREATE CONSTRAINT TRIGGER trg_pos01_check_match AFTER INSERT ON bank_matches DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION pos01_check_match();
+DROP TRIGGER IF EXISTS trg_pos01_check_match_item ON bank_match_items;
+CREATE CONSTRAINT TRIGGER trg_pos01_check_match_item AFTER INSERT ON bank_match_items DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION pos01_check_match();
+
+CREATE OR REPLACE FUNCTION pos01_after_unmatch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pos01_sync_match(NEW.id);
+  RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_after_unmatch AFTER UPDATE OF reversed_at ON bank_matches FOR EACH ROW EXECUTE FUNCTION pos01_after_unmatch();
 
 -- POS-8. Does a request need its sale recorded once POS is active? Yes unless every item was quoted for a country on this
 -- list: real countries other than the US and its territories (Puerto Rico, Guam, the Virgin Islands and so on count as the

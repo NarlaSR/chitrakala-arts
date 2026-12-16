@@ -1,12 +1,13 @@
-// ARCH-POS-01 (POS-10): the owner's money screens: profit, spending, costs and written-off stock.
+// ARCH-POS-01 (POS-10, POS-11): the owner's money screens: profit, spending, costs, written-off stock and the bank.
 import React, { useState } from 'react';
 import { PosShell, useRequireSeller } from './posShared';
 import FinanceReport from './FinanceReport';
 import FinanceExpenses from './FinanceExpenses';
 import FinanceCosts from './FinanceCosts';
 import FinanceStock from './FinanceStock';
+import FinanceBank from './FinanceBank';
 
-const views = [['report', 'Profit'], ['expenses', 'Expenses'], ['costs', 'Costs'], ['stock', 'Losses']];
+const views = [['report', 'Profit'], ['expenses', 'Expenses'], ['costs', 'Costs'], ['stock', 'Losses'], ['bank', 'Bank']];
 
 export default function PosFinancePage() {
   const { ready } = useRequireSeller({ ownerOnly: true });
@@ -14,7 +15,7 @@ export default function PosFinancePage() {
   if (!ready) return null;
   return (
     <PosShell title="Profit and costs">
-      <div className="pos-methods pos-views" role="tablist" aria-label="Money screens">
+      <div className="pos-methods pos-views money-views" role="tablist" aria-label="Money screens">
         {views.map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={view === key} className={`pos-button${view === key ? ' selected' : ''}`} onClick={() => setView(key)}>{label}</button>
         ))}
@@ -23,6 +24,7 @@ export default function PosFinancePage() {
       {view === 'expenses' && <FinanceExpenses />}
       {view === 'costs' && <FinanceCosts />}
       {view === 'stock' && <FinanceStock />}
+      {view === 'bank' && <FinanceBank />}
     </PosShell>
   );
 }

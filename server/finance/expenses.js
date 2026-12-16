@@ -27,7 +27,8 @@ async function shipmentTwins(q, from, to) {
 }
 
 // The sale whose payment already carries this processing fee: the same amount with the same reference or on the same day,
-// or, for a processing charge, the total of the fees of that month or the one before (a statement total).
+// or, for a processing charge, the total of the fees of that month or the one before (a statement total), or of one batch
+// or day of an imported card report whose sales are matched to payments (POS-11).
 const PAID_DAY = `(p.received_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')`;
 const feeOf = (usd, day, reference, category) => `
   SELECT sale_id FROM (
@@ -37,6 +38,17 @@ const feeOf = (usd, day, reference, category) => `
     SELECT max(p.sale_id), 1 FROM payments p WHERE ${category} = 'PAYMENT_PROCESSING' AND p.status <> 'VOID'
        AND date_trunc('month', ${PAID_DAY}) IN (date_trunc('month', ${day}::timestamp), date_trunc('month', ${day}::timestamp) - interval '1 month')
      GROUP BY date_trunc('month', ${PAID_DAY}) HAVING sum(coalesce(p.fee_amount, p.fee_estimated)) = ${usd}
+    UNION ALL
+    SELECT matched.sale_id, 2 FROM (
+      SELECT coalesce(b.batch_ref, b.txn_date::text) AS batch, p.sale_id FROM bank_transactions b
+        JOIN bank_match_items i ON i.bank_transaction_id = b.id AND i.face = 'GROSS'
+        JOIN bank_matches m ON m.id = i.match_id AND m.reversed_at IS NULL AND m.kind = 'RECORDS'
+        JOIN bank_match_items r ON r.match_id = m.id AND r.payment_id IS NOT NULL
+        JOIN payments p ON p.id = r.payment_id
+       WHERE ${category} = 'PAYMENT_PROCESSING' AND b.source = 'CHASE' AND b.line_type IN ('SALE', 'REFUND')
+         AND b.txn_date BETWEEN ${day} - 40 AND ${day} + 5) matched
+     WHERE (SELECT sum(x.fee_amount) FROM bank_transactions x WHERE x.source = 'CHASE' AND x.line_type IN ('SALE', 'REFUND') AND x.status <> 'EXCLUDED'
+               AND coalesce(x.batch_ref, x.txn_date::text) = matched.batch) = ${usd}
   ) fees ORDER BY rank LIMIT 1`;
 
 async function paymentFeeTwins(q, from, to) {

@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 const { InvError } = require('../invoicing/validate');
 const { toMinor, fromMinor } = require('../invoicing/money');
+const { signed } = require('../finance/amounts');
 const { estimateFee } = require('./fees');
 const { refundTax } = require('./returns');
 
@@ -290,6 +291,10 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
         }
       }
       const ids = live.map((x) => x.id);
+      // POS-11: a live bank match says the money moved. It is unmatched first, by the owner, with a reason.
+      if (live.some((x) => x.bank_transaction_id)) {
+        refuse(409, 'PAYMENT_RECONCILED', 'This entry is matched to a bank transaction. If the match is wrong, the owner unmatches it first.');
+      }
       if (await first(c, "SELECT 1 FROM payments WHERE refunds_payment_id = ANY($1) AND status <> 'VOID' LIMIT 1", [ids])) {
         refuse(409, 'HAS_REFUND', 'Money from this payment was returned. Void that entry first.');
       }
@@ -420,6 +425,14 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
       if (p.kind === 'OVERPAYMENT' && await first(c,
         "SELECT 1 FROM payments o, payments m WHERE o.id = $1 AND o.client_request_id LIKE '%.over' AND m.client_request_id = left(o.client_request_id, -5) AND m.status <> 'VOID'", [p.id])) {
         refuse(409, 'FEE_ON_MAIN_PAYMENT', 'This is the excess of a larger transfer. Record the fee of the whole transfer on its main payment.');
+      }
+      // POS-11: while the statement's figure is in force, it is changed by unmatching, not by typing over it.
+      if (actual !== null && actual !== undefined) {
+        const held = await first(c, 'SELECT fee_after FROM bank_fee_adjustments WHERE payment_id = $1 AND reversed_at IS NULL', [p.id]);
+        // A typed fee is never negative, so a credit on the statement (negative) cannot be typed over as a charge.
+        if (held && signed(held.fee_after) !== signed(actual)) {
+          refuse(409, 'FEE_FROM_STATEMENT', 'The actual fee comes from the matched card statement. Unmatch it before typing another figure.');
+        }
       }
       const after = await first(c,
         'UPDATE payments SET fee_estimated = coalesce($2, fee_estimated), fee_amount = coalesce($3, fee_amount) WHERE id = $1 RETURNING fee_estimated, fee_amount',

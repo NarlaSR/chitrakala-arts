@@ -7,7 +7,8 @@ const { clientRequestId } = require('../sales/input');
 
 const { invalid, InvError } = V;
 const NATURES = ['OPERATING', 'INVENTORY_PURCHASE', 'CAPITALIZED_FREIGHT', 'SUPPLIER_SETTLEMENT', 'OWNER_FUNDING'];
-const CATEGORIES = ['SHIPPING', 'PACKAGING', 'EXHIBITION', 'MARKETING', 'SOFTWARE', 'PAYMENT_PROCESSING', 'GENERAL'];
+// CHARGEBACK is the disputed amount a card holder's bank took back and did not return; its processing fee is PAYMENT_PROCESSING.
+const CATEGORIES = ['SHIPPING', 'PACKAGING', 'EXHIBITION', 'MARKETING', 'SOFTWARE', 'PAYMENT_PROCESSING', 'CHARGEBACK', 'GENERAL'];
 const PAID_FROM = ['BUSINESS', 'OWNER_PERSONAL'];
 const STATUSES = ['COMPLETE', 'ESTIMATED'];
 

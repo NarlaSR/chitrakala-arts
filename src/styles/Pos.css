@@ -303,5 +303,18 @@
 .pos-badge.cost-ESTIMATED { background: #fff0c2; }
 .pos-badge.cost-INCOMPLETE { background: #f6d5d5; }
 .pos-totals dt small { font-weight: 400; }
+/* POS-11: statement lines and matching. */
+@media (min-width: 600px) {
+  .pos-views.money-views { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+.pos-badge.bank-UNMATCHED, .pos-badge.row-ERROR, .pos-badge.row-CONFLICT { background: #f6d5d5; }
+.pos-badge.bank-PARTIAL, .pos-badge.row-POSSIBLE_DUPLICATE, .pos-badge.row-REPEATED, .pos-badge.row-OTHER_ACCOUNT { background: #fff0c2; }
+.pos-badge.bank-MATCHED, .pos-badge.row-NEW { background: #d8f0dd; }
+.bank-suggestions { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.4rem 0; }
+.pos-page .pos-button.bank-suggestion { align-items: flex-start; text-align: left; font-weight: 400; }
+.bank-suggestion strong { font-weight: 700; }
+.bank-builder { border: 1px solid #d9cdbf; border-radius: 8px; padding: 0.5rem 0.6rem; margin-top: 0.4rem; }
+.pos-check .bank-pick { flex: 1; min-width: 0; }
+
 /* A list whose choices are long takes a line of its own on a phone. */
 .pos-field.wide { flex-basis: 14rem; }

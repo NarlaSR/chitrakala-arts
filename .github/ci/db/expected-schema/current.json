@@ -691,6 +691,608 @@
       "udt": "int4",
       "type": "integer",
       "scale": 0,
+      "table": "bank_fee_adjustments",
+      "column": "id",
+      "length": null,
+      "default": "nextval('bank_fee_adjustments_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_fee_adjustments",
+      "column": "payment_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_fee_adjustments",
+      "column": "match_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "bank_fee_adjustments",
+      "column": "fee_before",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "bank_fee_adjustments",
+      "column": "estimate",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "bank_fee_adjustments",
+      "column": "fee_after",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "bank_fee_adjustments",
+      "column": "payment_date",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "bank_fee_adjustments",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_fee_adjustments",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "bank_fee_adjustments",
+      "column": "reversed_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_fee_adjustments",
+      "column": "reversed_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_imports",
+      "column": "id",
+      "length": null,
+      "default": "nextval('bank_imports_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "source",
+      "length": 5,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "account_ref",
+      "length": 60,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "account_last4",
+      "length": 4,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "file_name",
+      "length": 255,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "file_sha256",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "mapping",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "summary",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_imports",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_match_items",
+      "column": "id",
+      "length": null,
+      "default": "nextval('bank_match_items_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_match_items",
+      "column": "match_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_match_items",
+      "column": "bank_transaction_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_match_items",
+      "column": "face",
+      "length": 5,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_match_items",
+      "column": "payment_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_match_items",
+      "column": "finance_entry_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "bank_match_items",
+      "column": "amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "bank_match_items",
+      "column": "fee",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_matches",
+      "column": "id",
+      "length": null,
+      "default": "nextval('bank_matches_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "kind",
+      "length": 10,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "classification",
+      "length": 20,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "note",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int8",
+      "type": "bigint",
+      "scale": 0,
+      "table": "bank_matches",
+      "column": "created_txid",
+      "length": null,
+      "default": "txid_current()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": 64
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "reversed_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "reversed_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_matches",
+      "column": "reversal_reason",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
       "table": "bank_transactions",
       "column": "id",
       "length": null,
@@ -870,6 +1472,118 @@
       "precision": null
     },
     {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_transactions",
+      "column": "import_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "account_ref",
+      "length": 60,
+      "default": "''::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 15,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "line_type",
+      "length": 12,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 16,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "batch_ref",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 17,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "bank_transactions",
+      "column": "source_row",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 18,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "raw",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 19,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "note",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 20,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "bank_transactions",
+      "column": "account_last4",
+      "length": 4,
+      "default": "''::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 21,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "timestamptz",
       "type": "timestamp with time zone",
       "scale": null,
@@ -879,7 +1593,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 14,
+      "position": 22,
       "generated": "NEVER",
       "precision": null
     },
@@ -893,7 +1607,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 15,
+      "position": 23,
       "generated": "NEVER",
       "precision": null
     },
@@ -8948,9 +9662,79 @@
       "definition": "CREATE INDEX idx_artworks_status ON public.artworks USING btree (status)"
     },
     {
+      "name": "bank_fee_adjustments_pkey",
+      "table": "bank_fee_adjustments",
+      "definition": "CREATE UNIQUE INDEX bank_fee_adjustments_pkey ON public.bank_fee_adjustments USING btree (id)"
+    },
+    {
+      "name": "uq_bank_fee_adjustments_live",
+      "table": "bank_fee_adjustments",
+      "definition": "CREATE UNIQUE INDEX uq_bank_fee_adjustments_live ON public.bank_fee_adjustments USING btree (payment_id) WHERE (reversed_at IS NULL)"
+    },
+    {
+      "name": "bank_imports_pkey",
+      "table": "bank_imports",
+      "definition": "CREATE UNIQUE INDEX bank_imports_pkey ON public.bank_imports USING btree (id)"
+    },
+    {
+      "name": "uq_bank_imports_request",
+      "table": "bank_imports",
+      "definition": "CREATE UNIQUE INDEX uq_bank_imports_request ON public.bank_imports USING btree (client_request_id)"
+    },
+    {
+      "name": "bank_match_items_pkey",
+      "table": "bank_match_items",
+      "definition": "CREATE UNIQUE INDEX bank_match_items_pkey ON public.bank_match_items USING btree (id)"
+    },
+    {
+      "name": "idx_bank_match_items_entry",
+      "table": "bank_match_items",
+      "definition": "CREATE INDEX idx_bank_match_items_entry ON public.bank_match_items USING btree (finance_entry_id) WHERE (finance_entry_id IS NOT NULL)"
+    },
+    {
+      "name": "idx_bank_match_items_line",
+      "table": "bank_match_items",
+      "definition": "CREATE INDEX idx_bank_match_items_line ON public.bank_match_items USING btree (bank_transaction_id) WHERE (bank_transaction_id IS NOT NULL)"
+    },
+    {
+      "name": "idx_bank_match_items_payment",
+      "table": "bank_match_items",
+      "definition": "CREATE INDEX idx_bank_match_items_payment ON public.bank_match_items USING btree (payment_id) WHERE (payment_id IS NOT NULL)"
+    },
+    {
+      "name": "uq_bank_match_items_entry",
+      "table": "bank_match_items",
+      "definition": "CREATE UNIQUE INDEX uq_bank_match_items_entry ON public.bank_match_items USING btree (match_id, finance_entry_id) WHERE (finance_entry_id IS NOT NULL)"
+    },
+    {
+      "name": "uq_bank_match_items_line",
+      "table": "bank_match_items",
+      "definition": "CREATE UNIQUE INDEX uq_bank_match_items_line ON public.bank_match_items USING btree (match_id, bank_transaction_id, face) WHERE (bank_transaction_id IS NOT NULL)"
+    },
+    {
+      "name": "uq_bank_match_items_payment",
+      "table": "bank_match_items",
+      "definition": "CREATE UNIQUE INDEX uq_bank_match_items_payment ON public.bank_match_items USING btree (match_id, payment_id) WHERE (payment_id IS NOT NULL)"
+    },
+    {
+      "name": "bank_matches_pkey",
+      "table": "bank_matches",
+      "definition": "CREATE UNIQUE INDEX bank_matches_pkey ON public.bank_matches USING btree (id)"
+    },
+    {
+      "name": "uq_bank_matches_request",
+      "table": "bank_matches",
+      "definition": "CREATE UNIQUE INDEX uq_bank_matches_request ON public.bank_matches USING btree (client_request_id)"
+    },
+    {
       "name": "bank_transactions_pkey",
       "table": "bank_transactions",
       "definition": "CREATE UNIQUE INDEX bank_transactions_pkey ON public.bank_transactions USING btree (id)"
+    },
+    {
+      "name": "idx_bank_transactions_date",
+      "table": "bank_transactions",
+      "definition": "CREATE INDEX idx_bank_transactions_date ON public.bank_transactions USING btree (txn_date)"
     },
     {
       "name": "uq_bank_transactions_row",
@@ -9538,9 +10322,79 @@
   ],
   "triggers": [
     {
+      "name": "trg_pos01_fee_withdrawn",
+      "table": "bank_fee_adjustments",
+      "definition": "CREATE CONSTRAINT TRIGGER trg_pos01_fee_withdrawn AFTER UPDATE ON public.bank_fee_adjustments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pos01_check_fee_reversal()"
+    },
+    {
+      "name": "trg_pos01_guard_fee_adjustment",
+      "table": "bank_fee_adjustments",
+      "definition": "CREATE TRIGGER trg_pos01_guard_fee_adjustment BEFORE UPDATE ON public.bank_fee_adjustments FOR EACH ROW EXECUTE FUNCTION pos01_guard_fee_adjustment()"
+    },
+    {
+      "name": "trg_pos01_keep_bank_fee_adjustments",
+      "table": "bank_fee_adjustments",
+      "definition": "CREATE TRIGGER trg_pos01_keep_bank_fee_adjustments BEFORE DELETE OR TRUNCATE ON public.bank_fee_adjustments FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_bank_import",
+      "table": "bank_imports",
+      "definition": "CREATE TRIGGER trg_pos01_guard_bank_import BEFORE INSERT ON public.bank_imports FOR EACH ROW EXECUTE FUNCTION pos01_guard_bank_import()"
+    },
+    {
+      "name": "trg_pos01_keep_bank_imports",
+      "table": "bank_imports",
+      "definition": "CREATE TRIGGER trg_pos01_keep_bank_imports BEFORE DELETE OR UPDATE OR TRUNCATE ON public.bank_imports FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_check_match_item",
+      "table": "bank_match_items",
+      "definition": "CREATE CONSTRAINT TRIGGER trg_pos01_check_match_item AFTER INSERT ON public.bank_match_items DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pos01_check_match()"
+    },
+    {
+      "name": "trg_pos01_guard_match_item",
+      "table": "bank_match_items",
+      "definition": "CREATE TRIGGER trg_pos01_guard_match_item BEFORE INSERT ON public.bank_match_items FOR EACH ROW EXECUTE FUNCTION pos01_guard_match_item()"
+    },
+    {
+      "name": "trg_pos01_keep_bank_match_items",
+      "table": "bank_match_items",
+      "definition": "CREATE TRIGGER trg_pos01_keep_bank_match_items BEFORE DELETE OR UPDATE OR TRUNCATE ON public.bank_match_items FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_after_unmatch",
+      "table": "bank_matches",
+      "definition": "CREATE TRIGGER trg_pos01_after_unmatch AFTER UPDATE OF reversed_at ON public.bank_matches FOR EACH ROW EXECUTE FUNCTION pos01_after_unmatch()"
+    },
+    {
+      "name": "trg_pos01_check_match",
+      "table": "bank_matches",
+      "definition": "CREATE CONSTRAINT TRIGGER trg_pos01_check_match AFTER INSERT ON public.bank_matches DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pos01_check_match()"
+    },
+    {
+      "name": "trg_pos01_fee_on_unmatch",
+      "table": "bank_matches",
+      "definition": "CREATE CONSTRAINT TRIGGER trg_pos01_fee_on_unmatch AFTER UPDATE ON public.bank_matches DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pos01_check_fee_reversal()"
+    },
+    {
+      "name": "trg_pos01_guard_match",
+      "table": "bank_matches",
+      "definition": "CREATE TRIGGER trg_pos01_guard_match BEFORE INSERT OR UPDATE ON public.bank_matches FOR EACH ROW EXECUTE FUNCTION pos01_guard_match()"
+    },
+    {
+      "name": "trg_pos01_keep_bank_matches",
+      "table": "bank_matches",
+      "definition": "CREATE TRIGGER trg_pos01_keep_bank_matches BEFORE DELETE OR TRUNCATE ON public.bank_matches FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
       "name": "trg_pos01_guard_bank_transaction",
       "table": "bank_transactions",
       "definition": "CREATE TRIGGER trg_pos01_guard_bank_transaction BEFORE UPDATE ON public.bank_transactions FOR EACH ROW EXECUTE FUNCTION pos01_guard_bank_transaction()"
+    },
+    {
+      "name": "trg_pos01_guard_imported_line",
+      "table": "bank_transactions",
+      "definition": "CREATE TRIGGER trg_pos01_guard_imported_line BEFORE INSERT ON public.bank_transactions FOR EACH ROW EXECUTE FUNCTION pos01_guard_imported_line()"
     },
     {
       "name": "trg_pos01_keep_bank_transactions",
@@ -9631,6 +10485,11 @@
       "name": "trg_pos01_guard_payment",
       "table": "payments",
       "definition": "CREATE TRIGGER trg_pos01_guard_payment BEFORE INSERT OR UPDATE ON public.payments FOR EACH ROW EXECUTE FUNCTION pos01_guard_payment()"
+    },
+    {
+      "name": "trg_pos01_guard_statement_fee",
+      "table": "payments",
+      "definition": "CREATE TRIGGER trg_pos01_guard_statement_fee BEFORE UPDATE OF fee_amount ON public.payments FOR EACH ROW WHEN ((old.fee_amount IS DISTINCT FROM new.fee_amount)) EXECUTE FUNCTION pos01_guard_statement_fee()"
     },
     {
       "name": "trg_pos01_keep_payments",
@@ -9815,6 +10674,21 @@
       "arguments": ""
     },
     {
+      "name": "pos01_after_unmatch",
+      "body_md5": "145f9fe6f4074d0a06b7bda0a29915c0",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_check_fee_reversal",
+      "body_md5": "7beaf976d4ba7cc8ccffa0fedc4a0118",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_check_match",
+      "body_md5": "8e5bcea809cc58494fd9b147dc14ba7d",
+      "arguments": ""
+    },
+    {
       "name": "pos01_check_paid",
       "body_md5": "763391170053cd746361004e7c401543",
       "arguments": ""
@@ -9835,13 +10709,33 @@
       "arguments": "s sales"
     },
     {
+      "name": "pos01_dispute",
+      "body_md5": "8cef355b511f69c3b9bb7c809d39795a",
+      "arguments": "description text"
+    },
+    {
+      "name": "pos01_explains",
+      "body_md5": "c43af583757fb002bd4852b7be80c906",
+      "arguments": "source text, line_type text, description text, line_amount numeric, payment_kind text, entry_nature text, entry_category text"
+    },
+    {
+      "name": "pos01_guard_bank_import",
+      "body_md5": "3b1c611c753d13b51621de463b844501",
+      "arguments": ""
+    },
+    {
       "name": "pos01_guard_bank_transaction",
-      "body_md5": "8d389695155851bbd7efb18a09fbe609",
+      "body_md5": "49cf8dfeed8a5bb7217bdaa848cafe57",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_fee_adjustment",
+      "body_md5": "2f3893965c3c104096e0cf0588662ab8",
       "arguments": ""
     },
     {
       "name": "pos01_guard_finance_entry",
-      "body_md5": "3cfc673f2697042390c0df9b3de272fd",
+      "body_md5": "24e5f726e842df45fe0e2ec7f0088312",
       "arguments": ""
     },
     {
@@ -9855,13 +10749,28 @@
       "arguments": ""
     },
     {
+      "name": "pos01_guard_imported_line",
+      "body_md5": "669d709f5a8ddc424f1be360d48f9215",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_match",
+      "body_md5": "4f5b5ea3abba4eeb9818ba6bd6649023",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_match_item",
+      "body_md5": "b27bfd6ecb5571a7a5b340bc9066058c",
+      "arguments": ""
+    },
+    {
       "name": "pos01_guard_order_request",
       "body_md5": "d9dbe5ff56405782273af4148d7b5726",
       "arguments": ""
     },
     {
       "name": "pos01_guard_payment",
-      "body_md5": "dce508a5f9388cd69f415114638ba54e",
+      "body_md5": "a49142767600dacc7dff9b9bf756e00b",
       "arguments": ""
     },
     {
@@ -9915,6 +10824,11 @@
       "arguments": ""
     },
     {
+      "name": "pos01_guard_statement_fee",
+      "body_md5": "b33b1e003a145f0893d3456625f0ba74",
+      "arguments": ""
+    },
+    {
       "name": "pos01_guard_tax_location",
       "body_md5": "b8c63b7f45ed5baa7bb4d7d6bd2fbbaa",
       "arguments": ""
@@ -9948,6 +10862,11 @@
       "name": "pos01_request_is_us",
       "body_md5": "5048a30dc8977d61e85265a31acd9f4c",
       "arguments": "request_id integer"
+    },
+    {
+      "name": "pos01_sync_match",
+      "body_md5": "45d6f9e91abb655dd6a8df1c2bc8c5ec",
+      "arguments": "match integer"
     }
   ],
   "sequences": [
@@ -9955,6 +10874,42 @@
       "max": 2147483647,
       "min": 1,
       "name": "artwork_sizes_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "bank_fee_adjustments_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "bank_imports_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "bank_match_items_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "bank_matches_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -10386,6 +11341,396 @@
       "definition": "NOT NULL title"
     },
     {
+      "name": "bank_fee_adjustments_created_at_not_null",
+      "type": "n",
+      "table": "bank_fee_adjustments",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "name": "bank_fee_adjustments_created_by_not_null",
+      "type": "n",
+      "table": "bank_fee_adjustments",
+      "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "bank_fee_adjustments_fee_after_not_null",
+      "type": "n",
+      "table": "bank_fee_adjustments",
+      "definition": "NOT NULL fee_after"
+    },
+    {
+      "name": "bank_fee_adjustments_id_not_null",
+      "type": "n",
+      "table": "bank_fee_adjustments",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "bank_fee_adjustments_match_id_fkey",
+      "type": "f",
+      "table": "bank_fee_adjustments",
+      "definition": "FOREIGN KEY (match_id) REFERENCES bank_matches(id)"
+    },
+    {
+      "name": "bank_fee_adjustments_match_id_not_null",
+      "type": "n",
+      "table": "bank_fee_adjustments",
+      "definition": "NOT NULL match_id"
+    },
+    {
+      "name": "bank_fee_adjustments_payment_date_not_null",
+      "type": "n",
+      "table": "bank_fee_adjustments",
+      "definition": "NOT NULL payment_date"
+    },
+    {
+      "name": "bank_fee_adjustments_payment_id_fkey",
+      "type": "f",
+      "table": "bank_fee_adjustments",
+      "definition": "FOREIGN KEY (payment_id) REFERENCES payments(id)"
+    },
+    {
+      "name": "bank_fee_adjustments_payment_id_not_null",
+      "type": "n",
+      "table": "bank_fee_adjustments",
+      "definition": "NOT NULL payment_id"
+    },
+    {
+      "name": "bank_fee_adjustments_pkey",
+      "type": "p",
+      "table": "bank_fee_adjustments",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "ck_bank_fee_adjustments_not_nan",
+      "type": "c",
+      "table": "bank_fee_adjustments",
+      "definition": "CHECK (((('NaN'::numeric <> fee_before) AND ('NaN'::numeric <> estimate)) AND ('NaN'::numeric <> fee_after)))"
+    },
+    {
+      "name": "ck_bank_fee_adjustments_reversal",
+      "type": "c",
+      "table": "bank_fee_adjustments",
+      "definition": "CHECK (((reversed_at IS NULL) = (reversed_by IS NULL)))"
+    },
+    {
+      "name": "trg_pos01_fee_withdrawn",
+      "type": "t",
+      "table": "bank_fee_adjustments",
+      "definition": "TRIGGER DEFERRABLE INITIALLY DEFERRED"
+    },
+    {
+      "name": "bank_imports_account_last4_check",
+      "type": "c",
+      "table": "bank_imports",
+      "definition": "CHECK (((account_last4)::text ~ '^[0-9]{4}$'::text))"
+    },
+    {
+      "name": "bank_imports_account_last4_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL account_last4"
+    },
+    {
+      "name": "bank_imports_account_ref_check",
+      "type": "c",
+      "table": "bank_imports",
+      "definition": "CHECK ((btrim((account_ref)::text) <> ''::text))"
+    },
+    {
+      "name": "bank_imports_account_ref_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL account_ref"
+    },
+    {
+      "name": "bank_imports_client_request_id_check",
+      "type": "c",
+      "table": "bank_imports",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "bank_imports_client_request_id_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL client_request_id"
+    },
+    {
+      "name": "bank_imports_created_at_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "name": "bank_imports_created_by_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "bank_imports_file_sha256_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL file_sha256"
+    },
+    {
+      "name": "bank_imports_id_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "bank_imports_mapping_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL mapping"
+    },
+    {
+      "name": "bank_imports_pkey",
+      "type": "p",
+      "table": "bank_imports",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "bank_imports_request_hash_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "name": "bank_imports_source_check",
+      "type": "c",
+      "table": "bank_imports",
+      "definition": "CHECK (((source)::text = ANY ((ARRAY['BANK'::character varying, 'CHASE'::character varying])::text[])))"
+    },
+    {
+      "name": "bank_imports_source_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL source"
+    },
+    {
+      "name": "bank_imports_summary_not_null",
+      "type": "n",
+      "table": "bank_imports",
+      "definition": "NOT NULL summary"
+    },
+    {
+      "name": "ck_bank_imports_no_number",
+      "type": "c",
+      "table": "bank_imports",
+      "definition": "CHECK (((account_ref)::text !~ '[0-9]([ .-]?[0-9]){4}'::text))"
+    },
+    {
+      "name": "uq_bank_imports_request",
+      "type": "u",
+      "table": "bank_imports",
+      "definition": "UNIQUE (client_request_id)"
+    },
+    {
+      "name": "bank_match_items_amount_check",
+      "type": "c",
+      "table": "bank_match_items",
+      "definition": "CHECK ((amount <> (0)::numeric))"
+    },
+    {
+      "name": "bank_match_items_amount_not_null",
+      "type": "n",
+      "table": "bank_match_items",
+      "definition": "NOT NULL amount"
+    },
+    {
+      "name": "bank_match_items_bank_transaction_id_fkey",
+      "type": "f",
+      "table": "bank_match_items",
+      "definition": "FOREIGN KEY (bank_transaction_id) REFERENCES bank_transactions(id)"
+    },
+    {
+      "name": "bank_match_items_face_check",
+      "type": "c",
+      "table": "bank_match_items",
+      "definition": "CHECK (((face)::text = ANY ((ARRAY['GROSS'::character varying, 'NET'::character varying])::text[])))"
+    },
+    {
+      "name": "bank_match_items_finance_entry_id_fkey",
+      "type": "f",
+      "table": "bank_match_items",
+      "definition": "FOREIGN KEY (finance_entry_id) REFERENCES finance_entries(id)"
+    },
+    {
+      "name": "bank_match_items_id_not_null",
+      "type": "n",
+      "table": "bank_match_items",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "bank_match_items_match_id_fkey",
+      "type": "f",
+      "table": "bank_match_items",
+      "definition": "FOREIGN KEY (match_id) REFERENCES bank_matches(id)"
+    },
+    {
+      "name": "bank_match_items_match_id_not_null",
+      "type": "n",
+      "table": "bank_match_items",
+      "definition": "NOT NULL match_id"
+    },
+    {
+      "name": "bank_match_items_payment_id_fkey",
+      "type": "f",
+      "table": "bank_match_items",
+      "definition": "FOREIGN KEY (payment_id) REFERENCES payments(id)"
+    },
+    {
+      "name": "bank_match_items_pkey",
+      "type": "p",
+      "table": "bank_match_items",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "ck_bank_match_items_face",
+      "type": "c",
+      "table": "bank_match_items",
+      "definition": "CHECK (((bank_transaction_id IS NULL) = (face IS NULL)))"
+    },
+    {
+      "name": "ck_bank_match_items_fee",
+      "type": "c",
+      "table": "bank_match_items",
+      "definition": "CHECK (((fee IS NULL) OR (payment_id IS NOT NULL) OR ((face)::text = 'GROSS'::text)))"
+    },
+    {
+      "name": "ck_bank_match_items_not_nan",
+      "type": "c",
+      "table": "bank_match_items",
+      "definition": "CHECK ((('NaN'::numeric <> amount) AND ('NaN'::numeric <> fee)))"
+    },
+    {
+      "name": "ck_bank_match_items_one",
+      "type": "c",
+      "table": "bank_match_items",
+      "definition": "CHECK ((num_nonnulls(bank_transaction_id, payment_id, finance_entry_id) = 1))"
+    },
+    {
+      "name": "trg_pos01_check_match_item",
+      "type": "t",
+      "table": "bank_match_items",
+      "definition": "TRIGGER DEFERRABLE INITIALLY DEFERRED"
+    },
+    {
+      "name": "bank_matches_classification_check",
+      "type": "c",
+      "table": "bank_matches",
+      "definition": "CHECK (((classification)::text = ANY ((ARRAY['INTERNAL_TRANSFER'::character varying, 'OWNER_FUNDING'::character varying, 'OWNER_WITHDRAWAL'::character varying, 'CASH_NOT_FROM_SALES'::character varying, 'NOT_BUSINESS'::character varying, 'OTHER'::character varying])::text[])))"
+    },
+    {
+      "name": "bank_matches_client_request_id_check",
+      "type": "c",
+      "table": "bank_matches",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "bank_matches_client_request_id_not_null",
+      "type": "n",
+      "table": "bank_matches",
+      "definition": "NOT NULL client_request_id"
+    },
+    {
+      "name": "bank_matches_created_at_not_null",
+      "type": "n",
+      "table": "bank_matches",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "name": "bank_matches_created_by_not_null",
+      "type": "n",
+      "table": "bank_matches",
+      "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "bank_matches_created_txid_not_null",
+      "type": "n",
+      "table": "bank_matches",
+      "definition": "NOT NULL created_txid"
+    },
+    {
+      "name": "bank_matches_id_not_null",
+      "type": "n",
+      "table": "bank_matches",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "bank_matches_kind_check",
+      "type": "c",
+      "table": "bank_matches",
+      "definition": "CHECK (((kind)::text = ANY ((ARRAY['RECORDS'::character varying, 'SETTLEMENT'::character varying, 'OFFSET'::character varying, 'NO_RECORD'::character varying])::text[])))"
+    },
+    {
+      "name": "bank_matches_kind_not_null",
+      "type": "n",
+      "table": "bank_matches",
+      "definition": "NOT NULL kind"
+    },
+    {
+      "name": "bank_matches_pkey",
+      "type": "p",
+      "table": "bank_matches",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "bank_matches_request_hash_not_null",
+      "type": "n",
+      "table": "bank_matches",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "name": "ck_bank_matches_class",
+      "type": "c",
+      "table": "bank_matches",
+      "definition": "CHECK ((((kind)::text = 'NO_RECORD'::text) = (classification IS NOT NULL)))"
+    },
+    {
+      "name": "ck_bank_matches_note",
+      "type": "c",
+      "table": "bank_matches",
+      "definition": "CHECK ((((kind)::text <> 'NO_RECORD'::text) OR (btrim((COALESCE(note, ''::character varying))::text) <> ''::text)))"
+    },
+    {
+      "name": "ck_bank_matches_reversal",
+      "type": "c",
+      "table": "bank_matches",
+      "definition": "CHECK ((((reversed_at IS NULL) = (reversed_by IS NULL)) AND ((reversed_at IS NULL) = (btrim((COALESCE(reversal_reason, ''::character varying))::text) = ''::text))))"
+    },
+    {
+      "name": "trg_pos01_check_match",
+      "type": "t",
+      "table": "bank_matches",
+      "definition": "TRIGGER DEFERRABLE INITIALLY DEFERRED"
+    },
+    {
+      "name": "trg_pos01_fee_on_unmatch",
+      "type": "t",
+      "table": "bank_matches",
+      "definition": "TRIGGER DEFERRABLE INITIALLY DEFERRED"
+    },
+    {
+      "name": "uq_bank_matches_request",
+      "type": "u",
+      "table": "bank_matches",
+      "definition": "UNIQUE (client_request_id)"
+    },
+    {
+      "name": "bank_transactions_account_last4_not_null",
+      "type": "n",
+      "table": "bank_transactions",
+      "definition": "NOT NULL account_last4"
+    },
+    {
+      "name": "bank_transactions_account_ref_not_null",
+      "type": "n",
+      "table": "bank_transactions",
+      "definition": "NOT NULL account_ref"
+    },
+    {
       "name": "bank_transactions_amount_not_null",
       "type": "n",
       "table": "bank_transactions",
@@ -10434,6 +11779,18 @@
       "definition": "NOT NULL import_batch"
     },
     {
+      "name": "bank_transactions_import_id_fkey",
+      "type": "f",
+      "table": "bank_transactions",
+      "definition": "FOREIGN KEY (import_id) REFERENCES bank_imports(id)"
+    },
+    {
+      "name": "bank_transactions_line_type_check",
+      "type": "c",
+      "table": "bank_transactions",
+      "definition": "CHECK (((line_type)::text = ANY ((ARRAY['SALE'::character varying, 'REFUND'::character varying, 'CHARGEBACK'::character varying, 'FEE'::character varying, 'ADJUSTMENT'::character varying])::text[])))"
+    },
+    {
       "name": "bank_transactions_pkey",
       "type": "p",
       "table": "bank_transactions",
@@ -10461,7 +11818,7 @@
       "name": "bank_transactions_status_check",
       "type": "c",
       "table": "bank_transactions",
-      "definition": "CHECK (((status)::text = ANY ((ARRAY['UNMATCHED'::character varying, 'MATCHED'::character varying, 'EXCLUDED'::character varying])::text[])))"
+      "definition": "CHECK (((status)::text = ANY ((ARRAY['UNMATCHED'::character varying, 'PARTIAL'::character varying, 'MATCHED'::character varying, 'EXCLUDED'::character varying])::text[])))"
     },
     {
       "name": "bank_transactions_status_not_null",
@@ -10476,6 +11833,12 @@
       "definition": "NOT NULL txn_date"
     },
     {
+      "name": "ck_bank_transactions_deduction",
+      "type": "c",
+      "table": "bank_transactions",
+      "definition": "CHECK ((((status)::text <> 'EXCLUDED'::text) OR (import_id IS NULL) OR (amount >= (0)::numeric) OR (length(btrim((COALESCE(exclude_reason, ''::character varying))::text)) >= 20)))"
+    },
+    {
       "name": "ck_bank_transactions_excluded",
       "type": "c",
       "table": "bank_transactions",
@@ -10486,6 +11849,12 @@
       "type": "c",
       "table": "bank_transactions",
       "definition": "CHECK (((('NaN'::numeric <> amount) AND ('NaN'::numeric <> fee_amount)) AND ('NaN'::numeric <> difference_amount)))"
+    },
+    {
+      "name": "ck_bank_transactions_type",
+      "type": "c",
+      "table": "bank_transactions",
+      "definition": "CHECK (((line_type IS NULL) OR ((source)::text = 'CHASE'::text)))"
     },
     {
       "name": "uq_bank_transactions_row",
@@ -11784,6 +13153,12 @@
       "definition": "CHECK (((chase_channel IS NULL) OR ((method)::text = 'CHASE'::text)))"
     },
     {
+      "name": "ck_payments_fee",
+      "type": "c",
+      "table": "payments",
+      "definition": "CHECK (((fee_amount >= (0)::numeric) OR ((kind)::text = 'REFUND'::text)))"
+    },
+    {
       "name": "ck_payments_for_return",
       "type": "c",
       "table": "payments",
@@ -11896,12 +13271,6 @@
       "type": "n",
       "table": "payments",
       "definition": "NOT NULL currency"
-    },
-    {
-      "name": "payments_fee_amount_check",
-      "type": "c",
-      "table": "payments",
-      "definition": "CHECK ((fee_amount >= (0)::numeric))"
     },
     {
       "name": "payments_fee_estimated_check",
@@ -14328,6 +15697,26 @@
       "table": "artwork_sizes",
       "column": "id",
       "sequence": "artwork_sizes_id_seq"
+    },
+    {
+      "table": "bank_fee_adjustments",
+      "column": "id",
+      "sequence": "bank_fee_adjustments_id_seq"
+    },
+    {
+      "table": "bank_imports",
+      "column": "id",
+      "sequence": "bank_imports_id_seq"
+    },
+    {
+      "table": "bank_match_items",
+      "column": "id",
+      "sequence": "bank_match_items_id_seq"
+    },
+    {
+      "table": "bank_matches",
+      "column": "id",
+      "sequence": "bank_matches_id_seq"
     },
     {
       "table": "bank_transactions",

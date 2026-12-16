@@ -1511,6 +1511,12 @@ app.post('/api/about/upload-image', authenticateToken, upload.single('image'), a
 
 // Global error handler - must be after all routes
 app.use((err, req, res, next) => {
+  // A request body that could not be read (ARCH-POS-01): the parser's error carries the whole body, which may be a bank
+  // statement or a password. Only the kind of failure is logged, and nothing of the body is sent back.
+  if (typeof err.type === 'string' && err.status >= 400 && err.status < 500) {
+    console.error(`Request body refused (${err.type}) on ${req.method} ${req.path}`);
+    return res.status(err.status).json({ error: err.type === 'entity.too.large' ? 'That is too large to send.' : 'The request could not be read.' });
+  }
   console.error('Global error handler:', err);
   
   // Don't leak error details in production

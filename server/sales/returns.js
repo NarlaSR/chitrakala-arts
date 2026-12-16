@@ -436,7 +436,7 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
   // Refunds, returns and kept deposits for a period, by the day the event happened, with the sales tax inside each
   // refund. It is a listing of facts: no tax is worked out here, and kept deposits are shown with their review state.
   // Cash has no bank record, so only Zelle and Chase refunds are counted as waiting to be matched to a bank transaction
-  // (the matching itself is the bank reconciliation ticket, ARCH-POS-12). Entries voided or reversed are listed apart and
+  // (matching is on the Bank screen, ARCH-POS-12). Entries voided or reversed are listed apart and
   // are never money returned.
   async function report({ from, to }) {
     const tz = timeZone;
@@ -444,7 +444,10 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
     const refunds = await rows(pool,
       `SELECT p.id, p.sale_id, ${day}::text AS refunded_on, p.method, p.chase_channel, p.reference, p.amount, p.refund_tax_amount AS tax,
               (p.amount - p.refund_tax_amount) AS goods, p.refund_reason AS reason, p.for_return, o.kind AS against, p.created_by,
-              p.method <> 'CASH' AS bank_expected, p.bank_transaction_id IS NOT NULL AS bank_matched, p.refund_method_exception AS method_exception,
+              p.method <> 'CASH' AS bank_expected,
+              -- Matched means all of it: a refund with only part of it on a bank line is not.
+              (p.bank_transaction_id IS NOT NULL AND coalesce((SELECT -sum(i.amount) FROM bank_match_items i JOIN bank_matches m ON m.id = i.match_id AND m.reversed_at IS NULL
+                 WHERE i.payment_id = p.id), p.amount) = p.amount) AS bank_matched, p.refund_method_exception AS method_exception,
               p.method <> o.method AS other_method, o.method AS paid_by, s.customer_name,
               (SELECT r.receipt_number FROM receipts r WHERE r.payment_id = p.id AND r.corrects_receipt_id IS NULL) AS receipt_number
          FROM payments p JOIN payments o ON o.id = p.refunds_payment_id JOIN sales s ON s.id = p.sale_id

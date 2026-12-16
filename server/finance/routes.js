@@ -8,6 +8,11 @@ const input = require('./input');
 const { createCostRepository } = require('./costs');
 const { createExpenseRepository } = require('./expenses');
 const { createReportRepository } = require('./report');
+const { createImportRepository } = require('./bankImports');
+const { createMatchRepository } = require('./bankMatches');
+const { createBankViews } = require('./bankViews');
+
+const { maskEvery } = require('./redact');
 
 const { InvError } = V;
 
@@ -16,6 +21,9 @@ function registerFinanceRoutes(app, { authenticateToken, pool, db }) {
   const costs = createCostRepository(sales.core, pool);
   const expenses = createExpenseRepository(sales.core, pool);
   const reports = createReportRepository(pool);
+  const statements = createImportRepository(sales.core);
+  const matches = createMatchRepository(sales.core);
+  const bank = createBankViews(pool);
   const available = createSalesProbe(pool);
 
   const handle = (work) => async (req, res) => {
@@ -32,7 +40,11 @@ function registerFinanceRoutes(app, { authenticateToken, pool, db }) {
       }
       if (error.code === '40001' || error.code === '40P01') return res.status(409).json({ error: 'Another change happened at the same moment. Try again.', code: 'RETRY' });
       if (error.code === '22003') return res.status(400).json({ error: 'A number is too large.', code: 'INVALID_INPUT' });
-      console.error(`Finance error on ${req.method} ${req.path}:`, error.message);
+      if (error.code === '23505' && /^uq_bank_transactions_row$/.test(String(error.constraint))) {
+        return res.status(409).json({ error: 'A line of this file was recorded at the same moment. Preview the file again.', code: 'PREVIEW_CHANGED' });
+      }
+      // A database message can quote the value it refused; no long number reaches the log.
+      console.error(`Finance error on ${req.method} ${req.path}:`, maskEvery(error.message));
       return res.status(500).json({ error: 'The request failed. Nothing was changed.', code: 'SERVER_ERROR' });
     }
   };
@@ -75,6 +87,25 @@ function registerFinanceRoutes(app, { authenticateToken, pool, db }) {
   post('/write-offs', async (req, res, { actor, body }) => made(res, await costs.writeOff(input.writeOff(body, await today()), actor)));
   post('/write-offs/:id/reverse', async (req, res, { actor, body }) =>
     made(res, await costs.reverseWriteOff(V.id(req.params.id, 'write-off id'), input.writeOffReversal(body), actor)));
+
+  // POS-11: bank and card statements, and matching them. Owner only, like every route here.
+  const reasonText = (body) => input.reasonOf(body);
+  const lineId = (req) => V.id(req.params.id, 'statement line');
+  get('/bank/imports', async (req, res) => res.json(await statements.list()));
+  post('/bank/imports/columns', async (req, res, { body }) => res.json(await statements.columns(body)));
+  post('/bank/imports/preview', async (req, res, { body }) => res.json(await statements.preview(body)));
+  post('/bank/imports', async (req, res, { actor, body }) => made(res, await statements.apply(body, actor)));
+  post('/bank/imports/:id/exclude', async (req, res, { actor, body }) =>
+    res.json(await statements.excludeImport(V.id(req.params.id, 'import'), reasonText(body), actor, body.confirm_deduction === true)));
+  post('/bank/lines/:id/exclude', async (req, res, { actor, body }) => res.json(await statements.exclude(lineId(req), reasonText(body), actor, body.confirm_deduction === true)));
+  post('/bank/lines/:id/restore', async (req, res, { actor }) => res.json(await statements.restore(lineId(req), req.body, actor)));
+  get('/bank/workspace', async (req, res) => res.json(await bank.workspace(req.query)));
+  get('/bank/lines', async (req, res) => res.json(await bank.lines(req.query)));
+  get('/bank/summary', async (req, res) => res.json(await bank.summary(req.query)));
+  get('/bank/matches', async (req, res) => res.json(await matches.list(req.query)));
+  post('/bank/matches/preview', async (req, res, { body }) => res.json(await matches.preview(body)));
+  post('/bank/matches', async (req, res, { actor, body }) => made(res, await matches.create(body, actor)));
+  post('/bank/matches/:id/reverse', async (req, res, { actor, body }) => res.json(await matches.reverse(V.id(req.params.id, 'match'), body, actor)));
 }
 
 module.exports = { registerFinanceRoutes };

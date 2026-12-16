@@ -14,7 +14,7 @@ DECLARE
   t     text;
   found boolean;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals', 'pos_activation', 'sale_returns', 'sale_return_lines', 'deposit_forfeitures', 'sale_return_reversals', 'deposit_forfeiture_reversals', 'deposit_reversal_tax_reviews', 'cost_batches', 'unit_costs', 'inventory_write_offs'] LOOP
+  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals', 'pos_activation', 'sale_returns', 'sale_return_lines', 'deposit_forfeitures', 'sale_return_reversals', 'deposit_forfeiture_reversals', 'deposit_reversal_tax_reviews', 'cost_batches', 'unit_costs', 'inventory_write_offs', 'bank_imports', 'bank_matches', 'bank_match_items', 'bank_fee_adjustments'] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       EXECUTE format('LOCK TABLE %I IN ACCESS EXCLUSIVE MODE', t); -- nothing can be added between this check and the drop
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I)', t) INTO found;
@@ -39,6 +39,9 @@ DROP TABLE IF EXISTS sale_return_reversals;
 DROP TABLE IF EXISTS deposit_forfeitures;
 DROP TABLE IF EXISTS sale_return_lines;
 DROP TABLE IF EXISTS sale_returns;
+DROP TABLE IF EXISTS bank_fee_adjustments;
+DROP TABLE IF EXISTS bank_match_items;
+DROP TABLE IF EXISTS bank_matches;
 DROP TABLE IF EXISTS sales_audit;
 DROP TABLE IF EXISTS finance_entries;
 DROP TABLE IF EXISTS inventory_write_offs;
@@ -51,6 +54,7 @@ DROP TABLE IF EXISTS payment_approvals;
 DROP TABLE IF EXISTS payment_fee_rates;
 DROP TABLE IF EXISTS payments;
 DROP TABLE IF EXISTS bank_transactions;
+DROP TABLE IF EXISTS bank_imports;
 DROP TABLE IF EXISTS sale_lines;
 DROP FUNCTION IF EXISTS pos01_check_tax_basis(sales); -- takes a sales row, so it goes before the table
 DROP TABLE IF EXISTS sales;
@@ -62,6 +66,18 @@ DROP FUNCTION IF EXISTS pos01_guard_written_off();
 DROP FUNCTION IF EXISTS pos01_guard_order_request();
 DROP FUNCTION IF EXISTS pos01_request_is_us(INTEGER);
 DROP FUNCTION IF EXISTS pos01_guard_bank_transaction();
+DROP FUNCTION IF EXISTS pos01_guard_match_item();
+DROP FUNCTION IF EXISTS pos01_guard_match();
+DROP FUNCTION IF EXISTS pos01_guard_fee_adjustment();
+DROP FUNCTION IF EXISTS pos01_check_match();
+DROP FUNCTION IF EXISTS pos01_check_fee_reversal();
+DROP FUNCTION IF EXISTS pos01_dispute(text);
+DROP FUNCTION IF EXISTS pos01_explains(text, text, text, numeric, text, text, text);
+DROP FUNCTION IF EXISTS pos01_guard_bank_import();
+DROP FUNCTION IF EXISTS pos01_guard_imported_line();
+DROP FUNCTION IF EXISTS pos01_guard_statement_fee();
+DROP FUNCTION IF EXISTS pos01_after_unmatch();
+DROP FUNCTION IF EXISTS pos01_sync_match(INTEGER);
 DROP FUNCTION IF EXISTS pos01_guard_finance_entry();
 DROP FUNCTION IF EXISTS pos01_guard_receipt_counter();
 DROP FUNCTION IF EXISTS pos01_guard_receipt();

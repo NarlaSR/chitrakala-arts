@@ -18,6 +18,7 @@ const { signed, out, sum } = require('./amounts');
 const { staleCosts } = require('./stale');
 const { doubleCounts } = require('./expenses');
 const returnedWork = require('./returnedWork');
+const { statementOpenItems } = require('./bankViews');
 
 const rowsOf = async (q, sql, params) => (await q.query(sql, params)).rows;
 const EARNED = "s.status IN ('COMPLETED', 'REFUNDED')";
@@ -333,6 +334,21 @@ async function build(q, f) {
       pending_amount: deposits.pending_total, pending_count: deposits.pending,
       note: 'Not part of sales or operating profit. Reviewed ones are added in overall profit, less the tax noted on them.' };
     report.not_counted_spending = expenses.not_counted;
+    // What the bank and card statements show that these figures may be missing (POS-11). Nothing is taken from them.
+    const statements = await statementOpenItems(q, f.from, f.to);
+    report.statements = statements;
+    const chargebacks = statements.review.filter((x) => x.review === 'CHARGEBACK').length;
+    const deductions = statements.review.filter((x) => x.review === 'UNEXPLAINED_DEDUCTION').length;
+    const feeRows = statements.review.filter((x) => x.review === 'FEE_NOT_RECORDED').length;
+    if (chargebacks) reasons.push(`${chargebacks} chargeback(s) on the card statement await your review.`);
+    if (deductions) reasons.push(`${deductions} unexplained card deduction(s) await your review.`);
+    if (feeRows) reasons.push(`${feeRows} card fee row(s) are not recorded as a cost, so they are not counted.`);
+    // Any other line not yet explained may be a sale or a cost that is missing here. No amount is too small to count: none
+    // has been approved.
+    const { unexplained } = statements;
+    if (unexplained.lines) {
+      reasons.push(`${unexplained.lines} statement line(s) are not matched or explained ($${unexplained.money_in} in, $${unexplained.money_out} out), so sales or costs may be missing.`);
+    }
     report.cash = { received: out(fees.received), returned: out(fees.returned), note: 'Money in and out as recorded, by date, including entries not yet verified. This is not revenue.' };
   }
   const changed = new Map();
