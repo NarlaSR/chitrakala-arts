@@ -287,4 +287,9 @@ describe('POS-11: reading a statement file', () => {
       assert.equal(taken, fee);
     }
   });
+  it('dates in any usual order are not taken for account numbers, and long numbers beside them still are', () => {
+    const { holdsUnverified } = require('../finance/redact');
+    for (const text of ['12-01-2026', '1-5-2026', '31.12.2026', '12 01 2026', '2026-12-01', '20261201', 'Invoice dated 12-01-2026 and 12-05-2026']) assert.equal(holdsUnverified(text), false, text);
+    for (const text of ['8877665', '12-01-2026 88776655', '88-77-6655', '12-01-202688', '887766554433']) assert.equal(holdsUnverified(text), true, text);
+  });
 });

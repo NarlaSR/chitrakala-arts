@@ -782,6 +782,7 @@ describe('POS-11: bank and card reconciliation', () => {
     const PAN = '4111 1111 1111 1111';
     const head = ['Posted', 'Details', 'Amount', 'Ref', 'Account', 'Balance', 'Cardholder'];
     const map = { ...BANK_MAP, account: 'Account' };
+    await zelle('31.00', 33, '55512345678'); // a long reference is accepted only because this payment records it
     const content = csv(head, [
       [us(day(33)), `Synthetic transfer to account ${OTHER} transaction#: 55512345678`, '-31.00', '55512345678', FULL, '98765.43', 'Invented Holder'],
       [us(day(33)), `Synthetic purchase ${PAN} from ${FULL}`, '-32.00', '', FULL, '98733.43', 'Invented Holder'],
@@ -829,10 +830,13 @@ describe('POS-11: bank and card reconciliation', () => {
     const file = bankFile(rows);
     await load(bankBody(file));
     const before = await count('bank_transactions');
-    const renamed = await preview(bankBody(file, { account: 'Synthetic renamed', account_last4: '0001' }));
-    assert.deepEqual([renamed.account.name, renamed.account.typed, renamed.account.is_new], ['Synthetic checking 0001', 'Synthetic renamed', false]);
-    assert.deepEqual(renamed.rows.map((r) => r.state), ['ALREADY', 'ALREADY']);
-    is(await api('POST', `${BANK}/imports`, { ...bankBody(file, { account: 'Synthetic renamed', account_last4: '0001' }), expected_hash: renamed.hash, client_request_id: requestId() }), 409, 'NOTHING_NEW');
+    // Another name on the same digits may be a second account, so it is refused rather than combined, identical rows or not.
+    for (const other of [file, bankFile([[34, 'Synthetic second account payment', '-77.00', 'SA-1']])]) {
+      const second = bankBody(other, { account: 'Synthetic renamed', account_last4: '0001' });
+      is(await api('POST', `${BANK}/imports/preview`, second), 409, 'ACCOUNT_AMBIGUOUS');
+      is(await api('POST', `${BANK}/imports`, { ...second, expected_hash: 'x', client_request_id: requestId() }), 409, 'ACCOUNT_AMBIGUOUS');
+    }
+    assert.deepEqual((await preview(bankBody(file))).rows.map((r) => r.state), ['ALREADY', 'ALREADY']);
     // The same name for other digits is refused; digits are required.
     is(await api('POST', `${BANK}/imports/preview`, bankBody(file, { account_last4: '7777' })), 409, 'ACCOUNT_NAME_TAKEN');
     is(await api('POST', `${BANK}/imports/preview`, bankBody(file, { account_last4: '' })), 400, 'INVALID_INPUT');
@@ -1156,6 +1160,78 @@ describe('POS-11: bank and card reconciliation', () => {
     assert.equal(older.matches.length, 0);
     assert.equal(all.more, false);
     await conserved();
+  });
+
+  it('final: a long number that no recorded payment explains stops the import, and is not echoed or stored', async () => {
+    const before = [await count('bank_imports'), await count('bank_transactions')];
+    const refused = async (rows, extra) => {
+      const res = await api('POST', `${BANK}/imports/preview`, bankBody(bankFile(rows), extra));
+      is(res, 400, 'UNVERIFIED_NUMBERS');
+      assert.ok(!/\d{7}/.test(res.text), res.text);
+    };
+    await refused([[36, 'Synthetic debit 8877665544', '-1.00', 'u1']]);
+    await refused([[36, 'Synthetic debit', '-1.00', '887766554433']]);
+    await refused([[36, 'Synthetic debit REF8877665544', '-1.00', 'u2']]);
+    await refused([[36, 'Synthetic debit 88 776 655', '-1.00', 'u3']]);
+    await zelle('12.00', 36, 'ZQ90817263');
+    await refused([[36, 'Synthetic debit ZQ908172634455', '-1.00', 'u4']]);
+    assert.deepEqual([await count('bank_imports'), await count('bank_transactions')], before);
+    const fine = await preview(bankBody(bankFile([[36, 'Zelle ZQ90817263 on 2026-01-05 check 104233 ref ****5544', '12.00', 'ZQ90817263']])));
+    assert.deepEqual(fine.rows.map((r) => r.state), ['NEW']);
+    const note = await load(bankBody(bankFile([[36, 'Synthetic noted charge', '-3.00', 'u5']])));
+    assert.ok(note);
+    await ok('POST', `${BANK}/lines/${(await lineBy('Synthetic noted charge')).id}/exclude`, { reason: 'Synthetic: really account 88776655 elsewhere', confirm_deduction: true });
+    assert.doesNotMatch((await lineBy('Synthetic noted charge')).exclude_reason, /88776655/);
+  });
+
+  it('final: a row nobody could read keeps its period provisional until the file is withdrawn', async () => {
+    const at = async () => ok('GET', `${FINANCE}/report?from=${day(300)}&to=${day(300)}`);
+    const body = bankBody(bankFile([[300, 'Synthetic interest', '0.01', 'v1'], [300, 'Synthetic unreadable debit', '-9.000,00', 'v2']]));
+    const made = await load(body, { leave_out_errors: true, leave_out_reason: 'Synthetic: the bank wrote it wrongly' });
+    const line = await lineBy('Synthetic interest');
+    await ok('POST', `${BANK}/lines/${line.id}/exclude`, { reason: 'Synthetic: not needed' });
+    const open = await at();
+    const mine = (s) => s.left_out.filter((x) => x.import_id === made.import.id);
+    assert.deepEqual([open.status, mine(open.statements).map((x) => x.unread)], ['PROVISIONAL', [true]]);
+    assert.ok(open.reasons.some((r) => /could not be read/.test(r)), JSON.stringify(open.reasons));
+    await ok('POST', `${BANK}/imports/${made.import.id}/exclude`, { reason: 'Synthetic: a corrected file will follow', confirm_deduction: true });
+    assert.deepEqual(mine((await at()).statements), []);
+  });
+
+  it('final: unreadable rows are recorded though nothing else is new, and their columns hold no long number', async () => {
+    const good = [320, 'Synthetic repeated charge', '-8.00', 'x1'];
+    await load(bankBody(bankFile([good])));
+    const extra = { leave_out_errors: true, leave_out_reason: 'Synthetic: the bank wrote it wrongly' };
+    const body = bankBody(bankFile([good, [325, 'Synthetic unreadable repeat', '-6.000,00', 'x2']]));
+    assert.equal((await preview(body)).summary.unread_new, 1);
+    const made = await load(body, extra);
+    assert.equal(made.import.lines, 0);
+    const at = async () => ok('GET', `${FINANCE}/report?from=${day(325)}&to=${day(325)}`);
+    const mine = (r) => r.statements.left_out.filter((x) => x.import_id === made.import.id).length;
+    assert.deepEqual([(await at()).status, mine(await at())], ['PROVISIONAL', 1]);
+    await load(body, extra, 409); // listed already, so nothing is new
+    is(await api('POST', `${BANK}/imports/${made.import.id}/exclude`, { reason: 'Synthetic' }), 409, 'JUSTIFY_DEDUCTION');
+    await ok('POST', `${BANK}/imports/${made.import.id}/exclude`, { reason: 'Synthetic: a corrected file will follow', confirm_deduction: true });
+    assert.equal(mine(await at()), 0);
+    // A long number in the date or amount column of a row that is kept only as words.
+    const header = 'Posted,Details,Amount,Ref';
+    for (const row of ['REF 887766554433,Synthetic bad date,-1.00,y1', '13/45/2026,Synthetic bad amount,88776655,', 'x,Synthetic bad both,88776655 7,y3']) {
+      const res = await api('POST', `${BANK}/imports/preview`, bankBody(`${header}\r\n${row}`));
+      assert.ok(res.status === 200 || res.status === 400, res.text);
+      assert.ok(!/88776655/.test(res.text), res.text);
+    }
+  });
+
+  it('final: a held row that is not recorded needs a reason and is listed', async () => {
+    await load(bankBody(bankFile([[310, 'Synthetic market fee', '-25.00', 'w1']])));
+    const body = bankBody(bankFile([[310, 'Synthetic market fee worded anew', '-25.00', 'w1'], [310, 'Synthetic other charge', '-4.00', 'w2']]));
+    const seen = await preview(body);
+    assert.deepEqual(seen.rows.map((r) => r.state), ['POSSIBLE_DUPLICATE', 'NEW']);
+    const request = (extra) => ({ ...body, expected_hash: seen.hash, client_request_id: requestId(), ...extra });
+    is(await api('POST', `${BANK}/imports`, request({})), 409, 'LEAVE_OUT_REASON');
+    const kept = await ok('POST', `${BANK}/imports`, request({ leave_out_reason: 'Synthetic: the same fee, worded anew' }), 201);
+    const listed = (await ok('GET', `${FINANCE}/report?from=${day(310)}&to=${day(310)}`)).statements;
+    assert.deepEqual(listed.left_out.filter((x) => x.import_id === kept.import.id).map((x) => [x.amount, x.unread]), [['-25.00', false]]);
   });
 
   it('the application keeps no statement data for staff and the server logs no file contents', () => {

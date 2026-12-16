@@ -85,7 +85,20 @@ const maskEvery = (text) => beside(spaced(text), (part) => part.replace(/\d(?:[ 
 const maskAccount = (text) => spaced(text).replace(/\d(?:[ ._-]{0,3}\d){4,}/g, (found) => tail(digitsOf(found)));
 
 // Words the owner types (reasons and notes): labelled accounts and any long run of digits.
-const maskNote = (text) => (text ? beside(maskText(text), (part) => part.replace(/\d(?:[ ._-]{0,3}\d){8,}/g, (found) => tail(digitsOf(found)))) : text);
+const maskNote = (text) => (text ? beside(maskText(text), (part) => part.replace(/\d(?:[ ._-]{0,3}\d){6,}/g, (found) => (DATE_LIKE.test(found) ? found : tail(digitsOf(found))))) : text);
+
+// Until the real export formats are checked, a long number left after masking cannot be told from an account number, so
+// the file is refused. The one exception is a payment reference already recorded here (verified), standing on its own.
+// Year first, month first or day first, with one kind of separator. Dates are set apart before numbers are looked for.
+const WHOLE_DATE = /(?<!\d)(?:(?:19|20)\d\d([-. ]?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])([-. ])(?:0?[1-9]|[12]\d|3[01])\2(?:19|20)\d\d)(?!\d)/g;
+function holdsUnverified(text, verified = []) {
+  let out = spaced(text).toUpperCase();
+  for (const reference of verified) {
+    const literal = reference.toUpperCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(?<![0-9A-Z])${literal}(?![0-9A-Z])`, 'g'), '|');
+  }
+  return out.split(FIGURE).some((part, i) => !(i % 2) && /\d(?:[ ._-]{0,3}\d){6,}/.test(part.replace(WHOLE_DATE, '|')));
+}
 
 // A file name: a date in it is set apart first, so that it is not read as part of a number beside it.
 const DATE_IN_NAME = /((?<!\d)(?:19|20)\d\d[-_ .]?(?:0[1-9]|1[0-2])[-_ .]?(?:0[1-9]|[12]\d|3[01])(?!\d))/;
@@ -94,4 +107,4 @@ const maskFileName = (text, own) => certain(text, own).split(DATE_IN_NAME)
 
 const holdsFullNumber = (text) => /\d(?:[ ._-]{0,3}\d){4,}/.test(spaced(text));
 
-module.exports = { maskText, maskEvery, maskAccount, maskFileName, maskNote, holdsFullNumber, isCardNumber };
+module.exports = { maskText, maskEvery, maskAccount, maskFileName, maskNote, holdsFullNumber, holdsUnverified, isCardNumber };

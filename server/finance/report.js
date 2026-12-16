@@ -349,6 +349,9 @@ async function build(q, f) {
     if (unexplained.lines) {
       reasons.push(`${unexplained.lines} statement line(s) are not matched or explained ($${unexplained.money_in} in, $${unexplained.money_out} out), so sales or costs may be missing.`);
     }
+    if (statements.left_out_unexplained) {
+      reasons.push(`${statements.left_out_unexplained} row(s) left out of a statement file could not be read, so sales or costs may be missing. Set that file aside and import a corrected one.`);
+    }
     report.cash = { received: out(fees.received), returned: out(fees.returned), note: 'Money in and out as recorded, by date, including entries not yet verified. This is not revenue.' };
   }
   const changed = new Map();

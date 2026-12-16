@@ -157,7 +157,7 @@ export default function FinanceBankImport() {
     try {
       const done = await financeAPI.bankImport({ ...sent, client_request_id: requestIdFor(ids, sent) });
       ids.current = null;
-      setNotice({ kind: 'success', text: done.created === false ? 'This file was already approved; nothing was added twice.' : `Recorded ${done.import.lines} statement line(s). Match them on the To match tab.` });
+      setNotice({ kind: 'success', text: done.created === false ? 'This file was already approved; nothing was added twice.' : done.import.lines ? `Recorded ${done.import.lines} statement line(s). Match them on the To match tab.` : 'Recorded the rows that cannot be read. Profit for their period stays provisional.' });
       restart(blank);
       if (picker.current) picker.current.value = '';
       await load();
@@ -182,7 +182,9 @@ export default function FinanceBankImport() {
   });
   const startSetting = (i) => { setSetting({ id: i.id, reason: '', money: Number(i.summary.money_out) > 0 || (i.summary.left_out || []).length > 0 }); setConfirmOut(false); };
   const newUnconfirmed = seen && seen.account.is_new && seen.account.others.length > 0 && !newAccount;
-  const toExplain = seen ? seen.summary.errors + seen.summary.to_explain : 0;
+  const passedOver = seen ? seen.rows.filter((r) => HELD.includes(r.state) && r.state !== 'ALREADY' && !r.follows
+    && !added.some((a) => a.row === r.row && !!a.fee_part === !!r.fee_part)).length : 0;
+  const toExplain = seen ? seen.summary.errors + seen.summary.to_explain + passedOver : 0;
   const leftUnexplained = seen && ((seen.summary.errors > 0 && !leaveOut) || (toExplain > 0 && leftWhy.trim().length < 20));
 
   const header = columns?.header || [];
@@ -296,7 +298,6 @@ export default function FinanceBankImport() {
           <h2>Preview: nothing is recorded yet</h2>
           {seen.same_file_imported && <Notice kind="warning">This exact file was already approved on {seen.same_file_imported.created_at.slice(0, 10)} under “{seen.same_file_imported.account_ref}”.</Notice>}
           <p>Account: <strong>{accountName(seen.account)}</strong>{seen.account.is_new ? ' · new' : ''}</p>
-          {seen.account.typed && <Notice kind="warning">The account ending {seen.account.last4} is recorded as “{seen.account.name}”, so these lines go under that name, not “{seen.account.typed}”.</Notice>}
           {seen.account.is_new && seen.account.others.length > 0 && (
             <label className="pos-check"><input type="checkbox" checked={newAccount} onChange={(e) => setNewAccount(e.target.checked)} /> This is a different account from {seen.account.others.map(accountName).join(', ')}</label>
           )}
@@ -335,9 +336,11 @@ export default function FinanceBankImport() {
           {seen.summary.errors > 0 && (
             <label className="pos-check"><input type="checkbox" checked={leaveOut} onChange={(e) => setLeaveOut(e.target.checked)} /> Leave out the {seen.summary.errors} row(s) that cannot be read</label>
           )}
+          {passedOver > 0 && <p className="pos-muted">{passedOver} held-back row(s) you have not chosen are not recorded.</p>}
+          {seen.summary.errors > 0 && <p className="pos-muted">Rows that cannot be read keep their period’s profit provisional. Correct the file instead where you can.</p>}
           {seen.summary.to_explain > 0 && <p className="pos-muted">{seen.summary.to_explain} row(s) you chose to leave out are not a payout or total. Any money in them is not recorded.</p>}
           {toExplain > 0 && (seen.summary.errors === 0 || leaveOut) && <Field label="Why are they left out? (20 characters or more) Any money in them is not recorded."><input maxLength={500} value={leftWhy} onChange={(e) => setLeftWhy(e.target.value)} /></Field>}
-          <button type="button" className="pos-button primary wide" disabled={busy || !count || leftUnexplained || newUnconfirmed || added.some((a) => a.reason.trim().length < 5)} onClick={approve}>
+          <button type="button" className="pos-button primary wide" disabled={busy || (!count && !seen.summary.unread_new) || leftUnexplained || newUnconfirmed || added.some((a) => a.reason.trim().length < 5)} onClick={approve}>
             Approve: record {count} line(s)
           </button>
         </div>
@@ -351,7 +354,7 @@ export default function FinanceBankImport() {
             <li key={i.id}>
               <strong>{i.file_name || 'Unnamed file'}</strong>
               <small>{sourceName[i.source]} · {i.account_ref} (ending {i.account_last4}) · {i.summary.from} to {i.summary.to} · {i.lines} line(s){i.excluded ? `, ${i.excluded} set aside` : ''} · approved {i.created_at.slice(0, 10)} by {i.created_by}</small>
-              {i.excluded < i.lines && (setting.id === i.id ? (
+              {(i.excluded < i.lines || (!i.lines && !i.withdrawn && (i.summary.left_out || []).length > 0)) && (setting.id === i.id ? (
                 <div>
                   <div className="pos-row">
                     <Field label={setting.money ? 'Why is this money not to be counted? (20 characters or more)' : 'Why is this file set aside?'}>

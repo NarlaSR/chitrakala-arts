@@ -15,6 +15,7 @@ const first = async (q, sql, params) => (await rowsOf(q, sql, params))[0];
 // Every change of reconciliation data takes this lock, so imports, matches and unmatches happen one after another.
 const lockReconciliation = (c) => c.query("SELECT pg_advisory_xact_lock(hashtext('pos01-reconcile'))");
 // Held rows are not recorded unless the owner says each is a separate transaction, with why.
+const WITHDRAWN = "EXISTS (SELECT 1 FROM sales_audit a WHERE a.action = 'STATEMENT_FILE_WITHDRAWN' AND a.entity = 'bank_import' AND a.entity_id = i.id::text)";
 const HELD = ['ALREADY', 'REPEATED', 'POSSIBLE_DUPLICATE', 'CONFLICT', 'OTHER_ACCOUNT'];
 
 // Column names whose values are about a person or an account: never offered back as kinds of row.
@@ -53,10 +54,36 @@ async function accountFor(q, input) {
   const known = await rowsOf(q,
     'SELECT DISTINCT ON (account_last4) account_last4 AS last4, account_ref AS name FROM bank_imports WHERE source = $1 ORDER BY account_last4, id', [input.source]);
   const mine = known.find((a) => a.last4 === input.last4);
-  if (mine) return { name: mine.name, last4: input.last4, typed: mine.name.toUpperCase() === input.account.toUpperCase() ? null : input.account, is_new: false, others: [] };
+  // Another name on the same digits may be a second account, whose rows would be taken for this one's. It is refused.
+  if (mine && mine.name.toUpperCase() !== input.account.toUpperCase()) {
+    refuse(409, 'ACCOUNT_AMBIGUOUS', `The account ending ${mine.last4} is recorded as "${mine.name}". If this file is of that account, choose it from the list. Two accounts with the same last 4 digits are not supported, so a second one cannot be imported.`);
+  }
+  if (mine) return { name: mine.name, last4: input.last4, is_new: false, others: [] };
   const taken = known.find((a) => a.name.toUpperCase() === input.account.toUpperCase());
   if (taken) refuse(409, 'ACCOUNT_NAME_TAKEN', `The account ending ${taken.last4} is already called "${taken.name}". Check the last 4 digits, or give this account another name.`);
-  return { name: input.account, last4: input.last4, typed: null, is_new: true, others: known };
+  return { name: input.account, last4: input.last4, is_new: true, others: known };
+}
+
+// Nothing that may be an account number is shown, stored or logged from a description, reference or other kept column.
+// In a row that is no transaction the date and money columns are only words too, and are kept with the file.
+const WORD_COLUMNS = ['description', 'reference', 'batch', 'posted', 'currency', 'type'];
+const FIGURE_COLUMNS = ['date', 'amount', 'debit', 'credit', 'fee', 'net'];
+async function refuseUnverifiedNumbers(q, input, rows) {
+  const verified = (await rowsOf(q, "SELECT reference FROM payments WHERE status <> 'VOID' AND reference IS NOT NULL AND length(reference) >= 7", [])).map((x) => x.reference);
+  const bad = new Map(); // column -> rows
+  for (const key of [...WORD_COLUMNS, ...FIGURE_COLUMNS]) {
+    const words = WORD_COLUMNS.includes(key);
+    const name = input.mapping[key];
+    if (!name) continue;
+    const column = R.maskEvery(name);
+    if (R.holdsUnverified(R.maskText(name), verified)) bad.set(column, []);
+    for (const r of rows.filter((x) => words || !x.transaction)) {
+      if (R.holdsUnverified(r.raw[R.maskText(name)] || '', verified)) bad.set(column, [...(bad.get(column) || []), r.row]);
+    }
+  }
+  if (!bad.size) return;
+  const where = [...bad].map(([column, at]) => `column "${column}"${at.length ? `, row(s) ${[...new Set(at)].slice(0, 10).join(', ')}` : ' heading'}`).join('; ');
+  refuse(400, 'UNVERIFIED_NUMBERS', `Long numbers that cannot be told from account numbers are in ${where}. In the CSV file, replace each with its last 4 digits or remove it, then import again. A payment reference already recorded here is accepted.`);
 }
 
 function applyInput(body) {
@@ -86,6 +113,7 @@ async function assess(q, input, today) {
     const { feeTransaction, ...read_ } = S.readRow(r, input.mapping, input.source, today, input.own);
     return feeTransaction ? [read_, { row: read_.row, raw: read_.raw, transaction: feeTransaction, feePart: true }] : [read_];
   });
+  await refuseUnverifiedNumbers(q, input, rows);
   const read = rows.filter((r) => r.transaction);
   const dates = read.map((r) => r.transaction.date).sort();
   const references = [...new Set(read.map((r) => S.normalReference(r.transaction.reference)).filter(Boolean))];
@@ -215,9 +243,15 @@ async function assess(q, input, today) {
   for (const r of out) if (r.state === 'NEW' && identical.get(r.key) > 1) r.why = `${identical.get(r.key)} identical rows: each is recorded as its own transaction.`;
 
   const count = (state) => out.filter((r) => r.state === state).length;
+  // Rows nobody can read that no file of this account lists yet: they are recorded even when nothing else is new.
+  const listed = new Set((await rowsOf(q,
+    `SELECT x->>'text' AS text FROM bank_imports i, jsonb_array_elements(coalesce(i.summary->'left_out', '[]'::jsonb)) x
+      WHERE i.source = $1 AND i.account_last4 = $2 AND NOT (${WITHDRAWN} AND NOT EXISTS (SELECT 1 FROM bank_transactions t WHERE t.import_id = i.id AND t.status <> 'EXCLUDED'))`,
+    [input.source, account.last4])).map((x) => x.text));
+  const unreadNew = out.filter((r) => r.state === 'ERROR' && !listed.has(leftText(r))).length;
   const summary = {
     rows: out.length, new: count('NEW'), already: count('ALREADY'), held: out.filter((r) => HELD.includes(r.state) && r.state !== 'ALREADY').length,
-    errors: count('ERROR'), ignored: count('IGNORED'), to_explain: out.filter((r) => r.explain).length, from: dates[0] || null, to: dates[dates.length - 1] || null,
+    errors: count('ERROR'), unread_new: unreadNew, ignored: count('IGNORED'), to_explain: out.filter((r) => r.explain).length, from: dates[0] || null, to: dates[dates.length - 1] || null,
     money_in: fromMinor(out.filter((r) => r.state === 'NEW' && r.transaction.amount > 0).reduce((a, r) => a + r.transaction.amount, 0)),
     money_out: fromMinor(-out.filter((r) => r.state === 'NEW' && r.transaction.amount < 0).reduce((a, r) => a + r.transaction.amount, 0)),
     fees: fromMinor(out.filter((r) => r.state === 'NEW').reduce((a, r) => a + (r.transaction.fee || 0), 0)),
@@ -240,14 +274,16 @@ const maskMapping = (m) => Object.fromEntries(Object.entries(m).map(([k, v]) => 
   ? Object.fromEntries(Object.entries(v).map(([name, kind]) => [R.maskText(name), kind])) : typeof v === 'string' ? R.maskText(v) : v]));
 
 // A row that is left out, as it is kept with the file and listed in the reports of its period.
+const leftText = (r) => Object.values(r.raw).filter(Boolean).join(' · ').slice(0, 200);
 const leftOut = (r, mapping, today) => {
   const date = S.readDate(r.raw[R.maskText(mapping.date)] || '', mapping.date_format);
   return {
+  unread: r.state === 'ERROR',
   // A date that cannot be read, or cannot be right, is none: the row is then listed in every period up to the import.
   date: date && date >= '2000-01-01' && date <= today ? date : null,
   row: r.row, kind: r.kind ? R.maskEvery(r.kind) : null, why: r.why,
   amount: String(r.raw[R.maskText(mapping.amount || mapping.debit || '')] || r.raw[R.maskText(mapping.credit || '')] || '').slice(0, 30),
-  text: Object.values(r.raw).filter(Boolean).join(' · ').slice(0, 200),
+  text: leftText(r),
   };
 };
 
@@ -313,12 +349,6 @@ function createImportRepository(core) {
       if (found.summary.errors && !input.leave_out_errors) refuse(409, 'ROWS_UNREADABLE', `${found.summary.errors} row(s) cannot be read. Correct the file or the columns, or confirm that they are left out.`);
       // A row that is left out may be real money, so leaving it out is explained, audited and listed in the reports. Only a
       // payout or total row, which repeats money already on its own rows, needs no explanation.
-      const omitted = found.rows.filter((r) => r.state === 'ERROR' || r.explain);
-      if (omitted.length && (!input.leave_out_reason || input.leave_out_reason.length < 20)) {
-        refuse(409, 'LEAVE_OUT_REASON', `${omitted.length} row(s) that may be money are left out. Say why in at least 20 characters.`);
-      }
-      const today = await businessDate(c);
-      const left = omitted.map((r) => leftOut(r, input.mapping, today));
       const { account } = found;
       if (account.is_new && account.others.length && !input.new_account) {
         refuse(409, 'NEW_ACCOUNT_UNCONFIRMED', `This would be a new account. You already have ${account.others.map((a) => `"${a.name}" (ending ${a.last4})`).join(', ')}. Confirm that this is a different one.`);
@@ -333,8 +363,19 @@ function createImportRepository(core) {
           refuse(409, 'SET_ASIDE_FIRST', `Row ${row} is the same transaction as a recorded line with a different fee. Set that line aside first, or the money would be counted twice.`);
         }
       }
+      // A row held back and not chosen is left out too: it may be money that no record holds.
+      const chosenRow = (r) => input.include.has(rowKey(r.row, r.feePart));
+      const omitted = found.rows.filter((r) => r.state === 'ERROR' || r.explain
+        || (HELD.includes(r.state) && r.state !== 'ALREADY' && !r.follows && !chosenRow(r)));
+      // With nothing new to record there is nothing to leave a row out of: that is said below.
+      const anyNew = found.rows.some((r) => r.state === 'NEW' || chosenRow(r)) || found.summary.unread_new > 0;
+      if (anyNew && omitted.length && (!input.leave_out_reason || input.leave_out_reason.length < 20)) {
+        refuse(409, 'LEAVE_OUT_REASON', `${omitted.length} row(s) that may be money are left out. Say why in at least 20 characters.`);
+      }
+      const today = await businessDate(c);
+      const left = omitted.map((r) => leftOut(r, input.mapping, today));
       const accepted = found.rows.filter((r) => r.state === 'NEW' || input.include.has(keyOf(r)) || (r.follows && input.include.has(rowKey(r.row, false))));
-      if (!accepted.length) refuse(409, 'NOTHING_NEW', 'There is nothing new in this file to record.');
+      if (!accepted.length && !found.summary.unread_new) refuse(409, 'NOTHING_NEW', 'There is nothing new in this file to record.');
 
       const { id } = await first(c,
         `INSERT INTO bank_imports (source, account_ref, account_last4, file_name, file_sha256, mapping, summary, client_request_id, request_hash, created_by)
@@ -375,6 +416,7 @@ function createImportRepository(core) {
   const list = async () => ({
     imports: await rowsOf(pool,
       `SELECT i.id, i.source, i.account_ref, i.account_last4, i.file_name, i.summary, i.created_at, i.created_by,
+              ${WITHDRAWN} AS withdrawn,
               count(t.id)::int AS lines, count(t.id) FILTER (WHERE t.status = 'EXCLUDED')::int AS excluded
          FROM bank_imports i LEFT JOIN bank_transactions t ON t.import_id = i.id GROUP BY i.id ORDER BY i.id DESC LIMIT 200`, []),
     accounts: await rowsOf(pool,
@@ -388,7 +430,10 @@ function createImportRepository(core) {
     return transaction(async (c) => {
       await lockReconciliation(c);
       const lines = await rowsOf(c, `SELECT id, status, amount, txn_date::text AS date, line_type, description FROM bank_transactions WHERE ${where} ORDER BY id FOR NO KEY UPDATE`, params);
-      if (!lines.length) refuse(404, 'NOT_FOUND', 'No such statement line.');
+      // A file that only listed rows nobody could read has no line, and can still be withdrawn.
+      const rowsOnly = !lines.length && reason && entity === 'bank_import'
+        && !!(await first(c, "SELECT 1 AS found FROM bank_imports WHERE id = $1 AND jsonb_array_length(coalesce(summary->'left_out', '[]'::jsonb)) > 0", [id]));
+      if (!lines.length && !rowsOnly) refuse(404, 'NOT_FOUND', 'No such statement line.');
       const matched = await rowsOf(c,
         `SELECT DISTINCT i.bank_transaction_id AS id FROM bank_match_items i JOIN bank_matches m ON m.id = i.match_id
           WHERE m.reversed_at IS NULL AND i.bank_transaction_id = ANY($1)`, [lines.map((l) => l.id)]);

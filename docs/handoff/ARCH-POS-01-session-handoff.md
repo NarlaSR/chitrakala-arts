@@ -100,3 +100,5 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 ## 8. Last verified results
 
 ARCH-POS-12, final, 2026-12-16: database suites 684/684 on each profile (bank suite 37/37); without the POS migration 440/440 on each; database-free 153/153; frontend 169/169; browser 226/226; INV-11 rehearsal 57/57; CI self-test 136/136; production build, repository checks, migration check and rollback rehearsal pass.
+
+**ARCH-POS-12 final verification (2026-12-16):** B8–B10 approved, B11 for verified references only. Unreadable rows keep profit provisional; a second account on the same last four is refused; unverified numbers of 7+ digits refuse the import. Journal 21.8. Targeted tests only (bank 41/41, statement 17/17); full regression not rerun. ARCH-POS-14 must validate sanitized real Chase exports against the number rule. Not pushed. Stopped after ARCH-POS-12.

@@ -368,7 +368,7 @@ async function statementOpenItems(q, from, to) {
       ORDER BY i.id DESC`, []);
   const inPeriod = (date, imported) => (date ? (!from || date >= from) && (!to || date <= to) : !from || from <= imported);
   const leftOut = files.flatMap((f) => f.summary.left_out.filter((r) => inPeriod(r.date, f.imported))
-    .map((r) => ({ import_id: f.id, file_name: f.file_name, row: r.row, kind: r.kind, amount: r.amount, text: r.text, reason: f.summary.left_out_reason })));
+    .map((r) => ({ import_id: f.id, file_name: f.file_name, row: r.row, unread: !!r.unread, kind: r.kind, amount: r.amount, text: r.text, reason: f.summary.left_out_reason })));
   const review = lines.filter((l) => l.review);
   const rest = lines.filter((l) => !l.review);
   return {
@@ -376,6 +376,8 @@ async function statementOpenItems(q, from, to) {
     set_aside_deductions: setAside.length,
     set_aside: setAside.slice(0, 50),
     left_out_rows: leftOut.length,
+    // A row nobody could read is not explained by saying why it was left out: what it holds is not known.
+    left_out_unexplained: leftOut.filter((r) => r.unread || !r.reason).length,
     left_out: leftOut.slice(0, 50),
     unexplained: {
       lines: rest.length, money_in: out(add(rest.filter((l) => l.minor.left > 0), (l) => l.minor.left)),
