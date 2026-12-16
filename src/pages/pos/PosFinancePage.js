@@ -1,0 +1,28 @@
+// ARCH-POS-01 (POS-10): the owner's money screens: profit, spending, costs and written-off stock.
+import React, { useState } from 'react';
+import { PosShell, useRequireSeller } from './posShared';
+import FinanceReport from './FinanceReport';
+import FinanceExpenses from './FinanceExpenses';
+import FinanceCosts from './FinanceCosts';
+import FinanceStock from './FinanceStock';
+
+const views = [['report', 'Profit'], ['expenses', 'Expenses'], ['costs', 'Costs'], ['stock', 'Losses']];
+
+export default function PosFinancePage() {
+  const { ready } = useRequireSeller({ ownerOnly: true });
+  const [view, setView] = useState('report');
+  if (!ready) return null;
+  return (
+    <PosShell title="Profit and costs">
+      <div className="pos-methods pos-views" role="tablist" aria-label="Money screens">
+        {views.map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={view === key} className={`pos-button${view === key ? ' selected' : ''}`} onClick={() => setView(key)}>{label}</button>
+        ))}
+      </div>
+      {view === 'report' && <FinanceReport openCosts={() => setView('costs')} />}
+      {view === 'expenses' && <FinanceExpenses />}
+      {view === 'costs' && <FinanceCosts />}
+      {view === 'stock' && <FinanceStock />}
+    </PosShell>
+  );
+}

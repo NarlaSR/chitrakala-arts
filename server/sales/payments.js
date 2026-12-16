@@ -416,6 +416,11 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
   // Fees are only what the owner types: an expectation, and later the figure on the statement.
   async function setFees(paymentId, { estimated, actual }, actor) {
     return withPayment(paymentId, async (c, s, p) => {
+      // POS-10: money above the balance is a second row of one transfer. Its fee is on the first row, so it is not counted twice.
+      if (p.kind === 'OVERPAYMENT' && await first(c,
+        "SELECT 1 FROM payments o, payments m WHERE o.id = $1 AND o.client_request_id LIKE '%.over' AND m.client_request_id = left(o.client_request_id, -5) AND m.status <> 'VOID'", [p.id])) {
+        refuse(409, 'FEE_ON_MAIN_PAYMENT', 'This is the excess of a larger transfer. Record the fee of the whole transfer on its main payment.');
+      }
       const after = await first(c,
         'UPDATE payments SET fee_estimated = coalesce($2, fee_estimated), fee_amount = coalesce($3, fee_amount) WHERE id = $1 RETURNING fee_estimated, fee_amount',
         [p.id, estimated, actual]);

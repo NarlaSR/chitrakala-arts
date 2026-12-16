@@ -1,4 +1,4 @@
-# ARCH-POS-01 — session handoff (before ARCH-POS-11)
+# ARCH-POS-01 — session handoff (after ARCH-POS-11)
 
 Prepared 2026-12-15 (US Eastern). A pointer document: detail lives in the sources it names. Where it differs from them, they win.
 
@@ -22,7 +22,8 @@ Before doing anything, read in the worktree:
 Then the latest sections of the private POS journal named in the handoff.
 
 Confirm branch, HEAD, git status and that nothing has been pushed, and report
-briefly. Do not start ARCH-POS-11 or change anything until I give you its ticket
+briefly. Preserve anything uncommitted in the worktree.
+Do not start ARCH-POS-12 or change anything until I give you its ticket
 prompt. No commit, push, merge, deployment or hosted database change without my
 explicit instruction.
 ```
@@ -33,12 +34,14 @@ explicit instruction.
 |---|---|
 | Branch | `feature/ARCH-POS-01-sales` (no upstream; never pushed, so GitHub CI has never run on it) |
 | Base | `origin/main` `18a7742` as last known |
-| Last code commit | `edf39bd` (POS-9, Jira ARCH-POS-10) |
-| Documentation commits | `9c6f104` (standards), `e51055c` (D7 and scope clarifications), then this handoff |
+| Last code commit | The POS-10 commit (Jira ARCH-POS-11), top of `git log origin/main..HEAD` with its documentation |
+| Documentation commits | `9c6f104` (standards), `e51055c` (D7 and scope clarifications), `fd73ada`, `ab2e702` |
+| ARCH-POS-11 | Finalised after the owner’s independent review (journal 20.8) and committed locally. Not pushed |
+| ARCH-INV-11 | **Live in production since 2026-12-10** (`18a7742`). The proof is in unpushed docs commits on local branch `docs/ARCH-INV-11-pr45-merge`; `origin/main` does not record it |
 | Hosted systems | No POS change anywhere. The POS migration has never been applied to a hosted database |
 | Production database | PostgreSQL 17 (local scratch testing is on 18.4) |
 
-Delivered and committed locally: Jira ARCH-POS-01 to ARCH-POS-10 (roles and safeguards, schema, sales core, tax locations, payments, mobile screens, receipts, website-request conversion, refunds/returns/corrections). Commit per ticket: `git log origin/main..HEAD`.
+Delivered and committed locally: Jira ARCH-POS-01 to ARCH-POS-11 (roles and safeguards, schema, sales core, tax locations, payments, mobile screens, receipts, website-request conversion, refunds/returns/corrections, costs and profit). Commit per ticket: `git log origin/main..HEAD`.
 
 ## 3. Remaining tickets
 
@@ -46,17 +49,20 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 
 | Jira | Scope | Already assigned to it |
 |---|---|---|
-| ARCH-POS-11 | Cost and profit | Preserve the transaction dates and financial history ARCH-POS-13 needs; reporting integration tests (journal 19.10); missing cost or FX is unknown, never zero; landed cost stays private |
+| ARCH-POS-11 | Cost and profit | Done and committed (journal section 20). Reporting integration tests 1–5 of journal 19.10 are covered; 6 is ARCH-POS-13 |
 | ARCH-POS-12 | Bank and Chase import and matching | Unmatching a wrong bank match (a matched entry cannot be voided today) |
 | ARCH-POS-13 | Tax reports, filings, exports | **Filed-tax-period safeguards** (owner, 2026-12-15); reporting integration tests (journal 19.10) |
-| ARCH-POS-14 | Deployment readiness and release | Application rollback rehearsal after POS activation; migration hash check; release register items |
+| ARCH-POS-14 | Deployment readiness and release | **Performance testing** (carried from ARCH-POS-11); application rollback rehearsal after POS activation; migration hash check; release register items |
 
-## 4. Things to know before ARCH-POS-11
+## 4. Things to know before ARCH-POS-12
 
-* **The standards apply from this ticket**, including the separate adversarial reviewer agent for financial, inventory, security and migration changes. It has not yet been used on this programme: earlier reviews were self-review plus the owner's independent review.
-* **D7 is policy, not code.** It is recorded on the branch; its specification (`docs/CHITRAKALA_FUTURE_ENHANCEMENTS.md`, section 2) is uncommitted in the main folder only. D7 does not by itself put repricing into ARCH-POS-11: the ticket defines the scope.
-* **No cost figure is recorded today.** A sale line is written with `cost_status` INCOMPLETE (NOT_APPLICABLE for delivery) and nothing fills `cost_amount` or `cost_basis`; no code writes `finance_entries` cost adjustments.
-* A reopened sale keeps its date and tax figures. Rules and the supported correction procedure: journal 19.10. Never a fictitious refund or payment.
+* **Rules of cost and profit:** POS7 in `docs/BUSINESS_DECISIONS.md` (A1–A8 accepted with safeguards; A9–A11 await confirmation); design and review findings in journal section 20.
+* **Bank matching hook:** `finance_entries.bank_transaction_id`. A matched expense cannot be reversed or corrected; unmatching is ARCH-POS-12.
+* **Money returned or received is not revenue**, and an expense of a non-operating nature (goods, freight, supplier settlement, owner funding) is never counted in profit: matching must not change that.
+* **The separate adversarial reviewer was used for the first time on ARCH-POS-11** and found five High defects that the implementer’s own tests had passed. Keep it in every financial ticket.
+* A confirmed cost is rechecked against its shipment on every report (`server/finance/stale.js`).
+* Accepted limitation: a shipment line recorded as incomplete sets leaves its pieces without a cost.
+* Before first real use: the owner records a 0% rate for cash and Zelle if they are free, or reports stay provisional.
 * Still unsupported: a mistaken payment on a completed website-request sale or a sale with a genuine return; unmatching a bank entry; writing off a reopened sale.
 
 ## 5. Release blockers and owner actions (summary; full register in the journal)
@@ -89,4 +95,4 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 
 ## 8. Last verified results
 
-At `edf39bd`: database suites 612/612 on both profiles; without the POS migration 440/440 on both; database-free 131/131; frontend 169/169; browser 217/217; INV-11 rehearsal 57/57; CI self-test 136/136; build, repository checks and rollback rehearsal pass. The last fix in that commit touched only screen code, after which browser, frontend and build were rerun. Later commits are documentation only; no tests were rerun for them.
+ARCH-POS-11 as committed, 2026-12-15 (US Eastern, late evening): database suites 647/647 on each profile (finance suite 35/35); without the POS migration 440/440 on each; database-free 137/137; frontend 169/169; browser 224/224; INV-11 rehearsal 57/57; CI self-test 136/136; build, repository checks, migration check and rollback rehearsal pass.

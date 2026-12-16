@@ -1209,6 +1209,146 @@
       "udt": "int4",
       "type": "integer",
       "scale": 0,
+      "table": "cost_batches",
+      "column": "id",
+      "length": null,
+      "default": "nextval('cost_batches_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "cost_batches",
+      "column": "kind",
+      "length": 8,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "cost_batches",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "cost_batches",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "cost_batches",
+      "column": "shipment_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "cost_batches",
+      "column": "reason",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "cost_batches",
+      "column": "declaration",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "cost_batches",
+      "column": "summary",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "cost_batches",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "cost_batches",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
       "table": "deposit_forfeiture_reversals",
       "column": "id",
       "length": null,
@@ -2082,7 +2222,7 @@
       "length": null,
       "default": null,
       "identity": "NO",
-      "nullable": "NO",
+      "nullable": "YES",
       "position": 4,
       "generated": "NEVER",
       "precision": 14
@@ -2120,12 +2260,194 @@
       "type": "character varying",
       "scale": null,
       "table": "finance_entries",
+      "column": "nature",
+      "length": 20,
+      "default": "'OPERATING'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "finance_entries",
+      "column": "original_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "original_currency",
+      "length": 3,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 6,
+      "table": "finance_entries",
+      "column": "fx_rate",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "fx_date",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "fx_source",
+      "length": 255,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "reference",
+      "length": 255,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "paid_from",
+      "length": 14,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "duplicate_reason",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 15,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 16,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 17,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "finance_entries",
+      "column": "batch_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 18,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "cost_status",
+      "length": 10,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 19,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
       "column": "description",
       "length": 500,
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 7,
+      "position": 20,
       "generated": "NEVER",
       "precision": null
     },
@@ -2139,7 +2461,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 8,
+      "position": 21,
       "generated": "NEVER",
       "precision": null
     },
@@ -2153,7 +2475,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 9,
+      "position": 22,
       "generated": "NEVER",
       "precision": 32
     },
@@ -2167,7 +2489,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 10,
+      "position": 23,
       "generated": "NEVER",
       "precision": 32
     },
@@ -2181,7 +2503,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "YES",
-      "position": 11,
+      "position": 24,
       "generated": "NEVER",
       "precision": 32
     },
@@ -2195,7 +2517,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 12,
+      "position": 25,
       "generated": "NEVER",
       "precision": null
     },
@@ -2209,7 +2531,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 13,
+      "position": 26,
       "generated": "NEVER",
       "precision": null
     },
@@ -2350,6 +2672,174 @@
       "identity": "NO",
       "nullable": "YES",
       "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "inventory_write_offs",
+      "column": "id",
+      "length": null,
+      "default": "nextval('inventory_write_offs_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "inventory_write_offs",
+      "column": "physical_inventory_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "written_off_on",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "reason",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "reversed_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "reversed_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "reversal_reason",
+      "length": 1000,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "inventory_write_offs",
+      "column": "reversal_kind",
+      "length": 9,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
       "generated": "NEVER",
       "precision": null
     },
@@ -8192,6 +8682,160 @@
       "precision": null
     },
     {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "unit_costs",
+      "column": "id",
+      "length": null,
+      "default": "nextval('unit_costs_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "unit_costs",
+      "column": "batch_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "unit_costs",
+      "column": "physical_inventory_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "unit_costs",
+      "column": "version",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "unit_costs",
+      "column": "cost_status",
+      "length": 10,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "unit_costs",
+      "column": "amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "unit_costs",
+      "column": "known_amount",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "unit_costs",
+      "column": "source",
+      "length": 8,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "jsonb",
+      "type": "jsonb",
+      "scale": null,
+      "table": "unit_costs",
+      "column": "basis",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "unit_costs",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "unit_costs",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "varchar",
       "type": "character varying",
       "scale": null,
@@ -8324,6 +8968,21 @@
       "definition": "CREATE UNIQUE INDEX contact_pkey ON public.contact USING btree (id)"
     },
     {
+      "name": "cost_batches_pkey",
+      "table": "cost_batches",
+      "definition": "CREATE UNIQUE INDEX cost_batches_pkey ON public.cost_batches USING btree (id)"
+    },
+    {
+      "name": "idx_cost_batches_shipment",
+      "table": "cost_batches",
+      "definition": "CREATE INDEX idx_cost_batches_shipment ON public.cost_batches USING btree (shipment_id)"
+    },
+    {
+      "name": "uq_cost_batches_request",
+      "table": "cost_batches",
+      "definition": "CREATE UNIQUE INDEX uq_cost_batches_request ON public.cost_batches USING btree (client_request_id)"
+    },
+    {
       "name": "deposit_forfeiture_reversals_pkey",
       "table": "deposit_forfeiture_reversals",
       "definition": "CREATE UNIQUE INDEX deposit_forfeiture_reversals_pkey ON public.deposit_forfeiture_reversals USING btree (id)"
@@ -8404,6 +9063,16 @@
       "definition": "CREATE INDEX idx_finance_entries_date ON public.finance_entries USING btree (entry_date)"
     },
     {
+      "name": "idx_finance_entries_line",
+      "table": "finance_entries",
+      "definition": "CREATE INDEX idx_finance_entries_line ON public.finance_entries USING btree (sale_line_id) WHERE (sale_line_id IS NOT NULL)"
+    },
+    {
+      "name": "uq_finance_entries_request",
+      "table": "finance_entries",
+      "definition": "CREATE UNIQUE INDEX uq_finance_entries_request ON public.finance_entries USING btree (client_request_id) WHERE (client_request_id IS NOT NULL)"
+    },
+    {
       "name": "uq_finance_entries_reversal",
       "table": "finance_entries",
       "definition": "CREATE UNIQUE INDEX uq_finance_entries_reversal ON public.finance_entries USING btree (reverses_id)"
@@ -8427,6 +9096,21 @@
       "name": "inventory_movements_pkey",
       "table": "inventory_movements",
       "definition": "CREATE UNIQUE INDEX inventory_movements_pkey ON public.inventory_movements USING btree (id)"
+    },
+    {
+      "name": "inventory_write_offs_pkey",
+      "table": "inventory_write_offs",
+      "definition": "CREATE UNIQUE INDEX inventory_write_offs_pkey ON public.inventory_write_offs USING btree (id)"
+    },
+    {
+      "name": "uq_inventory_write_offs_live",
+      "table": "inventory_write_offs",
+      "definition": "CREATE UNIQUE INDEX uq_inventory_write_offs_live ON public.inventory_write_offs USING btree (physical_inventory_id) WHERE (reversed_at IS NULL)"
+    },
+    {
+      "name": "uq_inventory_write_offs_request",
+      "table": "inventory_write_offs",
+      "definition": "CREATE UNIQUE INDEX uq_inventory_write_offs_request ON public.inventory_write_offs USING btree (client_request_id)"
     },
     {
       "name": "invoicing_settings_pkey",
@@ -8829,6 +9513,16 @@
       "definition": "CREATE UNIQUE INDEX tax_rates_pkey ON public.tax_rates USING btree (id)"
     },
     {
+      "name": "unit_costs_pkey",
+      "table": "unit_costs",
+      "definition": "CREATE UNIQUE INDEX unit_costs_pkey ON public.unit_costs USING btree (id)"
+    },
+    {
+      "name": "uq_unit_costs_version",
+      "table": "unit_costs",
+      "definition": "CREATE UNIQUE INDEX uq_unit_costs_version ON public.unit_costs USING btree (physical_inventory_id, version)"
+    },
+    {
       "name": "users_pkey",
       "table": "users",
       "definition": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)"
@@ -8852,6 +9546,11 @@
       "name": "trg_pos01_keep_bank_transactions",
       "table": "bank_transactions",
       "definition": "CREATE TRIGGER trg_pos01_keep_bank_transactions BEFORE DELETE OR TRUNCATE ON public.bank_transactions FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_keep_cost_batches",
+      "table": "cost_batches",
+      "definition": "CREATE TRIGGER trg_pos01_keep_cost_batches BEFORE DELETE OR UPDATE OR TRUNCATE ON public.cost_batches FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     },
     {
       "name": "trg_pos01_guard_forfeiture_reversal",
@@ -8894,6 +9593,16 @@
       "definition": "CREATE TRIGGER trg_pos01_keep_finance_entries BEFORE DELETE OR TRUNCATE ON public.finance_entries FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     },
     {
+      "name": "trg_pos01_guard_write_off",
+      "table": "inventory_write_offs",
+      "definition": "CREATE TRIGGER trg_pos01_guard_write_off BEFORE INSERT OR UPDATE ON public.inventory_write_offs FOR EACH ROW EXECUTE FUNCTION pos01_guard_write_off()"
+    },
+    {
+      "name": "trg_pos01_keep_inventory_write_offs",
+      "table": "inventory_write_offs",
+      "definition": "CREATE TRIGGER trg_pos01_keep_inventory_write_offs BEFORE DELETE OR TRUNCATE ON public.inventory_write_offs FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
       "name": "trg_pos01_guard_order_request",
       "table": "order_requests",
       "definition": "CREATE TRIGGER trg_pos01_guard_order_request BEFORE UPDATE OF status ON public.order_requests FOR EACH ROW WHEN (((old.status)::text IS DISTINCT FROM (new.status)::text)) EXECUTE FUNCTION pos01_guard_order_request()"
@@ -8932,6 +9641,11 @@
       "name": "trg_pos01_guard_unit",
       "table": "physical_inventory",
       "definition": "CREATE TRIGGER trg_pos01_guard_unit BEFORE UPDATE OF status ON public.physical_inventory FOR EACH ROW WHEN ((((old.status)::text = ANY ((ARRAY['RESERVED'::character varying, 'SOLD'::character varying])::text[])) AND ((new.status)::text IS DISTINCT FROM (old.status)::text))) EXECUTE FUNCTION pos01_guard_unit()"
+    },
+    {
+      "name": "trg_pos01_guard_written_off",
+      "table": "physical_inventory",
+      "definition": "CREATE TRIGGER trg_pos01_guard_written_off BEFORE UPDATE OF status ON public.physical_inventory FOR EACH ROW WHEN ((((old.status)::text = ANY ((ARRAY['DAMAGED'::character varying, 'ARCHIVED'::character varying])::text[])) AND ((new.status)::text <> ALL ((ARRAY['DAMAGED'::character varying, 'ARCHIVED'::character varying])::text[])))) EXECUTE FUNCTION pos01_guard_written_off()"
     },
     {
       "name": "trg_pos01_keep_pos_activation",
@@ -9077,6 +9791,11 @@
       "name": "trg_pos01_keep_tax_rates",
       "table": "tax_rates",
       "definition": "CREATE TRIGGER trg_pos01_keep_tax_rates BEFORE DELETE OR TRUNCATE ON public.tax_rates FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_keep_unit_costs",
+      "table": "unit_costs",
+      "definition": "CREATE TRIGGER trg_pos01_keep_unit_costs BEFORE DELETE OR UPDATE OR TRUNCATE ON public.unit_costs FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     }
   ],
   "functions": [
@@ -9122,7 +9841,7 @@
     },
     {
       "name": "pos01_guard_finance_entry",
-      "body_md5": "896009dc888bdebf394db37fb64ae59c",
+      "body_md5": "3cfc673f2697042390c0df9b3de272fd",
       "arguments": ""
     },
     {
@@ -9192,7 +9911,7 @@
     },
     {
       "name": "pos01_guard_sale_line",
-      "body_md5": "4defe71534b36a61ede61b79f6a4388a",
+      "body_md5": "b1a0553a6e85afe1832f515da089a229",
       "arguments": ""
     },
     {
@@ -9208,6 +9927,16 @@
     {
       "name": "pos01_guard_unit",
       "body_md5": "073c1ac8d8b2a29dd0fbe1019a1db980",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_write_off",
+      "body_md5": "175347b0c7cb7bddd38c5882a5a96757",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_written_off",
+      "body_md5": "612d09e0c0815887f3a3de51fb324862",
       "arguments": ""
     },
     {
@@ -9235,6 +9964,15 @@
       "max": 2147483647,
       "min": 1,
       "name": "bank_transactions_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "cost_batches_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -9298,6 +10036,15 @@
       "max": 2147483647,
       "min": 1,
       "name": "inventory_movements_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "inventory_write_offs_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -9505,6 +10252,15 @@
       "max": 2147483647,
       "min": 1,
       "name": "tax_rates_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "unit_costs_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -9772,6 +10528,84 @@
       "type": "c",
       "table": "contact",
       "definition": "CHECK ((id = 1))"
+    },
+    {
+      "name": "cost_batches_client_request_id_check",
+      "type": "c",
+      "table": "cost_batches",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "cost_batches_client_request_id_not_null",
+      "type": "n",
+      "table": "cost_batches",
+      "definition": "NOT NULL client_request_id"
+    },
+    {
+      "name": "cost_batches_created_at_not_null",
+      "type": "n",
+      "table": "cost_batches",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "name": "cost_batches_created_by_not_null",
+      "type": "n",
+      "table": "cost_batches",
+      "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "cost_batches_declaration_not_null",
+      "type": "n",
+      "table": "cost_batches",
+      "definition": "NOT NULL declaration"
+    },
+    {
+      "name": "cost_batches_id_not_null",
+      "type": "n",
+      "table": "cost_batches",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "cost_batches_kind_check",
+      "type": "c",
+      "table": "cost_batches",
+      "definition": "CHECK (((kind)::text = ANY ((ARRAY['SHIPMENT'::character varying, 'PIECE'::character varying, 'LINE'::character varying])::text[])))"
+    },
+    {
+      "name": "cost_batches_kind_not_null",
+      "type": "n",
+      "table": "cost_batches",
+      "definition": "NOT NULL kind"
+    },
+    {
+      "name": "cost_batches_pkey",
+      "type": "p",
+      "table": "cost_batches",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "cost_batches_request_hash_not_null",
+      "type": "n",
+      "table": "cost_batches",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "name": "cost_batches_shipment_id_fkey",
+      "type": "f",
+      "table": "cost_batches",
+      "definition": "FOREIGN KEY (shipment_id) REFERENCES shipments(id)"
+    },
+    {
+      "name": "cost_batches_summary_not_null",
+      "type": "n",
+      "table": "cost_batches",
+      "definition": "NOT NULL summary"
+    },
+    {
+      "name": "uq_cost_batches_request",
+      "type": "u",
+      "table": "cost_batches",
+      "definition": "UNIQUE (client_request_id)"
     },
     {
       "name": "deposit_forfeiture_reversals_client_request_id_check",
@@ -10230,40 +11064,76 @@
       "definition": "UNIQUE (expense_id, run_no)"
     },
     {
+      "name": "ck_finance_entries_amount",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((amount IS NOT NULL) OR (((kind)::text = 'EXPENSE'::text) AND ((original_currency)::text = 'INR'::text) AND (fx_rate IS NULL))))"
+    },
+    {
       "name": "ck_finance_entries_cost",
       "type": "c",
       "table": "finance_entries",
-      "definition": "CHECK ((((kind)::text <> 'COST_ADJUSTMENT'::text) OR (sale_line_id IS NOT NULL)))"
+      "definition": "CHECK ((((kind)::text <> 'COST_ADJUSTMENT'::text) OR ((sale_line_id IS NOT NULL) AND (cost_status IS NOT NULL))))"
+    },
+    {
+      "name": "ck_finance_entries_dollars",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK ((((original_currency)::text IS DISTINCT FROM 'USD'::text) OR (amount = original_amount)))"
+    },
+    {
+      "name": "ck_finance_entries_fx",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK ((((fx_rate IS NULL) = (fx_date IS NULL)) AND ((fx_rate IS NULL) = (fx_source IS NULL)) AND ((fx_rate IS NULL) OR ((original_currency)::text = 'INR'::text))))"
     },
     {
       "name": "ck_finance_entries_not_nan",
       "type": "c",
       "table": "finance_entries",
-      "definition": "CHECK ((amount <> 'NaN'::numeric))"
+      "definition": "CHECK ((('NaN'::numeric <> amount) AND ('NaN'::numeric <> original_amount)))"
+    },
+    {
+      "name": "ck_finance_entries_original",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((original_amount IS NULL) = (original_currency IS NULL)))"
     },
     {
       "name": "ck_finance_entries_sign",
       "type": "c",
       "table": "finance_entries",
-      "definition": "CHECK (((reverses_id IS NOT NULL) OR ((kind)::text <> ALL ((ARRAY['EXPENSE'::character varying, 'USE_TAX'::character varying])::text[])) OR (amount > (0)::numeric)))"
+      "definition": "CHECK (((reverses_id IS NOT NULL) OR ((kind)::text <> ALL ((ARRAY['EXPENSE'::character varying, 'USE_TAX'::character varying])::text[])) OR (((amount IS NULL) OR (amount > (0)::numeric)) AND ((original_amount IS NULL) OR (original_amount > (0)::numeric)))))"
     },
     {
-      "name": "finance_entries_amount_check",
+      "name": "ck_finance_entries_zero",
       "type": "c",
       "table": "finance_entries",
-      "definition": "CHECK ((amount <> (0)::numeric))"
-    },
-    {
-      "name": "finance_entries_amount_not_null",
-      "type": "n",
-      "table": "finance_entries",
-      "definition": "NOT NULL amount"
+      "definition": "CHECK (((amount <> (0)::numeric) OR ((kind)::text = 'COST_ADJUSTMENT'::text)))"
     },
     {
       "name": "finance_entries_bank_transaction_id_fkey",
       "type": "f",
       "table": "finance_entries",
       "definition": "FOREIGN KEY (bank_transaction_id) REFERENCES bank_transactions(id)"
+    },
+    {
+      "name": "finance_entries_batch_id_fkey",
+      "type": "f",
+      "table": "finance_entries",
+      "definition": "FOREIGN KEY (batch_id) REFERENCES cost_batches(id)"
+    },
+    {
+      "name": "finance_entries_client_request_id_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "finance_entries_cost_status_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((cost_status)::text = ANY ((ARRAY['COMPLETE'::character varying, 'ESTIMATED'::character varying, 'INCOMPLETE'::character varying])::text[])))"
     },
     {
       "name": "finance_entries_created_at_not_null",
@@ -10308,6 +11178,12 @@
       "definition": "NOT NULL entry_date"
     },
     {
+      "name": "finance_entries_fx_rate_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK ((fx_rate > (0)::numeric))"
+    },
+    {
       "name": "finance_entries_id_not_null",
       "type": "n",
       "table": "finance_entries",
@@ -10324,6 +11200,30 @@
       "type": "n",
       "table": "finance_entries",
       "definition": "NOT NULL kind"
+    },
+    {
+      "name": "finance_entries_nature_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((nature)::text = ANY ((ARRAY['OPERATING'::character varying, 'INVENTORY_PURCHASE'::character varying, 'CAPITALIZED_FREIGHT'::character varying, 'SUPPLIER_SETTLEMENT'::character varying, 'OWNER_FUNDING'::character varying])::text[])))"
+    },
+    {
+      "name": "finance_entries_nature_not_null",
+      "type": "n",
+      "table": "finance_entries",
+      "definition": "NOT NULL nature"
+    },
+    {
+      "name": "finance_entries_original_currency_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((original_currency)::text = ANY ((ARRAY['INR'::character varying, 'USD'::character varying])::text[])))"
+    },
+    {
+      "name": "finance_entries_paid_from_check",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((paid_from)::text = ANY ((ARRAY['BUSINESS'::character varying, 'OWNER_PERSONAL'::character varying])::text[])))"
     },
     {
       "name": "finance_entries_pkey",
@@ -10396,6 +11296,102 @@
       "type": "n",
       "table": "inventory_movements",
       "definition": "NOT NULL quantity_change"
+    },
+    {
+      "name": "ck_inventory_write_offs_kind",
+      "type": "c",
+      "table": "inventory_write_offs",
+      "definition": "CHECK (((reversed_at IS NULL) = (reversal_kind IS NULL)))"
+    },
+    {
+      "name": "ck_inventory_write_offs_reversal",
+      "type": "c",
+      "table": "inventory_write_offs",
+      "definition": "CHECK ((((reversed_at IS NULL) = (reversed_by IS NULL)) AND ((reversed_at IS NULL) = (reversal_reason IS NULL))))"
+    },
+    {
+      "name": "inventory_write_offs_client_request_id_check",
+      "type": "c",
+      "table": "inventory_write_offs",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "inventory_write_offs_client_request_id_not_null",
+      "type": "n",
+      "table": "inventory_write_offs",
+      "definition": "NOT NULL client_request_id"
+    },
+    {
+      "name": "inventory_write_offs_created_at_not_null",
+      "type": "n",
+      "table": "inventory_write_offs",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "name": "inventory_write_offs_created_by_not_null",
+      "type": "n",
+      "table": "inventory_write_offs",
+      "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "inventory_write_offs_id_not_null",
+      "type": "n",
+      "table": "inventory_write_offs",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "inventory_write_offs_physical_inventory_id_fkey",
+      "type": "f",
+      "table": "inventory_write_offs",
+      "definition": "FOREIGN KEY (physical_inventory_id) REFERENCES physical_inventory(id) ON DELETE RESTRICT"
+    },
+    {
+      "name": "inventory_write_offs_physical_inventory_id_not_null",
+      "type": "n",
+      "table": "inventory_write_offs",
+      "definition": "NOT NULL physical_inventory_id"
+    },
+    {
+      "name": "inventory_write_offs_pkey",
+      "type": "p",
+      "table": "inventory_write_offs",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "inventory_write_offs_reason_check",
+      "type": "c",
+      "table": "inventory_write_offs",
+      "definition": "CHECK ((btrim((reason)::text) <> ''::text))"
+    },
+    {
+      "name": "inventory_write_offs_reason_not_null",
+      "type": "n",
+      "table": "inventory_write_offs",
+      "definition": "NOT NULL reason"
+    },
+    {
+      "name": "inventory_write_offs_request_hash_not_null",
+      "type": "n",
+      "table": "inventory_write_offs",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "name": "inventory_write_offs_reversal_kind_check",
+      "type": "c",
+      "table": "inventory_write_offs",
+      "definition": "CHECK (((reversal_kind)::text = ANY ((ARRAY['MISTAKE'::character varying, 'RECOVERED'::character varying])::text[])))"
+    },
+    {
+      "name": "inventory_write_offs_written_off_on_not_null",
+      "type": "n",
+      "table": "inventory_write_offs",
+      "definition": "NOT NULL written_off_on"
+    },
+    {
+      "name": "uq_inventory_write_offs_request",
+      "type": "u",
+      "table": "inventory_write_offs",
+      "definition": "UNIQUE (client_request_id)"
     },
     {
       "name": "invoicing_settings_data_not_null",
@@ -11259,7 +12255,7 @@
       "name": "ck_sale_lines_cost",
       "type": "c",
       "table": "sale_lines",
-      "definition": "CHECK ((((cost_status)::text = 'COMPLETE'::text) = (cost_amount IS NOT NULL)))"
+      "definition": "CHECK ((((cost_status)::text = ANY ((ARRAY['COMPLETE'::character varying, 'ESTIMATED'::character varying])::text[])) = (cost_amount IS NOT NULL)))"
     },
     {
       "name": "ck_sale_lines_discount_reason",
@@ -11325,7 +12321,7 @@
       "name": "sale_lines_cost_status_check",
       "type": "c",
       "table": "sale_lines",
-      "definition": "CHECK (((cost_status)::text = ANY ((ARRAY['COMPLETE'::character varying, 'INCOMPLETE'::character varying, 'NOT_APPLICABLE'::character varying])::text[])))"
+      "definition": "CHECK (((cost_status)::text = ANY ((ARRAY['COMPLETE'::character varying, 'ESTIMATED'::character varying, 'INCOMPLETE'::character varying, 'NOT_APPLICABLE'::character varying])::text[])))"
     },
     {
       "name": "sale_lines_cost_status_not_null",
@@ -13170,6 +14166,126 @@
       "definition": "NOT NULL tax_location_id"
     },
     {
+      "name": "ck_unit_costs_amount",
+      "type": "c",
+      "table": "unit_costs",
+      "definition": "CHECK ((((cost_status)::text = 'INCOMPLETE'::text) = (amount IS NULL)))"
+    },
+    {
+      "name": "unit_costs_amount_check",
+      "type": "c",
+      "table": "unit_costs",
+      "definition": "CHECK (((amount >= (0)::numeric) AND (amount <> 'NaN'::numeric)))"
+    },
+    {
+      "name": "unit_costs_basis_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL basis"
+    },
+    {
+      "name": "unit_costs_batch_id_fkey",
+      "type": "f",
+      "table": "unit_costs",
+      "definition": "FOREIGN KEY (batch_id) REFERENCES cost_batches(id)"
+    },
+    {
+      "name": "unit_costs_batch_id_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL batch_id"
+    },
+    {
+      "name": "unit_costs_cost_status_check",
+      "type": "c",
+      "table": "unit_costs",
+      "definition": "CHECK (((cost_status)::text = ANY ((ARRAY['COMPLETE'::character varying, 'ESTIMATED'::character varying, 'INCOMPLETE'::character varying])::text[])))"
+    },
+    {
+      "name": "unit_costs_cost_status_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL cost_status"
+    },
+    {
+      "name": "unit_costs_created_at_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "name": "unit_costs_created_by_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "unit_costs_id_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "unit_costs_known_amount_check",
+      "type": "c",
+      "table": "unit_costs",
+      "definition": "CHECK (((known_amount >= (0)::numeric) AND (known_amount <> 'NaN'::numeric)))"
+    },
+    {
+      "name": "unit_costs_known_amount_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL known_amount"
+    },
+    {
+      "name": "unit_costs_physical_inventory_id_fkey",
+      "type": "f",
+      "table": "unit_costs",
+      "definition": "FOREIGN KEY (physical_inventory_id) REFERENCES physical_inventory(id) ON DELETE RESTRICT"
+    },
+    {
+      "name": "unit_costs_physical_inventory_id_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL physical_inventory_id"
+    },
+    {
+      "name": "unit_costs_pkey",
+      "type": "p",
+      "table": "unit_costs",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "unit_costs_source_check",
+      "type": "c",
+      "table": "unit_costs",
+      "definition": "CHECK (((source)::text = ANY ((ARRAY['SHIPMENT'::character varying, 'MANUAL'::character varying])::text[])))"
+    },
+    {
+      "name": "unit_costs_source_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL source"
+    },
+    {
+      "name": "unit_costs_version_check",
+      "type": "c",
+      "table": "unit_costs",
+      "definition": "CHECK ((version > 0))"
+    },
+    {
+      "name": "unit_costs_version_not_null",
+      "type": "n",
+      "table": "unit_costs",
+      "definition": "NOT NULL version"
+    },
+    {
+      "name": "uq_unit_costs_version",
+      "type": "u",
+      "table": "unit_costs",
+      "definition": "UNIQUE (physical_inventory_id, version)"
+    },
+    {
       "name": "users_id_not_null",
       "type": "n",
       "table": "users",
@@ -13219,6 +14335,11 @@
       "sequence": "bank_transactions_id_seq"
     },
     {
+      "table": "cost_batches",
+      "column": "id",
+      "sequence": "cost_batches_id_seq"
+    },
+    {
       "table": "deposit_forfeiture_reversals",
       "column": "id",
       "sequence": "deposit_forfeiture_reversals_id_seq"
@@ -13252,6 +14373,11 @@
       "table": "inventory_movements",
       "column": "id",
       "sequence": "inventory_movements_id_seq"
+    },
+    {
+      "table": "inventory_write_offs",
+      "column": "id",
+      "sequence": "inventory_write_offs_id_seq"
     },
     {
       "table": "order_request_items",
@@ -13367,6 +14493,11 @@
       "table": "tax_rates",
       "column": "id",
       "sequence": "tax_rates_id_seq"
+    },
+    {
+      "table": "unit_costs",
+      "column": "id",
+      "sequence": "unit_costs_id_seq"
     }
   ],
   "materialized_views": [],

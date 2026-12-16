@@ -223,7 +223,7 @@ function Payment({ p, sale, owner, user, busy, act }) {
           {returned && p.refund_method_exception && <small>Returned another way than it came (the owner’s exception): {p.refund_method_exception}</small>}
           {p.status === 'VOID' && <small>Voided (entered by mistake{returned ? ': the money was not sent' : ': no money was received'}): {p.void_reason}{p.void_evidence ? ` · Evidence: ${p.void_evidence}` : ''}{returned ? ' · Its receipt is kept for the record but is not to be given to the customer.' : ''}</small>}
           {reconciled && live && <small>Matched to a bank statement line, so it cannot be voided.</small>}
-          {owner && live && !returned && (p.fee_estimated || p.fee_actual) && (
+          {owner && live && (p.fee_estimated || p.fee_actual) && (
             <small>Fee: {p.fee_estimated ? `estimated ${money(p.fee_estimated)}` : 'no estimate'}{p.fee_actual ? `, actual ${money(p.fee_actual)}` : ''}</small>
           )}
         </span>
@@ -266,7 +266,7 @@ function Payment({ p, sale, owner, user, busy, act }) {
               ...(v.method !== p.method ? { method_exception: exception } : {}), ...(override ? { override_non_refundable: true } : {}),
             }))} />
         )}
-        {owner && live && !returned && (
+        {owner && live && (!returned || p.method !== 'CHASE') && (
           <Ask label="Fees" confirm="Save fees" busy={busy}
             fields={[
               { name: 'fee_estimated', label: 'Expected fee', type: 'number', optional: true, value: p.fee_estimated || '' },

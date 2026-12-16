@@ -4,6 +4,7 @@
 // tax on them) and the owner enters each refund against it afterwards (payments.refund). A returned piece goes to
 // INSPECTION_REQUIRED and is never offered for sale again until someone has inspected it and made it available.
 // Everything is owner-only (the routes) and runs with the sale locked first, like every other sales action.
+const returnedWork = require('../finance/returnedWork');
 const crypto = require('node:crypto');
 const { InvError } = require('../invoicing/validate');
 const { toMinor, fromMinor } = require('../invoicing/money');
@@ -134,6 +135,7 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
       const { sold_on } = await first(c, 'SELECT sale_date::text AS sold_on FROM sales WHERE id = $1', [saleId]);
       if (sold_on && day < sold_on) refuse(400, 'DATE_BEFORE_SALE', 'A return cannot be dated before the sale.');
       const plan = await prepare(c, s, input);
+      if (input.kind === 'CORRECTION') await returnedWork.guardCorrection(c, saleId); // POS-10
 
       const { id } = await first(c,
         `INSERT INTO sale_returns (sale_id, client_request_id, request_hash, kind, returned_on, reason, goods_amount, tax_amount, refund_due, created_by)
@@ -278,6 +280,9 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
         if (!same) refuse(409, 'ALREADY_REVIEWED', 'The tax on this kept deposit was already reviewed and is not changed.');
         return view(c, f.sale_id);
       }
+      if ((adjustmentMinor || 0) > toMinor(f.amount)) {
+        refuse(400, 'TAX_ADJUSTMENT_TOO_LARGE', `The tax noted cannot be more than the ${f.amount} that was kept.`);
+      }
       await c.query("UPDATE deposit_forfeitures SET tax_review = 'REVIEWED', tax_review_note = $2, tax_adjustment = $3, tax_reviewed_by = $4, tax_reviewed_at = now() WHERE id = $1",
         [forfeitureId, note, adjustmentMinor === null ? null : fromMinor(adjustmentMinor), actor.username]);
       await saleAudit(c, 'forfeiture', 'DEPOSIT_TAX_REVIEWED', f.sale_id, forfeitureId, actor, { note, tax_adjustment: adjustmentMinor === null ? null : fromMinor(adjustmentMinor) });
@@ -315,6 +320,7 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
       if (sent) {
         refuse(409, 'MONEY_RETURNED_SINCE', 'Money was returned to the customer after this return was recorded, and a reversal does not undo money that really went back. If that refund entry was made by mistake and no money moved, void it first (with the evidence); otherwise the return stands.');
       }
+      await returnedWork.guardReversal(c, returnId); // POS-10
       const lines = await rows(c,
         `SELECT rl.sale_line_id, rl.quantity, l.line_type, l.physical_inventory_id, l.active
            FROM sale_return_lines rl JOIN sale_lines l ON l.id = rl.sale_line_id WHERE rl.return_id = $1 ORDER BY rl.id`, [returnId]);
@@ -324,6 +330,10 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
       const toBack = lines.filter((l) => !l.active && l.quantity > 0);
       const unitIds = toBack.filter((l) => l.line_type === 'UNIT').map((l) => l.physical_inventory_id).sort((x, y) => x - y);
       const units = unitIds.length ? await rows(c, 'SELECT id, artwork_id, status FROM physical_inventory WHERE id = ANY($1) ORDER BY id FOR UPDATE', [unitIds]) : [];
+      // POS-10: a written-off piece already counts as a loss. Reversing its return would count its cost a second time.
+      if (unitIds.length && await first(c, 'SELECT 1 FROM inventory_write_offs WHERE physical_inventory_id = ANY($1) AND reversed_at IS NULL LIMIT 1', [unitIds])) {
+        refuse(409, 'UNIT_WRITTEN_OFF', 'A piece of this return is written off as a loss. Reverse the write-off first, or its cost would be counted twice.');
+      }
       for (const u of units) {
         const last = await first(c, 'SELECT movement_type, reference_type, reference_id FROM inventory_movements WHERE physical_inventory_id = $1 ORDER BY id DESC LIMIT 1', [u.id]);
         const free = !(await first(c, 'SELECT 1 FROM sale_lines WHERE physical_inventory_id = $1 AND active LIMIT 1', [u.id]));

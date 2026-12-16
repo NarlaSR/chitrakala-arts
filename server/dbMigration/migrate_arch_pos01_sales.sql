@@ -176,7 +176,7 @@ CREATE TABLE IF NOT EXISTS sale_lines (
   line_total               NUMERIC(14,2) NOT NULL CHECK (line_total >= 0),
   active                   BOOLEAN NOT NULL DEFAULT true, -- false: removed before completion, or returned
   was_reserved_by_request  BOOLEAN NOT NULL DEFAULT false,
-  cost_status              VARCHAR(15) NOT NULL DEFAULT 'INCOMPLETE' CHECK (cost_status IN ('COMPLETE', 'INCOMPLETE', 'NOT_APPLICABLE')),
+  cost_status              VARCHAR(15) NOT NULL DEFAULT 'INCOMPLETE' CHECK (cost_status IN ('COMPLETE', 'ESTIMATED', 'INCOMPLETE', 'NOT_APPLICABLE')),
   cost_amount              NUMERIC(14,2) CHECK (cost_amount >= 0),
   cost_basis               JSONB,
   returned_at              TIMESTAMPTZ,
@@ -190,7 +190,7 @@ CREATE TABLE IF NOT EXISTS sale_lines (
   CONSTRAINT ck_sale_lines_untaxed CHECK (taxable OR tax_amount = 0),
   CONSTRAINT ck_sale_lines_unit CHECK (CASE WHEN line_type = 'UNIT' THEN physical_inventory_id IS NOT NULL AND artwork_id IS NOT NULL AND quantity = 1 ELSE physical_inventory_id IS NULL END),
   CONSTRAINT ck_sale_lines_made_to_order CHECK (line_type <> 'MADE_TO_ORDER' OR artwork_id IS NOT NULL),
-  CONSTRAINT ck_sale_lines_cost CHECK ((cost_status = 'COMPLETE') = (cost_amount IS NOT NULL)),
+  CONSTRAINT ck_sale_lines_cost CHECK ((cost_status IN ('COMPLETE', 'ESTIMATED')) = (cost_amount IS NOT NULL)),
   CONSTRAINT ck_sale_lines_returned CHECK (returned_at IS NULL OR (NOT active AND btrim(coalesce(return_reason, '')) <> ''))
 );
 -- A physical piece can be on only one live sale line.
@@ -478,6 +478,69 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_receipts_refund_entry ON receipts(payment_i
 CREATE UNIQUE INDEX IF NOT EXISTS uq_receipts_corrected ON receipts(corrects_receipt_id) WHERE corrects_receipt_id IS NOT NULL;
 
 -- ============================================================
+-- POS-10. What inventory cost (internal valuation; never public, never a price)
+-- ============================================================
+-- One row per confirmation by the owner: the costs of a shipment, the cost of one piece, or of one made-to-order line. It
+-- carries the request id (a repeated request finds what it did) and what was declared, including each exchange rate with
+-- its date and source.
+CREATE TABLE IF NOT EXISTS cost_batches (
+  id                 SERIAL PRIMARY KEY,
+  kind               VARCHAR(8) NOT NULL CHECK (kind IN ('SHIPMENT', 'PIECE', 'LINE')),
+  client_request_id  VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash       VARCHAR(64) NOT NULL,
+  shipment_id        INTEGER REFERENCES shipments(id),
+  reason             VARCHAR(1000),
+  declaration        JSONB NOT NULL,
+  summary            JSONB NOT NULL,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by         VARCHAR(100) NOT NULL,
+  CONSTRAINT uq_cost_batches_request UNIQUE (client_request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cost_batches_shipment ON cost_batches(shipment_id);
+
+-- The landed cost of one physical piece in US dollars, by version. A version is never changed: a later or corrected cost is a
+-- new version, and sales that hold the piece are adjusted in finance_entries. An unknown cost has no amount (never zero);
+-- known_amount is the part that is known.
+CREATE TABLE IF NOT EXISTS unit_costs (
+  id                     SERIAL PRIMARY KEY,
+  batch_id               INTEGER NOT NULL REFERENCES cost_batches(id),
+  physical_inventory_id  INTEGER NOT NULL REFERENCES physical_inventory(id) ON DELETE RESTRICT,
+  version                INTEGER NOT NULL CHECK (version > 0),
+  cost_status            VARCHAR(10) NOT NULL CHECK (cost_status IN ('COMPLETE', 'ESTIMATED', 'INCOMPLETE')),
+  amount                 NUMERIC(14,2) CHECK (amount >= 0 AND amount <> 'NaN'::numeric),
+  known_amount           NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (known_amount >= 0 AND known_amount <> 'NaN'::numeric),
+  source                 VARCHAR(8) NOT NULL CHECK (source IN ('SHIPMENT', 'MANUAL')),
+  basis                  JSONB NOT NULL,
+  created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by             VARCHAR(100) NOT NULL,
+  CONSTRAINT uq_unit_costs_version UNIQUE (physical_inventory_id, version),
+  CONSTRAINT ck_unit_costs_amount CHECK ((cost_status = 'INCOMPLETE') = (amount IS NULL))
+);
+
+-- A damaged or retired piece the owner has written off. Its cost is then a loss, at the piece's current cost, and it is not
+-- sold unless the write-off is first reversed. A write-off is reversed, never removed.
+CREATE TABLE IF NOT EXISTS inventory_write_offs (
+  id                     SERIAL PRIMARY KEY,
+  physical_inventory_id  INTEGER NOT NULL REFERENCES physical_inventory(id) ON DELETE RESTRICT,
+  client_request_id      VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash           VARCHAR(64) NOT NULL,
+  written_off_on         DATE NOT NULL,
+  reason                 VARCHAR(1000) NOT NULL CHECK (btrim(reason) <> ''),
+  created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by             VARCHAR(100) NOT NULL,
+  reversed_at            TIMESTAMPTZ,
+  reversed_by            VARCHAR(100),
+  reversal_reason        VARCHAR(1000),
+  -- MISTAKE: the write-off should not have been made, so it leaves its own period. RECOVERED: the loss stands in its
+  -- period and the recovery counts on the day of the reversal.
+  reversal_kind          VARCHAR(9) CHECK (reversal_kind IN ('MISTAKE', 'RECOVERED')),
+  CONSTRAINT ck_inventory_write_offs_kind CHECK ((reversed_at IS NULL) = (reversal_kind IS NULL)),
+  CONSTRAINT uq_inventory_write_offs_request UNIQUE (client_request_id),
+  CONSTRAINT ck_inventory_write_offs_reversal CHECK ((reversed_at IS NULL) = (reversed_by IS NULL) AND (reversed_at IS NULL) = (reversal_reason IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_inventory_write_offs_live ON inventory_write_offs(physical_inventory_id) WHERE reversed_at IS NULL;
+
+-- ============================================================
 -- Tax filings, expenses and adjustments, audit history
 -- ============================================================
 CREATE TABLE IF NOT EXISTS tax_filings (
@@ -498,9 +561,26 @@ CREATE TABLE IF NOT EXISTS finance_entries (
   id                   SERIAL PRIMARY KEY,
   kind                 VARCHAR(15) NOT NULL CHECK (kind IN ('EXPENSE', 'USE_TAX', 'TAX_ADJUSTMENT', 'COST_ADJUSTMENT')),
   entry_date           DATE NOT NULL,
-  amount               NUMERIC(14,2) NOT NULL CHECK (amount <> 0),
+  -- US dollars. NULL only for a rupee expense whose exchange rate is not yet known: unknown, never zero.
+  amount               NUMERIC(14,2),
   currency             VARCHAR(3) NOT NULL DEFAULT 'USD' CHECK (currency = 'USD'),
   category             VARCHAR(60),
+  -- POS-10. Only OPERATING expenses count against profit. The others are recorded for the books and for bank matching:
+  -- goods and capitalised freight reach profit through inventory cost, and owner funding and supplier settlements are not costs.
+  nature               VARCHAR(20) NOT NULL DEFAULT 'OPERATING' CHECK (nature IN ('OPERATING', 'INVENTORY_PURCHASE', 'CAPITALIZED_FREIGHT', 'SUPPLIER_SETTLEMENT', 'OWNER_FUNDING')),
+  original_amount      NUMERIC(14,2),
+  original_currency    VARCHAR(3) CHECK (original_currency IN ('INR', 'USD')),
+  fx_rate              NUMERIC(14,6) CHECK (fx_rate > 0), -- INR for 1 USD, as paid
+  fx_date              DATE,
+  fx_source            VARCHAR(255),
+  reference            VARCHAR(255),
+  paid_from            VARCHAR(14) CHECK (paid_from IN ('BUSINESS', 'OWNER_PERSONAL')),
+  duplicate_reason     VARCHAR(500), -- why an entry that looks like one already recorded is nevertheless real
+  client_request_id    VARCHAR(64) CHECK (btrim(client_request_id) <> ''),
+  request_hash         VARCHAR(64),
+  -- A change of what a sold line cost (amount may be 0 when only the status changes).
+  batch_id             INTEGER REFERENCES cost_batches(id),
+  cost_status          VARCHAR(10) CHECK (cost_status IN ('COMPLETE', 'ESTIMATED', 'INCOMPLETE')),
   description          VARCHAR(500) NOT NULL CHECK (btrim(description) <> ''),
   vendor               VARCHAR(255),
   sale_line_id         INTEGER REFERENCES sale_lines(id),
@@ -509,11 +589,19 @@ CREATE TABLE IF NOT EXISTS finance_entries (
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by           VARCHAR(100) NOT NULL,
   CONSTRAINT uq_finance_entries_reversal UNIQUE (reverses_id),
-  CONSTRAINT ck_finance_entries_not_nan CHECK (amount <> 'NaN'::numeric),
-  CONSTRAINT ck_finance_entries_cost CHECK (kind <> 'COST_ADJUSTMENT' OR sale_line_id IS NOT NULL),
-  CONSTRAINT ck_finance_entries_sign CHECK (reverses_id IS NOT NULL OR kind NOT IN ('EXPENSE', 'USE_TAX') OR amount > 0)
+  CONSTRAINT ck_finance_entries_not_nan CHECK ('NaN'::numeric NOT IN (amount, original_amount)),
+  CONSTRAINT ck_finance_entries_amount CHECK (amount IS NOT NULL OR (kind = 'EXPENSE' AND original_currency = 'INR' AND fx_rate IS NULL)),
+  CONSTRAINT ck_finance_entries_zero CHECK (amount <> 0 OR kind = 'COST_ADJUSTMENT'),
+  CONSTRAINT ck_finance_entries_cost CHECK (kind <> 'COST_ADJUSTMENT' OR (sale_line_id IS NOT NULL AND cost_status IS NOT NULL)),
+  CONSTRAINT ck_finance_entries_original CHECK ((original_amount IS NULL) = (original_currency IS NULL)),
+  -- A rate comes with the day it applied and where it was taken from; dollars need none.
+  CONSTRAINT ck_finance_entries_fx CHECK ((fx_rate IS NULL) = (fx_date IS NULL) AND (fx_rate IS NULL) = (fx_source IS NULL) AND (fx_rate IS NULL OR original_currency = 'INR')),
+  CONSTRAINT ck_finance_entries_dollars CHECK (original_currency IS DISTINCT FROM 'USD' OR amount = original_amount),
+  CONSTRAINT ck_finance_entries_sign CHECK (reverses_id IS NOT NULL OR kind NOT IN ('EXPENSE', 'USE_TAX') OR ((amount IS NULL OR amount > 0) AND (original_amount IS NULL OR original_amount > 0)))
 );
 CREATE INDEX IF NOT EXISTS idx_finance_entries_date ON finance_entries(entry_date);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_finance_entries_request ON finance_entries(client_request_id) WHERE client_request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_finance_entries_line ON finance_entries(sale_line_id) WHERE sale_line_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS sales_audit (
   id          SERIAL PRIMARY KEY,
@@ -820,10 +908,20 @@ CREATE OR REPLACE TRIGGER trg_pos01_guard_sale BEFORE INSERT OR UPDATE ON sales 
 CREATE OR REPLACE FUNCTION pos01_guard_sale_line() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   sale_status text;
+  sale_reopened timestamptz;
 BEGIN
-  SELECT status INTO sale_status FROM sales WHERE id = NEW.sale_id FOR NO KEY UPDATE;
+  SELECT status, reopened_at INTO sale_status, sale_reopened FROM sales WHERE id = NEW.sale_id FOR NO KEY UPDATE;
   IF TG_OP = 'UPDATE' AND ROW(NEW.id, NEW.sale_id, NEW.line_no, NEW.created_at, NEW.created_by) IS DISTINCT FROM ROW(OLD.id, OLD.sale_id, OLD.line_no, OLD.created_at, OLD.created_by) THEN
     RAISE EXCEPTION 'POS01: a sale line cannot be moved or renumbered' USING ERRCODE = '23514';
+  END IF;
+  -- POS-10. A sale that was completed once keeps the cost captured then: completing it again records none again.
+  IF TG_OP = 'UPDATE' AND sale_reopened IS NOT NULL
+     AND ROW(NEW.cost_status, NEW.cost_amount, NEW.cost_basis) IS DISTINCT FROM ROW(OLD.cost_status, OLD.cost_amount, OLD.cost_basis) THEN
+    RAISE EXCEPTION 'POS01: the cost of a sale completed before is changed only by an adjustment' USING ERRCODE = '23514';
+  END IF;
+  IF TG_OP = 'INSERT' AND NEW.active AND NEW.physical_inventory_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM inventory_write_offs w WHERE w.physical_inventory_id = NEW.physical_inventory_id AND w.reversed_at IS NULL) THEN
+    RAISE EXCEPTION 'POS01: that piece is written off; reverse the write-off before selling it' USING ERRCODE = '23514';
   END IF;
   IF sale_status IN ('DRAFT', 'OPEN') THEN
     IF NEW.returned_at IS NOT NULL THEN
@@ -1061,15 +1159,48 @@ BEGIN
     RETURN NEW;
   END IF;
   IF NEW.reverses_id IS NOT NULL THEN
-    SELECT kind, amount, reverses_id, sale_line_id INTO original FROM finance_entries WHERE id = NEW.reverses_id;
+    SELECT kind, amount, reverses_id, sale_line_id, nature, category, original_amount, original_currency, entry_date
+      INTO original FROM finance_entries WHERE id = NEW.reverses_id;
     IF original.reverses_id IS NOT NULL OR NEW.kind IS DISTINCT FROM original.kind OR NEW.amount IS DISTINCT FROM -original.amount
-       OR NEW.sale_line_id IS DISTINCT FROM original.sale_line_id THEN
+       OR NEW.sale_line_id IS DISTINCT FROM original.sale_line_id
+       -- An erroneous expense is cancelled where it was entered: same amount, currency, category and date.
+       OR (NEW.kind = 'EXPENSE' AND (NEW.nature IS DISTINCT FROM original.nature OR NEW.category IS DISTINCT FROM original.category
+            OR NEW.original_amount IS DISTINCT FROM -original.original_amount OR NEW.original_currency IS DISTINCT FROM original.original_currency
+            OR NEW.entry_date IS DISTINCT FROM original.entry_date)) THEN
       RAISE EXCEPTION 'POS01: a reversal must exactly cancel an original entry' USING ERRCODE = '23514';
     END IF;
   END IF;
   RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER trg_pos01_guard_finance_entry BEFORE INSERT OR UPDATE ON finance_entries FOR EACH ROW EXECUTE FUNCTION pos01_guard_finance_entry();
+
+-- POS-10. Cost records are permanent.
+CREATE OR REPLACE TRIGGER trg_pos01_keep_cost_batches BEFORE UPDATE OR DELETE OR TRUNCATE ON cost_batches FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_unit_costs BEFORE UPDATE OR DELETE OR TRUNCATE ON unit_costs FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_inventory_write_offs BEFORE DELETE OR TRUNCATE ON inventory_write_offs FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+
+-- A write-off is of a damaged or retired piece that is on no sale; the only later change is its reversal, once.
+CREATE OR REPLACE FUNCTION pos01_guard_write_off() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  unit_status text;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    SELECT status INTO unit_status FROM physical_inventory WHERE id = NEW.physical_inventory_id FOR NO KEY UPDATE;
+    IF unit_status IS DISTINCT FROM 'DAMAGED' AND unit_status IS DISTINCT FROM 'ARCHIVED' THEN
+      RAISE EXCEPTION 'POS01: only a damaged or archived piece is written off' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.reversed_at IS NOT NULL OR EXISTS (SELECT 1 FROM sale_lines WHERE physical_inventory_id = NEW.physical_inventory_id AND active) THEN
+      RAISE EXCEPTION 'POS01: a piece on a sale is not written off' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.reversed_at IS NOT NULL
+     OR to_jsonb(NEW) - '{reversed_at,reversed_by,reversal_reason,reversal_kind}'::text[] IS DISTINCT FROM to_jsonb(OLD) - '{reversed_at,reversed_by,reversal_reason,reversal_kind}'::text[] THEN
+    RAISE EXCEPTION 'POS01: a write-off is a permanent record; it is only reversed, once' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_write_off BEFORE INSERT OR UPDATE ON inventory_write_offs FOR EACH ROW EXECUTE FUNCTION pos01_guard_write_off();
 
 -- An imported bank line is evidence: only its matching state may change.
 CREATE OR REPLACE FUNCTION pos01_guard_bank_transaction() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1391,5 +1522,17 @@ END $$;
 CREATE OR REPLACE TRIGGER trg_pos01_guard_unit BEFORE UPDATE OF status ON physical_inventory FOR EACH ROW
   WHEN (OLD.status IN ('RESERVED', 'SOLD') AND NEW.status IS DISTINCT FROM OLD.status)
   EXECUTE FUNCTION pos01_guard_unit();
+
+-- A written-off piece is a booked loss: it does not go back into stock while the write-off stands.
+CREATE OR REPLACE FUNCTION pos01_guard_written_off() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM inventory_write_offs WHERE physical_inventory_id = OLD.id AND reversed_at IS NULL) THEN
+    RAISE EXCEPTION 'POS01: unit % is written off; the owner reverses the write-off first', OLD.id USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_written_off BEFORE UPDATE OF status ON physical_inventory FOR EACH ROW
+  WHEN (OLD.status IN ('DAMAGED', 'ARCHIVED') AND NEW.status NOT IN ('DAMAGED', 'ARCHIVED'))
+  EXECUTE FUNCTION pos01_guard_written_off();
 
 COMMIT;

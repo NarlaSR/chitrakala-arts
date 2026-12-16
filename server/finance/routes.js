@@ -1,0 +1,80 @@
+'use strict';
+// ARCH-POS-01 (POS-10): costs, expenses and profitability. Every route is the owner's alone; staff and the public never see
+// a cost. Every route answers 503 until migrate_arch_pos01_sales.sql has been applied.
+const V = require('../invoicing/validate');
+const { createSalesProbe } = require('../sales/schema');
+const { createRepository: createSales } = require('../sales/repository');
+const input = require('./input');
+const { createCostRepository } = require('./costs');
+const { createExpenseRepository } = require('./expenses');
+const { createReportRepository } = require('./report');
+
+const { InvError } = V;
+
+function registerFinanceRoutes(app, { authenticateToken, pool, db }) {
+  const sales = createSales(pool, db);
+  const costs = createCostRepository(sales.core, pool);
+  const expenses = createExpenseRepository(sales.core, pool);
+  const reports = createReportRepository(pool);
+  const available = createSalesProbe(pool);
+
+  const handle = (work) => async (req, res) => {
+    try {
+      if (!(await available())) return res.status(503).json({ error: 'Sales are not set up on this database yet.', code: 'SALES_NOT_AVAILABLE' });
+      const actor = { username: String(req.user.username).slice(0, 100), role: req.user.role };
+      res.set('Cache-Control', 'no-store');
+      return await work(req, res, { actor, body: req.body && typeof req.body === 'object' ? req.body : {} });
+    } catch (error) {
+      if (error instanceof InvError) return res.status(error.status).json({ error: error.message, code: error.code, ...error.extra });
+      if (String(error.message).startsWith('POS01:')) return res.status(409).json({ error: error.message.replace(/^POS01:\s*/, ''), code: 'RULE' });
+      if (error.code === '23505' && /_request$/.test(String(error.constraint))) {
+        return res.status(409).json({ error: 'That request was already received. Reload to see what it recorded.', code: 'IDEMPOTENCY_CONFLICT' });
+      }
+      if (error.code === '40001' || error.code === '40P01') return res.status(409).json({ error: 'Another change happened at the same moment. Try again.', code: 'RETRY' });
+      if (error.code === '22003') return res.status(400).json({ error: 'A number is too large.', code: 'INVALID_INPUT' });
+      console.error(`Finance error on ${req.method} ${req.path}:`, error.message);
+      return res.status(500).json({ error: 'The request failed. Nothing was changed.', code: 'SERVER_ERROR' });
+    }
+  };
+  const today = () => sales.businessDate(pool);
+  const at = '/api/admin/finance';
+  const get = (path, work) => app.get(`${at}${path}`, authenticateToken, handle(work));
+  const post = (path, work) => app.post(`${at}${path}`, authenticateToken, handle(work));
+  const made = (res, result) => res.status(result.created ? 201 : 200).json(result);
+
+  get('/report', async (req, res) => res.json(await reports.report(req.query)));
+  get('/report/choices', async (req, res) => res.json(await reports.choices()));
+
+  get('/expenses', async (req, res) => {
+    const from = V.date(req.query.from, 'From', { required: true });
+    const to = V.date(req.query.to, 'To', { required: true });
+    res.json({ expenses: await expenses.list({ from, to }) });
+  });
+  post('/expenses', async (req, res, { actor, body }) => made(res, await expenses.add(input.expense(body, await today()), actor)));
+  post('/expenses/:id/reverse', async (req, res, { actor, body }) =>
+    made(res, await expenses.reverse(V.id(req.params.id, 'expense id'), input.reversal(body), actor)));
+  post('/expenses/:id/correct', async (req, res, { actor, body }) =>
+    made(res, await expenses.correct(V.id(req.params.id, 'expense id'), input.expense(body, await today()), input.reasonOf(body, 'What was wrong'), actor)));
+
+  get('/costs/shipments', async (req, res) => res.json({ shipments: await costs.shipments() }));
+  get('/costs/shipments/:id', async (req, res) => res.json(await costs.screen(V.id(req.params.id, 'shipment id'))));
+  post('/costs/shipments/:id/preview', async (req, res, { body }) =>
+    res.json(await costs.preview(V.id(req.params.id, 'shipment id'), input.declaration(body, await today()))));
+  post('/costs/shipments/:id/confirm', async (req, res, { actor, body }) =>
+    made(res, await costs.confirm(V.id(req.params.id, 'shipment id'), input.confirmation(body, await today()), actor)));
+  get('/costs/missing', async (req, res) => res.json({ lines: await costs.missing() }));
+  get('/costs/lines', async (req, res) => res.json({ lines: await costs.recordedLines() }));
+  get('/costs/returned-work', async (req, res) => res.json({ works: await costs.returned() }));
+  get('/costs/units/:id', async (req, res) => res.json(await costs.piece(V.id(req.params.id, 'piece id'))));
+  post('/costs/units/:id', async (req, res, { actor, body }) =>
+    made(res, await costs.setPiece(V.id(req.params.id, 'piece id'), input.costEntry(body, await today()), actor)));
+  post('/costs/lines/:id', async (req, res, { actor, body }) =>
+    made(res, await costs.setLine(V.id(req.params.id, 'line id'), input.costEntry(body, await today(), { allowWithdraw: true }), actor)));
+
+  get('/stock', async (req, res) => res.json({ pieces: await costs.stock() }));
+  post('/write-offs', async (req, res, { actor, body }) => made(res, await costs.writeOff(input.writeOff(body, await today()), actor)));
+  post('/write-offs/:id/reverse', async (req, res, { actor, body }) =>
+    made(res, await costs.reverseWriteOff(V.id(req.params.id, 'write-off id'), input.writeOffReversal(body), actor)));
+}
+
+module.exports = { registerFinanceRoutes };

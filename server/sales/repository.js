@@ -7,6 +7,7 @@ const { InvError } = require('../invoicing/validate');
 const { toMinor, fromMinor } = require('../invoicing/money');
 const { totals, taxedByRate, net } = require('./totals');
 const { MAX_PERCENT, toPercent } = require('./tax');
+const { captureCosts, refuseWrittenOff } = require('../finance/capture');
 
 const BUSINESS_TIME_ZONE = 'America/New_York';
 // Why the accountant has to look at a finished sale. `s` needs channel, tax_location_id, county_code and rate_accepted.
@@ -549,6 +550,7 @@ function createRepository(pool, db) {
     // A piece a website request already holds stays reserved: it is neither released nor reserved again.
     const transferred = new Set(unitIds(lines.filter((l) => l.was_reserved_by_request)));
     const units = await lockUnits(c, unitIds(lines), (u) => (transferred.has(u.id) ? 'RESERVED' : 'AVAILABLE'));
+    await refuseWrittenOff(c, unitIds(lines));
     for (const l of lines.filter((x) => x.line_type === 'UNIT' && x.artwork_size_id === null)) {
       if (await db.artworkHasDefinedSizes(c, l.artwork_id)) {
         refuse(409, 'SIZE_AMBIGUOUS', `Piece #${l.physical_inventory_id} has no size recorded, but the artwork comes in sizes. Record its size first.`);
@@ -643,6 +645,8 @@ function createRepository(pool, db) {
       }
       const units = await lockUnits(c, unitIds(lines), 'RESERVED');
       await moveUnits(c, units, 'SOLD', 'SOLD', id, `Sold on sale #${id}`, actor);
+      // POS-10: what each piece cost, copied once. A reopened sale keeps what was captured the first time.
+      if (!s.reopened_at) await captureCosts(c, id);
       if (request) await finishRequest(c, request.id, lines, id, actor, await decisionsOf(c, id));
       await c.query(`UPDATE sales SET status = 'COMPLETED', sale_date = CASE WHEN reopened_at IS NULL THEN (now() AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date ELSE sale_date END,
                      completed_by = $2, completed_at = now(), version = version + 1 WHERE id = $1`, [id, actor.username]);
@@ -787,6 +791,7 @@ function createRepository(pool, db) {
           await estimateFee(c, p.method, p.chase_channel, p.amountMinor, p.received_date || input.sale_date), p.chase_channel]);
     }
     await moveUnits(c, units, 'SOLD', 'SOLD', id, `Past sale #${id} dated ${input.sale_date}`, actor);
+    await captureCosts(c, id);
     await c.query("UPDATE sales SET status = 'COMPLETED', completed_by = $2, completed_at = now() WHERE id = $1", [id, actor.username]);
     await audit(c, 'HISTORICAL_SALE', id, actor, { request_hash: hash, total: fromMinor(t.total), sale_date: input.sale_date, units: units.map((u) => u.id), ...(requestId ? { order_request_id: requestId } : {}) });
     if (requestId) {

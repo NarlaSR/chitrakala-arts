@@ -83,6 +83,7 @@ export function PosShell({ title, children }) {
         <NavLink to={`${POS}/sales`}>Sales</NavLink>
         <NavLink to={`${POS}/requests`}>Requests</NavLink>
         {owner && <NavLink to={`${POS}/owner`}>Owner</NavLink>}
+        {owner && <NavLink to={`${POS}/finance`}>Profit</NavLink>}
         {owner && <Link to="/ckk-secure-admin/dashboard">Dashboard</Link>}
         <button type="button" className="pos-link" onClick={signOut}>Sign out</button>
       </nav>

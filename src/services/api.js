@@ -386,6 +386,29 @@ export const taxAPI = {
 
 // ARCH-POS-01 (POS-6): sales screens. Staff and the owner; the /admin routes are the owner's.
 const got = async (request) => (await request).data;
+// ARCH-POS-01 (POS-10): costs, expenses and profitability (owner only).
+export const financeAPI = {
+  report: (params) => got(api.get('/admin/finance/report', { params })),
+  choices: () => got(api.get('/admin/finance/report/choices')),
+  expenses: (params) => got(api.get('/admin/finance/expenses', { params })),
+  addExpense: (body) => got(api.post('/admin/finance/expenses', body)),
+  reverseExpense: (id, body) => got(api.post(`/admin/finance/expenses/${id}/reverse`, body)),
+  correctExpense: (id, body) => got(api.post(`/admin/finance/expenses/${id}/correct`, body)),
+  shipments: () => got(api.get('/admin/finance/costs/shipments')),
+  shipment: (id) => got(api.get(`/admin/finance/costs/shipments/${id}`)),
+  previewShipment: (id, body) => got(api.post(`/admin/finance/costs/shipments/${id}/preview`, body)),
+  confirmShipment: (id, body) => got(api.post(`/admin/finance/costs/shipments/${id}/confirm`, body)),
+  lineCosts: () => got(api.get('/admin/finance/costs/lines')),
+  returnedWork: () => got(api.get('/admin/finance/costs/returned-work')),
+  missing: () => got(api.get('/admin/finance/costs/missing')),
+  piece: (id) => got(api.get(`/admin/finance/costs/units/${id}`)),
+  setPieceCost: (id, body) => got(api.post(`/admin/finance/costs/units/${id}`, body)),
+  setLineCost: (id, body) => got(api.post(`/admin/finance/costs/lines/${id}`, body)),
+  stock: () => got(api.get('/admin/finance/stock')),
+  writeOff: (body) => got(api.post('/admin/finance/write-offs', body)),
+  reverseWriteOff: (id, body) => got(api.post(`/admin/finance/write-offs/${id}/reverse`, body)),
+};
+
 export const salesAPI = {
   catalogue: (q) => got(api.get('/sales/catalogue', { params: q ? { q } : {} })),
   requests: () => got(api.get('/sales/requests')),

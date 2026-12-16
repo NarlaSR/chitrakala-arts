@@ -2347,6 +2347,17 @@ async function updatePhysicalInventoryStatusAdmin(piId, newStatus, username, con
           'This piece was returned by a customer. Document its inspection: condition_notes is required before it can be offered again.');
       }
     }
+    // POS-10: a written-off piece is a booked loss and stays out of stock while the write-off stands. Reads nothing on a
+    // database without the sales tables.
+    const retired = (s) => s === 'DAMAGED' || s === 'ARCHIVED';
+    if (retired(pi.status) && !retired(newStatus)) {
+      const table = await client.query("SELECT to_regclass('public.inventory_write_offs') IS NOT NULL AS present");
+      if (table.rows[0].present
+          && (await client.query('SELECT 1 FROM inventory_write_offs WHERE physical_inventory_id = $1 AND reversed_at IS NULL', [piId])).rows.length) {
+        await client.query('ROLLBACK');
+        throw _piError('UNIT_WRITTEN_OFF', 'This piece is written off as a loss. The owner reverses the write-off (Profit, then Losses) before it goes back into stock.');
+      }
+    }
     if (newStatus === 'AVAILABLE' && recovery.pending) {
       await client.query('ROLLBACK');
       throw _piError('RECOVERY_INSPECTION_REQUIRED',

@@ -19,6 +19,7 @@ import PosNewSalePage from './pages/pos/PosNewSalePage';
 import PosSalePage from './pages/pos/PosSalePage';
 import PosSalesPage from './pages/pos/PosSalesPage';
 import PosOwnerPage from './pages/pos/PosOwnerPage';
+import PosFinancePage from './pages/pos/PosFinancePage';
 import PosReceiptPage from './pages/pos/PosReceipt';
 import PosRequestsPage from './pages/pos/PosRequestsPage';
 import PosRequestSalePage from './pages/pos/PosRequestSalePage';
@@ -83,6 +84,7 @@ function App() {
             <Route path="/ckk-secure-admin/pos/sales/:id" element={<PosSalePage />} />
             <Route path="/ckk-secure-admin/pos/receipts/:id" element={<PosReceiptPage />} />
             <Route path="/ckk-secure-admin/pos/owner" element={<PosOwnerPage />} />
+            <Route path="/ckk-secure-admin/pos/finance" element={<PosFinancePage />} />
             <Route path="/ckk-secure-admin/pos/requests" element={<PosRequestsPage />} />
             <Route path="/ckk-secure-admin/pos/requests/:id" element={<PosRequestSalePage />} />
             <Route path="/ckk-secure-admin/categories" element={<AdminCategoriesPage />} />

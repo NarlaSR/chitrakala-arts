@@ -297,3 +297,11 @@
 .pos-lines .pos-returned { color: #8a5a00; font-weight: 600; }
 .pos-methods.pos-stack { flex-direction: column; align-items: stretch; }
 .pos-methods.pos-stack .pos-button { white-space: normal; text-align: left; flex: 0 0 auto; }
+
+/* POS-10: how far a cost is known. */
+.pos-badge.cost-COMPLETE { background: #d8f0dd; }
+.pos-badge.cost-ESTIMATED { background: #fff0c2; }
+.pos-badge.cost-INCOMPLETE { background: #f6d5d5; }
+.pos-totals dt small { font-weight: 400; }
+/* A list whose choices are long takes a line of its own on a phone. */
+.pos-field.wide { flex-basis: 14rem; }

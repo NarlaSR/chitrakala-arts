@@ -26,6 +26,7 @@ const { classifyPublicAvailability } = require('./publicAvailability');
 const { normalizeCountryCode, computeUnitQuote, lineTotal, requestQuote } = require('./quotePricing');
 const { registerInvoicingRoutes } = require('./invoicing/routes');
 const { registerSalesRoutes } = require('./sales/routes');
+const { registerFinanceRoutes } = require('./finance/routes');
 const { createAccessControl, isActiveRole } = require('./accessControl');
 const { isAllowedOrigin } = require('./corsPolicy');
 
@@ -2529,6 +2530,7 @@ app.patch('/api/admin/physical-inventory/:id/status', authenticateToken, async (
     if (error.code === 'INVALID_PI_TRANSITION' ||
         error.code === 'RECOVERY_NOTES_REQUIRED' ||
         error.code === 'RETURN_NOTES_REQUIRED' ||
+        error.code === 'UNIT_WRITTEN_OFF' ||
         error.code === 'RECOVERY_INSPECTION_REQUIRED') {
       return res.status(400).json({ error: error.message, code: error.code });
     }
@@ -2777,6 +2779,9 @@ registerInvoicingRoutes(app, { authenticateToken, pool, multer });
 // ARCH-POS-01: sales (owner or staff; answers 503 until its migration is applied).
 registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db,
   sendEmail: (message, options) => getResend().emails.send(message, options) });
+
+// ARCH-POS-01 (POS-10): costs, expenses and profitability (owner only; 503 until the sales migration is applied).
+registerFinanceRoutes(app, { authenticateToken, pool, db });
 
 // 404 handler
 app.use((req, res) => {
