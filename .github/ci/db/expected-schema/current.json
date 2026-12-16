@@ -3222,6 +3222,48 @@
       "precision": 32
     },
     {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "evidence_reference",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 25,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "finance_entries",
+      "column": "tax_location_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 26,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "finance_entries",
+      "column": "county_code",
+      "length": 10,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 27,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "timestamptz",
       "type": "timestamp with time zone",
       "scale": null,
@@ -3231,7 +3273,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 25,
+      "position": 28,
       "generated": "NEVER",
       "precision": null
     },
@@ -3245,7 +3287,7 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 26,
+      "position": 29,
       "generated": "NEVER",
       "precision": null
     },
@@ -9102,6 +9144,146 @@
       "precision": null
     },
     {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "basis",
+      "length": 7,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "tax_filings",
+      "column": "reported_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "tax_filings",
+      "column": "vendor_compensation",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "tax_filings",
+      "column": "penalty_interest",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "amendment_reason",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "basis_change_reference",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "note",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "figures_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 15,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 16,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 17,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
       "udt": "timestamptz",
       "type": "timestamp with time zone",
       "scale": null,
@@ -9111,7 +9293,7 @@
       "default": "now()",
       "identity": "NO",
       "nullable": "NO",
-      "position": 8,
+      "position": 18,
       "generated": "NEVER",
       "precision": null
     },
@@ -9125,7 +9307,63 @@
       "default": null,
       "identity": "NO",
       "nullable": "NO",
-      "position": 9,
+      "position": 19,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "withdrawn_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 20,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "withdrawn_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 21,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "withdrawal_reason",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 22,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_filings",
+      "column": "frequency_reference",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 23,
       "generated": "NEVER",
       "precision": null
     },
@@ -9266,6 +9504,216 @@
       "identity": "NO",
       "nullable": "NO",
       "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "tax_payments",
+      "column": "id",
+      "length": null,
+      "default": "nextval('tax_payments_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "period_start",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "period_end",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "paid_on",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "tax_payments",
+      "column": "amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "reference",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "note",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "bool",
+      "type": "boolean",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "covers_other_period",
+      "length": null,
+      "default": "false",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "reversed_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "reversed_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "reversal_reason",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_payments",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 15,
       "generated": "NEVER",
       "precision": null
     },
@@ -9546,6 +9994,440 @@
       "identity": "NO",
       "nullable": "NO",
       "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "use_tax_items",
+      "column": "id",
+      "length": null,
+      "default": "nextval('use_tax_items_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "source",
+      "length": 20,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "determination",
+      "length": 12,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "determination_note",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "purchase_date",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "use_date",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "vendor",
+      "length": 255,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "invoice_reference",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "description",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "duplicate_reason",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "use_tax_items",
+      "column": "finance_entry_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 13,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "use_tax_items",
+      "column": "purchase_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 14,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "use_tax_items",
+      "column": "taxable_amount",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 15,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "use_tax_items",
+      "column": "tax_location_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 16,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "county_code",
+      "length": 10,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 17,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 6,
+      "table": "use_tax_items",
+      "column": "state_rate",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 18,
+      "generated": "NEVER",
+      "precision": 7
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 6,
+      "table": "use_tax_items",
+      "column": "local_rate",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 19,
+      "generated": "NEVER",
+      "precision": 7
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "use_tax_items",
+      "column": "tax_rate_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 20,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "paid_in",
+      "length": 12,
+      "default": "'NONE'::character varying",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 21,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "use_tax_items",
+      "column": "paid_state_tax",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 22,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "use_tax_items",
+      "column": "paid_local_tax",
+      "length": null,
+      "default": "0",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 23,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "reciprocity_evidence",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 24,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "use_tax_items",
+      "column": "state_tax",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 25,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "use_tax_items",
+      "column": "local_tax",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 26,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "reversed_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 27,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "reversed_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 28,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "reversal_reason",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 29,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 30,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "use_tax_items",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 31,
       "generated": "NEVER",
       "precision": null
     },
@@ -10279,12 +11161,32 @@
     {
       "name": "uq_tax_filings_period",
       "table": "tax_filings",
-      "definition": "CREATE UNIQUE INDEX uq_tax_filings_period ON public.tax_filings USING btree (period_start, period_end, revision)"
+      "definition": "CREATE UNIQUE INDEX uq_tax_filings_period ON public.tax_filings USING btree (period_start, period_end, revision) WHERE (withdrawn_at IS NULL)"
+    },
+    {
+      "name": "uq_tax_filings_request",
+      "table": "tax_filings",
+      "definition": "CREATE UNIQUE INDEX uq_tax_filings_request ON public.tax_filings USING btree (client_request_id)"
     },
     {
       "name": "tax_locations_pkey",
       "table": "tax_locations",
       "definition": "CREATE UNIQUE INDEX tax_locations_pkey ON public.tax_locations USING btree (id)"
+    },
+    {
+      "name": "tax_payments_pkey",
+      "table": "tax_payments",
+      "definition": "CREATE UNIQUE INDEX tax_payments_pkey ON public.tax_payments USING btree (id)"
+    },
+    {
+      "name": "uq_tax_payments_reference",
+      "table": "tax_payments",
+      "definition": "CREATE UNIQUE INDEX uq_tax_payments_reference ON public.tax_payments USING btree (period_start, period_end, amount, upper(regexp_replace((reference)::text, '[^[:alnum:]]'::text, ''::text, 'g'::text))) WHERE (reversed_at IS NULL)"
+    },
+    {
+      "name": "uq_tax_payments_request",
+      "table": "tax_payments",
+      "definition": "CREATE UNIQUE INDEX uq_tax_payments_request ON public.tax_payments USING btree (client_request_id)"
     },
     {
       "name": "idx_tax_rates_location",
@@ -10305,6 +11207,26 @@
       "name": "uq_unit_costs_version",
       "table": "unit_costs",
       "definition": "CREATE UNIQUE INDEX uq_unit_costs_version ON public.unit_costs USING btree (physical_inventory_id, version)"
+    },
+    {
+      "name": "uq_use_tax_expense",
+      "table": "use_tax_items",
+      "definition": "CREATE UNIQUE INDEX uq_use_tax_expense ON public.use_tax_items USING btree (finance_entry_id) WHERE ((reversed_at IS NULL) AND (finance_entry_id IS NOT NULL))"
+    },
+    {
+      "name": "uq_use_tax_invoice",
+      "table": "use_tax_items",
+      "definition": "CREATE UNIQUE INDEX uq_use_tax_invoice ON public.use_tax_items USING btree (lower(btrim((vendor)::text)), upper(regexp_replace((invoice_reference)::text, '\\s'::text, ''::text, 'g'::text))) WHERE ((reversed_at IS NULL) AND (invoice_reference IS NOT NULL))"
+    },
+    {
+      "name": "uq_use_tax_request",
+      "table": "use_tax_items",
+      "definition": "CREATE UNIQUE INDEX uq_use_tax_request ON public.use_tax_items USING btree (client_request_id)"
+    },
+    {
+      "name": "use_tax_items_pkey",
+      "table": "use_tax_items",
+      "definition": "CREATE UNIQUE INDEX use_tax_items_pkey ON public.use_tax_items USING btree (id)"
     },
     {
       "name": "users_pkey",
@@ -10627,9 +11549,14 @@
       "definition": "CREATE TRIGGER trg_inv11_audit_permanent BEFORE DELETE OR UPDATE ON public.shipment_invoicing_audit FOR EACH ROW EXECUTE FUNCTION inv11_append_only()"
     },
     {
+      "name": "trg_pos01_guard_tax_filing",
+      "table": "tax_filings",
+      "definition": "CREATE TRIGGER trg_pos01_guard_tax_filing BEFORE INSERT OR UPDATE ON public.tax_filings FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_filing()"
+    },
+    {
       "name": "trg_pos01_keep_tax_filings",
       "table": "tax_filings",
-      "definition": "CREATE TRIGGER trg_pos01_keep_tax_filings BEFORE DELETE OR UPDATE OR TRUNCATE ON public.tax_filings FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+      "definition": "CREATE TRIGGER trg_pos01_keep_tax_filings BEFORE DELETE OR TRUNCATE ON public.tax_filings FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     },
     {
       "name": "trg_pos01_guard_tax_location",
@@ -10640,6 +11567,16 @@
       "name": "trg_pos01_keep_tax_locations",
       "table": "tax_locations",
       "definition": "CREATE TRIGGER trg_pos01_keep_tax_locations BEFORE DELETE OR TRUNCATE ON public.tax_locations FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_tax_payment",
+      "table": "tax_payments",
+      "definition": "CREATE TRIGGER trg_pos01_guard_tax_payment BEFORE INSERT OR UPDATE ON public.tax_payments FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_payment()"
+    },
+    {
+      "name": "trg_pos01_keep_tax_payments",
+      "table": "tax_payments",
+      "definition": "CREATE TRIGGER trg_pos01_keep_tax_payments BEFORE DELETE OR TRUNCATE ON public.tax_payments FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     },
     {
       "name": "trg_pos01_guard_tax_rate",
@@ -10655,6 +11592,16 @@
       "name": "trg_pos01_keep_unit_costs",
       "table": "unit_costs",
       "definition": "CREATE TRIGGER trg_pos01_keep_unit_costs BEFORE DELETE OR UPDATE OR TRUNCATE ON public.unit_costs FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
+      "name": "trg_pos01_guard_use_tax",
+      "table": "use_tax_items",
+      "definition": "CREATE TRIGGER trg_pos01_guard_use_tax BEFORE INSERT OR UPDATE ON public.use_tax_items FOR EACH ROW EXECUTE FUNCTION pos01_guard_use_tax()"
+    },
+    {
+      "name": "trg_pos01_keep_use_tax_items",
+      "table": "use_tax_items",
+      "definition": "CREATE TRIGGER trg_pos01_keep_use_tax_items BEFORE DELETE OR TRUNCATE ON public.use_tax_items FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
     }
   ],
   "functions": [
@@ -10829,8 +11776,18 @@
       "arguments": ""
     },
     {
+      "name": "pos01_guard_tax_filing",
+      "body_md5": "4debab4b986f4a9a713c417348f3f0d2",
+      "arguments": ""
+    },
+    {
       "name": "pos01_guard_tax_location",
       "body_md5": "b8c63b7f45ed5baa7bb4d7d6bd2fbbaa",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_tax_payment",
+      "body_md5": "123d75f7d3afe18b6a4b44e6a051660d",
       "arguments": ""
     },
     {
@@ -10841,6 +11798,11 @@
     {
       "name": "pos01_guard_unit",
       "body_md5": "073c1ac8d8b2a29dd0fbe1019a1db980",
+      "arguments": ""
+    },
+    {
+      "name": "pos01_guard_use_tax",
+      "body_md5": "6f9b0d4e5a82d92d9234e0349d7be999",
       "arguments": ""
     },
     {
@@ -11206,6 +12168,15 @@
     {
       "max": 2147483647,
       "min": 1,
+      "name": "tax_payments_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
       "name": "tax_rates_id_seq",
       "type": "integer",
       "cycle": false,
@@ -11216,6 +12187,15 @@
       "max": 2147483647,
       "min": 1,
       "name": "unit_costs_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "use_tax_items_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -11620,7 +12600,7 @@
       "name": "bank_matches_classification_check",
       "type": "c",
       "table": "bank_matches",
-      "definition": "CHECK (((classification)::text = ANY ((ARRAY['INTERNAL_TRANSFER'::character varying, 'OWNER_FUNDING'::character varying, 'OWNER_WITHDRAWAL'::character varying, 'CASH_NOT_FROM_SALES'::character varying, 'NOT_BUSINESS'::character varying, 'OTHER'::character varying])::text[])))"
+      "definition": "CHECK (((classification)::text = ANY ((ARRAY['INTERNAL_TRANSFER'::character varying, 'OWNER_FUNDING'::character varying, 'OWNER_WITHDRAWAL'::character varying, 'CASH_NOT_FROM_SALES'::character varying, 'NOT_BUSINESS'::character varying, 'TAX_PAYMENT'::character varying, 'OTHER'::character varying])::text[])))"
     },
     {
       "name": "bank_matches_client_request_id_check",
@@ -12445,10 +13425,22 @@
       "definition": "CHECK ((((kind)::text <> 'COST_ADJUSTMENT'::text) OR ((sale_line_id IS NOT NULL) AND (cost_status IS NOT NULL))))"
     },
     {
+      "name": "ck_finance_entries_county",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK (((tax_location_id IS NULL) = (county_code IS NULL)))"
+    },
+    {
       "name": "ck_finance_entries_dollars",
       "type": "c",
       "table": "finance_entries",
       "definition": "CHECK ((((original_currency)::text IS DISTINCT FROM 'USD'::text) OR (amount = original_amount)))"
+    },
+    {
+      "name": "ck_finance_entries_evidence",
+      "type": "c",
+      "table": "finance_entries",
+      "definition": "CHECK ((((kind)::text <> 'TAX_ADJUSTMENT'::text) OR (reverses_id IS NOT NULL) OR (btrim((COALESCE(evidence_reference, ''::character varying))::text) <> ''::text)))"
     },
     {
       "name": "ck_finance_entries_fx",
@@ -12611,6 +13603,12 @@
       "type": "f",
       "table": "finance_entries",
       "definition": "FOREIGN KEY (sale_line_id) REFERENCES sale_lines(id)"
+    },
+    {
+      "name": "finance_entries_tax_location_id_fkey",
+      "type": "f",
+      "table": "finance_entries",
+      "definition": "FOREIGN KEY (tax_location_id) REFERENCES tax_locations(id)"
     },
     {
       "name": "uq_finance_entries_reversal",
@@ -15319,10 +16317,64 @@
       "definition": "NOT NULL status"
     },
     {
+      "name": "ck_tax_filings_amended",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK (((revision > 1) = (btrim((COALESCE(amendment_reason, ''::character varying))::text) <> ''::text)))"
+    },
+    {
+      "name": "ck_tax_filings_filed",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK ((filed_on > period_end))"
+    },
+    {
+      "name": "ck_tax_filings_frequency",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK (((period_end < ((period_start + '1 mon'::interval))::date) OR (btrim((COALESCE(frequency_reference, ''::character varying))::text) <> ''::text)))"
+    },
+    {
+      "name": "ck_tax_filings_not_nan",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK (((('NaN'::numeric <> reported_amount) AND ('NaN'::numeric <> vendor_compensation)) AND ('NaN'::numeric <> penalty_interest)))"
+    },
+    {
       "name": "ck_tax_filings_period",
       "type": "c",
       "table": "tax_filings",
-      "definition": "CHECK ((period_end >= period_start))"
+      "definition": "CHECK (((period_end >= period_start) AND (EXTRACT(day FROM period_start) = (1)::numeric) AND (EXTRACT(day FROM (period_end + 1)) = (1)::numeric)))"
+    },
+    {
+      "name": "ck_tax_filings_withdrawn",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK ((((withdrawn_at IS NULL) = (withdrawn_by IS NULL)) AND ((withdrawn_at IS NULL) = (btrim((COALESCE(withdrawal_reason, ''::character varying))::text) = ''::text))))"
+    },
+    {
+      "name": "tax_filings_basis_check",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK (((basis)::text = ANY ((ARRAY['ACCRUAL'::character varying, 'CASH'::character varying])::text[])))"
+    },
+    {
+      "name": "tax_filings_basis_not_null",
+      "type": "n",
+      "table": "tax_filings",
+      "definition": "NOT NULL basis"
+    },
+    {
+      "name": "tax_filings_client_request_id_check",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "tax_filings_client_request_id_not_null",
+      "type": "n",
+      "table": "tax_filings",
+      "definition": "NOT NULL client_request_id"
     },
     {
       "name": "tax_filings_created_at_not_null",
@@ -15335,6 +16387,12 @@
       "type": "n",
       "table": "tax_filings",
       "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "tax_filings_figures_hash_not_null",
+      "type": "n",
+      "table": "tax_filings",
+      "definition": "NOT NULL figures_hash"
     },
     {
       "name": "tax_filings_figures_not_null",
@@ -15355,6 +16413,18 @@
       "definition": "NOT NULL id"
     },
     {
+      "name": "tax_filings_penalty_interest_check",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK ((penalty_interest >= (0)::numeric))"
+    },
+    {
+      "name": "tax_filings_penalty_interest_not_null",
+      "type": "n",
+      "table": "tax_filings",
+      "definition": "NOT NULL penalty_interest"
+    },
+    {
       "name": "tax_filings_period_end_not_null",
       "type": "n",
       "table": "tax_filings",
@@ -15373,6 +16443,24 @@
       "definition": "PRIMARY KEY (id)"
     },
     {
+      "name": "tax_filings_reported_amount_check",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK ((reported_amount >= (0)::numeric))"
+    },
+    {
+      "name": "tax_filings_reported_amount_not_null",
+      "type": "n",
+      "table": "tax_filings",
+      "definition": "NOT NULL reported_amount"
+    },
+    {
+      "name": "tax_filings_request_hash_not_null",
+      "type": "n",
+      "table": "tax_filings",
+      "definition": "NOT NULL request_hash"
+    },
+    {
       "name": "tax_filings_revision_check",
       "type": "c",
       "table": "tax_filings",
@@ -15385,10 +16473,22 @@
       "definition": "NOT NULL revision"
     },
     {
-      "name": "uq_tax_filings_period",
+      "name": "tax_filings_vendor_compensation_check",
+      "type": "c",
+      "table": "tax_filings",
+      "definition": "CHECK ((vendor_compensation >= (0)::numeric))"
+    },
+    {
+      "name": "tax_filings_vendor_compensation_not_null",
+      "type": "n",
+      "table": "tax_filings",
+      "definition": "NOT NULL vendor_compensation"
+    },
+    {
+      "name": "uq_tax_filings_request",
       "type": "u",
       "table": "tax_filings",
-      "definition": "UNIQUE (period_start, period_end, revision)"
+      "definition": "UNIQUE (client_request_id)"
     },
     {
       "name": "tax_locations_active_not_null",
@@ -15461,6 +16561,108 @@
       "type": "n",
       "table": "tax_locations",
       "definition": "NOT NULL state"
+    },
+    {
+      "name": "ck_tax_payments_reversed",
+      "type": "c",
+      "table": "tax_payments",
+      "definition": "CHECK ((((reversed_at IS NULL) = (reversed_by IS NULL)) AND ((reversed_at IS NULL) = (btrim((COALESCE(reversal_reason, ''::character varying))::text) = ''::text))))"
+    },
+    {
+      "name": "tax_payments_amount_check",
+      "type": "c",
+      "table": "tax_payments",
+      "definition": "CHECK (((amount > (0)::numeric) AND (amount <> 'NaN'::numeric)))"
+    },
+    {
+      "name": "tax_payments_amount_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL amount"
+    },
+    {
+      "name": "tax_payments_client_request_id_check",
+      "type": "c",
+      "table": "tax_payments",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "tax_payments_client_request_id_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL client_request_id"
+    },
+    {
+      "name": "tax_payments_covers_other_period_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL covers_other_period"
+    },
+    {
+      "name": "tax_payments_created_at_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "name": "tax_payments_created_by_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "tax_payments_id_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "tax_payments_paid_on_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL paid_on"
+    },
+    {
+      "name": "tax_payments_period_end_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL period_end"
+    },
+    {
+      "name": "tax_payments_period_start_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL period_start"
+    },
+    {
+      "name": "tax_payments_pkey",
+      "type": "p",
+      "table": "tax_payments",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "tax_payments_reference_check",
+      "type": "c",
+      "table": "tax_payments",
+      "definition": "CHECK ((btrim((reference)::text) <> ''::text))"
+    },
+    {
+      "name": "tax_payments_reference_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL reference"
+    },
+    {
+      "name": "tax_payments_request_hash_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "name": "uq_tax_payments_request",
+      "type": "u",
+      "table": "tax_payments",
+      "definition": "UNIQUE (client_request_id)"
     },
     {
       "name": "ck_tax_rates_period",
@@ -15653,6 +16855,252 @@
       "type": "u",
       "table": "unit_costs",
       "definition": "UNIQUE (physical_inventory_id, version)"
+    },
+    {
+      "name": "ck_use_tax_dates",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((use_date >= purchase_date))"
+    },
+    {
+      "name": "ck_use_tax_not_nan",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((((('NaN'::numeric <> purchase_amount) AND ('NaN'::numeric <> taxable_amount)) AND ('NaN'::numeric <> paid_state_tax)) AND ('NaN'::numeric <> paid_local_tax)))"
+    },
+    {
+      "name": "ck_use_tax_paid",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((((paid_in)::text <> 'NONE'::text) OR ((paid_state_tax = (0)::numeric) AND (paid_local_tax = (0)::numeric))))"
+    },
+    {
+      "name": "ck_use_tax_reversed",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((((reversed_at IS NULL) = (reversed_by IS NULL)) AND ((reversed_at IS NULL) = (btrim((COALESCE(reversal_reason, ''::character varying))::text) = ''::text))))"
+    },
+    {
+      "name": "ck_use_tax_sums",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((((determination)::text <> 'TAXABLE'::text) OR ((state_tax = GREATEST((round((taxable_amount * state_rate), 2) -\nCASE\n    WHEN (((paid_in)::text = 'GEORGIA'::text) OR (((paid_in)::text = 'OTHER_STATE'::text) AND (btrim((COALESCE(reciprocity_evidence, ''::character varying))::text) <> ''::text))) THEN paid_state_tax\n    ELSE (0)::numeric\nEND), (0)::numeric)) AND (local_tax = GREATEST((round((taxable_amount * local_rate), 2) -\nCASE\n    WHEN ((paid_in)::text = 'GEORGIA'::text) THEN paid_local_tax\n    ELSE (0)::numeric\nEND), (0)::numeric)))))"
+    },
+    {
+      "name": "ck_use_tax_taxable",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((((determination)::text <> 'TAXABLE'::text) OR ((taxable_amount > (0)::numeric) AND (tax_location_id IS NOT NULL) AND (tax_rate_id IS NOT NULL) AND (county_code IS NOT NULL) AND (state_rate IS NOT NULL) AND (local_rate IS NOT NULL) AND (state_tax IS NOT NULL) AND (local_tax IS NOT NULL))))"
+    },
+    {
+      "name": "ck_use_tax_untaxed",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((((determination)::text = 'TAXABLE'::text) OR ((state_tax IS NULL) AND (local_tax IS NULL))))"
+    },
+    {
+      "name": "uq_use_tax_request",
+      "type": "u",
+      "table": "use_tax_items",
+      "definition": "UNIQUE (client_request_id)"
+    },
+    {
+      "name": "use_tax_items_client_request_id_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "use_tax_items_client_request_id_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL client_request_id"
+    },
+    {
+      "name": "use_tax_items_created_at_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "name": "use_tax_items_created_by_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "use_tax_items_description_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((btrim((description)::text) <> ''::text))"
+    },
+    {
+      "name": "use_tax_items_description_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL description"
+    },
+    {
+      "name": "use_tax_items_determination_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK (((determination)::text = ANY ((ARRAY['TAXABLE'::character varying, 'NOT_TAXABLE'::character varying, 'UNDECIDED'::character varying])::text[])))"
+    },
+    {
+      "name": "use_tax_items_determination_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL determination"
+    },
+    {
+      "name": "use_tax_items_determination_note_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((length(btrim((determination_note)::text)) >= 10))"
+    },
+    {
+      "name": "use_tax_items_determination_note_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL determination_note"
+    },
+    {
+      "name": "use_tax_items_finance_entry_id_fkey",
+      "type": "f",
+      "table": "use_tax_items",
+      "definition": "FOREIGN KEY (finance_entry_id) REFERENCES finance_entries(id)"
+    },
+    {
+      "name": "use_tax_items_id_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "use_tax_items_invoice_reference_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((btrim((invoice_reference)::text) <> ''::text))"
+    },
+    {
+      "name": "use_tax_items_paid_in_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK (((paid_in)::text = ANY ((ARRAY['NONE'::character varying, 'GEORGIA'::character varying, 'OTHER_STATE'::character varying, 'FOREIGN'::character varying])::text[])))"
+    },
+    {
+      "name": "use_tax_items_paid_in_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL paid_in"
+    },
+    {
+      "name": "use_tax_items_paid_local_tax_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((paid_local_tax >= (0)::numeric))"
+    },
+    {
+      "name": "use_tax_items_paid_local_tax_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL paid_local_tax"
+    },
+    {
+      "name": "use_tax_items_paid_state_tax_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((paid_state_tax >= (0)::numeric))"
+    },
+    {
+      "name": "use_tax_items_paid_state_tax_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL paid_state_tax"
+    },
+    {
+      "name": "use_tax_items_pkey",
+      "type": "p",
+      "table": "use_tax_items",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "use_tax_items_purchase_amount_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((purchase_amount > (0)::numeric))"
+    },
+    {
+      "name": "use_tax_items_purchase_amount_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL purchase_amount"
+    },
+    {
+      "name": "use_tax_items_purchase_date_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL purchase_date"
+    },
+    {
+      "name": "use_tax_items_request_hash_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "name": "use_tax_items_source_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK (((source)::text = ANY ((ARRAY['OUT_OF_STATE'::character varying, 'GEORGIA_LOWER_RATE'::character varying, 'INVENTORY_WITHDRAWN'::character varying])::text[])))"
+    },
+    {
+      "name": "use_tax_items_source_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL source"
+    },
+    {
+      "name": "use_tax_items_tax_location_id_fkey",
+      "type": "f",
+      "table": "use_tax_items",
+      "definition": "FOREIGN KEY (tax_location_id) REFERENCES tax_locations(id)"
+    },
+    {
+      "name": "use_tax_items_tax_rate_id_fkey",
+      "type": "f",
+      "table": "use_tax_items",
+      "definition": "FOREIGN KEY (tax_rate_id) REFERENCES tax_rates(id)"
+    },
+    {
+      "name": "use_tax_items_taxable_amount_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((taxable_amount >= (0)::numeric))"
+    },
+    {
+      "name": "use_tax_items_taxable_amount_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL taxable_amount"
+    },
+    {
+      "name": "use_tax_items_use_date_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL use_date"
+    },
+    {
+      "name": "use_tax_items_vendor_check",
+      "type": "c",
+      "table": "use_tax_items",
+      "definition": "CHECK ((btrim((vendor)::text) <> ''::text))"
+    },
+    {
+      "name": "use_tax_items_vendor_not_null",
+      "type": "n",
+      "table": "use_tax_items",
+      "definition": "NOT NULL vendor"
     },
     {
       "name": "users_id_not_null",
@@ -15879,6 +17327,11 @@
       "sequence": "tax_locations_id_seq"
     },
     {
+      "table": "tax_payments",
+      "column": "id",
+      "sequence": "tax_payments_id_seq"
+    },
+    {
       "table": "tax_rates",
       "column": "id",
       "sequence": "tax_rates_id_seq"
@@ -15887,6 +17340,11 @@
       "table": "unit_costs",
       "column": "id",
       "sequence": "unit_costs_id_seq"
+    },
+    {
+      "table": "use_tax_items",
+      "column": "id",
+      "sequence": "use_tax_items_id_seq"
     }
   ],
   "materialized_views": [],

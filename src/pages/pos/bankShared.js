@@ -16,7 +16,8 @@ export const reviewName = {
 };
 export const classificationName = {
   INTERNAL_TRANSFER: 'Transfer between my accounts', OWNER_FUNDING: 'Owner putting money in', OWNER_WITHDRAWAL: 'Owner taking money out',
-  CASH_NOT_FROM_SALES: 'Cash that is not from a sale', NOT_BUSINESS: 'Not a business transaction', OTHER: 'Something else (say what)',
+  CASH_NOT_FROM_SALES: 'Cash that is not from a sale', NOT_BUSINESS: 'Not a business transaction',
+  TAX_PAYMENT: 'Sales or use tax paid to the state', OTHER: 'Something else (say what)',
 };
 
 // How money out came to be counted as no cost.

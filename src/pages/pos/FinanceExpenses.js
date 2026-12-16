@@ -63,7 +63,7 @@ export default function FinanceExpenses() {
         await load(period);
       } catch (e) {
         const f = failure(e);
-        if (['DUPLICATE_EXPENSE', 'ALREADY_SHIPMENT_COST', 'ALREADY_PAYMENT_FEE'].includes(f.code)) setDuplicate(true);
+        if (['DUPLICATE_EXPENSE', 'ALREADY_SHIPMENT_COST', 'ALREADY_PAYMENT_FEE', 'ALREADY_TAX_PAYMENT'].includes(f.code)) setDuplicate(true);
         setNotice({ kind: f.code === 'NO_ANSWER' ? 'warning' : 'error', text: f.message });
         if (f.code === 'NO_ANSWER') await load(period);
       }

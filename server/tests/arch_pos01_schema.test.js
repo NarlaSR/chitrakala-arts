@@ -28,7 +28,7 @@ const ROLLBACK = 'server/dbMigration/rollback_arch_pos01_sales.sql';
 const PROFILE = process.env.CHITRAKALA_SCHEMA_PROFILE;
 const EXPECTED = require(`../../.github/ci/db/expected-schema/${PROFILE}.json`);
 const POS_TABLES = ['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters',
-  'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals'];
+  'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals', 'tax_payments', 'use_tax_items'];
 const EXISTING = ['users', 'categories', 'pricing_settings', 'artworks', 'artwork_sizes', 'shipments', 'shipment_items',
   'physical_inventory', 'inventory_movements', 'order_requests', 'order_request_items'];
 const JWT = crypto.randomBytes(24).toString('hex');
@@ -581,9 +581,9 @@ describe('POS-2: the sales schema', () => {
     await sql("UPDATE bank_transactions SET status='MATCHED', difference_amount=0 WHERE id=$1", [line.id]);
     await sql('UPDATE finance_entries SET bank_transaction_id=$2 WHERE id=$1', [expense.id, line.id]);
 
-    const file = () => sql("INSERT INTO tax_filings (period_start, period_end, figures, filed_on, created_by) VALUES ('2026-01-01', '2026-01-31', '{}', current_date, 'owner')");
+    const file = () => sql("INSERT INTO tax_filings (period_start, period_end, figures, filed_on, basis, reported_amount, figures_hash, client_request_id, request_hash, created_by) VALUES ('2026-01-01', '2026-01-31', '{}', current_date, 'ACCRUAL', 0, 'x', 'pos2-filing-' || nextval('tax_filings_id_seq'), 'x', 'owner')");
     await file();
-    await refused(file(), /uq_tax_filings_period/);
+    await refused(file(), /numbered in order|uq_tax_filings_period/);
     await refused(sql("UPDATE tax_filings SET figures='{\"x\":1}'"), /permanent records/);
     await sql("INSERT INTO sales_audit (action, sale_id, created_by) VALUES ('SYNTHETIC', $1, 'seller')", [fixture.sale.id]);
     await refused(sql("UPDATE sales_audit SET action='OTHER'"), /permanent records/);

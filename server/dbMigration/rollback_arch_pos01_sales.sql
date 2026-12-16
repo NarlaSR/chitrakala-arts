@@ -14,7 +14,7 @@ DECLARE
   t     text;
   found boolean;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals', 'pos_activation', 'sale_returns', 'sale_return_lines', 'deposit_forfeitures', 'sale_return_reversals', 'deposit_forfeiture_reversals', 'deposit_reversal_tax_reviews', 'cost_batches', 'unit_costs', 'inventory_write_offs', 'bank_imports', 'bank_matches', 'bank_match_items', 'bank_fee_adjustments'] LOOP
+  FOREACH t IN ARRAY ARRAY['tax_locations', 'tax_rates', 'sales', 'sale_lines', 'bank_transactions', 'payments', 'receipt_counters', 'receipts', 'tax_filings', 'tax_payments', 'use_tax_items', 'finance_entries', 'sales_audit', 'payment_fee_rates', 'payment_approvals', 'pos_activation', 'sale_returns', 'sale_return_lines', 'deposit_forfeitures', 'sale_return_reversals', 'deposit_forfeiture_reversals', 'deposit_reversal_tax_reviews', 'cost_batches', 'unit_costs', 'inventory_write_offs', 'bank_imports', 'bank_matches', 'bank_match_items', 'bank_fee_adjustments'] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       EXECUTE format('LOCK TABLE %I IN ACCESS EXCLUSIVE MODE', t); -- nothing can be added between this check and the drop
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I)', t) INTO found;
@@ -43,6 +43,8 @@ DROP TABLE IF EXISTS bank_fee_adjustments;
 DROP TABLE IF EXISTS bank_match_items;
 DROP TABLE IF EXISTS bank_matches;
 DROP TABLE IF EXISTS sales_audit;
+DROP TABLE IF EXISTS tax_payments;
+DROP TABLE IF EXISTS use_tax_items;
 DROP TABLE IF EXISTS finance_entries;
 DROP TABLE IF EXISTS inventory_write_offs;
 DROP TABLE IF EXISTS unit_costs;
@@ -98,6 +100,9 @@ DROP FUNCTION IF EXISTS pos01_guard_sale();
 DROP FUNCTION IF EXISTS pos01_guard_tax_location();
 DROP FUNCTION IF EXISTS pos01_guard_tax_rate();
 DROP FUNCTION IF EXISTS pos01_guard_write_off();
+DROP FUNCTION IF EXISTS pos01_guard_tax_filing();
+DROP FUNCTION IF EXISTS pos01_guard_tax_payment();
+DROP FUNCTION IF EXISTS pos01_guard_use_tax();
 DROP FUNCTION IF EXISTS pos01_keep();
 
 COMMIT;

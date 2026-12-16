@@ -61,10 +61,24 @@ async function paymentFeeTwins(q, from, to) {
       ORDER BY e.id`, [from, to])).rows;
 }
 
-// Operating expenses that may already be counted somewhere else: on a shipment or on a payment.
+// POS-12: money paid to the state for a filed period is no expense. Typed as one, it would reduce the profit.
+const TAX_PAID_TWIN = (amount, day, reference) => `SELECT t.id FROM tax_payments t WHERE t.reversed_at IS NULL AND t.amount = ${amount}
+    AND (t.paid_on = ${day} OR (${spaced(reference)} <> '' AND ${spaced('t.reference')} = ${spaced(reference)})) LIMIT 1`;
+
+async function taxPaymentTwins(q, from, to) {
+  return (await q.query(
+    `SELECT e.id, e.entry_date::text AS expense_date, e.description, e.original_amount, e.original_currency
+       FROM finance_entries e
+      WHERE e.kind = 'EXPENSE' AND e.nature = 'OPERATING' AND e.reverses_id IS NULL AND e.duplicate_reason IS NULL
+        AND e.entry_date BETWEEN $1 AND $2 AND NOT EXISTS (SELECT 1 FROM finance_entries r WHERE r.reverses_id = e.id)
+        AND EXISTS (${TAX_PAID_TWIN('e.amount', 'e.entry_date', 'e.reference')}) ORDER BY e.id`, [from, to])).rows;
+}
+
+// Operating expenses that may already be counted somewhere else: on a shipment, on a payment or as tax paid.
 async function doubleCounts(q, from, to) {
   const found = new Map();
   for (const e of await shipmentTwins(q, from, to)) found.set(e.id, { ...e, kind: 'SHIPMENT' });
+  for (const e of await taxPaymentTwins(q, from, to)) if (!found.has(e.id)) found.set(e.id, { ...e, kind: 'TAX_PAYMENT' });
   for (const e of await paymentFeeTwins(q, from, to)) if (!found.has(e.id)) found.set(e.id, { ...e, kind: 'PAYMENT_FEE' });
   return [...found.values()].sort((a, b) => a.id - b.id);
 }
@@ -104,6 +118,9 @@ function createExpenseRepository(core, pool) {
       refuse(409, 'DUPLICATE_EXPENSE', 'An expense with this amount and the same reference, or the same date and payee, is already recorded. If it really was paid twice, say why.', { existing_id: same.id });
     }
     if (x.nature !== 'OPERATING') return;
+    if (x.usd !== null && await first(q, TAX_PAID_TWIN('$1::numeric', '$2::date', '$3::text'), [x.usd, x.entry_date, x.reference])) {
+      refuse(409, 'ALREADY_TAX_PAYMENT', 'This looks like tax paid to the state that is already recorded with its filing. It is not an expense. If it is a different payment, say why.');
+    }
     // A fee recorded on a payment is counted with the payment.
     const fee = x.usd === null ? null : await first(q, feeOf('$1::numeric', '$2::date', '$3::text', '$4::text'), [x.usd, x.entry_date, x.reference, x.category]);
     if (fee) {

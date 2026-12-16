@@ -305,7 +305,7 @@
 .pos-totals dt small { font-weight: 400; }
 /* POS-11: statement lines and matching. */
 @media (min-width: 600px) {
-  .pos-views.money-views { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .pos-views.money-views { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .pos-badge.bank-UNMATCHED, .pos-badge.row-ERROR, .pos-badge.row-CONFLICT { background: #f6d5d5; }
 .pos-badge.bank-PARTIAL, .pos-badge.row-POSSIBLE_DUPLICATE, .pos-badge.row-REPEATED, .pos-badge.row-OTHER_ACCOUNT { background: #fff0c2; }
@@ -318,3 +318,12 @@
 
 /* A list whose choices are long takes a line of its own on a phone. */
 .pos-field.wide { flex-basis: 14rem; }
+
+/* POS-12: tax worksheet and books. */
+@media (min-width: 900px) {
+  .pos-views.money-views { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+.pos-badge.tax-PROVISIONAL, .pos-badge.tax-NOT_FILED, .pos-badge.tax-PARTLY_PAID { background: #fff0c2; }
+.pos-badge.tax-UNPAID, .pos-badge.tax-OVERPAID, .pos-badge.tax-CHANGED { background: #f6d5d5; }
+.pos-badge.tax-COMPLETE, .pos-badge.tax-FINAL, .pos-badge.tax-PAID, .pos-badge.tax-NOTHING_DUE { background: #d8f0dd; }
+.tax-downloads { display: flex; flex-wrap: wrap; gap: 0.4rem; }

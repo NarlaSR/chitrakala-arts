@@ -584,10 +584,32 @@ CREATE TABLE IF NOT EXISTS tax_filings (
   figures                 JSONB NOT NULL,
   filed_on                DATE NOT NULL,
   confirmation_reference  VARCHAR(100),
+  -- POS-12. What the owner says the return showed. The software files and pays nothing.
+  basis                   VARCHAR(7) NOT NULL CHECK (basis IN ('ACCRUAL', 'CASH')),
+  reported_amount         NUMERIC(14,2) NOT NULL CHECK (reported_amount >= 0), -- the amount due on the return
+  vendor_compensation     NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (vendor_compensation >= 0),
+  penalty_interest        NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (penalty_interest >= 0),
+  amendment_reason        VARCHAR(500),
+  basis_change_reference  VARCHAR(100), -- the DOR permission to change basis (Rule 560-12-1-.06)
+  note                    VARCHAR(500),
+  figures_hash            VARCHAR(64) NOT NULL,
+  client_request_id       VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash            VARCHAR(64) NOT NULL,
   created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by              VARCHAR(100) NOT NULL,
-  CONSTRAINT uq_tax_filings_period UNIQUE (period_start, period_end, revision),
-  CONSTRAINT ck_tax_filings_period CHECK (period_end >= period_start)
+  -- A record entered by mistake is withdrawn, once, with a reason. It stays and no longer counts.
+  withdrawn_at            TIMESTAMPTZ,
+  withdrawn_by            VARCHAR(100),
+  withdrawal_reason       VARCHAR(500),
+  -- Returns are monthly unless the state approved another frequency in writing: a longer period names that approval.
+  frequency_reference     VARCHAR(100),
+  CONSTRAINT ck_tax_filings_frequency CHECK (period_end < (period_start + interval '1 month')::date OR btrim(coalesce(frequency_reference, '')) <> ''),
+  CONSTRAINT ck_tax_filings_withdrawn CHECK ((withdrawn_at IS NULL) = (withdrawn_by IS NULL) AND (withdrawn_at IS NULL) = (btrim(coalesce(withdrawal_reason, '')) = '')),
+  CONSTRAINT uq_tax_filings_request UNIQUE (client_request_id),
+  CONSTRAINT ck_tax_filings_period CHECK (period_end >= period_start AND extract(day FROM period_start) = 1 AND extract(day FROM period_end + 1) = 1),
+  CONSTRAINT ck_tax_filings_filed CHECK (filed_on > period_end),
+  CONSTRAINT ck_tax_filings_amended CHECK ((revision > 1) = (btrim(coalesce(amendment_reason, '')) <> '')),
+  CONSTRAINT ck_tax_filings_not_nan CHECK ('NaN'::numeric NOT IN (reported_amount, vendor_compensation, penalty_interest))
 );
 
 CREATE TABLE IF NOT EXISTS finance_entries (
@@ -619,8 +641,14 @@ CREATE TABLE IF NOT EXISTS finance_entries (
   sale_line_id         INTEGER REFERENCES sale_lines(id),
   reverses_id          INTEGER REFERENCES finance_entries(id),
   bank_transaction_id  INTEGER REFERENCES bank_transactions(id),
+  -- POS-12. A tax adjustment names what supports it, and the county it belongs to (none: tied to no county).
+  evidence_reference   VARCHAR(100),
+  tax_location_id      INTEGER REFERENCES tax_locations(id),
+  county_code          VARCHAR(10),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by           VARCHAR(100) NOT NULL,
+  CONSTRAINT ck_finance_entries_evidence CHECK (kind <> 'TAX_ADJUSTMENT' OR reverses_id IS NOT NULL OR btrim(coalesce(evidence_reference, '')) <> ''),
+  CONSTRAINT ck_finance_entries_county CHECK ((tax_location_id IS NULL) = (county_code IS NULL)),
   CONSTRAINT uq_finance_entries_reversal UNIQUE (reverses_id),
   CONSTRAINT ck_finance_entries_not_nan CHECK ('NaN'::numeric NOT IN (amount, original_amount)),
   CONSTRAINT ck_finance_entries_amount CHECK (amount IS NOT NULL OR (kind = 'EXPENSE' AND original_currency = 'INR' AND fx_rate IS NULL)),
@@ -637,6 +665,83 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_finance_entries_request ON finance_entries(
 CREATE INDEX IF NOT EXISTS idx_finance_entries_line ON finance_entries(sale_line_id) WHERE sale_line_id IS NOT NULL;
 
 -- ============================================================
+-- POS-12. Money paid to the state for a filed period, and purchases the owner reviewed for use tax
+-- ============================================================
+-- Neither moves money. A tax payment is not an expense. A wrong entry is reversed with a reason, never edited or removed.
+CREATE TABLE IF NOT EXISTS tax_payments (
+  id                 SERIAL PRIMARY KEY,
+  period_start       DATE NOT NULL,
+  period_end         DATE NOT NULL,
+  paid_on            DATE NOT NULL,
+  amount             NUMERIC(14,2) NOT NULL CHECK (amount > 0 AND amount <> 'NaN'),
+  reference          VARCHAR(100) NOT NULL CHECK (btrim(reference) <> ''),
+  note               VARCHAR(500),
+  covers_other_period BOOLEAN NOT NULL DEFAULT false,
+  client_request_id  VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash       VARCHAR(64) NOT NULL,
+  reversed_at        TIMESTAMPTZ,
+  reversed_by        VARCHAR(100),
+  reversal_reason    VARCHAR(500),
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by         VARCHAR(100) NOT NULL,
+  CONSTRAINT uq_tax_payments_request UNIQUE (client_request_id),
+  CONSTRAINT ck_tax_payments_reversed CHECK ((reversed_at IS NULL) = (reversed_by IS NULL) AND (reversed_at IS NULL) = (btrim(coalesce(reversal_reason, '')) = ''))
+);
+-- One confirmation of one amount is one payment of a period, however it is punctuated. Under another period it needs a
+-- statement, with a note, that one payment covered both (pos01_guard_tax_payment).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tax_payments_reference ON tax_payments(period_start, period_end, amount, upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g'))) WHERE reversed_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS use_tax_items (
+  id                   SERIAL PRIMARY KEY,
+  client_request_id    VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash         VARCHAR(64) NOT NULL,
+  source               VARCHAR(20) NOT NULL CHECK (source IN ('OUT_OF_STATE', 'GEORGIA_LOWER_RATE', 'INVENTORY_WITHDRAWN')),
+  determination        VARCHAR(12) NOT NULL CHECK (determination IN ('TAXABLE', 'NOT_TAXABLE', 'UNDECIDED')),
+  determination_note   VARCHAR(500) NOT NULL CHECK (length(btrim(determination_note)) >= 10),
+  purchase_date        DATE NOT NULL,
+  use_date             DATE NOT NULL, -- first used in Georgia: the date the tax belongs to
+  vendor               VARCHAR(255) NOT NULL CHECK (btrim(vendor) <> ''),
+  invoice_reference    VARCHAR(100) CHECK (btrim(invoice_reference) <> ''),
+  description          VARCHAR(500) NOT NULL CHECK (btrim(description) <> ''),
+  duplicate_reason     VARCHAR(500),
+  -- The expense that recorded the purchase, when there is one: the cost stays there and is not entered again here.
+  finance_entry_id     INTEGER REFERENCES finance_entries(id),
+  purchase_amount      NUMERIC(14,2) NOT NULL CHECK (purchase_amount > 0),
+  taxable_amount       NUMERIC(14,2) NOT NULL CHECK (taxable_amount >= 0),
+  tax_location_id      INTEGER REFERENCES tax_locations(id),
+  county_code          VARCHAR(10),
+  state_rate           NUMERIC(7,6),
+  local_rate           NUMERIC(7,6),
+  tax_rate_id          INTEGER REFERENCES tax_rates(id),
+  paid_in              VARCHAR(12) NOT NULL DEFAULT 'NONE' CHECK (paid_in IN ('NONE', 'GEORGIA', 'OTHER_STATE', 'FOREIGN')),
+  paid_state_tax       NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (paid_state_tax >= 0),
+  paid_local_tax       NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (paid_local_tax >= 0),
+  reciprocity_evidence VARCHAR(500), -- why the other state's tax is credited (Rule 560-12-1-.32)
+  state_tax            NUMERIC(14,2), -- due after credit; only for a taxable purchase
+  local_tax            NUMERIC(14,2),
+  reversed_at          TIMESTAMPTZ,
+  reversed_by          VARCHAR(100),
+  reversal_reason      VARCHAR(500),
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by           VARCHAR(100) NOT NULL,
+  CONSTRAINT uq_use_tax_request UNIQUE (client_request_id),
+  CONSTRAINT ck_use_tax_not_nan CHECK ('NaN'::numeric NOT IN (purchase_amount, taxable_amount, paid_state_tax, paid_local_tax)),
+  CONSTRAINT ck_use_tax_dates CHECK (use_date >= purchase_date),
+  CONSTRAINT ck_use_tax_paid CHECK (paid_in <> 'NONE' OR (paid_state_tax = 0 AND paid_local_tax = 0)),
+  CONSTRAINT ck_use_tax_taxable CHECK (determination <> 'TAXABLE' OR (taxable_amount > 0 AND tax_location_id IS NOT NULL AND tax_rate_id IS NOT NULL
+    AND county_code IS NOT NULL AND state_rate IS NOT NULL AND local_rate IS NOT NULL AND state_tax IS NOT NULL AND local_tax IS NOT NULL)),
+  CONSTRAINT ck_use_tax_untaxed CHECK (determination = 'TAXABLE' OR (state_tax IS NULL AND local_tax IS NULL)),
+  -- State tax paid to Georgia, or to a state the owner shows gives like credit, is taken off the state part only. Local
+  -- tax is credited only when it was paid to Georgia. Tax paid abroad is not credited.
+  CONSTRAINT ck_use_tax_sums CHECK (determination <> 'TAXABLE' OR (
+    state_tax = greatest(round(taxable_amount * state_rate, 2) - CASE WHEN paid_in = 'GEORGIA' OR (paid_in = 'OTHER_STATE' AND btrim(coalesce(reciprocity_evidence, '')) <> '') THEN paid_state_tax ELSE 0 END, 0)
+    AND local_tax = greatest(round(taxable_amount * local_rate, 2) - CASE WHEN paid_in = 'GEORGIA' THEN paid_local_tax ELSE 0 END, 0))),
+  CONSTRAINT ck_use_tax_reversed CHECK ((reversed_at IS NULL) = (reversed_by IS NULL) AND (reversed_at IS NULL) = (btrim(coalesce(reversal_reason, '')) = ''))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_use_tax_expense ON use_tax_items(finance_entry_id) WHERE reversed_at IS NULL AND finance_entry_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_use_tax_invoice ON use_tax_items(lower(btrim(vendor)), upper(regexp_replace(invoice_reference, '\s', '', 'g'))) WHERE reversed_at IS NULL AND invoice_reference IS NOT NULL;
+
+-- ============================================================
 -- POS-11. Reconciliation: which statement lines stand for which recorded money
 -- ============================================================
 -- A match moves no money and creates no sale, payment, refund, expense or cost. It is never edited: a wrong one is reversed
@@ -646,7 +751,7 @@ CREATE INDEX IF NOT EXISTS idx_finance_entries_line ON finance_entries(sale_line
 CREATE TABLE IF NOT EXISTS bank_matches (
   id                 SERIAL PRIMARY KEY,
   kind               VARCHAR(10) NOT NULL CHECK (kind IN ('RECORDS', 'SETTLEMENT', 'OFFSET', 'NO_RECORD')),
-  classification     VARCHAR(20) CHECK (classification IN ('INTERNAL_TRANSFER', 'OWNER_FUNDING', 'OWNER_WITHDRAWAL', 'CASH_NOT_FROM_SALES', 'NOT_BUSINESS', 'OTHER')),
+  classification     VARCHAR(20) CHECK (classification IN ('INTERNAL_TRANSFER', 'OWNER_FUNDING', 'OWNER_WITHDRAWAL', 'CASH_NOT_FROM_SALES', 'NOT_BUSINESS', 'TAX_PAYMENT', 'OTHER')),
   note               VARCHAR(500),
   client_request_id  VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
   request_hash       VARCHAR(64) NOT NULL,
@@ -746,8 +851,116 @@ CREATE OR REPLACE TRIGGER trg_pos01_keep_bank_fee_adjustments BEFORE DELETE OR T
 CREATE OR REPLACE TRIGGER trg_pos01_keep_payments BEFORE DELETE OR TRUNCATE ON payments FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_receipt_counters BEFORE DELETE OR TRUNCATE ON receipt_counters FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_receipts BEFORE DELETE OR TRUNCATE ON receipts FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
-CREATE OR REPLACE TRIGGER trg_pos01_keep_tax_filings BEFORE UPDATE OR DELETE OR TRUNCATE ON tax_filings FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_tax_filings BEFORE DELETE OR TRUNCATE ON tax_filings FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_finance_entries BEFORE DELETE OR TRUNCATE ON finance_entries FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_tax_payments BEFORE DELETE OR TRUNCATE ON tax_payments FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_use_tax_items BEFORE DELETE OR TRUNCATE ON use_tax_items FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+
+-- A withdrawn filing does not count: its number and its period are free again.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tax_filings_period ON tax_filings(period_start, period_end, revision) WHERE withdrawn_at IS NULL;
+
+-- POS-12. Filings are numbered in order and periods never overlap. An amendment keeps the basis of its period; the basis of
+-- a new period follows the period filed before it (else after it) unless DOR permission is given. The only change a filing
+-- allows is its withdrawal, once, latest revision first, and never while payments would be left without a filing.
+CREATE OR REPLACE FUNCTION pos01_guard_tax_filing() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  near_basis text;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('pos12-tax-filing'));
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.withdrawn_at IS NOT NULL OR NEW.withdrawn_at IS NULL OR to_jsonb(NEW) - '{withdrawn_at,withdrawn_by,withdrawal_reason}'::text[]
+       IS DISTINCT FROM to_jsonb(OLD) - '{withdrawn_at,withdrawn_by,withdrawal_reason}'::text[] THEN
+      RAISE EXCEPTION 'POS01: tax_filings holds permanent records: a filing cannot be changed; amend it, or withdraw a record made by mistake' USING ERRCODE = '23514';
+    END IF;
+    IF EXISTS (SELECT 1 FROM tax_filings WHERE period_start = OLD.period_start AND period_end = OLD.period_end AND revision > OLD.revision AND withdrawn_at IS NULL) THEN
+      RAISE EXCEPTION 'POS01: withdraw the later amendment first' USING ERRCODE = '23514';
+    END IF;
+    IF OLD.revision = 1 AND EXISTS (SELECT 1 FROM tax_payments WHERE period_start = OLD.period_start AND period_end = OLD.period_end AND reversed_at IS NULL) THEN
+      RAISE EXCEPTION 'POS01: reverse the tax payments of this period before its filing is withdrawn' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.withdrawn_at IS NOT NULL THEN
+    RAISE EXCEPTION 'POS01: a filing is not recorded as already withdrawn' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.revision <> 1 + coalesce((SELECT max(revision) FROM tax_filings WHERE period_start = NEW.period_start AND period_end = NEW.period_end AND withdrawn_at IS NULL), 0) THEN
+    RAISE EXCEPTION 'POS01: the filings of a period are numbered in order' USING ERRCODE = '23514';
+  END IF;
+  IF EXISTS (SELECT 1 FROM tax_filings WHERE withdrawn_at IS NULL AND (period_start, period_end) IS DISTINCT FROM (NEW.period_start, NEW.period_end)
+              AND period_start <= NEW.period_end AND period_end >= NEW.period_start) THEN
+    RAISE EXCEPTION 'POS01: this period overlaps one already filed' USING ERRCODE = '23514';
+  END IF;
+  IF EXISTS (SELECT 1 FROM tax_filings WHERE withdrawn_at IS NULL AND (period_start, period_end) IS DISTINCT FROM (NEW.period_start, NEW.period_end)
+              AND upper(regexp_replace(confirmation_reference, '[^[:alnum:]]', '', 'g')) = upper(regexp_replace(NEW.confirmation_reference, '[^[:alnum:]]', '', 'g'))) THEN
+    RAISE EXCEPTION 'POS01: that confirmation is already recorded for another period' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.revision > 1 THEN
+    IF NEW.basis <> (SELECT basis FROM tax_filings WHERE period_start = NEW.period_start AND period_end = NEW.period_end AND withdrawn_at IS NULL ORDER BY revision DESC LIMIT 1) THEN
+      RAISE EXCEPTION 'POS01: an amendment keeps the reporting basis of its period' USING ERRCODE = '23514';
+    END IF;
+  ELSE
+    SELECT basis INTO near_basis FROM tax_filings WHERE withdrawn_at IS NULL AND revision = 1 AND period_start < NEW.period_start ORDER BY period_start DESC LIMIT 1;
+    IF near_basis IS NULL THEN
+      SELECT basis INTO near_basis FROM tax_filings WHERE withdrawn_at IS NULL AND revision = 1 AND period_start > NEW.period_start ORDER BY period_start LIMIT 1;
+    END IF;
+    IF near_basis IS NOT NULL AND near_basis <> NEW.basis AND btrim(coalesce(NEW.basis_change_reference, '')) = '' THEN
+      RAISE EXCEPTION 'POS01: the reporting basis changes only with permission from the Department of Revenue' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  IF NEW.filed_on > (now() AT TIME ZONE 'America/New_York')::date THEN
+    RAISE EXCEPTION 'POS01: a filing cannot be dated in the future' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_tax_filing BEFORE INSERT OR UPDATE ON tax_filings FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_filing();
+
+-- A payment belongs to a filed period. The only later change is its reversal, once.
+CREATE OR REPLACE FUNCTION pos01_guard_tax_payment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.reversed_at IS NOT NULL OR to_jsonb(NEW) - '{reversed_at,reversed_by,reversal_reason}'::text[]
+       IS DISTINCT FROM to_jsonb(OLD) - '{reversed_at,reversed_by,reversal_reason}'::text[] THEN
+      RAISE EXCEPTION 'POS01: a tax payment cannot be changed; reverse it and record it again' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  -- The same lock as a filing and its withdrawal take, so that neither slips past the other.
+  PERFORM pg_advisory_xact_lock(hashtext('pos12-tax-filing'));
+  IF NOT EXISTS (SELECT 1 FROM tax_filings WHERE period_start = NEW.period_start AND period_end = NEW.period_end AND withdrawn_at IS NULL) THEN
+    RAISE EXCEPTION 'POS01: record the filing of this period before the payment of it' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.paid_on > (now() AT TIME ZONE 'America/New_York')::date THEN
+    RAISE EXCEPTION 'POS01: a payment cannot be dated in the future' USING ERRCODE = '23514';
+  END IF;
+  IF (NOT NEW.covers_other_period OR length(btrim(coalesce(NEW.note, ''))) < 10) AND EXISTS (SELECT 1 FROM tax_payments WHERE reversed_at IS NULL
+       AND (period_start, period_end) IS DISTINCT FROM (NEW.period_start, NEW.period_end)
+       AND upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g')) = upper(regexp_replace(NEW.reference, '[^[:alnum:]]', '', 'g'))) THEN
+    RAISE EXCEPTION 'POS01: that confirmation is recorded for another period; it must be stated, with a note, that one payment covered both' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_tax_payment BEFORE INSERT OR UPDATE ON tax_payments FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_payment();
+
+-- A use-tax item keeps the rate in force at its location on the date of use, and is never rewritten.
+CREATE OR REPLACE FUNCTION pos01_guard_use_tax() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.reversed_at IS NOT NULL OR to_jsonb(NEW) - '{reversed_at,reversed_by,reversal_reason}'::text[]
+       IS DISTINCT FROM to_jsonb(OLD) - '{reversed_at,reversed_by,reversal_reason}'::text[] THEN
+      RAISE EXCEPTION 'POS01: a use tax entry cannot be changed; reverse it and record it again' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.determination = 'TAXABLE' AND NOT EXISTS (
+       SELECT 1 FROM tax_rates r JOIN tax_locations t ON t.id = r.tax_location_id
+        WHERE r.id = NEW.tax_rate_id AND r.tax_location_id = NEW.tax_location_id AND t.state = 'GA' AND t.county_code = NEW.county_code
+          AND r.state_rate = NEW.state_rate AND r.local_rate = NEW.local_rate
+          AND r.effective_from <= NEW.use_date AND (r.effective_to IS NULL OR r.effective_to >= NEW.use_date)) THEN
+    RAISE EXCEPTION 'POS01: use tax takes the Georgia rate in force where and when the item was first used' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_use_tax BEFORE INSERT OR UPDATE ON use_tax_items FOR EACH ROW EXECUTE FUNCTION pos01_guard_use_tax();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_sales_audit BEFORE UPDATE OR DELETE OR TRUNCATE ON sales_audit FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_payment_fee_rates BEFORE UPDATE OR DELETE OR TRUNCATE ON payment_fee_rates FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_payment_approvals BEFORE DELETE OR TRUNCATE ON payment_approvals FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();

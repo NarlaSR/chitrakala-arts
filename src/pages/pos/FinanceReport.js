@@ -84,6 +84,9 @@ function Summary({ report }) {
               value={known(o.processing_fees, unfeed, o.payments_with_known_fee > 0)} />
             <Row label={unvalued ? 'Known cost written off' : 'Damaged or lost inventory written off'} note={o.written_off.some((w) => w.recovered) ? 'Less pieces recovered in this period' : null}
               value={known(o.inventory_losses, unvalued, o.losses_with_cost > 0)} />
+            {Number(o.use_tax || 0) !== 0 && <Row label="Use tax on the business's own purchases" value={minus(o.use_tax)} />}
+            {Number(o.tax_penalties || 0) !== 0 && <Row label="Sales tax penalties and interest" value={minus(o.tax_penalties)} />}
+            {Number(o.vendor_compensation || 0) !== 0 && <Row label="Vendor’s compensation kept on filed returns (added)" value={signedMoney(o.vendor_compensation)} />}
             <Row className="due" label={unknown ? 'Provisional operating profit, from known figures' : provisional ? 'Provisional operating profit' : 'Operating profit'} value={signedMoney(o.operating_profit)} />
             <Row label="Kept deposits, tax reviewed" note={keptNote} value={signedMoney(o.eligible_kept_deposits)} />
             <Row className="total" label={unknown ? 'Provisional overall profit, from known figures' : provisional ? 'Provisional overall profit' : 'Overall profit'} value={signedMoney(o.overall_profit)} />
@@ -125,7 +128,8 @@ export default function FinanceReport({ openCosts }) {
   // The owner confirms it is the same money: the expense is reversed, with that as the recorded reason.
   const removeDuplicate = (e) => run(async () => {
     const reason = e.kind === 'SHIPMENT' ? `Confirmed duplicate of a cost recorded on shipment #${e.shipment_id}`
-      : `Confirmed duplicate of a processing fee recorded on ${e.sale_id ? `sale #${e.sale_id}` : 'payments'}`;
+      : e.kind === 'TAX_PAYMENT' ? 'Confirmed duplicate of tax paid to the state, recorded with its filing'
+        : `Confirmed duplicate of a processing fee recorded on ${e.sale_id ? `sale #${e.sale_id}` : 'payments'}`;
     try {
       await financeAPI.reverseExpense(e.id, { client_request_id: requestIdFor(ids, { reverse: e.id, reason }), reason });
       setRemoving(null);
@@ -269,7 +273,8 @@ export default function FinanceReport({ openCosts }) {
                 {(report.possible_double_counts || []).map((e) => (
                   <li key={e.id}>Operating expense “{e.description}” of {inCurrency(e.original_amount, e.original_currency)} on {e.expense_date} looks like {e.kind === 'SHIPMENT'
                     ? <>a cost on a <Link to={`/ckk-secure-admin/shipments/${e.shipment_id}`}>shipment</Link></>
-                    : <>a processing fee already recorded on {e.sale_id ? <Link to={`${POS}/sales/${e.sale_id}`}>sale #{e.sale_id}</Link> : 'payments'}</>} too.
+                    : e.kind === 'TAX_PAYMENT' ? 'tax paid to the state, which is recorded with its filing,'
+                      : <>a processing fee already recorded on {e.sale_id ? <Link to={`${POS}/sales/${e.sale_id}`}>sale #{e.sale_id}</Link> : 'payments'}</>} too.
                     {' '}{removing === e.id ? (
                       <>
                         <button type="button" className="pos-button primary" disabled={busy} onClick={() => removeDuplicate(e)}>Yes, reverse this expense</button>

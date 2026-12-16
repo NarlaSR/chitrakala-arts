@@ -19,7 +19,7 @@ const first = async (q, sql, params) => (await rowsOf(q, sql, params))[0];
 const add = (list, pick) => list.reduce((a, x) => a + pick(x), 0);
 const money = (minor) => `${minor < 0 ? '-' : ''}$${fromMinor(Math.abs(minor))}`;
 const KINDS = ['RECORDS', 'SETTLEMENT', 'OFFSET', 'NO_RECORD'];
-const CLASSES = ['INTERNAL_TRANSFER', 'OWNER_FUNDING', 'OWNER_WITHDRAWAL', 'CASH_NOT_FROM_SALES', 'NOT_BUSINESS', 'OTHER'];
+const CLASSES = ['INTERNAL_TRANSFER', 'OWNER_FUNDING', 'OWNER_WITHDRAWAL', 'CASH_NOT_FROM_SALES', 'NOT_BUSINESS', 'TAX_PAYMENT', 'OTHER'];
 const LOCAL = (column) => `(${column} AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date::text`;
 
 const amountOf = (value, label) => {
@@ -261,7 +261,8 @@ async function plan(q, input) {
         refuse(409, 'NOT_SET_ASIDE', 'A card transaction is matched to what it is. Only a credit adjustment can be set aside, as "other".');
       }
       if (['OWNER_FUNDING', 'CASH_NOT_FROM_SALES'].includes(input.classification) && l.alloc < 0) refuse(409, 'WRONG_DIRECTION', 'That is for money coming in; this line is money going out.');
-      if (input.classification === 'OWNER_WITHDRAWAL' && l.alloc > 0) refuse(409, 'WRONG_DIRECTION', 'That is for money going out; this line is money coming in.');
+      // POS-12: paying the state the tax it is owed is no expense; the payment itself is recorded with its tax filing.
+      if (['OWNER_WITHDRAWAL', 'TAX_PAYMENT'].includes(input.classification) && l.alloc > 0) refuse(409, 'WRONG_DIRECTION', 'That is for money going out; this line is money coming in.');
       if (l.alloc < 0 && disputeText(l.description)) {
         refuse(409, 'NOT_SET_ASIDE', 'Money taken back in a dispute is not a transfer. Record the refund or the loss, then match it.');
       }

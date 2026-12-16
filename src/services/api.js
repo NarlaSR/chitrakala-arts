@@ -422,6 +422,22 @@ export const financeAPI = {
   previewMatch: (body) => got(api.post('/admin/finance/bank/matches/preview', body)),
   createMatch: (body) => got(api.post('/admin/finance/bank/matches', body)),
   reverseMatch: (id, body) => got(api.post(`/admin/finance/bank/matches/${id}/reverse`, body)),
+  // POS-12: sales and use tax, filings the owner made, the books of a period and the accountant's files.
+  taxPeriods: (params) => got(api.get('/admin/finance/tax/periods', { params })),
+  taxReport: (params) => got(api.get('/admin/finance/tax/report', { params })),
+  recordFiling: (body) => got(api.post('/admin/finance/tax/filings', body)),
+  withdrawFiling: (id, body) => got(api.post(`/admin/finance/tax/filings/${id}/withdraw`, body)),
+  recordTaxPayment: (body) => got(api.post('/admin/finance/tax/payments', body)),
+  reverseTaxPayment: (id, body) => got(api.post(`/admin/finance/tax/payments/${id}/reverse`, body)),
+  useTax: (params) => got(api.get('/admin/finance/tax/use', { params })),
+  addUseTax: (body) => got(api.post('/admin/finance/tax/use', body)),
+  reverseUseTax: (id, body) => got(api.post(`/admin/finance/tax/use/${id}/reverse`, body)),
+  taxAdjustments: (params) => got(api.get('/admin/finance/tax/adjustments', { params })),
+  addTaxAdjustment: (body) => got(api.post('/admin/finance/tax/adjustments', body)),
+  reverseTaxAdjustment: (id, body) => got(api.post(`/admin/finance/tax/adjustments/${id}/reverse`, body)),
+  books: (params) => got(api.get('/admin/finance/books', { params })),
+  exportFile: (name, params) => api.get(`/admin/finance/export/${name}`, { params, responseType: 'blob' }),
+  filingFile: (id, sheet) => api.get(`/admin/finance/tax/filings/${id}/export`, { params: { sheet }, responseType: 'blob' }),
 };
 
 export const salesAPI = {

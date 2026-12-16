@@ -1,4 +1,4 @@
-# ARCH-POS-01 — session handoff (after ARCH-POS-12)
+# ARCH-POS-01 — session handoff (after ARCH-POS-13)
 
 Prepared 2026-12-16 (US Eastern). A pointer document: detail lives in the sources it names. Where it differs from them, they win.
 
@@ -23,8 +23,8 @@ Then the latest sections of the private POS journal named in the handoff.
 
 Confirm branch, HEAD, git status and that nothing has been pushed, and report
 briefly. Preserve anything uncommitted in the worktree.
-ARCH-POS-12 is finalised and committed locally. Do not start ARCH-POS-13 or
-change anything until I give you its ticket prompt. No commit, push, merge,
+ARCH-POS-13 is finalised after my review and committed locally. Do not start
+ARCH-POS-14 or change anything until I say. No commit, push, merge,
 deployment or hosted database change without my explicit instruction.
 ```
 
@@ -34,10 +34,11 @@ deployment or hosted database change without my explicit instruction.
 |---|---|
 | Branch | `feature/ARCH-POS-01-sales` (no upstream; never pushed, so GitHub CI has never run on it) |
 | Base | `origin/main` `18a7742` as last known |
-| Last code commit | The POS-11 commit (Jira ARCH-POS-12), on top of `42fd032`: see `git log` |
+| Last code commit | The POS-12 commit (Jira ARCH-POS-13), on top of `dec7ba0`: see `git log` |
 | Documentation commits | `9c6f104` (standards), `e51055c` (D7 and scope clarifications), `fd73ada`, `ab2e702` |
 | ARCH-POS-11 | Finalised after the owner’s independent review (journal 20.8) and committed locally. Not pushed |
 | ARCH-POS-12 | Accepted with safeguards, finalised (journal section 21.7) and committed locally. Not pushed |
+| ARCH-POS-13 | Reviewed by the owner, corrected and committed locally (journal section 22.6). Not pushed |
 | ARCH-INV-11 | **Live in production since 2026-12-10** (`18a7742`). The proof is in unpushed docs commits on local branch `docs/ARCH-INV-11-pr45-merge`; `origin/main` does not record it |
 | Hosted systems | No POS change anywhere. The POS migration has never been applied to a hosted database |
 | Production database | PostgreSQL 17 (local scratch testing is on 18.4) |
@@ -52,10 +53,13 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 |---|---|---|
 | ARCH-POS-11 | Cost and profit | Done and committed (journal section 20). Reporting integration tests 1–5 of journal 19.10 are covered; 6 is ARCH-POS-13 |
 | ARCH-POS-12 | Bank and Chase import and matching | Done and committed (journal section 21) |
-| ARCH-POS-13 | Tax reports, filings, exports | **Filed-tax-period safeguards** (owner, 2026-12-15); reporting integration tests (journal 19.10) |
+| ARCH-POS-13 | Tax reports, filings, exports | Done and committed (journal section 22; T1–T12 accepted with safeguards, T13–T16 to confirm) |
 | ARCH-POS-14 | Deployment readiness and release | **Real Chase export validation** (carried from ARCH-POS-12); **performance testing** (carried from ARCH-POS-11 and 12); application rollback rehearsal after POS activation; migration hash check; release register items |
 
-## 4. Things to know before ARCH-POS-13
+## 4. Things to know before ARCH-POS-14
+
+* Tax rules (POS9): the software files and pays nothing and assumes no basis; release prerequisites are in journal 22.5 and 22.6 (cash-basis replacement payments, deposits and price allowances are unverified) and `Reports\ARCH-POS-13_tax_rule_sources.md`.
+* A new database test must be added to the skip lists in the harness (`prepos_tree.js`, `run_pos_tests.js`).
 
 * **Rules of cost and profit:** POS7 in `docs/BUSINESS_DECISIONS.md` (A1–A8 accepted with safeguards; A9–A11 approved); design and review findings in journal section 20.
 * **Statement data:** only the last four digits of accounts are kept (`server/finance/redact.js`); anything that shows or logs statement content goes through it.
@@ -98,6 +102,12 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 * Main folder: uncommitted `BUSINESS_DECISIONS.md` (D7) and untracked files, plus `stash@{0}`. Leave them. At merge time the owner will need to reconcile that D7 edit, which the branch now also contains.
 
 ## 8. Last verified results
+
+ARCH-POS-13 finalised, 2026-12-16: database suites 728/728 on each profile (tax suite 40); without the POS migration 440/440 on each; database-free 154/154; frontend 169/169; browser 228/228; INV-11 rehearsal 57/57; CI self-test 136/136; build, repository checks, migration check and rollback rehearsal pass. Evidence: `Evidence\ARCH-POS-13_final_2026-12-16.zip`.
+
+Noticed, not changed: a bare sale number in the Bank tab's "Find" can list other matches ahead of that sale (POS-11; one e2e step now searches "sale #N"); the Books profit card shows deductions without a minus sign. Both for ARCH-POS-14 triage.
+
+ARCH-POS-13 as first built, 2026-12-16: database suites 717/717 on each profile; without the POS migration 440/440 on each; database-free 154/154; frontend 169/169; browser 228/228; INV-11 rehearsal 57/57; CI self-test 136/136; build, repository checks, migration check and rollback rehearsal pass. Evidence: `Evidence\ARCH-POS-13_evidence_2026-12-16.zip`.
 
 ARCH-POS-12, final, 2026-12-16: database suites 684/684 on each profile (bank suite 37/37); without the POS migration 440/440 on each; database-free 153/153; frontend 169/169; browser 226/226; INV-11 rehearsal 57/57; CI self-test 136/136; production build, repository checks, migration check and rollback rehearsal pass.
 

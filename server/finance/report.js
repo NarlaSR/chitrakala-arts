@@ -3,7 +3,8 @@
 //
 //   net sales        = gross sales − discounts − returns and allowances − corrections   (sales tax never included)
 //   gross profit     = net sales − cost of goods sold
-//   operating profit = gross profit − operating expenses − processing fees − inventory written off
+//   operating profit = gross profit − operating expenses − processing fees − inventory written off − use tax
+//                      − tax penalties and interest + vendor's compensation (POS-12, as recorded on filed returns)
 //   overall profit   = operating profit + kept deposits whose tax has been reviewed, less the tax noted on them
 //
 // Each figure is dated by its own transaction: sales by sale date, returns by return date, expenses by the date spent,
@@ -62,7 +63,8 @@ async function salesLines(q, f) {
     let line = lines.get(r.line_id);
     if (!line) {
       line = {
-        line_id: r.line_id, sale_id: r.sale_id, sale_date: r.sale_date, line_type: r.line_type, title: r.title, size_label: r.size_label,
+        line_id: r.line_id, sale_id: r.sale_id, sale_date: r.sale_date, line_type: r.line_type, title: r.title, size_label: r.size_label, sku: r.sku,
+        sold: false, returned_on: null,
         artwork_id: r.artwork_id, category: r.category, unit_id: r.unit_id, shipment_id: r.shipment_id, shipment_reference: r.shipment_reference,
         cost_status: r.cost_status, cost: signed(r.cost), known_cost: signed(r.known_cost), posted_after: signed(r.posted_after),
         gross: 0, discount: 0, returns: 0, corrections: 0, pieces: 0,
@@ -76,6 +78,7 @@ async function salesLines(q, f) {
       WHERE ${EARNED} AND (l.active OR l.returned_at IS NOT NULL) AND s.sale_date BETWEEN $1 AND $2 ORDER BY l.sale_id, l.line_no`, [f.from, f.to]);
   for (const r of sold) {
     const line = entry(r);
+    line.sold = true;
     line.gross = signed(r.gross);
     line.discount = signed(r.discount);
     if (r.line_type !== 'DELIVERY') line.pieces = 1;
@@ -83,12 +86,13 @@ async function salesLines(q, f) {
   // Returns and allowances count on the day they were made. A correction of a sale that was entered wrongly counts on the
   // sale's own date.
   const back = await rowsOf(q,
-    `SELECT ${LINE_FACTS}, ret.kind, x.quantity AS back_quantity, x.goods_amount ${LINE_FROM}
+    `SELECT ${LINE_FACTS}, ret.kind, ret.returned_on::text AS returned_on, x.quantity AS back_quantity, x.goods_amount ${LINE_FROM}
        JOIN sale_return_lines_live x ON x.sale_line_id = l.id JOIN sale_returns_live ret ON ret.id = x.return_id
       WHERE ${EARNED} AND (CASE WHEN ret.kind = 'CORRECTION' THEN s.sale_date ELSE ret.returned_on END) BETWEEN $1 AND $2
       ORDER BY x.id`, [f.from, f.to]);
   for (const r of back) {
     const line = entry(r);
+    if (!line.returned_on || r.returned_on > line.returned_on) line.returned_on = r.returned_on;
     if (r.kind === 'CORRECTION') line.corrections += signed(r.goods_amount); else line.returns += signed(r.goods_amount);
     // A piece that physically came back is stock again, so its cost leaves the cost of goods sold. A price given back
     // without the goods does not, and a returned made-to-order or custom work keeps its cost.
@@ -232,6 +236,21 @@ async function lossesOf(q, f) {
   };
 }
 
+// POS-12: use tax is the business's own cost, on the date of first use; the purchase price stays where it was recorded.
+// Penalty, interest and vendor's compensation are what filed returns showed, on the last day of their period. Sales tax and
+// money paid to the state are neither income nor expense.
+async function taxCostsOf(q, f) {
+  const [use] = await rowsOf(q,
+    `SELECT coalesce(sum(state_tax + local_tax) FILTER (WHERE determination = 'TAXABLE'), 0) AS due,
+            count(*) FILTER (WHERE determination = 'UNDECIDED')::int AS undecided
+       FROM use_tax_items WHERE reversed_at IS NULL AND use_date BETWEEN $1 AND $2`, [f.from, f.to]);
+  const [filed] = await rowsOf(q,
+    `SELECT coalesce(sum(penalty_interest), 0) AS penalties, coalesce(sum(vendor_compensation), 0) AS compensation
+       FROM (SELECT DISTINCT ON (period_start, period_end) penalty_interest, vendor_compensation, period_end FROM tax_filings
+              WHERE withdrawn_at IS NULL ORDER BY period_start, period_end, revision DESC) latest WHERE period_end BETWEEN $1 AND $2`, [f.from, f.to]);
+  return { use: signed(use.due), undecided: use.undecided, penalties: signed(filed.penalties), compensation: signed(filed.compensation) };
+}
+
 // A kept deposit counts towards overall profit only once its tax has been reviewed, less the tax the owner noted on it.
 async function depositsOf(q, f) {
   const [row] = await rowsOf(q,
@@ -266,6 +285,12 @@ async function openItems(q, f) {
       WHERE u.status IN ('DAMAGED', 'ARCHIVED')
         AND NOT EXISTS (SELECT 1 FROM inventory_write_offs w WHERE w.physical_inventory_id = u.id AND w.reversed_at IS NULL)`, []);
   return { reopened_sales: reopened, returns_to_reconcile: returns.n, valuation_review: stock };
+}
+
+// What each sale line of the period costs, as the report counts it (used by the cost export).
+async function lineCosts(q, f) {
+  const lines = await salesLines(q, filters({ from: f.from, to: f.to }));
+  return new Map(lines.map((l) => [l.line_id, { ...l, ...lineFigures(l) }]));
 }
 
 async function build(q, f) {
@@ -306,10 +331,12 @@ async function build(q, f) {
     const fees = await feesOf(q, f);
     const losses = await lossesOf(q, f);
     const deposits = await depositsOf(q, f);
+    const taxes = await taxCostsOf(q, f);
     for (const piece of losses.pieces) if (stale.has(piece.unit_id)) staleUsed.add(piece.unit_id);
     report.possible_double_counts = await doubleCounts(q, f.from, f.to);
-    if (report.possible_double_counts.length) reasons.push(`${report.possible_double_counts.length} operating expense(s) look like a cost counted elsewhere (a shipment or a payment fee), so they may be counted twice.`);
-    const profit = sales.minor.net - sales.minor.cogs - expenses.total - fees.total - losses.total;
+    if (report.possible_double_counts.length) reasons.push(`${report.possible_double_counts.length} operating expense(s) look like a cost counted elsewhere (a shipment, a payment fee or tax paid to the state), so they may be counted twice.`);
+    const profit = sales.minor.net - sales.minor.cogs - expenses.total - fees.total - losses.total - taxes.use - taxes.penalties + taxes.compensation;
+    if (taxes.undecided) reasons.push(`${taxes.undecided} purchase(s) are waiting for your use tax decision, so that tax is not counted.`);
     if (expenses.unknown.some((e) => e.nature === 'OPERATING')) reasons.push('An operating expense in rupees has no exchange rate yet, so it is not counted.');
     const cards = fees.unknown.filter((p) => p.method === 'CHASE').length;
     if (cards) reasons.push(`${cards} card payment(s) have no processing fee recorded or estimated.`);
@@ -326,6 +353,7 @@ async function build(q, f) {
       payments_with_known_fee: fees.known_payments + fees.estimated_payments,
       payments_without_fee: fees.unknown,
       inventory_losses: out(losses.total), written_off: losses.pieces, losses_with_cost: losses.known, losses_without_cost: losses.missing,
+      use_tax: out(taxes.use), tax_penalties: out(taxes.penalties), vendor_compensation: out(taxes.compensation),
       operating_profit: out(profit),
       eligible_kept_deposits: out(deposits.eligible),
       overall_profit: out(profit + deposits.eligible),
@@ -394,4 +422,4 @@ function createReportRepository(pool) {
   return { report, choices };
 }
 
-module.exports = { createReportRepository, lineFigures, totals };
+module.exports = { createReportRepository, lineFigures, totals, build, filters, lineCosts };

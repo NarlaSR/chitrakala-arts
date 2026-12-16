@@ -11,6 +11,9 @@ const { createReportRepository } = require('./report');
 const { createImportRepository } = require('./bankImports');
 const { createMatchRepository } = require('./bankMatches');
 const { createBankViews } = require('./bankViews');
+const taxModule = require('./taxRecords');
+const { createExports, NAMES: EXPORTS } = require('./exports');
+const booksModule = require('./books');
 
 const { maskEvery } = require('./redact');
 
@@ -24,6 +27,10 @@ function registerFinanceRoutes(app, { authenticateToken, pool, db }) {
   const statements = createImportRepository(sales.core);
   const matches = createMatchRepository(sales.core);
   const bank = createBankViews(pool);
+  const taxes = taxModule.createTaxRecords(sales.core, pool);
+  const books = booksModule.createBooks(taxes);
+  const exporter = createExports(taxes, (q, x) => booksModule.build(q, taxes, x));
+  const taxInput = taxModule.input;
   const available = createSalesProbe(pool);
 
   const handle = (work) => async (req, res) => {
@@ -56,6 +63,42 @@ function registerFinanceRoutes(app, { authenticateToken, pool, db }) {
 
   get('/report', async (req, res) => res.json(await reports.report(req.query)));
   get('/report/choices', async (req, res) => res.json(await reports.choices()));
+
+  // POS-12: sales and use tax, filings the owner made, the books of a period and the accountant's files.
+  get('/tax/periods', async (req, res) => res.json(await taxes.periods(req.query.basis ? V.oneOf(req.query.basis, 'Reporting basis', taxModule.BASES) : 'ACCRUAL')));
+  get('/tax/report', async (req, res) => res.json(await taxes.report(taxInput.report(req.query))));
+  get('/tax/filings/:id', async (req, res) => res.json(await taxes.filing(V.id(req.params.id, 'filing id'))));
+  post('/tax/filings', async (req, res, { actor, body }) => made(res, await taxes.file(taxInput.filing(body, await today()), actor)));
+  post('/tax/filings/:id/withdraw', async (req, res, { actor, body }) =>
+    made(res, await taxes.withdraw(V.id(req.params.id, 'filing id'), taxInput.withdrawal(body), actor)));
+  post('/tax/payments', async (req, res, { actor, body }) => made(res, await taxes.pay(taxInput.payment(body, await today()), actor)));
+  post('/tax/payments/:id/reverse', async (req, res, { actor, body }) =>
+    made(res, await taxes.reversePayment(V.id(req.params.id, 'payment id'), taxInput.reversal(body), actor)));
+  get('/tax/use', async (req, res) => {
+    const x = taxInput.period(req.query);
+    res.json({ items: await taxes.useTaxList(x), ...(await taxes.useTaxChoices()) });
+  });
+  post('/tax/use', async (req, res, { actor, body }) => made(res, await taxes.addUseTax(taxInput.useTax(body, await today()), actor)));
+  post('/tax/use/:id/reverse', async (req, res, { actor, body }) =>
+    made(res, await taxes.reverseUseTax(V.id(req.params.id, 'use tax id'), taxInput.reversal(body), actor)));
+  get('/tax/adjustments', async (req, res) => res.json({ adjustments: await taxes.adjustments(taxInput.period(req.query)) }));
+  post('/tax/adjustments', async (req, res, { actor, body }) => made(res, await taxes.adjust(taxInput.adjustment(body, await today()), actor)));
+  post('/tax/adjustments/:id/reverse', async (req, res, { actor, body }) =>
+    made(res, await taxes.reverseAdjustment(V.id(req.params.id, 'adjustment id'), taxInput.reversal(body), actor)));
+  get('/books', async (req, res) => res.json(await books.books(taxInput.report(req.query))));
+  const send = (res, file) => {
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Access-Control-Expose-Headers', 'Content-Disposition'); // the screen saves the file under the server's name
+    res.send(file.body);
+  };
+  get('/export/:name', async (req, res) => {
+    const name = V.oneOf(req.params.name, 'Export', EXPORTS);
+    send(res, await exporter.live(name, taxInput.report(req.query)));
+  });
+  get('/tax/filings/:id/export', async (req, res) =>
+    send(res, await exporter.filed(V.id(req.params.id, 'filing id'), V.oneOf(req.query.sheet || 'liabilities', 'Sheet', ['liabilities', 'sales']))));
 
   get('/expenses', async (req, res) => {
     const from = V.date(req.query.from, 'From', { required: true });

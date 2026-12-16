@@ -215,7 +215,8 @@ describe('POS-11 screens', () => {
       // Cash put in the bank with a little extra: the difference is shown before and after.
       const cash = line(page, `Synthetic cash deposit ${RUN}`);
       await cash.getByRole('button', { name: 'Match it myself' }).click();
-      await cash.getByLabel(/Find \(sale number/).fill(String(made.cashSale));
+      // By "sale #N": a bare number also matches dates, amounts and references, and only the first few are listed.
+      await cash.getByLabel(/Find \(sale number/).fill(`sale #${made.cashSale}`);
       await cash.getByRole('checkbox', { name: new RegExp(`sale #${made.cashSale}`) }).check();
       await cash.getByRole('button', { name: 'Check this match' }).click();
       await cash.getByText('Still unresolved afterwards').waitFor();
