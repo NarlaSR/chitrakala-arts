@@ -1,6 +1,6 @@
 # Chitrakala Arts — Definition of Done
 
-Version 1.0 | Prepared 2026-12-15 (US Eastern) | Adopted by the owner 2026-12-15; applies from ARCH-POS-11
+Version 1.1 | Prepared 2026-12-15 (US Eastern), amended the same day (separate reviewer) | Adopted by the owner 2026-12-15; applies from ARCH-POS-11
 
 Mandatory checklist before requesting independent acceptance. Mark PASS / FAIL / N/A (reason), with short evidence references. A PASS requires actual verification, not an intention. A failed applicable item blocks acceptance unless the owner explicitly approves a safe deferral with a tracked action. This is a reusable gate, not a requirement to run every test for every minor change.
 
@@ -19,7 +19,7 @@ Mandatory checklist before requesting independent acceptance. Mark PASS / FAIL /
 | D09 | No weakened or silently removed tests; changed assertions justified and equivalent coverage retained | Test diff summary, failures/fixes |
 | D10 | Final applicable regressions, build and repository checks pass; skipped/not-run tests disclosed | Exact counts, profiles, final revision/diff state |
 | D11 | Whole desktop/mobile screens and document pages inspected; totals, statuses, actions, empty/error states and readability checked | Affected screenshots/PDFs; real vs. simulated testing distinguished |
-| D12 | Adversarial self-review complete; blockers fixed, low-risk polish handled, nonessential deferrals explained | Findings and resolutions |
+| D12 | Adversarial self-review complete; separate reviewer-agent validation for financial, inventory, security and migration changes, or a documented exception; blockers fixed, low-risk polish handled, nonessential deferrals explained | Findings and resolutions; reviewer report or exception |
 | D13 | Living documents and decision/migration records updated; release dependencies and assumptions explicit | File/section references |
 | D14 | Evidence uses synthetic/redacted data; no secrets, unauthorized hosted actions, commit or deployment | Safety statement and evidence ZIP |
 

@@ -1,6 +1,6 @@
 # Chitrakala Arts — Development Workflow
 
-Version 1.0 | Prepared 2026-12-15 (US Eastern) | Adopted by the owner 2026-12-15; applies from ARCH-POS-11
+Version 1.1 | Prepared 2026-12-15 (US Eastern), amended the same day (separate reviewer) | Adopted by the owner 2026-12-15; applies from ARCH-POS-11
 
 Use with `CHITRAKALA_ENGINEERING_GUARDRAILS.md` (G1–G8) and `CHITRAKALA_DEFINITION_OF_DONE.md`. These are durable project standards, not a new implementation ticket. Keep the process lightweight; depth scales with risk. Aim for one implementation and zero or one independent correction cycle, not at the expense of correctness.
 
@@ -26,7 +26,7 @@ Use with `CHITRAKALA_ENGINEERING_GUARDRAILS.md` (G1–G8) and `CHITRAKALA_DEFINI
 ## 3. Implementation and local verification (Claude)
 - Reuse established services, guards and UI. Implement complete approved lifecycle, including compensating actions and subsequent operations where relevant. Avoid unrelated changes.
 - Run targeted tests, including negative and race cases, as components are built. Use isolated databases, synthetic data and mocks; no hosted effects. Fix failures at the root cause; preserve test intent and disclose assertion changes.
-- Before expensive full suites, conduct adversarial self-review against the matrix and G1–G8, including code/SQL diff, downstream paths, UX and actual document output. Resolve blockers and obvious relevant minor issues. Use a separate reviewer agent if available; do not claim independent review if only self-review occurred.
+- Before expensive full suites, conduct adversarial self-review against the matrix and G1–G8, including code/SQL diff, downstream paths, UX and actual document output. Resolve blockers and obvious relevant minor issues. Financial, inventory, security and migration changes must also be validated by a separate adversarial reviewer agent where available; document any exception. Use one for other changes if available; do not claim independent review if only self-review occurred.
 - Run applicable final regressions on the final tree. Record profiles, commands/results, failures/fixes, exact revision/diff state, rollback results, known gaps and release prerequisites. For a minor visual-only correction, targeted evidence may suffice; financial/schema changes require broad relevant regressions. Explain coverage choice. No tests removed for convenience.
 - Update the two POS living documents (or applicable feature-specific equivalents), decisions register and migration review when changed. Keep provisional decisions separate from approved ones. Save evidence under the established local testing structure, not in public repo history.
 

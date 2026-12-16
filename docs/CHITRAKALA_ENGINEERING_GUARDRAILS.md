@@ -1,6 +1,6 @@
 # Chitrakala Arts — Engineering Guardrails
 
-Version 1.0 | Prepared 2026-12-15 (US Eastern) | Adopted by the owner 2026-12-15; applies from ARCH-POS-11
+Version 1.1 | Prepared 2026-12-15 (US Eastern), amended the same day (separate reviewer) | Adopted by the owner 2026-12-15; applies from ARCH-POS-11
 
 These rules apply to every change, not only POS. MUST/MUST NOT are mandatory. A ticket may narrow scope but may not waive a safeguard. If an approved business decision, existing instruction or technical constraint conflicts with these rules, identify the conflict before changing the affected behavior; obtain explicit approval for a material exception. `docs/BUSINESS_DECISIONS.md` is the authority for approved business policy; do not invent policy or treat assumptions as approved. Follow repository-specific instructions that are compatible with these rules.
 
@@ -54,6 +54,6 @@ These rules apply to every change, not only POS. MUST/MUST NOT are mandatory. A 
 
 ## G8. Scope and independent challenge
 - Reuse services and UI patterns; avoid unrelated refactoring, overengineering and extra infrastructure. Do not hide missing essential workflow behind a future ticket without explicit agreement.
-- Before submission, perform a distinct adversarial self-review: try to break the implementation using G1–G7, compare the code/diff and tests against all acceptance scenarios, and resolve confirmed defects. Use an independent review agent if available and permitted; otherwise explicitly identify the review as self-review.
+- Before submission, perform a distinct adversarial self-review: try to break the implementation using G1–G7, compare the code/diff and tests against all acceptance scenarios, and resolve confirmed defects. For financial, inventory, security and migration changes, validation by a separate adversarial reviewer agent is MANDATORY where one is available; document any exception. For other changes use one if available and permitted. Otherwise explicitly identify the review as self-review.
 - Classify findings: BLOCKING (incorrect money, data, security, inventory, lifecycle or required behavior), MINOR (small safe UX fix), DEFER (nonessential enhancement with rationale). Fix blockers and easy relevant minor issues locally; record deferrals. Escalate genuine unresolved blockers rather than claim done.
 - Independent ChatGPT/owner acceptance remains required. Do not commit unless explicitly authorized; no hosted actions follow automatically from local acceptance.
