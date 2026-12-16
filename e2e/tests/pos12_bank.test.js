@@ -277,6 +277,30 @@ describe('POS-11 screens', () => {
       await page.getByTestId('statement-open').waitFor();
       await page.getByText(/chargeback\(s\) on the card statement await your review/).waitFor();
       await picture(page, 'desktop-15-profit-says-what-statements-show');
+
+      // Money left out of a card file is explained, and setting that file aside is confirmed.
+      await tab(page, 'Bank');
+      await tab(page, 'Import');
+      const leftCsv = csv([['When', 'Kind', 'What', 'Gross', 'Fee', 'Net', 'Txn', 'Batch'],
+        [today, 'Sale', `Synthetic second tap ${RUN}`, '7.00', '0.20', '6.80', `T2-${RUN}`, ''],
+        [today, 'Refund', `Synthetic refund left out ${RUN}`, '-80.00', '', '', `R2-${RUN}`, '']]);
+      await read(page, { source: 'CHASE', account: CARD_ACCOUNT, last4: CARD_LAST4, content: leftCsv, name: 'synthetic-left-out.csv' });
+      await nameColumns(page);
+      await page.getByTestId('import-columns').getByLabel(/.Refund. is/).selectOption('IGNORE');
+      await page.getByTestId('import-columns').getByRole('button', { name: 'Preview' }).click();
+      const second = page.getByTestId('import-preview');
+      await second.getByText('are not a payout or total').waitFor();
+      const approveSecond = second.getByRole('button', { name: /Approve: record 1 line/ });
+      assert.equal(await approveSecond.isDisabled(), true, 'money left out is explained first');
+      await picture(page, 'desktop-16-leaving-money-out-needs-a-reason');
+      await second.getByLabel(/Why are they left out/).fill('Synthetic: that refund was entered by hand');
+      await approveSecond.click();
+      const file = page.locator('li', { hasText: 'synthetic-left-out.csv' });
+      await file.getByRole('button', { name: 'Brought in by mistake' }).click();
+      await file.getByLabel(/Why is this money not to be counted/).fill('Synthetic: a test export, not a real one');
+      assert.equal(await file.getByRole('button', { name: 'Set its lines aside' }).isDisabled(), true, 'the rows left out are confirmed too');
+      await picture(page, 'desktop-17-setting-aside-a-file-with-rows-left-out');
+      await file.getByRole('button', { name: 'Keep it' }).click();
       clean(session);
     } finally { await context.close(); }
   });
