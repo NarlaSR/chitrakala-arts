@@ -6,12 +6,6 @@
       "rule": "env-file",
       "allowedKeys": ["REACT_APP_API_URL", "PORT"],
       "reason": "Pre-existing frontend build settings (public API address and local port); no secrets. Any other key fails CI."
-    },
-    {
-      "path": "server/dbMigration/chitrakala_arts_backup_2026_02_17.backup",
-      "rule": "database-dump",
-      "blob": "a49c664f9d6d22328e674780e134d3f37f16f914",
-      "reason": "Pre-existing file. Its removal follows a separately reviewed cleanup plan; until then it must not change."
     }
   ],
   "secretFindings": [

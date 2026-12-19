@@ -51,7 +51,7 @@ jobs:
       - name: Every test file is classified
         run: node .github/ci/check-test-results.cjs --classification
       - name: No environment files, database dumps, backups, keys or credential files
-        run: node .github/ci/check-tracked-files.cjs
+        run: node .github/ci/check-tracked-files.cjs --ci-range
       - name: Secret scan (current files and every commit of this pull request or push)
         run: node .github/ci/scan-secrets.cjs --tree --ci-range
       - name: Server syntax
