@@ -45,7 +45,7 @@ export function Downloads({ params, onError }) {
   return (
     <div className="pos-card">
       <h2>Files for your accountant</h2>
-      <p className="pos-muted">CSV files of these dates as the records stand now. A file name ending PROVISIONAL has something unresolved. They hold no customer details and no bank statement text.</p>
+      <p className="pos-muted">CSV files of these dates as the records stand now. A file name ending PROVISIONAL has something unresolved. They hold no customer details and no bank statement text. Descriptions, notes, reasons and custom titles you typed are left out (the seller and reference columns keep what you typed there, without e-mail addresses, telephone numbers and customers’ names, so do not type a person’s name in them); each row has its entry number to look them up here.</p>
       <div className="tax-downloads">
         {exportNames.map(([name, label]) => (
           <button key={name} type="button" className="pos-button" onClick={() => saveFile(() => financeAPI.exportFile(name, params), onError)}>{label}</button>

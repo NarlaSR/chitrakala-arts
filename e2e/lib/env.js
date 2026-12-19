@@ -70,7 +70,7 @@ async function adminLogin() {
     // staging admin password is ever needed or read
     const secret = JSON.parse(fs.readFileSync(path.join(CFG.state, 'state.json'), 'utf8')).jwt;
     const jwt = require(path.join(__dirname, '..', '..', 'server', 'node_modules', 'jsonwebtoken'));
-    const user = { id: 1, username: 'admin', role: 'admin' };
+    const user = { id: 'admin-1', username: 'admin', role: 'admin' }; // the seeded owner: the server checks the account row
     return { token: jwt.sign(user, secret, { expiresIn: '2h' }), user, at: Date.now() };
   }
   const cache = path.join(CFG.state, 'e2e-token.json');

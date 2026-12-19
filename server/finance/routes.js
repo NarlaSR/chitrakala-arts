@@ -74,6 +74,9 @@ function registerFinanceRoutes(app, { authenticateToken, pool, db }) {
   post('/tax/payments', async (req, res, { actor, body }) => made(res, await taxes.pay(taxInput.payment(body, await today()), actor)));
   post('/tax/payments/:id/reverse', async (req, res, { actor, body }) =>
     made(res, await taxes.reversePayment(V.id(req.params.id, 'payment id'), taxInput.reversal(body), actor)));
+  post('/tax/bank-confirmations', async (req, res, { actor, body }) => made(res, await taxes.confirmBank(taxInput.bankConfirmation(body), actor)));
+  post('/tax/bank-confirmations/:id/remove', async (req, res, { actor, body }) =>
+    made(res, await taxes.removeConfirmation(V.id(req.params.id, 'confirmation id'), taxInput.reversal(body), actor)));
   get('/tax/use', async (req, res) => {
     const x = taxInput.period(req.query);
     res.json({ items: await taxes.useTaxList(x), ...(await taxes.useTaxChoices()) });

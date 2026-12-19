@@ -47,6 +47,24 @@ describe('POS-1 access rules', () => {
     }
   });
 
+  it('owner-only: the account row decides, so a demoted, deactivated or removed owner is refused with the same token', async () => {
+    const rows = { boss: { id: '7', username: 'boss', role: 'admin' } };
+    const now = createAccessControl({ jwt, secret: SECRET, findUser: async (name) => rows[name] });
+    const token = tokenFor(rows.boss);
+    assert.equal((await call(now.requireOwner, token)).passed, true);
+    const became = async (row, code) => {
+      rows.boss = row;
+      const r = await call(now.requireOwner, token);
+      assert.deepEqual([r.passed, r.status, r.body.code], [false, 403, code]);
+    };
+    await became({ id: '7', username: 'boss', role: 'staff' }, 'OWNER_ONLY');
+    await became({ id: '7', username: 'boss', role: 'staff_disabled' }, 'ACCOUNT_INACTIVE');
+    await became({ id: '8', username: 'boss', role: 'admin' }, 'ACCOUNT_INACTIVE');
+    await became(undefined, 'ACCOUNT_INACTIVE');
+    const broken = createAccessControl({ jwt, secret: SECRET, findUser: async () => { throw new Error('synthetic: database away'); } });
+    assert.equal((await call(broken.requireOwner, token)).status, 500, 'a failed check refuses');
+  });
+
   it('account routes: owner and active staff pass, with the role taken from the account row, not from the token', async () => {
     assert.equal((await call(access.requireAccount, tokenFor(ROWS.owner))).user.role, 'admin');
     const staffClaimingOwner = await call(access.requireAccount, tokenFor({ ...ROWS.seller, role: 'admin' }));

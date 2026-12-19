@@ -227,6 +227,8 @@ describe('POS-3: the sales core', () => {
   it('discounts and price changes are the owner\'s alone, on every way of entering a line', async () => {
     const a = await mkUnit();
     const made = await mkArtwork('50.00');
+    // Offered as made to order, so that what is refused below is the price and nothing else.
+    await q("UPDATE artworks SET status = 'MADE_TO_ORDER' WHERE id = $1", [made.id]);
     const off = { discount_amount: '0.01', discount_reason: 'synthetic' };
     const refusedForStaff = [
       [unitLine(a, off), 'DISCOUNT_OWNER_ONLY'],
@@ -249,6 +251,94 @@ describe('POS-3: the sales core', () => {
       is(await api('PUT', `/api/sales/${plain.id}`, { version: plain.version, tax_location_id: venue, lines: [line] }), 403, code, `edit ${JSON.stringify(line)}`);
     }
     assert.equal(is(await api('GET', `/api/sales/${plain.id}`), 200).total, '108.25');
+  });
+
+  it('a seller takes a made-to-order sale only of an artwork offered that way, and never a custom item, whatever the request says', async () => {
+    const stocked = await mkArtwork('999.00', { sizes: [['Small', '40.00'], ['Large', '80.00']] });
+    const piece = await mkUnit({ artwork: stocked.id, sizeId: stocked.sizeIds[1] });
+    const offered = await mkArtwork('50.00');
+    await q("UPDATE artworks SET status = 'MADE_TO_ORDER' WHERE id = $1", [offered.id]);
+    const mto = (art, extra = {}) => ({ line_type: 'MADE_TO_ORDER', artwork_id: art.id, ...extra });
+    const custom = { line_type: 'CUSTOM', title: 'Synthetic cheap piece', artwork_id: stocked.id, unit_price: '1.00' };
+    // Fields only the server sets; sent by a screen or a script they change nothing.
+    const claims = { quoted: true, reserved_for_request: true, order_request_item_id: 1, listMinor: 100, status: 'MADE_TO_ORDER' };
+    const refused = [
+      [mto(stocked, { artwork_size_id: stocked.sizeIds[0] }), 'MADE_TO_ORDER_OWNER_ONLY'],
+      [mto(stocked, { artwork_size_id: stocked.sizeIds[0], ...claims }), 'MADE_TO_ORDER_OWNER_ONLY'],
+      [custom, 'PRICE_OVERRIDE_OWNER_ONLY'],
+      [{ ...custom, ...claims }, 'PRICE_OVERRIDE_OWNER_ONLY'],
+    ];
+    const before = await count('sales');
+    for (const [line, code] of refused) {
+      is(await api('POST', '/api/sales', cart([line])), 403, code, JSON.stringify(line));
+      is(await api('POST', '/api/sales', cart([unitLine(piece), line])), 403, code, `beside a piece ${JSON.stringify(line)}`);
+    }
+    assert.equal(await count('sales'), before, 'nothing was written');
+    const plain = await draft([unitLine(piece)]);
+    for (const [line, code] of refused) {
+      is(await api('PUT', `/api/sales/${plain.id}`, { version: plain.version, tax_location_id: venue, lines: [line] }), 403, code, `edit ${JSON.stringify(line)}`);
+    }
+    assert.equal(is(await api('GET', `/api/sales/${plain.id}`), 200).lines[0].line_type, 'UNIT', 'the draft is as it was');
+    assert.equal(is(await api('POST', '/api/sales', cart([mto(offered)])), 201).total.length > 0, true);
+    is(await api('POST', '/api/sales', cart([mto(offered, { unit_price: '49.99' })])), 403, 'PRICE_OVERRIDE_OWNER_ONLY');
+    is(await api('POST', '/api/sales', cart([unitLine(piece), { line_type: 'DELIVERY', unit_price: '-5.00' }])), 400);
+    // The owner decides otherwise when the customer wants one made.
+    const taken = is(await owner('POST', '/api/sales', cart([mto(stocked, { artwork_size_id: stocked.sizeIds[0] })])), 201);
+    assert.equal(taken.lines[0].unit_price, '40.00');
+    // A seller cannot then replace the owner's lines with the same one.
+    is(await api('PUT', `/api/sales/${taken.id}`, { version: taken.version, tax_location_id: venue, lines: [mto(stocked, { artwork_size_id: stocked.sizeIds[0] })] }), 403, 'MADE_TO_ORDER_OWNER_ONLY');
+  });
+
+  it('a seller cannot hold a seller\'s draft at yesterday\'s price; the owner\'s own lines and prices stand', async () => {
+    const offered = await mkArtwork('50.00');
+    await q("UPDATE artworks SET status = 'MADE_TO_ORDER' WHERE id = $1", [offered.id]);
+    const piece = await mkUnit({ price: '100.00' });
+    const mto = { line_type: 'MADE_TO_ORDER', artwork_id: offered.id };
+    const early = await draft([mto]);
+    const unit = await draft([unitLine(piece)]);
+    const ownerLines = is(await owner('POST', '/api/sales', cart([mto])), 201);
+    await q('UPDATE artworks SET price_usd = price_usd * 2 WHERE id = ANY($1)', [[offered.id, piece.artwork]]);
+    for (const sale of [early, unit]) { // both refused before either is saved again
+      is(await api('POST', `/api/sales/${sale.id}/hold`, {}), 409, 'CATALOGUE_CHANGED');
+      assert.equal(is(await api('GET', `/api/sales/${sale.id}`), 200).status, 'DRAFT');
+    }
+    assert.equal(await unitStatus(piece.id), 'AVAILABLE', 'nothing was set aside');
+    // Saving the cart again, as the screen's "Change the cart" does, takes today's price, and that can be held.
+    const resaved = is(await api('PUT', `/api/sales/${unit.id}`, { version: unit.version, tax_location_id: venue, lines: [unitLine(piece)] }), 200);
+    assert.equal(resaved.lines[0].unit_price, '200.00');
+    is(await api('POST', `/api/sales/${unit.id}/hold`, {}), 200);
+    assert.equal((await hold(ownerLines)).total.length > 0, true, 'what the owner wrote stands');
+    is(await owner('POST', `/api/sales/${early.id}/hold`, {}), 200);
+    // No longer offered as made to order: the same refusal.
+    const again = await draft([mto]);
+    await q("UPDATE artworks SET status = 'IN_STOCK' WHERE id = $1", [offered.id]);
+    is(await api('POST', `/api/sales/${again.id}/hold`, {}), 409, 'CATALOGUE_CHANGED');
+  });
+
+  it('a demoted owner is a seller from the next request, and a deactivated one nothing, with the same sign-in', async () => {
+    const second = { username: 'pos3-second-owner', password: 'synthetic-second-owner-1' };
+    await q("INSERT INTO users (id, username, password, role) VALUES ('pos3-second', $1, $2, 'admin')", [second.username, await bcrypt.hash(second.password, 10)]);
+    const token = (await api('POST', '/api/auth/login', second, null)).body.token;
+    const custom = () => cart([{ line_type: 'CUSTOM', title: 'Synthetic', unit_price: '1.00' }]);
+    const act = () => api('POST', '/api/sales', custom(), token);
+    is(await act(), 201);
+    is(await api('GET', '/api/admin/finance/books?from=2026-01-01&to=2026-01-31&basis=ACCRUAL', undefined, token), 200);
+    const role = async (value) => q('UPDATE users SET role = $1 WHERE id = $2', [value, 'pos3-second']);
+    await role('staff');
+    is(await act(), 403, 'PRICE_OVERRIDE_OWNER_ONLY');
+    for (const url of ['/api/admin/finance/books?from=2026-01-01&to=2026-01-31&basis=ACCRUAL', '/api/admin/artworks', '/api/pricing-settings']) {
+      is(await api('GET', url, undefined, token), 403, 'OWNER_ONLY', url);
+    }
+    assert.equal(is(await api('GET', '/api/auth/verify', undefined, token), 200).user.role, 'staff');
+    await role('staff_disabled');
+    for (const response of [await act(), await api('GET', '/api/admin/artworks', undefined, token), await api('GET', '/api/auth/verify', undefined, token)]) {
+      is(response, 403, 'ACCOUNT_INACTIVE');
+    }
+    await role('admin');
+    is(await act(), 201);
+    await q("DELETE FROM users WHERE id = 'pos3-second'");
+    is(await act(), 403, 'ACCOUNT_INACTIVE');
+    is(await api('GET', '/api/admin/artworks', undefined, token), 403, 'ACCOUNT_INACTIVE');
   });
 
   it('staff cannot rewrite a draft the owner priced, but can sell it as the owner left it', async () => {

@@ -25,32 +25,32 @@ function createAccessControl({ jwt, secret, findUser }) {
     });
   }
 
-  // Owner only. The role in the signed token is enough: staff tokens never carry it.
-  function requireOwner(req, res, next) {
-    withToken(req, res, (user) => {
-      if (user.role !== OWNER_ROLE) {
-        return res.status(403).json({ error: 'Only the owner account can do this.', code: 'OWNER_ONLY' });
+  // What the token holder may do is decided by the account row as it is now, read on every request: a demotion, a
+  // deactivation or a removed account takes effect at once, whatever the token still says.
+  async function withAccount(user, req, res, next, ownerOnly) {
+    try {
+      const row = await findUser(user.username);
+      if (!row || String(row.id) !== String(user.id) || !isActiveRole(row.role)) {
+        return res.status(403).json({ error: 'This account is not active.', code: 'ACCOUNT_INACTIVE' });
       }
-      req.user = user;
+      if (ownerOnly && row.role !== OWNER_ROLE) return refuseNotOwner(res);
+      req.user = { id: row.id, username: row.username, role: row.role };
       return next();
-    });
+    } catch (error) {
+      console.error('Account check failed:', error.message);
+      return res.status(500).json({ error: 'Server error' });
+    }
+  }
+  const refuseNotOwner = (res) => res.status(403).json({ error: 'Only the owner account can do this.', code: 'OWNER_ONLY' });
+
+  // Owner only: the token must claim the owner (a token issued to staff never does) and the account must be the owner now.
+  function requireOwner(req, res, next) {
+    withToken(req, res, (user) => (user.role === OWNER_ROLE ? withAccount(user, req, res, next, true) : refuseNotOwner(res)));
   }
 
-  // Owner or active staff. The account row is read on every request, so deactivating it takes effect at once.
+  // Owner or active staff, with the role the account has now.
   function requireAccount(req, res, next) {
-    withToken(req, res, async (user) => {
-      try {
-        const row = await findUser(user.username);
-        if (!row || String(row.id) !== String(user.id) || !isActiveRole(row.role)) {
-          return res.status(403).json({ error: 'This account is not active.', code: 'ACCOUNT_INACTIVE' });
-        }
-        req.user = { id: row.id, username: row.username, role: row.role };
-        return next();
-      } catch (error) {
-        console.error('Account check failed:', error.message);
-        return res.status(500).json({ error: 'Server error' });
-      }
-    });
+    withToken(req, res, (user) => withAccount(user, req, res, next, false));
   }
 
   return { requireOwner, requireAccount };

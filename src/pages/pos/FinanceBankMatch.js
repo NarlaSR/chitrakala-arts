@@ -24,8 +24,13 @@ const emptyChoice = () => ({ kind: 'RECORDS', lines: [], payments: {}, expenses:
 
 function Picks({ title, items, chosen, onToggle, onField, label, detail, search, fee }) {
   const wanted = search.trim().toLowerCase();
-  const shown = items.filter((x) => chosen[x.id] || !wanted || `${label(x)} ${detail(x)} ${x.unmatched}`.toLowerCase().includes(wanted));
-  const first = shown.filter((x) => chosen[x.id]).concat(shown.filter((x) => !chosen[x.id]).slice(0, 8));
+  // A sale number typed by itself (12, #12, sale 12) puts that sale first, ahead of amounts and references containing it.
+  const number = /^(?:sale\s*)?#?\s*(\d+)$/.exec(wanted);
+  const exact = (x) => Boolean(number) && x.sale_id === Number(number[1]);
+  const shown = items.filter((x) => chosen[x.id] || !wanted || exact(x) || `${label(x)} ${detail(x)} ${x.unmatched}`.toLowerCase().includes(wanted));
+  const ticked = shown.filter((x) => chosen[x.id]);
+  const open = shown.filter((x) => !chosen[x.id]);
+  const first = ticked.concat(open.filter(exact), open.filter((x) => !exact(x))).slice(0, ticked.length + 8);
   return (
     <>
       <h3>{title}</h3>

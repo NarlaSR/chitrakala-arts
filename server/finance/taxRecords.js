@@ -105,6 +105,8 @@ const input = {
     frequency_reference: V.text(body.frequency_reference, 'Approval of the filing frequency', 100) || null,
     note: body.note ? maskNote(V.text(body.note, 'Note', 500)) : null,
   }),
+  bankConfirmation: (body) => ({ client_request_id: clientRequestId(body.client_request_id),
+    payment_id: V.whole(body.payment_id, 'Tax payment', 1, 999999999, { required: true }), line_id: V.whole(body.line_id, 'Statement line', 1, 999999999, { required: true }) }),
   payment(body, today) {
     const x = {
       client_request_id: clientRequestId(body.client_request_id),
@@ -113,8 +115,10 @@ const input = {
       amount: V.amount(body.amount, 'Amount paid', { required: true, positive: true }),
       reference: confirmation(body.reference, 'Payment confirmation', 'reference'),
       note: body.note ? maskNote(V.text(body.note, 'Note', 500)) : null,
-      covers_other_period: body.covers_other_period === true,
     };
+    // The whole payment to the state, when this period is only part of it.
+    x.total_paid = V.amount(body.total_paid, 'Whole payment', { positive: true }) || x.amount;
+    if (toMinor(x.amount) > toMinor(x.total_paid)) throw invalid('The part for this period cannot be more than the whole payment.', 'total_paid');
     if (x.paid_on < x.from) throw invalid('A payment for a period is not dated before the period began.', 'paid_on');
     return x;
   },
@@ -169,61 +173,55 @@ const input = {
 };
 
 // ─── bank lines set aside as tax payments, against the payments recorded ───
-// Neither creates anything. A statement line and a record are taken to be the same payment when the amounts are equal and
-// the dates are within a week; payments under one confirmation may also be one line. What is left over on either side is
-// reported.
-const BANK_DAYS = 7;
+// Neither creates anything. Rows recorded under one confirmation are one payment to the state. An equal amount near the
+// date only suggests which statement line it is: nothing counts as matched until the owner confirms it. What is left
+// unconfirmed on either side, or not allocated to a period, is reported.
+const BANK_DAYS = 7; // a line this near is suggested as the likely one
+const BANK_LIMIT = 31; // and one further off than this is not offered (the database refuses it too)
+const KEY = (column) => `upper(regexp_replace(${column}, '[^[:alnum:]]', '', 'g'))`;
 // A confirmation is the same however it is punctuated: only its letters and digits count.
 const reference = (value) => String(value).replace(/[^\p{L}\p{N}]/gu, '').toUpperCase();
 const apart = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
 
-// Payments and lines of one amount, both in date order: as many pairs within a week as there can be, and of those the
-// closest ones.
-function closest(payments, lines) {
-  const worth = (i, j) => { const days = apart(lines[j].date, payments[i].paid_on); return days <= BANK_DAYS ? 1000000 - days : -Infinity; };
-  const best = Array.from({ length: payments.length + 1 }, () => new Array(lines.length + 1).fill(0));
-  for (let i = 1; i <= payments.length; i += 1) {
-    for (let j = 1; j <= lines.length; j += 1) best[i][j] = Math.max(best[i - 1][j], best[i][j - 1], best[i - 1][j - 1] + worth(i - 1, j - 1));
-  }
-  const pairs = [];
-  for (let i = payments.length, j = lines.length; i > 0 && j > 0;) {
-    if (best[i][j] === best[i - 1][j]) i -= 1;
-    else if (best[i][j] === best[i][j - 1]) j -= 1;
-    else { pairs.push([payments[i - 1], lines[j - 1]]); i -= 1; j -= 1; }
-  }
-  return pairs;
-}
 async function bankCheck(q) {
   const lines = (await rowsOf(q,
     `SELECT b.id AS line_id, b.txn_date::text AS date, b.description, sum(i.amount) AS amount
        FROM bank_matches m JOIN bank_match_items i ON i.match_id = m.id JOIN bank_transactions b ON b.id = i.bank_transaction_id
       WHERE m.kind = 'NO_RECORD' AND m.classification = 'TAX_PAYMENT' AND m.reversed_at IS NULL
       GROUP BY b.id, b.txn_date, b.description ORDER BY b.txn_date, b.id`, [])).map((l) => ({ ...l, minor: Math.abs(signed(l.amount)) }));
-  const paid = await rowsOf(q, 'SELECT id, paid_on::text AS paid_on, amount, reference FROM tax_payments WHERE reversed_at IS NULL ORDER BY paid_on, id', []);
-  const found = new Map();
-  const free = new Set(lines);
-  const take = (group) => {
-    const amount = sum(group, (p) => signed(p.amount));
-    const line = [...free].filter((l) => l.minor === amount && group.every((p) => apart(l.date, p.paid_on) <= BANK_DAYS))
-      .sort((a, b) => apart(a.date, group[0].paid_on) - apart(b.date, group[0].paid_on))[0];
-    if (!line) return false;
-    free.delete(line);
-    for (const p of group) found.set(p.id, line.date);
-    return true;
-  };
-  for (const amount of new Set(paid.map((p) => signed(p.amount)))) {
-    for (const [p, line] of closest(paid.filter((x) => signed(x.amount) === amount), lines.filter((l) => l.minor === amount))) {
-      free.delete(line);
-      found.set(p.id, line.date);
-    }
+  const parts = await rowsOf(q,
+    `SELECT id, ${KEY('reference')} AS key, reference, paid_on::text AS paid_on, amount, total_paid, period_start::text AS period_start, period_end::text AS period_end
+       FROM tax_payments WHERE reversed_at IS NULL ORDER BY paid_on, id`, []);
+  const confirmed = await rowsOf(q,
+    'SELECT id, bank_transaction_id, reference_key, paid_on::text AS paid_on, total_paid FROM tax_bank_confirmations WHERE reversed_at IS NULL ORDER BY id', []);
+  const payments = new Map();
+  for (const p of parts) {
+    const whole = payments.get(p.key) || { key: p.key, reference: p.reference, paid_on: p.paid_on, total: signed(p.total_paid), allocated: 0, parts: [], confirmation: null, suggestions: [] };
+    whole.allocated += signed(p.amount);
+    whole.parts.push({ id: p.id, period_start: p.period_start, period_end: p.period_end, amount: p.amount });
+    payments.set(p.key, whole);
   }
-  const rest = new Map();
-  for (const p of paid.filter((x) => !found.has(x.id))) rest.set(reference(p.reference), [...(rest.get(reference(p.reference)) || []), p]);
-  for (const group of rest.values()) if (group.length > 1) take(group);
+  const used = new Set();
+  for (const c of confirmed) {
+    const whole = payments.get(c.reference_key);
+    const line = lines.find((l) => l.line_id === c.bank_transaction_id);
+    if (!whole || !line || whole.paid_on !== c.paid_on || whole.total !== signed(c.total_paid) || line.minor !== whole.total) continue;
+    whole.confirmation = { id: c.id, line_id: line.line_id, date: line.date, description: line.description };
+    used.add(line.line_id);
+  }
+  const free = lines.filter((l) => !used.has(l.line_id));
+  const unconfirmed = [...payments.values()].filter((p) => !p.confirmation);
+  for (const whole of unconfirmed) {
+    whole.suggestions = free.filter((l) => l.minor === whole.total && apart(l.date, whole.paid_on) <= BANK_LIMIT)
+      .map((l) => ({ line_id: l.line_id, date: l.date, description: l.description, days: apart(l.date, whole.paid_on), suggested: apart(l.date, whole.paid_on) <= BANK_DAYS }))
+      .sort((a, b) => a.days - b.days || a.line_id - b.line_id);
+  }
   return {
-    found,
-    unmatched_payments: paid.filter((p) => !found.has(p.id)),
-    unrecorded_lines: lines.filter((l) => free.has(l)).map((l) => ({ line_id: l.line_id, date: l.date, description: l.description, amount: out(l.minor) })),
+    payments,
+    unconfirmed_payments: unconfirmed,
+    unconfirmed_lines: free.map((l) => ({ line_id: l.line_id, date: l.date, description: l.description, amount: out(l.minor),
+      suggested: unconfirmed.some((p) => p.suggestions.some((s) => s.line_id === l.line_id)) })),
+    unallocated: [...payments.values()].filter((p) => p.allocated < p.total),
   };
 }
 
@@ -261,8 +259,8 @@ function createTaxRecords(core, pool) {
     f.figures_hash, f.created_at, f.created_by, f.withdrawn_at, f.withdrawn_by, f.withdrawal_reason`;
   const filings = (q) => rowsOf(q, `SELECT ${FILING}, f.figures FROM tax_filings f ORDER BY f.period_start, f.revision, f.id`, []);
   const payments = (q) => rowsOf(q,
-    `SELECT id, period_start::text AS period_start, period_end::text AS period_end, paid_on::text AS paid_on, amount, reference, note,
-            reversed_at, reversal_reason, created_at, created_by FROM tax_payments ORDER BY paid_on, id`, []);
+    `SELECT id, period_start::text AS period_start, period_end::text AS period_end, paid_on::text AS paid_on, amount, total_paid, reference,
+            ${KEY('reference')} AS key, note, reversed_at, reversal_reason, created_at, created_by FROM tax_payments ORDER BY paid_on, id`, []);
   const same = (a, b) => a.period_start === b.period_start && a.period_end === b.period_end;
 
   // Where a filed period stands: what its latest return showed against what has been paid.
@@ -275,7 +273,7 @@ function createTaxRecords(core, pool) {
     const changes = tax.difference(latest.figures, now);
     const change = signed(now.summary.estimated_due) - signed(latest.figures.summary.estimated_due);
     return {
-      period_start: latest.period_start, period_end: latest.period_end, due_on: tax.dueDate(latest.period_end), filed: true,
+      period_start: latest.period_start, period_end: latest.period_end, due_on: tax.dueDate(latest.period_end), due_next_weekday: tax.weekendRoll(tax.dueDate(latest.period_end)), filed: true,
       revision: latest.revision, filing_id: latest.id, basis: latest.basis, filed_on: latest.filed_on,
       reported_amount: latest.reported_amount, paid: out(paidTotal), outstanding: out(outstanding),
       status: outstanding < 0 ? 'OVERPAID' : outstanding === 0 ? (reported === 0 ? 'NOTHING_DUE' : 'PAID') : paidTotal ? 'PARTLY_PAID' : 'UNPAID',
@@ -296,7 +294,7 @@ function createTaxRecords(core, pool) {
       const elected = electedBasis(all);
       const use = elected || basis;
       for (const { period_start: month, period_end: end, now } of unfiledMonths(data, all, use)) {
-        list.push({ period_start: month, period_end: end, due_on: tax.dueDate(end), filed: false, basis: use, status: 'NOT_FILED',
+        list.push({ period_start: month, period_end: end, due_on: tax.dueDate(end), due_next_weekday: tax.weekendRoll(tax.dueDate(end)), filed: false, basis: use, status: 'NOT_FILED',
           estimate_now: now.summary.estimated_due, provisional: now.status === 'PROVISIONAL', overdue: tax.weekendRoll(tax.dueDate(end)) < data.today });
       }
       list.sort((a, b) => b.period_start.localeCompare(a.period_start));
@@ -329,8 +327,12 @@ function createTaxRecords(core, pool) {
       overlaps: standingFilings(all).filter((f) => !(f.period_start === x.from && f.period_end === x.to) && f.period_start <= x.to && f.period_end >= x.from)
         .map((f) => ({ period_start: f.period_start, period_end: f.period_end, revision: f.revision })),
       filings: recorded.map(({ figures: kept, ...f }) => ({ ...f, estimate_when_filed: kept.summary.estimated_due, status_when_filed: kept.status })),
-      payments: paid.map((p) => ({ ...p, on_statement: bank.found.get(p.id) || null })),
-      unrecorded_bank_payments: bank.unrecorded_lines,
+      payments: paid.map(({ key, ...p }) => {
+        const whole = p.reversed_at ? null : bank.payments.get(key);
+        return { ...p, confirmation: whole ? whole.confirmation : null, suggestions: whole ? whole.suggestions : [],
+          unallocated: whole ? out(whole.total - whole.allocated) : null };
+      }),
+      unconfirmed_bank_lines: bank.unconfirmed_lines,
       standing: latest ? standing(data, filed, paid) : null,
       changes,
     };
@@ -406,28 +408,29 @@ function createTaxRecords(core, pool) {
       if (!await first(c, 'SELECT 1 FROM tax_filings WHERE period_start = $1 AND period_end = $2 AND withdrawn_at IS NULL LIMIT 1', [x.from, x.to])) {
         refuse(409, 'NOT_FILED', 'Record the filing of this period first, then the payment.');
       }
-      if (await first(c, `SELECT 1 FROM tax_payments WHERE reversed_at IS NULL AND period_start = $1 AND period_end = $2 AND amount = $3
-                            AND upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g')) = upper(regexp_replace($4::text, '[^[:alnum:]]', '', 'g'))`, [x.from, x.to, x.amount, x.reference])) {
+      // Rows under one confirmation are parts of one payment: one per period, the same date and whole amount, never more
+      // than was paid.
+      const same = await rowsOf(c,
+        `SELECT period_start::text AS period_start, period_end::text AS period_end, paid_on::text AS paid_on, amount, total_paid FROM tax_payments
+          WHERE reversed_at IS NULL AND ${KEY('reference')} = ${KEY('$1::text')} ORDER BY id`, [x.reference]);
+      if (same.some((p) => p.period_start === x.from && p.period_end === x.to)) {
         refuse(409, 'DUPLICATE_TAX_PAYMENT', 'That payment is already recorded for this period.');
       }
-      // The same confirmation under another period is the same money recorded twice, unless it really paid both.
-      const elsewhere = await rowsOf(c,
-        `SELECT period_start::text AS period_start, period_end::text AS period_end, amount FROM tax_payments
-          WHERE reversed_at IS NULL AND upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g')) = upper(regexp_replace($1::text, '[^[:alnum:]]', '', 'g'))`, [x.reference]);
-      // One payment to the state can cover two periods, in equal parts too: the owner says so in the note.
-      const others = elsewhere.filter((p) => !(p.period_start === x.from && p.period_end === x.to));
-      const twin = others.find((p) => signed(p.amount) === toMinor(x.amount));
-      const other = twin || others[0];
-      // A note alone does not say it: the owner states that the one payment covered another period too.
-      if (other && !(x.covers_other_period && x.note && x.note.length >= 10)) {
-        refuse(409, twin ? 'DUPLICATE_TAX_PAYMENT' : 'CONFIRMATION_REUSED',
-          `That confirmation is recorded for the period ${other.period_start} to ${other.period_end}${twin ? ' for the same amount' : ''}. If one payment covered both, tick that it did and say which in the note.`, { field: 'covers_other_period' });
+      if (same.length) {
+        const [other] = same;
+        if (signed(other.total_paid) !== toMinor(x.total_paid) || other.paid_on !== x.paid_on) {
+          refuse(409, 'CONFIRMATION_REUSED', `That confirmation is recorded for the period ${other.period_start} to ${other.period_end}, as part of a payment of $${other.total_paid} on ${other.paid_on}. If that same payment also paid this period, give that date and that amount as the whole payment.`, { field: 'total_paid' });
+        }
+        const taken = sum(same, (p) => signed(p.amount));
+        if (taken + toMinor(x.amount) > toMinor(x.total_paid)) {
+          refuse(409, 'PAYMENT_ALLOCATED', `Of the $${x.total_paid} paid, $${out(taken)} is already recorded for other periods, which leaves $${out(toMinor(x.total_paid) - taken)}.`, { field: 'amount' });
+        }
       }
       const { id } = await first(c,
-        `INSERT INTO tax_payments (period_start, period_end, paid_on, amount, reference, note, covers_other_period, client_request_id, request_hash, created_by)
+        `INSERT INTO tax_payments (period_start, period_end, paid_on, amount, total_paid, reference, note, client_request_id, request_hash, created_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-        [x.from, x.to, x.paid_on, x.amount, x.reference, x.note, x.covers_other_period, x.client_request_id, hash, actor.username]);
-      await audit(c, 'tax_payment', 'TAX_PAYMENT_RECORDED', id, actor, { period_start: x.from, period_end: x.to, amount: x.amount });
+        [x.from, x.to, x.paid_on, x.amount, x.total_paid, x.reference, x.note, x.client_request_id, hash, actor.username]);
+      await audit(c, 'tax_payment', 'TAX_PAYMENT_RECORDED', id, actor, { period_start: x.from, period_end: x.to, amount: x.amount, total_paid: x.total_paid });
       return { created: true, id };
     });
   }
@@ -471,6 +474,35 @@ function createTaxRecords(core, pool) {
     });
   }
   const reversePayment = (id, x, actor) => reverseRow('tax_payments', 'tax_payment', 'TAX_PAYMENT_REVERSED', id, x, actor);
+  const removeConfirmation = (id, x, actor) => reverseRow('tax_bank_confirmations', 'tax_bank_confirmation', 'TAX_BANK_CONFIRMATION_REMOVED', id, x, actor);
+
+  // The owner's word that a statement line is this payment. Only a line that could be it can be chosen.
+  async function confirmBank(x, actor) {
+    const hash = fingerprint({ ...x, client_request_id: null });
+    return transaction(async (c) => {
+      // Only the payments are held: an unmatch takes back confirmations itself, and the database waits on the match.
+      await c.query('LOCK TABLE tax_payments IN SHARE ROW EXCLUSIVE MODE');
+      const again = await repeated(c, 'tax_bank_confirmations', x, hash);
+      if (again) return again;
+      const part = await first(c, `SELECT ${KEY('reference')} AS key, reversed_at FROM tax_payments WHERE id = $1`, [x.payment_id]);
+      if (!part) refuse(404, 'NOT_FOUND', 'No such tax payment.');
+      if (part.reversed_at) refuse(409, 'ALREADY_REVERSED', 'That payment entry is reversed.');
+      const whole = (await bankCheck(c)).payments.get(part.key);
+      if (whole.confirmation) {
+        if (whole.confirmation.line_id === x.line_id) return { created: false, id: whole.confirmation.id };
+        refuse(409, 'ALREADY_CONFIRMED', `This payment is already confirmed with the statement line of ${whole.confirmation.date}. Take that back first.`);
+      }
+      if (!whole.suggestions.some((s) => s.line_id === x.line_id)) {
+        refuse(409, 'NOT_THIS_PAYMENT', 'That statement line is not set aside as a tax payment of this whole amount within a month of it, or it already stands for another payment.');
+      }
+      const { id } = await first(c,
+        `INSERT INTO tax_bank_confirmations (bank_transaction_id, reference_key, paid_on, total_paid, client_request_id, request_hash, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [x.line_id, part.key, whole.paid_on, out(whole.total), x.client_request_id, hash, actor.username]);
+      await audit(c, 'tax_bank_confirmation', 'TAX_BANK_CONFIRMED', id, actor, { line_id: x.line_id, payment_id: x.payment_id, total_paid: out(whole.total), paid_on: whole.paid_on });
+      return { created: true, id };
+    });
+  }
   const reverseUseTax = (id, x, actor) => reverseRow('use_tax_items', 'use_tax', 'USE_TAX_REVERSED', id, x, actor);
 
   async function addUseTax(x, actor) {
@@ -598,7 +630,7 @@ function createTaxRecords(core, pool) {
     locations: await rowsOf(pool, "SELECT id, name, county_code FROM tax_locations WHERE state = 'GA' AND county_code IS NOT NULL ORDER BY name", []),
   });
 
-  return { periods, report, filing, file, withdraw, pay, reversePayment, addUseTax, reverseUseTax, useTaxList, useTaxChoices, adjust, reverseAdjustment, adjustments, snapshot, filings, payments, standing };
+  return { periods, report, filing, file, withdraw, pay, reversePayment, confirmBank, removeConfirmation, addUseTax, reverseUseTax, useTaxList, useTaxChoices, adjust, reverseAdjustment, adjustments, snapshot, filings, payments, standing };
 }
 
 module.exports = { createTaxRecords, input, BASES, standingFilings, unfiledMonths, electedBasis, bankCheck };

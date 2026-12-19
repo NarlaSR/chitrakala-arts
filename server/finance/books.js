@@ -133,13 +133,17 @@ async function build(q, records, x) {
   if (signed(taxTie.unexplained) !== 0) reasons.push('Sales tax in the worksheet and in the sales and refunds differs by an amount that is not explained.');
   if (differences.length) reasons.push(`${differences.length} sale(s) hold more or less money than they should.`);
   const bank = await bankCheck(q);
-  const unrecorded = bank.unrecorded_lines.filter((l) => l.date >= x.from && l.date <= x.to);
-  const unseen = bank.unmatched_payments.filter((p) => p.paid_on >= x.from && p.paid_on <= x.to);
-  if (unrecorded.length) reasons.push(`${unrecorded.length} statement line(s) set aside as tax payments have no matching tax payment record.`);
-  if (unseen.length) reasons.push(`${unseen.length} recorded tax payment(s) are not matched by a statement line set aside as a tax payment.`);
+  const within = (day) => day >= x.from && day <= x.to;
+  const unrecorded = bank.unconfirmed_lines.filter((l) => within(l.date));
+  const unseen = bank.unconfirmed_payments.filter((p) => within(p.paid_on));
+  const unallocated = bank.unallocated.filter((p) => within(p.paid_on));
+  if (unrecorded.length) reasons.push(`${unrecorded.length} statement line(s) set aside as tax payments are not confirmed against a recorded tax payment.`);
+  if (unseen.length) reasons.push(`${unseen.length} recorded tax payment(s) are not confirmed against a statement line.`);
+  if (unallocated.length) reasons.push(`$${out(sum(unallocated, (p) => p.total - p.allocated))} of money paid to the state is not recorded against any period.`);
   const changed = filed.filter((f) => f.changed_since_filing);
   if (changed.length) reasons.push(`${changed.length} filed period(s) have changed since they were filed.`);
-  const paidInPeriod = sum(live.filter((p) => p.paid_on >= x.from && p.paid_on <= x.to), (p) => signed(p.amount));
+  // The money that actually left: each payment once, at its whole amount.
+  const paidInPeriod = sum([...bank.payments.values()].filter((p) => within(p.paid_on)), (p) => p.total);
   const owed = sum(filed, (f) => Math.max(signed(f.outstanding), 0));
   const unfiled = unfiledMonths(data, filings, electedBasis(filings) || x.basis, x.to);
   const unfiledEstimate = sum(unfiled, (m) => Math.max(signed(m.now.summary.estimated_due), 0));
@@ -176,8 +180,9 @@ async function build(q, records, x) {
     events: events(profit, data, x, data.chargebacks),
     money_differences: differences,
     tax_bank: {
-      unrecorded_lines: unrecorded,
-      unmatched_payments: unseen.map((p) => ({ id: p.id, paid_on: p.paid_on, amount: p.amount, reference: p.reference })),
+      unconfirmed_lines: unrecorded,
+      unconfirmed_payments: unseen.map((p) => ({ id: p.parts[0].id, paid_on: p.paid_on, amount: out(p.total), reference: p.reference, suggested: p.suggestions.some((s) => s.suggested) })),
+      unallocated: unallocated.map((p) => ({ id: p.parts[0].id, paid_on: p.paid_on, total: out(p.total), unallocated: out(p.total - p.allocated), reference: p.reference })),
     },
   };
 }

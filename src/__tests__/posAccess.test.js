@@ -5,6 +5,7 @@ import { act, Simulate } from 'react-dom/test-utils';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import AdminLogin from '../pages/AdminLogin';
 import { AuthProvider } from '../context/AuthContext';
+import OwnerScreens from '../components/OwnerScreens';
 
 jest.mock('../services/api', () => ({ authAPI: { login: jest.fn(), logout: jest.fn(), verify: jest.fn() } }));
 const { authAPI } = require('../services/api');
@@ -50,6 +51,44 @@ it('a staff account goes to the sales screen, not to administration', async () =
   expect(container.textContent).toContain('SALES SCREEN');
   expect(container.textContent).not.toContain('DASHBOARD');
   expect(authAPI.logout).not.toHaveBeenCalled();
+});
+
+it('a stored owner sign-in follows the account: the current role is applied when the app loads', async () => {
+  localStorage.setItem('authToken', 't');
+  localStorage.setItem('user', JSON.stringify({ id: '1', username: 'u', role: 'admin' }));
+  authAPI.verify.mockResolvedValue({ valid: true, user: { id: '1', username: 'u', role: 'staff' } });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root.render(<AuthProvider><div>APP</div></AuthProvider>); });
+  await settle();
+  expect(JSON.parse(localStorage.getItem('user')).role).toBe('staff');
+});
+
+it('an administration screen already open is left as soon as the account is no longer the owner', async () => {
+  localStorage.setItem('authToken', 't');
+  localStorage.setItem('user', JSON.stringify({ id: '1', username: 'u', role: 'admin' }));
+  authAPI.verify.mockResolvedValue({ valid: true, user: { id: '1', username: 'u', role: 'staff' } });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/ckk-secure-admin/settings']}>
+          <Routes>
+            <Route element={<OwnerScreens />}>
+              <Route path="/ckk-secure-admin/settings" element={<div>OWNER SETTINGS</div>} />
+            </Route>
+            <Route path="/ckk-secure-admin/pos" element={<div>SALES SCREEN</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
+    );
+  });
+  await settle();
+  expect(container.textContent).toContain('SALES SCREEN');
+  expect(container.textContent).not.toContain('OWNER SETTINGS');
 });
 
 it('an account that is neither stays on the sign-in page with the reason, and keeps no session', async () => {

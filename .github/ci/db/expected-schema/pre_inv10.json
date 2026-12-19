@@ -8909,6 +8909,174 @@
       "udt": "int4",
       "type": "integer",
       "scale": 0,
+      "table": "tax_bank_confirmations",
+      "column": "id",
+      "length": null,
+      "default": "nextval('tax_bank_confirmations_id_seq'::regclass)",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 1,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
+      "table": "tax_bank_confirmations",
+      "column": "bank_transaction_id",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 2,
+      "generated": "NEVER",
+      "precision": 32
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_bank_confirmations",
+      "column": "reference_key",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 3,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "date",
+      "type": "date",
+      "scale": null,
+      "table": "tax_bank_confirmations",
+      "column": "paid_on",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 4,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
+      "table": "tax_bank_confirmations",
+      "column": "total_paid",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 5,
+      "generated": "NEVER",
+      "precision": 14
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_bank_confirmations",
+      "column": "client_request_id",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 6,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_bank_confirmations",
+      "column": "request_hash",
+      "length": 64,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 7,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "tax_bank_confirmations",
+      "column": "created_at",
+      "length": null,
+      "default": "now()",
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 8,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_bank_confirmations",
+      "column": "created_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "NO",
+      "position": 9,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "timestamptz",
+      "type": "timestamp with time zone",
+      "scale": null,
+      "table": "tax_bank_confirmations",
+      "column": "reversed_at",
+      "length": null,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 10,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_bank_confirmations",
+      "column": "reversed_by",
+      "length": 100,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 11,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "varchar",
+      "type": "character varying",
+      "scale": null,
+      "table": "tax_bank_confirmations",
+      "column": "reversal_reason",
+      "length": 500,
+      "default": null,
+      "identity": "NO",
+      "nullable": "YES",
+      "position": 12,
+      "generated": "NEVER",
+      "precision": null
+    },
+    {
+      "udt": "int4",
+      "type": "integer",
+      "scale": 0,
       "table": "tax_filings",
       "column": "id",
       "length": null,
@@ -9466,18 +9634,18 @@
       "precision": null
     },
     {
-      "udt": "bool",
-      "type": "boolean",
-      "scale": null,
+      "udt": "numeric",
+      "type": "numeric",
+      "scale": 2,
       "table": "tax_payments",
-      "column": "covers_other_period",
+      "column": "total_paid",
       "length": null,
-      "default": "false",
+      "default": null,
       "identity": "NO",
       "nullable": "NO",
       "position": 8,
       "generated": "NEVER",
-      "precision": null
+      "precision": 14
     },
     {
       "udt": "varchar",
@@ -11014,6 +11182,26 @@
       "definition": "CREATE UNIQUE INDEX shipments_reference_number_key ON public.shipments USING btree (reference_number)"
     },
     {
+      "name": "tax_bank_confirmations_pkey",
+      "table": "tax_bank_confirmations",
+      "definition": "CREATE UNIQUE INDEX tax_bank_confirmations_pkey ON public.tax_bank_confirmations USING btree (id)"
+    },
+    {
+      "name": "uq_tax_bank_confirmations_line",
+      "table": "tax_bank_confirmations",
+      "definition": "CREATE UNIQUE INDEX uq_tax_bank_confirmations_line ON public.tax_bank_confirmations USING btree (bank_transaction_id) WHERE (reversed_at IS NULL)"
+    },
+    {
+      "name": "uq_tax_bank_confirmations_payment",
+      "table": "tax_bank_confirmations",
+      "definition": "CREATE UNIQUE INDEX uq_tax_bank_confirmations_payment ON public.tax_bank_confirmations USING btree (reference_key) WHERE (reversed_at IS NULL)"
+    },
+    {
+      "name": "uq_tax_bank_confirmations_request",
+      "table": "tax_bank_confirmations",
+      "definition": "CREATE UNIQUE INDEX uq_tax_bank_confirmations_request ON public.tax_bank_confirmations USING btree (client_request_id)"
+    },
+    {
       "name": "tax_filings_pkey",
       "table": "tax_filings",
       "definition": "CREATE UNIQUE INDEX tax_filings_pkey ON public.tax_filings USING btree (id)"
@@ -11041,7 +11229,7 @@
     {
       "name": "uq_tax_payments_reference",
       "table": "tax_payments",
-      "definition": "CREATE UNIQUE INDEX uq_tax_payments_reference ON public.tax_payments USING btree (period_start, period_end, amount, upper(regexp_replace((reference)::text, '[^[:alnum:]]'::text, ''::text, 'g'::text))) WHERE (reversed_at IS NULL)"
+      "definition": "CREATE UNIQUE INDEX uq_tax_payments_reference ON public.tax_payments USING btree (period_start, period_end, upper(regexp_replace((reference)::text, '[^[:alnum:]]'::text, ''::text, 'g'::text))) WHERE (reversed_at IS NULL)"
     },
     {
       "name": "uq_tax_payments_request",
@@ -11409,6 +11597,16 @@
       "definition": "CREATE TRIGGER trg_inv11_audit_permanent BEFORE DELETE OR UPDATE ON public.shipment_invoicing_audit FOR EACH ROW EXECUTE FUNCTION inv11_append_only()"
     },
     {
+      "name": "trg_pos01_guard_tax_confirmation",
+      "table": "tax_bank_confirmations",
+      "definition": "CREATE TRIGGER trg_pos01_guard_tax_confirmation BEFORE INSERT OR UPDATE ON public.tax_bank_confirmations FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_confirmation()"
+    },
+    {
+      "name": "trg_pos01_keep_tax_bank_confirmations",
+      "table": "tax_bank_confirmations",
+      "definition": "CREATE TRIGGER trg_pos01_keep_tax_bank_confirmations BEFORE DELETE OR TRUNCATE ON public.tax_bank_confirmations FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep()"
+    },
+    {
       "name": "trg_pos01_guard_tax_filing",
       "table": "tax_filings",
       "definition": "CREATE TRIGGER trg_pos01_guard_tax_filing BEFORE INSERT OR UPDATE ON public.tax_filings FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_filing()"
@@ -11482,7 +11680,7 @@
     },
     {
       "name": "pos01_after_unmatch",
-      "body_md5": "145f9fe6f4074d0a06b7bda0a29915c0",
+      "body_md5": "1e4bc661d0ad9b38cb3e3031db8d883e",
       "arguments": ""
     },
     {
@@ -11577,7 +11775,7 @@
     },
     {
       "name": "pos01_guard_payment",
-      "body_md5": "a49142767600dacc7dff9b9bf756e00b",
+      "body_md5": "9041334673c2467bfa5ed5cd66bf92c4",
       "arguments": ""
     },
     {
@@ -11636,6 +11834,11 @@
       "arguments": ""
     },
     {
+      "name": "pos01_guard_tax_confirmation",
+      "body_md5": "67701e7c62c9abb16d604899b42662f3",
+      "arguments": ""
+    },
+    {
       "name": "pos01_guard_tax_filing",
       "body_md5": "4debab4b986f4a9a713c417348f3f0d2",
       "arguments": ""
@@ -11647,7 +11850,7 @@
     },
     {
       "name": "pos01_guard_tax_payment",
-      "body_md5": "123d75f7d3afe18b6a4b44e6a051660d",
+      "body_md5": "c55c863e6cd9c147be6174b53e43e119",
       "arguments": ""
     },
     {
@@ -12002,6 +12205,15 @@
       "max": 2147483647,
       "min": 1,
       "name": "shipments_id_seq",
+      "type": "integer",
+      "cycle": false,
+      "start": 1,
+      "increment": 1
+    },
+    {
+      "max": 2147483647,
+      "min": 1,
+      "name": "tax_bank_confirmations_id_seq",
       "type": "integer",
       "cycle": false,
       "start": 1,
@@ -16153,6 +16365,102 @@
       "definition": "NOT NULL status"
     },
     {
+      "name": "ck_tax_bank_confirmations_reversed",
+      "type": "c",
+      "table": "tax_bank_confirmations",
+      "definition": "CHECK ((((reversed_at IS NULL) = (reversed_by IS NULL)) AND ((reversed_at IS NULL) = (btrim((COALESCE(reversal_reason, ''::character varying))::text) = ''::text))))"
+    },
+    {
+      "name": "tax_bank_confirmations_bank_transaction_id_fkey",
+      "type": "f",
+      "table": "tax_bank_confirmations",
+      "definition": "FOREIGN KEY (bank_transaction_id) REFERENCES bank_transactions(id)"
+    },
+    {
+      "name": "tax_bank_confirmations_bank_transaction_id_not_null",
+      "type": "n",
+      "table": "tax_bank_confirmations",
+      "definition": "NOT NULL bank_transaction_id"
+    },
+    {
+      "name": "tax_bank_confirmations_client_request_id_check",
+      "type": "c",
+      "table": "tax_bank_confirmations",
+      "definition": "CHECK ((btrim((client_request_id)::text) <> ''::text))"
+    },
+    {
+      "name": "tax_bank_confirmations_client_request_id_not_null",
+      "type": "n",
+      "table": "tax_bank_confirmations",
+      "definition": "NOT NULL client_request_id"
+    },
+    {
+      "name": "tax_bank_confirmations_created_at_not_null",
+      "type": "n",
+      "table": "tax_bank_confirmations",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "name": "tax_bank_confirmations_created_by_not_null",
+      "type": "n",
+      "table": "tax_bank_confirmations",
+      "definition": "NOT NULL created_by"
+    },
+    {
+      "name": "tax_bank_confirmations_id_not_null",
+      "type": "n",
+      "table": "tax_bank_confirmations",
+      "definition": "NOT NULL id"
+    },
+    {
+      "name": "tax_bank_confirmations_paid_on_not_null",
+      "type": "n",
+      "table": "tax_bank_confirmations",
+      "definition": "NOT NULL paid_on"
+    },
+    {
+      "name": "tax_bank_confirmations_pkey",
+      "type": "p",
+      "table": "tax_bank_confirmations",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "tax_bank_confirmations_reference_key_check",
+      "type": "c",
+      "table": "tax_bank_confirmations",
+      "definition": "CHECK ((btrim((reference_key)::text) <> ''::text))"
+    },
+    {
+      "name": "tax_bank_confirmations_reference_key_not_null",
+      "type": "n",
+      "table": "tax_bank_confirmations",
+      "definition": "NOT NULL reference_key"
+    },
+    {
+      "name": "tax_bank_confirmations_request_hash_not_null",
+      "type": "n",
+      "table": "tax_bank_confirmations",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "name": "tax_bank_confirmations_total_paid_check",
+      "type": "c",
+      "table": "tax_bank_confirmations",
+      "definition": "CHECK (((total_paid > (0)::numeric) AND (total_paid <> 'NaN'::numeric)))"
+    },
+    {
+      "name": "tax_bank_confirmations_total_paid_not_null",
+      "type": "n",
+      "table": "tax_bank_confirmations",
+      "definition": "NOT NULL total_paid"
+    },
+    {
+      "name": "uq_tax_bank_confirmations_request",
+      "type": "u",
+      "table": "tax_bank_confirmations",
+      "definition": "UNIQUE (client_request_id)"
+    },
+    {
       "name": "ck_tax_filings_amended",
       "type": "c",
       "table": "tax_filings",
@@ -16399,6 +16707,12 @@
       "definition": "NOT NULL state"
     },
     {
+      "name": "ck_tax_payments_part",
+      "type": "c",
+      "table": "tax_payments",
+      "definition": "CHECK ((amount <= total_paid))"
+    },
+    {
       "name": "ck_tax_payments_reversed",
       "type": "c",
       "table": "tax_payments",
@@ -16427,12 +16741,6 @@
       "type": "n",
       "table": "tax_payments",
       "definition": "NOT NULL client_request_id"
-    },
-    {
-      "name": "tax_payments_covers_other_period_not_null",
-      "type": "n",
-      "table": "tax_payments",
-      "definition": "NOT NULL covers_other_period"
     },
     {
       "name": "tax_payments_created_at_not_null",
@@ -16493,6 +16801,18 @@
       "type": "n",
       "table": "tax_payments",
       "definition": "NOT NULL request_hash"
+    },
+    {
+      "name": "tax_payments_total_paid_check",
+      "type": "c",
+      "table": "tax_payments",
+      "definition": "CHECK (((total_paid > (0)::numeric) AND (total_paid <> 'NaN'::numeric)))"
+    },
+    {
+      "name": "tax_payments_total_paid_not_null",
+      "type": "n",
+      "table": "tax_payments",
+      "definition": "NOT NULL total_paid"
     },
     {
       "name": "uq_tax_payments_request",
@@ -17151,6 +17471,11 @@
       "table": "shipments",
       "column": "id",
       "sequence": "shipments_id_seq"
+    },
+    {
+      "table": "tax_bank_confirmations",
+      "column": "id",
+      "sequence": "tax_bank_confirmations_id_seq"
     },
     {
       "table": "tax_filings",

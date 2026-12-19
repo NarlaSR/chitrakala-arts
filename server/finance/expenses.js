@@ -62,7 +62,7 @@ async function paymentFeeTwins(q, from, to) {
 }
 
 // POS-12: money paid to the state for a filed period is no expense. Typed as one, it would reduce the profit.
-const TAX_PAID_TWIN = (amount, day, reference) => `SELECT t.id FROM tax_payments t WHERE t.reversed_at IS NULL AND t.amount = ${amount}
+const TAX_PAID_TWIN = (amount, day, reference) => `SELECT t.id FROM tax_payments t WHERE t.reversed_at IS NULL AND (t.amount = ${amount} OR t.total_paid = ${amount})
     AND (t.paid_on = ${day} OR (${spaced(reference)} <> '' AND ${spaced('t.reference')} = ${spaced(reference)})) LIMIT 1`;
 
 async function taxPaymentTwins(q, from, to) {

@@ -676,7 +676,9 @@ CREATE TABLE IF NOT EXISTS tax_payments (
   amount             NUMERIC(14,2) NOT NULL CHECK (amount > 0 AND amount <> 'NaN'),
   reference          VARCHAR(100) NOT NULL CHECK (btrim(reference) <> ''),
   note               VARCHAR(500),
-  covers_other_period BOOLEAN NOT NULL DEFAULT false,
+  -- POS-13. The whole payment to the state, of which this row is the part for one period. Rows with one confirmation are
+  -- one payment: same date, same total, and their parts never add up to more than it.
+  total_paid         NUMERIC(14,2) NOT NULL CHECK (total_paid > 0 AND total_paid <> 'NaN'),
   client_request_id  VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
   request_hash       VARCHAR(64) NOT NULL,
   reversed_at        TIMESTAMPTZ,
@@ -685,11 +687,32 @@ CREATE TABLE IF NOT EXISTS tax_payments (
   created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by         VARCHAR(100) NOT NULL,
   CONSTRAINT uq_tax_payments_request UNIQUE (client_request_id),
+  CONSTRAINT ck_tax_payments_part CHECK (amount <= total_paid),
   CONSTRAINT ck_tax_payments_reversed CHECK ((reversed_at IS NULL) = (reversed_by IS NULL) AND (reversed_at IS NULL) = (btrim(coalesce(reversal_reason, '')) = ''))
 );
--- One confirmation of one amount is one payment of a period, however it is punctuated. Under another period it needs a
--- statement, with a note, that one payment covered both (pos01_guard_tax_payment).
-CREATE UNIQUE INDEX IF NOT EXISTS uq_tax_payments_reference ON tax_payments(period_start, period_end, amount, upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g'))) WHERE reversed_at IS NULL;
+-- One payment takes one part for a period, however its confirmation is punctuated (pos01_guard_tax_payment holds the rest).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tax_payments_reference ON tax_payments(period_start, period_end, upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g'))) WHERE reversed_at IS NULL;
+
+-- POS-13. The owner's confirmation that a statement line set aside as a tax payment is a recorded payment (by its
+-- confirmation, date and total). Amounts and dates only suggest it. It creates no money record.
+CREATE TABLE IF NOT EXISTS tax_bank_confirmations (
+  id                   SERIAL PRIMARY KEY,
+  bank_transaction_id  INTEGER NOT NULL REFERENCES bank_transactions(id),
+  reference_key        VARCHAR(100) NOT NULL CHECK (btrim(reference_key) <> ''),
+  paid_on              DATE NOT NULL,
+  total_paid           NUMERIC(14,2) NOT NULL CHECK (total_paid > 0 AND total_paid <> 'NaN'),
+  client_request_id    VARCHAR(64) NOT NULL CHECK (btrim(client_request_id) <> ''),
+  request_hash         VARCHAR(64) NOT NULL,
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by           VARCHAR(100) NOT NULL,
+  reversed_at          TIMESTAMPTZ,
+  reversed_by          VARCHAR(100),
+  reversal_reason      VARCHAR(500),
+  CONSTRAINT uq_tax_bank_confirmations_request UNIQUE (client_request_id),
+  CONSTRAINT ck_tax_bank_confirmations_reversed CHECK ((reversed_at IS NULL) = (reversed_by IS NULL) AND (reversed_at IS NULL) = (btrim(coalesce(reversal_reason, '')) = ''))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tax_bank_confirmations_line ON tax_bank_confirmations(bank_transaction_id) WHERE reversed_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tax_bank_confirmations_payment ON tax_bank_confirmations(reference_key) WHERE reversed_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS use_tax_items (
   id                   SERIAL PRIMARY KEY,
@@ -855,6 +878,7 @@ CREATE OR REPLACE TRIGGER trg_pos01_keep_tax_filings BEFORE DELETE OR TRUNCATE O
 CREATE OR REPLACE TRIGGER trg_pos01_keep_finance_entries BEFORE DELETE OR TRUNCATE ON finance_entries FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_tax_payments BEFORE DELETE OR TRUNCATE ON tax_payments FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 CREATE OR REPLACE TRIGGER trg_pos01_keep_use_tax_items BEFORE DELETE OR TRUNCATE ON use_tax_items FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
+CREATE OR REPLACE TRIGGER trg_pos01_keep_tax_bank_confirmations BEFORE DELETE OR TRUNCATE ON tax_bank_confirmations FOR EACH STATEMENT EXECUTE FUNCTION pos01_keep();
 
 -- A withdrawn filing does not count: its number and its period are free again.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_tax_filings_period ON tax_filings(period_start, period_end, revision) WHERE withdrawn_at IS NULL;
@@ -922,6 +946,14 @@ BEGIN
        IS DISTINCT FROM to_jsonb(OLD) - '{reversed_at,reversed_by,reversal_reason}'::text[] THEN
       RAISE EXCEPTION 'POS01: a tax payment cannot be changed; reverse it and record it again' USING ERRCODE = '23514';
     END IF;
+    -- With its last part reversed there is no payment left for a statement line to stand for.
+    IF NEW.reversed_at IS NOT NULL THEN
+      PERFORM pg_advisory_xact_lock(hashtext('pos12-tax-filing'));
+      IF NOT EXISTS (SELECT 1 FROM tax_payments WHERE reversed_at IS NULL AND id <> OLD.id AND upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g')) = upper(regexp_replace(OLD.reference, '[^[:alnum:]]', '', 'g'))) THEN
+        UPDATE tax_bank_confirmations SET reversed_at = now(), reversed_by = NEW.reversed_by, reversal_reason = 'Its payment record was reversed'
+         WHERE reversed_at IS NULL AND reference_key = upper(regexp_replace(OLD.reference, '[^[:alnum:]]', '', 'g'));
+      END IF;
+    END IF;
     RETURN NEW;
   END IF;
   -- The same lock as a filing and its withdrawal take, so that neither slips past the other.
@@ -932,14 +964,48 @@ BEGIN
   IF NEW.paid_on > (now() AT TIME ZONE 'America/New_York')::date THEN
     RAISE EXCEPTION 'POS01: a payment cannot be dated in the future' USING ERRCODE = '23514';
   END IF;
-  IF (NOT NEW.covers_other_period OR length(btrim(coalesce(NEW.note, ''))) < 10) AND EXISTS (SELECT 1 FROM tax_payments WHERE reversed_at IS NULL
-       AND (period_start, period_end) IS DISTINCT FROM (NEW.period_start, NEW.period_end)
-       AND upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g')) = upper(regexp_replace(NEW.reference, '[^[:alnum:]]', '', 'g'))) THEN
-    RAISE EXCEPTION 'POS01: that confirmation is recorded for another period; it must be stated, with a note, that one payment covered both' USING ERRCODE = '23514';
+  IF EXISTS (SELECT 1 FROM tax_payments WHERE reversed_at IS NULL AND upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g')) = upper(regexp_replace(NEW.reference, '[^[:alnum:]]', '', 'g'))
+              AND (total_paid, paid_on) IS DISTINCT FROM (NEW.total_paid, NEW.paid_on)) THEN
+    RAISE EXCEPTION 'POS01: that confirmation belongs to a payment of another total or date' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.amount + coalesce((SELECT sum(amount) FROM tax_payments WHERE reversed_at IS NULL AND upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g')) = upper(regexp_replace(NEW.reference, '[^[:alnum:]]', '', 'g'))), 0) > NEW.total_paid THEN
+    RAISE EXCEPTION 'POS01: the periods of one payment cannot take more than was paid' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER trg_pos01_guard_tax_payment BEFORE INSERT OR UPDATE ON tax_payments FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_payment();
+
+-- A confirmation stands for a recorded payment and a statement line set aside as tax paid, of the same amount. The only
+-- later change is taking it back, once.
+CREATE OR REPLACE FUNCTION pos01_guard_tax_confirmation() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  set_aside numeric;
+  line_date date;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.reversed_at IS NOT NULL OR to_jsonb(NEW) - '{reversed_at,reversed_by,reversal_reason}'::text[]
+       IS DISTINCT FROM to_jsonb(OLD) - '{reversed_at,reversed_by,reversal_reason}'::text[] THEN
+      RAISE EXCEPTION 'POS01: a bank confirmation cannot be changed; take it back and confirm again' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('pos12-tax-filing'));
+  IF NEW.reversed_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM tax_payments WHERE reversed_at IS NULL AND upper(regexp_replace(reference, '[^[:alnum:]]', '', 'g')) = NEW.reference_key
+                                                  AND paid_on = NEW.paid_on AND total_paid = NEW.total_paid) THEN
+    RAISE EXCEPTION 'POS01: no recorded tax payment to confirm' USING ERRCODE = '23514';
+  END IF;
+  -- The line is held so that it cannot be unmatched while it is being confirmed.
+  PERFORM 1 FROM bank_matches m JOIN bank_match_items i ON i.match_id = m.id
+    WHERE i.bank_transaction_id = NEW.bank_transaction_id AND m.kind = 'NO_RECORD' AND m.classification = 'TAX_PAYMENT' AND m.reversed_at IS NULL FOR SHARE OF m;
+  SELECT -sum(i.amount), min(b.txn_date) INTO set_aside, line_date
+    FROM bank_matches m JOIN bank_match_items i ON i.match_id = m.id JOIN bank_transactions b ON b.id = i.bank_transaction_id
+   WHERE i.bank_transaction_id = NEW.bank_transaction_id AND m.kind = 'NO_RECORD' AND m.classification = 'TAX_PAYMENT' AND m.reversed_at IS NULL;
+  IF set_aside IS DISTINCT FROM NEW.total_paid OR abs(line_date - NEW.paid_on) > 31 THEN
+    RAISE EXCEPTION 'POS01: that statement line is not set aside as a tax payment of this amount near this date' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_pos01_guard_tax_confirmation BEFORE INSERT OR UPDATE ON tax_bank_confirmations FOR EACH ROW EXECUTE FUNCTION pos01_guard_tax_confirmation();
 
 -- A use-tax item keeps the rate in force at its location on the date of use, and is never rewritten.
 CREATE OR REPLACE FUNCTION pos01_guard_use_tax() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1335,6 +1401,18 @@ BEGIN
         RAISE EXCEPTION 'POS01: this entry is matched to a bank transaction; unmatch it first' USING ERRCODE = '23514';
       END IF;
       IF NEW.kind <> 'REFUND' THEN
+        -- POS-14. A kept deposit rests on verified money: that money is not voided from under it.
+        IF NEW.kind = 'PAYMENT' AND OLD.status = 'VERIFIED' AND EXISTS (SELECT 1 FROM deposit_forfeitures_live WHERE sale_id = NEW.sale_id)
+           AND (SELECT coalesce(sum(amount), 0) FROM deposit_forfeitures_live WHERE sale_id = NEW.sale_id)
+             > (SELECT coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT' AND p.status = 'VERIFIED' AND p.id <> NEW.id), 0)
+                     - coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND' AND p.status <> 'VOID' AND o.kind = 'PAYMENT'), 0)
+                  FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id WHERE p.sale_id = NEW.sale_id) THEN
+          RAISE EXCEPTION 'POS01: a deposit was kept from this money; reverse the kept deposit first' USING ERRCODE = '23514';
+        END IF;
+        -- POS-14. Verified money held beyond the total is voided only on evidence that none moved.
+        IF NEW.kind = 'OVERPAYMENT' AND OLD.status = 'VERIFIED' AND btrim(coalesce(NEW.void_evidence, '')) = '' THEN
+          RAISE EXCEPTION 'POS01: verified money held beyond the total is voided only with the evidence that no money moved' USING ERRCODE = '23514';
+        END IF;
         IF NEW.kind = 'PAYMENT' AND s.status = 'REFUNDED' THEN
           RAISE EXCEPTION 'POS01: a payment on a fully refunded sale cannot be voided: its money went back' USING ERRCODE = '23514';
         END IF;
@@ -1857,6 +1935,10 @@ CREATE CONSTRAINT TRIGGER trg_pos01_check_match_item AFTER INSERT ON bank_match_
 CREATE OR REPLACE FUNCTION pos01_after_unmatch() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM pos01_sync_match(NEW.id);
+  IF NEW.reversed_at IS NOT NULL THEN
+    UPDATE tax_bank_confirmations SET reversed_at = now(), reversed_by = NEW.reversed_by, reversal_reason = 'The statement line was unmatched'
+     WHERE reversed_at IS NULL AND bank_transaction_id IN (SELECT bank_transaction_id FROM bank_match_items WHERE match_id = NEW.id AND bank_transaction_id IS NOT NULL);
+  END IF;
   RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER trg_pos01_after_unmatch AFTER UPDATE OF reversed_at ON bank_matches FOR EACH ROW EXECUTE FUNCTION pos01_after_unmatch();

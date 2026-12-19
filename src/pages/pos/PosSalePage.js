@@ -203,7 +203,8 @@ function Payment({ p, sale, owner, user, busy, act }) {
   // back, or the sale cannot simply be held again. On a completed sale the owner may void a payment entered by mistake, on evidence.
   const onCompleted = p.kind !== 'REFUND' && sale.status === 'COMPLETED';
   const settled = p.kind === 'PAYMENT' && (sale.status === 'REFUNDED' || (onCompleted && (!owner || p.bank_matched || sale.order_request_id || (sale.returns || []).some((r) => !r.reversal_id))));
-  const evidenceNeeded = returned || onCompleted;
+  const evidenceNeeded = returned || onCompleted || (p.kind === 'OVERPAYMENT' && p.status === 'VERIFIED');
+  const reopens = p.kind === 'PAYMENT' && onCompleted;
   // A refund the bank statement already shows is final; the refunds of a refunded sale are corrected by the owner with the bank record, not here.
   const reconciled = returned && p.bank_matched;
   // Money kept as a deposit on a cancelled sale is dealt with by reversing the kept deposit, not by voiding or returning the payment.
@@ -231,7 +232,7 @@ function Payment({ p, sale, owner, user, busy, act }) {
       </div>
       {keptDone && live && <small className="pos-muted">This money was kept as a deposit. If that was a mistake, reverse the kept deposit above.</small>}
       {canVoid && live && returned && <small className="pos-muted">Void is only for a refund entered by mistake, when no money was sent. The money is then owed again{sale.status === 'REFUNDED' ? ', and the sale is completed again' : ''}.</small>}
-      {canVoid && live && onCompleted && <small className="pos-muted">Void is only for a payment entered by mistake, when no money was received. The sale is then held again and unpaid, and its piece is held for it until it is paid. The receipt it was printed on is kept for the record but is not to be given to the customer.</small>}
+      {canVoid && live && reopens && <small className="pos-muted">Void is only for a payment entered by mistake, when no money was received. The sale is then held again and unpaid, and its piece is held for it until it is paid. The receipt it was printed on is kept for the record but is not to be given to the customer.</small>}
       {(canVoid || canReturn) && live && !returned && !onCompleted && (
         <small className="pos-muted">
           {canVoid && 'Void is only for an entry made by mistake: no money moved. '}
@@ -241,7 +242,7 @@ function Payment({ p, sale, owner, user, busy, act }) {
       <div className="pos-row">
         {p.status === 'RECORDED' && <button type="button" className="pos-button" disabled={busy} onClick={() => act(() => salesAPI.verify(p.id))}>Verify: I have the money</button>}
         {canVoid && (evidenceNeeded
-          ? <Ask label={returned ? 'Void: no money was sent' : 'Void: no money was received'} confirm={returned ? 'Void this refund' : 'Void this payment and hold the sale again'} busy={busy}
+          ? <Ask label={returned ? 'Void: no money was sent' : 'Void: no money was received'} confirm={returned ? 'Void this refund' : reopens ? 'Void this payment and hold the sale again' : 'Void this payment'} busy={busy}
               fields={[
                 { name: 'reason', label: 'What was wrong with this entry?' },
                 { name: 'evidence', label: returned ? 'What shows that no money moved? (for example, the account shows nothing sent)' : 'What shows that no money was received? (for example, the account shows nothing arrived)' },

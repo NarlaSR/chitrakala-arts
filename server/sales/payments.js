@@ -270,14 +270,17 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
       if (payment && s.status === 'REFUNDED') refuse(409, 'SALE_REFUNDED', 'This sale was fully refunded: the money was received and went back, so its payments are not voided. If a refund was entered by mistake, void that refund instead.');
       const onCompleted = payment && s.status === 'COMPLETED';
       const refunds = live.filter((x) => x.kind === 'REFUND');
-      if (refunds.length || onCompleted) {
+      // Verified money held beyond the total is owed to the customer: it is not voided on a reason alone either.
+      const surplus = live.some((x) => x.kind === 'OVERPAYMENT' && x.status === 'VERIFIED');
+      const received = onCompleted || surplus;
+      if (refunds.length || received) {
         if (!confirmedNoMoneyMoved) {
-          refuse(400, 'CONFIRM_NO_MONEY_MOVED', onCompleted
+          refuse(400, 'CONFIRM_NO_MONEY_MOVED', received
             ? 'Confirm that no money was actually received for this payment. A payment that really arrived is not voided: it stays recorded.'
             : 'Confirm that no money actually moved. Money that was really sent back is not voided: it stays recorded.');
         }
         if (!evidence || evidence.length < 10) {
-          refuse(400, 'EVIDENCE_REQUIRED', onCompleted
+          refuse(400, 'EVIDENCE_REQUIRED', received
             ? 'Say what shows that no money was received (for example: the Zelle or bank statement was checked and shows nothing from this customer).'
             : 'Say what shows that no money moved (for example: the Zelle or bank statement was checked and shows nothing sent).');
         }
@@ -288,6 +291,14 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
         if (s.order_request_id) refuse(409, 'SALE_FROM_REQUEST', 'This sale ended a website request, so it cannot be reopened here. Nothing was changed.');
         if (await first(c, 'SELECT 1 FROM sale_returns_live WHERE sale_id = $1 LIMIT 1', [s.id])) {
           refuse(409, 'RETURNS_RECORDED', 'Returns are recorded on this sale. Reverse them first (a return entered by mistake is reversed with its reason and evidence); then the payment can be voided.');
+        }
+      }
+      // A kept deposit rests on verified money: that money is not voided from under it.
+      const taken = live.filter((x) => x.kind === 'PAYMENT' && x.status === 'VERIFIED').reduce((a, x) => a + toMinor(x.amount), 0);
+      if (taken) {
+        const m = await money(c, s.id);
+        if (m.forfeited && m.verified - taken - m.refunded < m.forfeited) {
+          refuse(409, 'DEPOSIT_KEPT_FROM_IT', 'A deposit was kept from this money. If keeping it was a mistake, reverse the kept deposit first; then the payment can be voided.');
         }
       }
       const ids = live.map((x) => x.id);
@@ -319,7 +330,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
       const invalid = refunds.length ? (await rows(c, 'SELECT receipt_number FROM receipts WHERE payment_id = ANY($1) ORDER BY id', [refunds.map((x) => x.id)])).map((r) => r.receipt_number) : [];
       await audit(c, 'PAYMENT_VOIDED', s.id, p.id, actor, {
         payment_ids: ids, reason, ...(evidence ? { evidence } : {}),
-        ...(refunds.length || onCompleted ? { confirmed_no_money_moved: true } : {}),
+        ...(refunds.length || received ? { confirmed_no_money_moved: true } : {}),
         ...(refunds.length ? { receipts_no_longer_to_be_given: invalid } : {}),
       });
       if (refunds.length && s.status === 'REFUNDED') {

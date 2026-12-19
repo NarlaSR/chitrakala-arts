@@ -277,6 +277,9 @@ describe('POS-7: receipts', () => {
     assert.deepEqual([second.snapshot.money.earlier, second.snapshot.money.received, second.snapshot.money.paid],
       [{ number: first.number, paid: '0.00', shown: '40.00' }, '30.00', '30.00']);
     assert.ok(pdfText((await pdfOf(second)).buffer).includes(`An amount shown on receipt ${first.number} is no longer counted.`));
+    // The e-mail says it too, so the customer is not told "received 30" after a receipt that showed 40 with no explanation.
+    is(await send(second, 'visitor@example.invalid'), 200);
+    assert.ok(mail.sent.at(-1).body.text.includes(`The amount of $40.00 shown on receipt ${first.number} is no longer counted`), mail.sent.at(-1).body.text);
 
     is(await owner('POST', `/api/payments/${right.id}/refund`, { client_request_id: requestId(), method: 'CASH', amount: '10.00' }), 201);
     const third = is(await issue(sale), 201);
@@ -464,7 +467,9 @@ describe('POS-7: receipts', () => {
     is(await send(receipt, 'visitor@example.invalid'), 409, 'SALE_CANCELLED');
     assert.equal(mail.sent.length, before);
     assert.equal(is(await api('GET', `/api/receipts/${receipt.id}`), 200).sale_status, 'CANCELLED');
-    assert.ok((await pdfOf(receipt)).buffer.length > 1000);
+    // Its payment was entered by mistake, so there is no copy for the customer; the owner keeps one for audit.
+    is(await api('GET', `/api/receipts/${receipt.id}/pdf`), 409, 'NOT_CURRENT');
+    assert.ok((await owner('GET', `/api/receipts/${receipt.id}/pdf?audit=1`)).buffer.length > 1000);
     is(await issue(sale), 409, 'NO_RECEIPT');
   });
 

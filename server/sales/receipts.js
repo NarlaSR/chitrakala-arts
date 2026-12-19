@@ -179,7 +179,8 @@ function message(snapshot, to, pdf) {
     };
   }
   const partWords = money.earlier
-    ? `Received since your last receipt: $${money.received}. Total paid to date: $${money.paid}. Balance due: $${money.balance}.`
+    ? `Received since your last receipt: $${money.received}. Total paid to date: $${money.paid}. Balance due: $${money.balance}.${
+      Number(money.earlier.paid) < Number(money.earlier.shown) ? ` The amount of $${money.earlier.shown} shown on receipt ${money.earlier.number} is no longer counted; this receipt replaces it.` : ''}`
     : `Amount paid: $${money.paid}. Balance due: $${money.balance}.`;
   const lines = [
     snapshot.customer.name ? `Hello ${snapshot.customer.name},` : 'Hello,',
@@ -283,8 +284,11 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
       const number = `SCV-${year}-${String(n).padStart(5, '0')}`;
       const place = sale.tax_location_id ? await first(c, 'SELECT name FROM tax_locations WHERE id = $1', [sale.tax_location_id]) : null;
       const before = [];
-      for (const r of await rows(c, "SELECT id, receipt_number, snapshot FROM receipts WHERE sale_id = $1 AND kind <> 'REFUND' ORDER BY id", [saleId])) {
-        if (!(await notCurrent(r.id))) before.push(r);
+      for (const r of await rows(c, "SELECT id, receipt_number, kind, snapshot FROM receipts WHERE sale_id = $1 AND kind <> 'REFUND' ORDER BY id", [saleId])) {
+        const retired = await notCurrent(r.id);
+        // A withdrawn part-payment receipt is still named on the next one, which says its amount is no longer counted: the
+        // customer may hold the earlier one.
+        if (!retired || (r.kind === 'DEPOSIT' && retired.reason === 'PAYMENT_VOIDED')) before.push(r);
       }
       const earlier = before.length ? {
         number: before[before.length - 1].receipt_number,
@@ -417,7 +421,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
       `SELECT (SELECT x.id FROM receipts x WHERE x.corrects_receipt_id = r.id) AS replaced_by_id,
               (SELECT x.receipt_number FROM receipts x WHERE x.corrects_receipt_id = r.id) AS replaced_by_number,
               (SELECT p.status FROM payments p WHERE p.id = r.payment_id) AS payment_status,
-              (SELECT p.id FROM payments p WHERE p.sale_id = r.sale_id AND r.kind = 'SALE' AND p.kind IN ('PAYMENT', 'OVERPAYMENT') AND p.status = 'VOID'
+              (SELECT p.id FROM payments p WHERE p.sale_id = r.sale_id AND r.kind IN ('SALE', 'DEPOSIT') AND p.kind IN ('PAYMENT', 'OVERPAYMENT') AND p.status = 'VOID'
                   AND p.voided_at > r.created_at AND p.created_at <= r.created_at LIMIT 1) AS voided_payment_id
          FROM receipts r WHERE r.id = $1`, [id]);
     if (!link) return null;

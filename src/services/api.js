@@ -22,7 +22,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (isSessionExpiredError(error) && localStorage.getItem('authToken')) {
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem('user')); } catch { /* no readable sign-in */ }
+    if (isSessionExpiredError(error, stored) && localStorage.getItem('authToken')) {
       localStorage.removeItem('authToken');
       localStorage.removeItem('user');
       markSessionExpired();
@@ -429,6 +431,8 @@ export const financeAPI = {
   withdrawFiling: (id, body) => got(api.post(`/admin/finance/tax/filings/${id}/withdraw`, body)),
   recordTaxPayment: (body) => got(api.post('/admin/finance/tax/payments', body)),
   reverseTaxPayment: (id, body) => got(api.post(`/admin/finance/tax/payments/${id}/reverse`, body)),
+  confirmTaxBankLine: (body) => got(api.post('/admin/finance/tax/bank-confirmations', body)),
+  removeTaxBankConfirmation: (id, body) => got(api.post(`/admin/finance/tax/bank-confirmations/${id}/remove`, body)),
   useTax: (params) => got(api.get('/admin/finance/tax/use', { params })),
   addUseTax: (body) => got(api.post('/admin/finance/tax/use', body)),
   reverseUseTax: (id, body) => got(api.post(`/admin/finance/tax/use/${id}/reverse`, body)),

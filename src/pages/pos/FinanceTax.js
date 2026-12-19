@@ -195,7 +195,7 @@ export default function FinanceTax() {
                 <div className="pos-line-head">
                   <span>{periodName(p.period_start, p.period_end)} <TaxBadge status={p.status} />{p.changed_since_filing > 0 && <TaxBadge status="CHANGED" label="Changed since filed" />}
                     <small>{p.filed ? `Filed ${p.filed_on}${p.revision > 1 ? `, amended (revision ${p.revision})` : ''} · paid ${money(p.paid)} · outstanding ${signedMoney(p.outstanding)}`
-                      : `Due ${p.due_on}${p.overdue ? ' (past)' : ''}${p.provisional ? ' · worksheet provisional' : ''}`}</small></span>
+                      : `Due ${p.due_next_weekday}${p.due_next_weekday !== p.due_on ? ` (the ${Number(p.due_on.slice(8))}th is a weekend)` : ''}${p.overdue ? ' (past)' : ''}${p.provisional ? ' · worksheet provisional' : ''}`}</small></span>
                   <strong>{p.filed ? money(p.reported_amount) : signedMoney(p.estimate_now)}</strong>
                 </div>
                 <button type="button" className="pos-link" onClick={() => open(p)}>Open {periodName(p.period_start, p.period_end)}</button>

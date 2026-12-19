@@ -195,11 +195,32 @@ describe('POS-12 screens', () => {
       await filing.getByText('The filing is recorded').waitFor();
       await filing.getByText('Filed, not paid').waitFor();
 
-      await filing.getByLabel('Amount paid ($)').fill('10.00');
+      await filing.getByLabel('Paid for this period ($)').fill('10.00');
       await filing.getByLabel('Payment confirmation number').fill(`SYN-PAY-${RUN}`);
       await filing.getByRole('button', { name: 'Record the payment' }).click();
       await filing.getByText('Filed, partly paid').waitFor();
       await picture(page, 'desktop-05-filed-and-partly-paid');
+
+      // A statement line of the same amount is only offered; it counts once the owner confirms it.
+      const upload = { source: 'BANK', account: `Synthetic tax account ${RUN}`, account_last4: '4321', new_account: true,
+        content: `Date,Description,Amount\n${today},GA DEPT OF REVENUE SYNTHETIC ${RUN},-10.00\n`, mapping: { date: 'Date', description: 'Description', amount: 'Amount', date_format: 'YMD' } };
+      const seen = await post('/api/admin/finance/bank/imports/preview', upload);
+      await post('/api/admin/finance/bank/imports', { ...upload, client_request_id: id(), expected_hash: seen.hash });
+      const { rows: [line] } = await pool.query('SELECT id FROM bank_transactions ORDER BY id DESC LIMIT 1');
+      const aside = { kind: 'NO_RECORD', classification: 'TAX_PAYMENT', note: 'Synthetic sales tax payment', lines: [{ id: line.id }], payments: [], expenses: [] };
+      const shown = await post('/api/admin/finance/bank/matches/preview', aside);
+      await post('/api/admin/finance/bank/matches', { ...aside, client_request_id: id(), expected_hash: shown.hash });
+      await page.getByRole('button', { name: 'Show', exact: true }).click();
+      await filing.getByText('Suggested by amount and date').waitFor();
+      await picture(page, 'desktop-05b-statement-line-suggested');
+      await filing.getByRole('button', { name: 'Confirm this is the payment' }).click();
+      await filing.getByText(/Confirmed with the statement line of/).waitFor();
+      await picture(page, 'desktop-05c-statement-line-confirmed');
+      await filing.getByRole('button', { name: 'Wrong statement line' }).click();
+      await filing.getByLabel('Why is this the wrong line?').fill('Synthetic: taken back to check');
+      await filing.getByRole('button', { name: 'Take the confirmation back' }).click();
+      await filing.getByText('Suggested by amount and date').waitFor();
+      await post(`/api/admin/finance/bank/matches/${(await pool.query('SELECT m.id FROM bank_matches m JOIN bank_match_items i ON i.match_id = m.id WHERE i.bank_transaction_id = $1 AND m.reversed_at IS NULL', [line.id])).rows[0].id}/reverse`, { reason: 'Synthetic: unmarked again' });
 
       // A sale of that month turns out to have been entered wrongly: allowed, flagged, the filing unchanged. The 107.00 it
       // took is still held, so its 7.00 of tax stays due and the money is named.
@@ -217,7 +238,7 @@ describe('POS-12 screens', () => {
       const owedBack = sheet.getByTestId('tax-owed-back');
       assert.match(await owedBack.innerText(), new RegExp(`Sale #${made.first.id}[^\\n]*\\$107\\.00[^\\n]*\\$7\\.00 of it sales tax still counted as due`));
       assert.match(await sheet.innerText(), /should go back to the customer/);
-      assert.match(await filing.innerText(), /No statement line set aside as a tax payment matches it/);
+      assert.match(await filing.innerText(), /Not confirmed: no statement line set aside as a tax payment fits it/);
       assert.equal(after0.filings[0].reported_amount, before0.summary.estimated_due, 'the filing still says what was filed');
 
       await filing.getByRole('button', { name: 'Record an amended return' }).click();
@@ -293,8 +314,8 @@ describe('POS-12 screens', () => {
       assert.match(await tie.innerText(), /Sales tax not explained\s*\$0\.00/);
       await page.getByTestId('books-events').getByText('Returns and allowances').waitFor();
       const money = await page.getByTestId('books-money').innerText();
-      assert.match(money, /Tax payments and bank statements differ/);
-      assert.match(money, new RegExp(`SYN-PAY-${RUN}: no statement line`));
+      assert.match(money, /Tax payments to check/);
+      assert.match(money, new RegExp(`SYN-PAY-${RUN}: not confirmed against a statement line`));
       assert.match(money, new RegExp(`Sale #${made.first.id}: holds \\$107\\.00`));
       await picture(page, 'desktop-08-books');
 

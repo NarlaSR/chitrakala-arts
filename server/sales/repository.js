@@ -351,6 +351,11 @@ function createRepository(pool, db) {
         if (!size && line.line_type === 'MADE_TO_ORDER') refuse(400, 'UNKNOWN_SIZE', 'That size does not belong to the artwork.');
         line.size_label = size ? size.size_label : null;
       }
+      // Made to order is how the catalogue offers an artwork, not a seller's way round stock: on one that is sold from
+      // stock it would take no piece and could name any size. A website quote carries its own authority.
+      if (line.line_type === 'MADE_TO_ORDER' && !line.quoted && !isOwner(actor) && artwork.status !== 'MADE_TO_ORDER') {
+        refuse(403, 'MADE_TO_ORDER_OWNER_ONLY', `"${artwork.title}" is not offered as made to order. Sell a piece in stock; only the owner account can take a made-to-order sale of it.`);
+      }
       if (line.line_type !== 'CUSTOM') line.listMinor = listCents(artwork, line.artwork_size_id);
     }
 
@@ -525,12 +530,33 @@ function createRepository(pool, db) {
     }
   }
 
+  // A draft keeps the price of the day it was written, and a made-to-order one sets no piece aside, so it could be kept
+  // until the price rose. A seller therefore holds what a seller wrote only at today's catalogue. Lines the owner priced or
+  // wrote, and website quotes, carry their own authority.
+  async function stillCatalogue(executor, saleId, prices) {
+    const lines = (await activeLines(executor, saleId)).filter((l) => (l.line_type === 'UNIT' || l.line_type === 'MADE_TO_ORDER')
+      && !ownerPriced(l) && !l.order_request_item_id);
+    if (!lines.length) return;
+    const owners = new Set((await rows(executor, "SELECT username FROM users WHERE role = 'admin'", [])).map((r) => r.username));
+    for (const l of lines.filter((x) => !owners.has(x.created_by))) {
+      const artwork = prices.get(l.artwork_id);
+      const changed = !artwork || listCents(artwork, l.artwork_size_id) !== toMinor(l.unit_price)
+        || (l.line_type === 'MADE_TO_ORDER' && artwork.status !== 'MADE_TO_ORDER');
+      if (changed) {
+        refuse(409, 'CATALOGUE_CHANGED', `The catalogue has changed for "${l.title}" since this draft was made. Choose “Change the cart” and save it again to sell at today's price.`);
+      }
+    }
+  }
+
   // DRAFT -> OPEN: the pieces are set aside and the tax rates are fixed.
   async function hold(id, { version, taxLocationId }, actor) {
+    // Read before the transaction, as for new lines: the catalogue code takes its own connection.
+    const prices = isOwner(actor) ? null : await catalogue((await activeLines(pool, id)).map((l) => ({ artwork_id: l.artwork_id })));
     return transaction(async (c) => {
       const s = await lockSale(c, id, version);
       if (s.status === 'OPEN') return view(c, id);
       if (s.status !== 'DRAFT') refuse(409, 'SALE_CLOSED', `This sale is ${s.status}.`);
+      if (prices) await stillCatalogue(c, id, prices);
       await holdIn(c, s, taxLocationId, actor);
       return view(c, id);
     });

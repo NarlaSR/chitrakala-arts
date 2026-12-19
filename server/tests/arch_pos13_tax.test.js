@@ -210,7 +210,7 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     const m = month(1);
     const range = `from=${m.from}&to=${m.to}&basis=ACCRUAL`;
     const routes = [['GET', '/tax/periods'], ['GET', `/tax/report?${range}`], ['GET', '/tax/filings/1'], ['POST', '/tax/filings'], ['POST', '/tax/payments'],
-      ['POST', '/tax/payments/1/reverse'], ['GET', `/tax/use?${range}`], ['POST', '/tax/use'], ['POST', '/tax/use/1/reverse'], ['GET', `/tax/adjustments?${range}`],
+      ['POST', '/tax/payments/1/reverse'], ['POST', '/tax/bank-confirmations'], ['POST', '/tax/bank-confirmations/1/remove'], ['GET', `/tax/use?${range}`], ['POST', '/tax/use'], ['POST', '/tax/use/1/reverse'], ['GET', `/tax/adjustments?${range}`],
       ['POST', '/tax/adjustments'], ['POST', '/tax/adjustments/1/reverse'], ['GET', `/books?${range}`], ['GET', `/export/sales?${range}`],
       ['GET', `/export/reconciliation?${range}`], ['GET', '/tax/filings/1/export']];
     for (const [method, url] of routes) {
@@ -591,10 +591,12 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     const m = { from: month(6).from, to: month(0).to };
     const range = `from=${m.from}&to=${m.to}&basis=ACCRUAL`;
     await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: '12.34', expense_date: today,
-      description: '=HYPERLINK("http://example.invalid","x")', vendor: '+1 Synthetic', reference: '@SUM(A1)', duplicate_reason: 'Synthetic' }, 201);
+      description: 'Synthetic narrative one', vendor: '=HYPERLINK("http://example.invalid","x")', reference: '@SUM(A1)', duplicate_reason: 'Synthetic' }, 201);
+    await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: '0.99', expense_date: today,
+      description: 'Synthetic narrative two', vendor: '-2+3 Synthetic', reference: '4111 1111 1111 1111' }, 201);
     await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: '1.11', expense_date: today,
       description: 'Card 4111 1111 1111 1111 used', vendor: '\tTabbed' }, 201);
-    await sell([custom('15.00', { title: '-2+3 Synthetic' })], null, { customer: { name: 'Zed Private', email: 'zed@example.invalid', phone: '555-0100' } });
+    await sell([custom('15.00', { title: 'Synthetic narrative title' })], null, { customer: { name: 'Zed Private', email: 'zed@example.invalid', phone: '555-0100' } });
 
     const tax = await report(m);
     const sales = csvRows((await download(`/export/sales?${range}`)).text);
@@ -634,6 +636,7 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     assert.doesNotMatch(text, /(^|,)"-(?!\d+(\.\d+)?"(,|$))/m, 'a leading minus is only ever a plain number');
     assert.match(text, /"'=HYPERLINK/);
     assert.match(text, /"'-2\+3 Synthetic"/);
+    assert.doesNotMatch(text, /narrative/i, 'no description and no custom title leaves in any file');
     const headers = (await download(`/export/sales?${range}`)).headers;
     assert.match(headers.get('content-disposition'), /attachment; filename="chitrakala-sales-.*-PROVISIONAL\.csv"/);
     assert.equal(headers.get('cache-control'), 'no-store');
@@ -776,10 +779,10 @@ describe('POS-12: sales and use tax, filings and exports', () => {
 
   it('exports remove e-mail addresses and telephone numbers from free text, and add up what counts', async () => {
     await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: '2.22', expense_date: today,
-      description: 'Synthetic: ask someone@example.invalid or (404) 555-0123 or +91 98765 43210', vendor: 'Synthetic vendor' }, 201);
+      description: 'Synthetic narrative kept in the application', vendor: 'Ask someone@example.invalid or (404) 555-0123 or +91 98765 43210' }, 201);
     const range = `from=${month(0).from}&to=${month(0).to}&basis=ACCRUAL`;
     const text = (await download(`/export/expenses?${range}`)).text;
-    assert.doesNotMatch(text, /someone@example|555-0123|98765/);
+    assert.doesNotMatch(text, /someone@example|555-0123|98765|kept in the application/);
     assert.match(text, /\[e-mail removed\].*\[phone removed\].*\[phone removed\]/);
     const rows = csvRows((await download(`/export/payments?${range}`)).text);
     const raw = await one("SELECT coalesce(sum(amount), 0) AS a FROM payments WHERE kind <> 'REFUND' AND status <> 'VOID' AND (received_at AT TIME ZONE 'America/New_York')::date BETWEEN $1 AND $2", [month(0).from, month(0).to]);
@@ -868,8 +871,8 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     }
     // Straight at the database, each order: the second waits for the first and is then refused.
     const id = await standingFiling();
-    const insert = (c, ref_) => c.query(`INSERT INTO tax_payments (period_start, period_end, paid_on, amount, reference, client_request_id, request_hash, created_by)
-      VALUES ($1, $2, $3, 3, $4, $4, 'x', 'direct')`, [m.from, m.to, today, ref_]);
+    const insert = (c, ref_) => c.query(`INSERT INTO tax_payments (period_start, period_end, paid_on, amount, total_paid, reference, client_request_id, request_hash, created_by)
+      VALUES ($1, $2, $3, 3, 3, $4, $4, 'x', 'direct')`, [m.from, m.to, today, ref_]);
     const withdraw = (c) => c.query("UPDATE tax_filings SET withdrawn_at = now(), withdrawn_by = 'direct', withdrawal_reason = 'Synthetic direct' WHERE id = $1", [id]);
     for (const order of [['pay', 'withdraw'], ['withdraw', 'pay']]) {
       const [c1, c2] = [await db.connect(), await db.connect()];
@@ -892,8 +895,8 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     }
   });
 
-  it('one confirmation is not recorded twice across periods, for a payment or a filing', async () => {
-    const [a, b] = [month(2), month(3)];
+  it('one payment is split between periods but never counted twice, and a statement line counts only when confirmed', async () => {
+    const [a, b, c] = [month(2), month(3), month(4)];
     const fileOf = async (m) => {
       const r = await report(m);
       const latest = r.filings.filter((f) => !f.withdrawn_at).at(-1);
@@ -901,46 +904,105 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     };
     const first = await fileOf(a);
     const other = await report(b);
-    const basis = other.expected_basis || 'ACCRUAL';
-    is(await api('POST', `${F}/tax/filings`, fileBody(await report(b, basis), { confirmation_reference: ' ' + first.confirmation_reference.toLowerCase() })), 409, 'DUPLICATE_CONFIRMATION');
+    is(await api('POST', `${F}/tax/filings`, fileBody(await report(b, other.expected_basis || 'ACCRUAL'), { confirmation_reference: ' ' + first.confirmation_reference.toLowerCase() })), 409, 'DUPLICATE_CONFIRMATION');
     await fileOf(b);
-    const pay_ = (m, amount, extra = {}) => ({ client_request_id: requestId(), period_start: m.from, period_end: m.to, paid_on: today, amount, reference: 'SYN-SHARED-1', ...extra });
-    await ok('POST', `${F}/tax/payments`, pay_(a, '4.00'), 201);
-    is(await api('POST', `${F}/tax/payments`, pay_(b, '4.00')), 409, 'DUPLICATE_TAX_PAYMENT');
-    is(await api('POST', `${F}/tax/payments`, pay_(b, '4.00', { reference: 'syn shared1' })), 409, 'DUPLICATE_TAX_PAYMENT', 'punctuation does not make another payment');
-    is(await api('POST', `${F}/tax/payments`, pay_(a, '4.00', { reference: 'SYN SHARED1', note: 'Synthetic: the same again' })), 409, 'DUPLICATE_TAX_PAYMENT');
-    is(await api('POST', `${F}/tax/payments`, pay_(b, '4.00', { note: 'Synthetic: paid online by the owner' })), 409, 'DUPLICATE_TAX_PAYMENT', 'a routine note is not the statement');
-    is(await api('POST', `${F}/tax/payments`, pay_(b, '4.00', { covers_other_period: true })), 409, 'DUPLICATE_TAX_PAYMENT', 'the statement needs its note');
-    is(await api('POST', `${F}/tax/payments`, pay_(b, '6.00')), 409, 'CONFIRMATION_REUSED');
-    is(await api('POST', `${F}/tax/payments`, pay_(b, '6.00', { reference: '---' })), 400, undefined, 'a confirmation needs letters or digits');
-    const direct = (m, ref_, id) => q(`INSERT INTO tax_payments (period_start, period_end, paid_on, amount, reference, client_request_id, request_hash, created_by)
-      VALUES ($1, $2, $3, 4, $4, $5, 'x', 'direct')`, [m.from, m.to, today, ref_, id]);
-    await assert.rejects(direct(b, 'syn-shared-1', 'pos13-direct-shared'), /it must be stated, with a note/);
-    await assert.rejects(direct(a, 'syn.shared.1', 'pos13-direct-again'), /uq_tax_payments_reference/);
-    const half = await ok('POST', `${F}/tax/payments`, pay_(b, '4.00', { covers_other_period: true, note: 'Synthetic: one transfer of 8.00 paid both months' }), 201);
-    await ok('POST', `${F}/tax/payments/${half.id}/reverse`, { client_request_id: requestId(), reason: 'Synthetic: tidy up' }, 201);
-    await ok('POST', `${F}/tax/payments`, pay_(b, '6.00', { covers_other_period: true, note: 'Synthetic: one transfer paid both months' }), 201);
+    await fileOf(c);
+    const now = `from=${month(0).from}&to=${month(0).to}&basis=ACCRUAL`;
+    const books = () => ok('GET', `${F}/books?${now}`);
+    const paidBefore = cents((await books()).money.tax_paid);
 
-    // The line of 10.00 set aside earlier stands for one record only: a single payment of that amount takes it first.
-    for (const p of await q('SELECT id FROM tax_payments WHERE amount = 10 AND reversed_at IS NULL')) {
-      await ok('POST', `${F}/tax/payments/${p.id}/reverse`, { client_request_id: requestId(), reason: 'Synthetic: freeing the statement line' }, 201);
-    }
-    // One statement line of 10.00 for both is taken as both; nothing is added to expenses or to what is owed.
-    const before_ = await ok('GET', `${F}/books?from=${month(0).from}&to=${month(0).to}&basis=ACCRUAL`);
-    const seen = (await report(a)).payments.find((p) => p.reference === 'SYN-SHARED-1' && !p.reversed_at);
-    assert.equal(seen.on_statement, today, 'matched with the line set aside earlier');
-    assert.equal(before_.tax_bank.unrecorded_lines.length, 0);
-    assert.ok(before_.tax_bank.unmatched_payments.every((p) => p.reference !== 'SYN-SHARED-1'));
-    for (const p of await q("SELECT id FROM tax_payments WHERE reference = 'SYN-SHARED-1' AND reversed_at IS NULL")) {
-      await ok('POST', `${F}/tax/payments/${p.id}/reverse`, { client_request_id: requestId(), reason: 'Synthetic: the statement line now has no record' }, 201);
-    }
-    const after_ = await ok('GET', `${F}/books?from=${month(0).from}&to=${month(0).to}&basis=ACCRUAL`);
-    assert.deepEqual(after_.tax_bank.unrecorded_lines.map((l) => [l.date, l.amount]), [[today, '10.00']]);
-    assert.match(after_.reasons.join(' '), /set aside as tax payments have no matching tax payment record/);
-    assert.deepEqual([after_.profit.expenses, after_.profit.operating_profit, after_.tax.filed_outstanding !== undefined], [before_.profit.expenses, before_.profit.operating_profit, true]);
-    assert.equal((await report(a)).unrecorded_bank_payments.length, 1);
-    const tie = csvRows((await download(`/export/reconciliation?from=${month(0).from}&to=${month(0).to}&basis=ACCRUAL`)).text);
-    assert.equal(tie.find((x) => x.section === 'TAX_BANK_DIFFERENCE').amount, '10.00');
+    // A statement line of 10.00 is already set aside. One payment of 10.00: 4.00 of it for the first period.
+    const part = (m, amount, extra = {}) => ({ client_request_id: requestId(), period_start: m.from, period_end: m.to, paid_on: today, amount, total_paid: '10.00', reference: 'SYN-SHARED-1', ...extra });
+    await ok('POST', `${F}/tax/payments`, part(a, '4.00'), 201);
+    let bk = await books();
+    assert.equal(cents(bk.money.tax_paid) - paidBefore, 1000, 'the money that left is the whole payment');
+    assert.match(bk.reasons.join(' '), /\$6\.00 of money paid to the state is not recorded against any period/);
+
+    is(await api('POST', `${F}/tax/payments`, part(a, '1.00', { reference: 'syn shared1' })), 409, 'DUPLICATE_TAX_PAYMENT', 'one part for a period');
+    is(await api('POST', `${F}/tax/payments`, part(b, '6.00', { total_paid: undefined })), 409, 'CONFIRMATION_REUSED', 'another whole amount');
+    is(await api('POST', `${F}/tax/payments`, part(b, '6.00', { paid_on: month(1).day(3) })), 409, 'CONFIRMATION_REUSED', 'another date');
+    is(await api('POST', `${F}/tax/payments`, part(b, '7.00', { reference: 'syn.shared.1' })), 409, 'PAYMENT_ALLOCATED');
+    is(await api('POST', `${F}/tax/payments`, part(b, '11.00')), 400, 'INVALID_INPUT');
+    is(await api('POST', `${F}/tax/payments`, part(b, '6.00', { reference: '---' })), 400, undefined, 'a confirmation needs letters or digits');
+    const direct = (client, m, amount, total, ref_, id) => client.query(`INSERT INTO tax_payments (period_start, period_end, paid_on, amount, total_paid, reference, client_request_id, request_hash, created_by)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, 'x', 'direct')`, [m.from, m.to, today, amount, total, ref_, id]);
+    await assert.rejects(direct(db, b, 4, 11, 'syn-shared-1', 'pos14-direct-total'), /another total or date/);
+    await assert.rejects(direct(db, b, 7, 10, 'syn-shared-1', 'pos14-direct-over'), /cannot take more than was paid/);
+    await assert.rejects(direct(db, a, 1, 10, 'syn.shared.1', 'pos14-direct-again'), /uq_tax_payments_reference/);
+    await assert.rejects(direct(db, b, 4, 3, 'SYN-OTHER', 'pos14-direct-part'), /ck_tax_payments_part|cannot take more/);
+
+    // Two periods claiming the rest at the same moment: one gets it.
+    const [c1, c2] = [await db.connect(), await db.connect()];
+    try {
+      await c1.query('BEGIN'); await c2.query('BEGIN');
+      await direct(c1, b, 6, 10, 'SYN-SHARED-1', 'pos14-race-b');
+      const second = direct(c2, c, 6, 10, 'SYN-SHARED-1', 'pos14-race-c').then(() => 'done', (e) => e.message);
+      await new Promise((res) => setTimeout(res, 300));
+      await c1.query('COMMIT');
+      assert.match(await second, /cannot take more than was paid/);
+      await c2.query('ROLLBACK');
+    } finally { c1.release(); c2.release(); }
+    bk = await books();
+    assert.doesNotMatch(bk.reasons.join(' '), /not recorded against any period/);
+    assert.equal(cents(bk.money.tax_paid) - paidBefore, 1000, 'two parts are still one payment of 10.00');
+
+    // The line of the same amount is only suggested.
+    const entry = async (m = a) => (await report(m)).payments.find((p) => p.reference === 'SYN-SHARED-1' && !p.reversed_at);
+    let seen = await entry();
+    assert.deepEqual([seen.confirmation, seen.total_paid, seen.unallocated], [null, '10.00', '0.00']);
+    const line = seen.suggestions.find((x) => x.date === today);
+    assert.ok(line && line.suggested, JSON.stringify(seen.suggestions));
+    assert.equal((await report(a)).unconfirmed_bank_lines.length, 1);
+    assert.match(bk.reasons.join(' '), /not confirmed against a recorded tax payment/);
+    assert.match(bk.reasons.join(' '), /not confirmed against a statement line/);
+
+    const confirm = { client_request_id: requestId(), payment_id: seen.id, line_id: line.line_id };
+    const made = await ok('POST', `${F}/tax/bank-confirmations`, confirm, 201);
+    assert.equal((await ok('POST', `${F}/tax/bank-confirmations`, confirm)).id, made.id);
+    assert.equal((await ok('POST', `${F}/tax/bank-confirmations`, { ...confirm, client_request_id: requestId() })).id, made.id);
+    assert.equal((await entry(b)).confirmation.date, today, 'confirmed for every period the payment paid');
+    assert.equal((await report(a)).unconfirmed_bank_lines.length, 0);
+    assert.ok((await books()).tax_bank.unconfirmed_payments.every((p) => p.reference !== 'SYN-SHARED-1'));
+
+    // The line stands for this payment only.
+    const twin = await ok('POST', `${F}/tax/payments`, part(c, '10.00', { reference: 'SYN-TWIN-10' }), 201);
+    is(await api('POST', `${F}/tax/bank-confirmations`, { client_request_id: requestId(), payment_id: twin.id, line_id: line.line_id }), 409, 'NOT_THIS_PAYMENT');
+    const raw = (key, total) => q(`INSERT INTO tax_bank_confirmations (bank_transaction_id, reference_key, paid_on, total_paid, client_request_id, request_hash, created_by)
+      VALUES ($1, $2, $3, $4, $5, 'x', 'direct')`, [line.line_id, key, today, total, `pos14-raw-${key}-${total}`]);
+    await assert.rejects(raw('SYNTWIN10', 10), /uq_tax_bank_confirmations_line/);
+    await assert.rejects(raw('SYNTWIN10', 9), /no recorded tax payment/);
+    await assert.rejects(q('UPDATE tax_bank_confirmations SET total_paid = 9 WHERE id = $1', [made.id]), /cannot be changed/);
+    await assert.rejects(q('DELETE FROM tax_bank_confirmations WHERE id = $1', [made.id]), /permanent/);
+    await ok('POST', `${F}/tax/payments/${twin.id}/reverse`, { client_request_id: requestId(), reason: 'Synthetic: tidy up' }, 201);
+
+    // Taken back by hand, and by unmatching the statement line.
+    await ok('POST', `${F}/tax/bank-confirmations/${made.id}/remove`, { client_request_id: requestId(), reason: 'Synthetic: wrong line' }, 201);
+    assert.equal((await entry()).confirmation, null);
+    await ok('POST', `${F}/tax/bank-confirmations`, { ...confirm, client_request_id: requestId() }, 201);
+    const match = await one("SELECT m.id FROM bank_matches m JOIN bank_match_items i ON i.match_id = m.id WHERE i.bank_transaction_id = $1 AND m.reversed_at IS NULL", [line.line_id]);
+    await ok('POST', `${F}/bank/matches/${match.id}/reverse`, { reason: 'Synthetic: the mark was wrong' });
+    seen = await entry();
+    assert.deepEqual([seen.confirmation, seen.suggestions.length], [null, 0]);
+    assert.equal((await one('SELECT count(*)::int AS n FROM tax_bank_confirmations WHERE reversed_at IS NULL')).n, 0);
+    await assert.rejects(raw('SYNSHARED1', 10), /not set aside/);
+    const again = { kind: 'NO_RECORD', classification: 'TAX_PAYMENT', note: 'Synthetic: marked again', lines: [{ id: line.line_id }], payments: [], expenses: [] };
+    const shown = await ok('POST', `${F}/bank/matches/preview`, again);
+    await ok('POST', `${F}/bank/matches`, { ...again, client_request_id: requestId(), expected_hash: shown.hash }, 201);
+
+    // Reversing one part leaves the payment confirmed; reversing the last takes the confirmation with it.
+    await ok('POST', `${F}/tax/bank-confirmations`, { ...confirm, client_request_id: requestId() }, 201);
+    const parts = await q("SELECT id FROM tax_payments WHERE reference = 'SYN-SHARED-1' AND reversed_at IS NULL ORDER BY id");
+    const live = async () => (await one('SELECT count(*)::int AS n FROM tax_bank_confirmations WHERE reversed_at IS NULL')).n;
+    await ok('POST', `${F}/tax/payments/${parts[0].id}/reverse`, { client_request_id: requestId(), reason: 'Synthetic: the statement line now has no record' }, 201);
+    assert.equal(await live(), 1);
+    await ok('POST', `${F}/tax/payments/${parts[1].id}/reverse`, { client_request_id: requestId(), reason: 'Synthetic: the statement line now has no record' }, 201);
+    assert.equal(await live(), 0);
+
+    const after_ = await books();
+    assert.deepEqual(after_.tax_bank.unconfirmed_lines.map((l) => [l.date, l.amount]), [[today, '10.00']]);
+    assert.equal((await report(a)).unconfirmed_bank_lines.length, 1);
+    const tie = csvRows((await download(`/export/reconciliation?${now}`)).text);
+    assert.ok(tie.some((x) => x.section === 'TAX_BANK_DIFFERENCE' && x.amount === '10.00'));
   });
 
   it('a longer period than a month needs the state’s approval, in the app and in the database', async () => {
@@ -1014,13 +1076,21 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     await pay(held, '1.00', { method: 'ZELLE', reference: '4045550177' });
     await pay(held, '2.00', { method: 'ZELLE', reference: '7781234567' });
     await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: '3.33', expense_date: today,
-      description: 'Synthetic: quentin  HIDDENNAME asked, 404.555.0177', vendor: 'Synthetic vendor', reference: '404 555 0177' }, 201);
+      description: 'Synthetic: quentin  HIDDENNAME asked, 404.555.0177', vendor: 'Quentin', reference: '404 555 0177' }, 201);
+    const refs = ['QUENTIN-HIDDENNAME-2024', 'quentinhiddenname77', 'Zelle from Marigold Unrecorded', 'CONF AB12CD34', 'INV-2024-0007', 'Ck 1042', 'Pay to Georgia DOR 2026-11'];
+    for (const [i, reference] of refs.entries()) {
+      await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: `7.0${i}`, expense_date: today,
+        description: 'Synthetic reference case', vendor: 'Synthetic supplies', reference }, 201);
+    }
     const range = `from=${month(0).from}&to=${month(0).to}&basis=ACCRUAL`;
     const expenses = (await download(`/export/expenses?${range}`)).text;
     const paid = (await download(`/export/payments?${range}`)).text;
     for (const text of [expenses, paid]) assert.doesNotMatch(text.replace(/[ .()-]/g, ''), /4045550177|hiddenname/i);
-    assert.match(expenses, /\[name removed\]/);
     assert.match(paid, /"7781234567"/);
+    const by = (amount) => csvRows(expenses).find((x) => x.usd_amount === amount);
+    assert.equal(by('3.33').vendor, '[name removed]', 'a seller field holding only a customer’s name');
+    assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((i) => by(`7.0${i}`).reference),
+      ['[name removed]-[name removed]-2024', '[name removed]77', 'Zelle [text removed]', 'CONF AB12CD34', 'INV-2024-0007', 'Ck 1042', 'Pay to Georgia DOR 2026-11']);
 
     await q('INSERT INTO artworks (id, title, category, price, price_usd) VALUES ($1, $2, $3, 5000, 100)', ['pos13-named-art', 'Radha Krishna', 'warli-art']);
     const named = await ok('POST', '/api/sales', { client_request_id: requestId(), channel: 'EXHIBITION', tax_location_id: P.north,
@@ -1031,10 +1101,63 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: '4.44', expense_date: today,
       description: 'Synthetic: frames Radha Krishna asked for', vendor: 'Radha Krishna Frames' }, 201);
     const row = csvRows((await download(`/export/expenses?${range}`)).text).find((x) => x.usd_amount === '4.44');
-    assert.deepEqual([row.vendor, row.description], ['Radha Krishna Frames', 'Synthetic: frames [name removed] asked for']);
+    // ARCH-POS-14 correction: a seller's name that carries a recorded customer's name loses it, also in a supplier's name.
+    assert.deepEqual([row.vendor, row.description], ['[name removed] Frames', undefined]);
     const titles = csvRows((await download(`/export/cogs?${range}`)).text).map((x) => x.title);
     assert.ok(titles.includes('Radha Krishna'), 'an artwork title is not a customer');
-    assert.ok(titles.includes('Portrait commission for [name removed]') && !titles.some((t) => /for Radha/.test(t)), titles.join(' | '));
+    assert.ok(titles.includes('Custom item') && !titles.some((t) => /commission/.test(t)), titles.join(' | '));
+  });
+
+  it('a recorded name does not leave in the forms it gets typed; transaction references stay as written', async () => {
+    const made = await ok('POST', '/api/sales', { client_request_id: requestId(), channel: 'EXHIBITION', tax_location_id: P.north, lines: [custom('5.00')],
+      customer: { name: 'Zoé Vantrell', email: 'zoevee1987@example.invalid', phone: '(404) 555-0188' } }, 201);
+    await ok('POST', `/api/sales/${made.id}/hold`, {});
+    for (const name of ['John A Smith', 'Maria de la Cruz', 'Robert J. Lee', 'Mary-Jane O\'Brien', 'Li Wei', 'Art Green', 'Bo Ng', 'Michael Scott', 'Daniel Roe']) {
+      await ok('POST', '/api/sales', { client_request_id: requestId(), channel: 'EXHIBITION', tax_location_id: P.north, lines: [custom('5.00')], customer: { name } }, 201);
+    }
+    // [typed, what leaves]
+    const sellers = [['Z. Vantrell', '[name removed]'], ['zoevantrell', '[name removed]'], ['Vantrell Frames', '[name removed] Frames'],
+      ['Zoe Vantrell Framing Co', '[name removed] Framing Co'], ['Mrs Vantrell', 'Mrs [name removed]'], ['Ravi Vantrell', 'Ravi [name removed]'],
+      ['VANTRELL-1042 Supplies', '[name removed]-1042 Supplies'], ['VantrellFraming', '[name removed]Framing'], ['zoevee1987', '[name removed]'],
+      ['Studio @vantrell', 'Studio [e-mail removed]'], ['Vantrellby Traders', 'Vantrellby Traders'], ['Synthetic Canvas Co', 'Synthetic Canvas Co'],
+      ['The Vantrells', 'The [name removed]'], ['Vantrells', '[name removed]'], ['zvantrell', '[name removed]'], ['Li Wei', '[name removed]'],
+      // Short words and initials of a name stay where nothing else of the name is beside them.
+      ['J & J Paint Supply', 'J & J Paint Supply'],
+      // A seller that shares a word with a recorded customer ("Art Green") loses that word: the accepted cost.
+      ['J & J Art Supply', 'J & [name removed] Supply'], ['A Cut Above Framing', 'A Cut Above Framing'], ['Casa de Arte', 'Casa de Arte'], ['Building A', 'Building A'],
+      ['O\'Reilly Auto Parts', 'O\'Reilly Auto Parts'], ['Frames @Atlanta', 'Frames @Atlanta'], ['2@15.00 canvas', '2@15.00 canvas'], ['O\'Brien Frames', '[name removed] Frames'],
+      ['mjobrien', '[name removed]'], ['de la Cruz Supplies', '[name removed] Supplies'],
+      // Two two-letter names; a shop whose name is a customer's first name in the plural is not that customer's family.
+      ['Li Wei Studio', '[name removed] Studio'], ['Bo Ng Framing', '[name removed] Framing'], ['Home of Bo Ng', 'Home of [name removed]'],
+      ['At Bo Ng', 'At [name removed]'], ['Daniels', 'Daniels'], ['The Smiths', 'The [name removed]'],
+      // "Michaels" is also how Michael S. gets typed (first name and initial), so it goes: the accepted cost.
+      ['Michaels', '[name removed]'],
+      // Addresses recorded with numbers in them.
+      ['sunny@1and1.invalid', '[e-mail removed]'], ['4045550187@vtext.invalid', '[e-mail removed]'], ['Invoice from lucky.dragon88@163.invalid', 'Invoice from [e-mail removed]']];
+    const references = [['Vantrell1042', '[name removed]1042'], ['ZVantrell1042', '[name removed]1042'], ['vantrell_2024', '[name removed]_2024'],
+      ['zoevee1987', '[name removed]'], ['555-0188', '[phone removed]'], ['ZelleVantrell1042', 'Zelle[name removed]1042'], ['Bo-Ng-1042', '[name removed]-1042'], ['to-Bo-Ng-1042', 'to-[name removed]-1042'], ['88123456@qq.invalid', '[e-mail removed]'],
+      ['ZoeVantrellZelle1042', '[name removed]Zelle1042'], ['zoe@upi', '[e-mail removed]'], ['@zoevantrell', '[e-mail removed]'],
+      // Transaction identities, unchanged: codes, traces, words of a payment, and a short word of a name standing inside a code.
+      ...['BAC8JKX2P1Q', 'JPM99XQ2L7', 'BAC8ZOE2X1Q', 'Ref#12345', 'Wire 20261105-00123', 'Confirmation: WF1042', 'GTC-2026-0001', '124000098765432',
+        'QuickPay 4412', 'Online Pmt 88', '5550188', 'Ck 1042', 'ART-2026-001', 'INV@1042'].map((r) => [r, r])];
+    const cases = [...sellers.map(([vendor], i) => ({ vendor, reference: undefined, amount: `${200 + i}.00` })),
+      ...references.map(([reference], i) => ({ vendor: 'Synthetic supplies', reference, amount: `${300 + i}.00` }))];
+    for (const c of cases) {
+      await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: c.amount, expense_date: today,
+        description: 'Synthetic name case', vendor: c.vendor, reference: c.reference }, 201);
+    }
+    const range = `from=${month(0).from}&to=${month(0).to}&basis=ACCRUAL`;
+    const rows = csvRows((await download(`/export/expenses?${range}`)).text);
+    const by = (amount) => rows.find((x) => x.usd_amount === amount);
+    assert.deepEqual(sellers.map((_, i) => by(`${200 + i}.00`).vendor), sellers.map((s) => s[1]));
+    assert.deepEqual(references.map((_, i) => by(`${300 + i}.00`).reference), references.map((r) => r[1]));
+
+    // A place of sale can be somebody's home: its name is cleaned in the live file and in a filed one.
+    const home = await ok('POST', '/api/admin/tax/locations', { name: 'Vantrell residence', kind: 'VENUE', state: 'GA', county_code: '908', delivery_taxable: true }, 201);
+    await ok('POST', `/api/admin/tax/locations/${home.id}/rates`, { state_rate_percent: '4', local_rate_percent: '3', effective_from: '2020-01-01', source_note: 'invented' }, 201);
+    await sell([custom('10.00')], month(0).day(1), { tax_location_id: home.id });
+    const liabilities = (await download(`/export/tax-liabilities?${range}`)).text;
+    assert.ok(liabilities.includes('[name removed] residence') && !/vantrell/i.test(liabilities), liabilities);
   });
 
   it('tax that goes back from a reversed sale comes off the amount due, in its month and over all of them', async () => {
@@ -1088,17 +1211,16 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     assert.match(seen.reasons.join(' '), /\$12\.00 of it was collected as tax on reversed sales that this worksheet does not count/);
   });
 
-  it('statement lines are paired with tax payments as fully, then as closely, as a week allows', async () => {
+  it('a statement line of the same amount is offered for a month around the payment, and counts only when confirmed', async () => {
     const { bankCheck } = require('../finance/taxRecords');
-    const pair = async (lines, paid) => {
-      const fake = { query: async (sql) => ({ rows: /bank_matches/.test(sql)
-        ? lines.map((date, i) => ({ line_id: i + 1, date, description: 'synthetic', amount: '-7.00' }))
-        : paid.map((paid_on, i) => ({ id: i + 1, paid_on, amount: '7.00', reference: `r${i}` })) }) };
-      const r = await bankCheck(fake);
-      return [[...r.found].sort(), r.unrecorded_lines.map((l) => l.date)];
-    };
-    assert.deepEqual(await pair(['2026-03-01', '2026-03-07'], ['2026-03-06', '2026-03-12']), [[[1, '2026-03-01'], [2, '2026-03-07']], []]);
-    assert.deepEqual(await pair(['2026-03-06', '2026-03-12'], ['2026-03-12']), [[[1, '2026-03-12']], ['2026-03-06']]);
-    assert.deepEqual(await pair(['2026-03-01'], ['2026-03-20']), [[], ['2026-03-01']]);
+    const lines = [['2026-03-01', 1, '-7.00'], ['2026-03-20', 2, '-7.00'], ['2026-05-01', 3, '-7.00'], ['2026-03-06', 4, '-8.00']]
+      .map(([date, line_id, amount]) => ({ line_id, date, amount, description: 'synthetic' }));
+    const parts = [['3.00', 1], ['4.00', 2]].map(([amount, id]) => ({ id, key: 'R1', reference: 'r-1', paid_on: '2026-03-06', amount, total_paid: '7.00' }));
+    const check = (confirmed) => bankCheck({ query: async (sql) => ({ rows: /FROM bank_matches/.test(sql) ? lines : /FROM tax_bank_confirmations/.test(sql) ? confirmed : parts }) });
+    let r = await check([]);
+    assert.deepEqual(r.unconfirmed_payments[0].suggestions.map((x) => [x.line_id, x.suggested]), [[1, true], [2, false]]);
+    assert.deepEqual([r.unconfirmed_payments.length, r.unconfirmed_lines.length, r.payments.get('R1').confirmation], [1, 4, null]);
+    r = await check([{ id: 9, bank_transaction_id: 2, reference_key: 'R1', paid_on: '2026-03-06', total_paid: '7.00' }]);
+    assert.deepEqual([r.payments.get('R1').confirmation.line_id, r.unconfirmed_payments.length, r.unconfirmed_lines.map((l) => l.line_id)], [2, 0, [1, 3, 4]]);
   });
 });

@@ -911,6 +911,36 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     await assert.rejects(q('DELETE FROM deposit_reversal_tax_reviews'), /permanent record/);
   });
 
+  it('money a deposit was kept from is not voided; a voided payment withdraws the deposit receipt too; held surplus needs evidence', async () => {
+    const voidIt = (entry, body = {}) => owner('POST', `/api/payments/${entry.id}/void`, { reason: 'Synthetic: entered by mistake', ...body });
+    const proof = { evidence: 'Synthetic: the statement shows nothing received', confirm_no_money_moved: true };
+    // A part payment with its receipt: voided as never received, the receipt is not for the customer and is not cited again.
+    const sale = await held();
+    const money_ = await paid(sale, { method: 'ZELLE', amount: '40.00', reference: reference() });
+    const slip = is(await api('POST', `/api/sales/${sale.id}/receipts`, {}), 201);
+    assert.equal(slip.kind, 'DEPOSIT');
+    // While a deposit is kept from that money, in the application and in the database, it cannot be voided.
+    const kept = is(await owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true, override_terms: true }), 201);
+    is(await voidIt(money_, proof), 409, 'DEPOSIT_KEPT_FROM_IT');
+    await assert.rejects(q("UPDATE payments SET status = 'VOID', voided_by = 'direct', voided_at = now(), void_reason = 'Synthetic', void_evidence = 'Synthetic' WHERE id = $1", [money_.id]), /kept from this money/);
+    const reversal = { client_request_id: requestId(), entries_seen: (await read(sale)).entry_count, reason: 'Synthetic: kept by mistake', evidence: 'Synthetic: the customer is still buying', confirm: true };
+    is(await owner('POST', `/api/forfeitures/${kept.forfeitures[0].id}/reverse`, reversal), 201);
+    is(await voidIt(money_), 200);
+    const after_ = (await receiptsOf(sale)).find((r) => r.id === slip.id);
+    assert.equal(after_.not_current && after_.not_current.reason, 'PAYMENT_VOIDED');
+    is(await api('GET', `/api/receipts/${slip.id}/pdf`), 409, 'NOT_CURRENT');
+    is(await api('POST', `/api/receipts/${slip.id}/email`, { client_request_id: requestId(), to: 'someone@example.invalid' }), 409, 'ENTRY_VOIDED');
+    // Verified money beyond the total is owed to the customer.
+    const full = await held([custom('100.00')]);
+    await paid(full);
+    const extra = is(await payOf(full, { method: 'ZELLE', amount: '13.00', reference: reference(), record_excess_as_overpayment: true }), 201).payments.at(-1);
+    assert.equal(extra.kind, 'OVERPAYMENT');
+    is(await owner('POST', `/api/payments/${extra.id}/verify`, {}), 200);
+    is(await voidIt(extra), 400, 'CONFIRM_NO_MONEY_MOVED');
+    await assert.rejects(q("UPDATE payments SET status = 'VOID', voided_by = 'direct', voided_at = now(), void_reason = 'Synthetic' WHERE id = $1", [extra.id]), /beyond the total/);
+    assert.equal(is(await voidIt(extra, proof), 200).money.owed_back, '0.00');
+  });
+
   it('a sale with nothing to pay: what is supported, and what is refused', async () => {
     // A zero-dollar sale (a piece given away: its whole price discounted) is supported. It was not covered before because the
     // helper that completes a test sale records a payment of the total, and a payment of 0.00 is refused: the set-up failed, not the sale.

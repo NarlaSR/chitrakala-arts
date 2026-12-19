@@ -61,13 +61,13 @@ export default function FinanceBooks() {
               <h2>Profit</h2>
               <dl className="pos-totals">
                 <Row label="Net sales (sales tax not included)" value={signedMoney(p.net_sales)} />
-                <Row label={incomplete ? 'Known cost of goods sold' : 'Cost of goods sold'} value={signedMoney(p.cogs)}
+                <Row label={incomplete ? 'Known cost of goods sold' : 'Cost of goods sold'} value={minus(p.cogs)}
                   note={incomplete ? `${p.missing_cost_lines} sold line(s) with ${money(p.missing_cost_net_sales)} of sales have no cost yet` : Number(p.cogs_estimated) ? `${money(p.cogs_estimated)} estimated` : null} />
-                <Row label="Operating expenses" value={signedMoney(p.expenses)} />
-                <Row label="Processing fees" value={signedMoney(p.processing_fees)} note={p.payments_without_fee ? `${p.payments_without_fee} payment(s) with an unknown fee are not in it` : null} />
-                <Row label="Inventory written off" value={signedMoney(p.inventory_losses)} />
-                <Row label="Use tax" value={signedMoney(p.use_tax)} />
-                <Row label="Tax penalties and interest" value={signedMoney(p.tax_penalties)} />
+                <Row label="Operating expenses" value={minus(p.expenses)} />
+                <Row label="Processing fees" value={minus(p.processing_fees)} note={p.payments_without_fee ? `${p.payments_without_fee} payment(s) with an unknown fee are not in it` : null} />
+                <Row label="Inventory written off" value={minus(p.inventory_losses)} />
+                <Row label="Use tax" value={minus(p.use_tax)} />
+                <Row label="Tax penalties and interest" value={minus(p.tax_penalties)} />
                 <Row label="Vendor’s compensation (added)" value={signedMoney(p.vendor_compensation)} />
                 <Row className="due" label={books.status === 'FINAL' ? 'Operating profit' : 'Provisional operating profit'} value={signedMoney(p.operating_profit)} />
                 <Row label="Kept deposits, tax reviewed" value={signedMoney(p.eligible_kept_deposits)} />
@@ -121,14 +121,15 @@ export default function FinanceBooks() {
                 <dl className="pos-totals">{books.money.set_aside.map((n) => <Row key={n.classification} label={classificationName[n.classification]} value={signedMoney(n.total)} />)}</dl>
               </>
             )}
-            {(books.tax_bank.unrecorded_lines.length > 0 || books.tax_bank.unmatched_payments.length > 0) && (
+            {(books.tax_bank.unconfirmed_lines.length > 0 || books.tax_bank.unconfirmed_payments.length > 0 || books.tax_bank.unallocated.length > 0) && (
               <>
-                <h3>Tax payments and bank statements differ</h3>
+                <h3>Tax payments to check</h3>
                 <ul className="pos-lines">
-                  {books.tax_bank.unrecorded_lines.map((l) => <li key={`line-${l.line_id}`}>Statement line of {l.date}, {money(l.amount)}, set aside as a tax payment: no payment is recorded for it</li>)}
-                  {books.tax_bank.unmatched_payments.map((x) => <li key={`paid-${x.id}`}>Payment of {x.paid_on}, {money(x.amount)}, confirmation {x.reference}: no statement line set aside as a tax payment matches it</li>)}
+                  {books.tax_bank.unconfirmed_lines.map((l) => <li key={`line-${l.line_id}`}>Statement line of {l.date}, {money(l.amount)}, set aside as a tax payment: {l.suggested ? 'a recorded payment may be it' : 'no recorded payment fits it'}</li>)}
+                  {books.tax_bank.unconfirmed_payments.map((x) => <li key={`paid-${x.id}`}>Payment of {x.paid_on}, {money(x.amount)}, confirmation {x.reference}: not confirmed against a statement line{x.suggested ? ' (one is suggested)' : ''}</li>)}
+                  {books.tax_bank.unallocated.map((x) => <li key={`part-${x.id}`}>Payment of {x.paid_on}, {money(x.total)}, confirmation {x.reference}: {money(x.unallocated)} is recorded against no period</li>)}
                 </ul>
-                <p className="pos-muted">A match needs the same amount within a week. Neither side adds an expense or changes what you owe.</p>
+                <p className="pos-muted">Confirm a statement line on the Tax tab, under a period the payment paid. None of this adds an expense.</p>
               </>
             )}
             {books.money_differences.length > 0 && (

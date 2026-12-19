@@ -20,7 +20,8 @@ export default function FinanceTaxFiling({ report, reload }) {
   const [busy, run] = useAction();
   const [form, setForm] = useState(blankReturn(today));
   const [filing, setFiling] = useState(false);
-  const [pay, setPay] = useState({ paid_on: today, amount: '', reference: '', note: '', covers_other_period: false });
+  const blankPayment = { paid_on: today, amount: '', reference: '', total_paid: '', note: '' };
+  const [pay, setPay] = useState(blankPayment);
   const [undo, setUndo] = useState({ id: null, reason: '' });
   const [notice, setNotice] = useState(null);
   const ids = useRef(null);
@@ -65,7 +66,16 @@ export default function FinanceTaxFiling({ report, reload }) {
     e.preventDefault();
     const sent = { period_start: from, period_end: to, ...pay };
     act(() => financeAPI.recordTaxPayment({ ...sent, client_request_id: requestIdFor(ids, sent) }), 'The payment is recorded.')
-      .then((ok) => { if (ok) setPay({ paid_on: today, amount: '', reference: '', note: '', covers_other_period: false }); });
+      .then((ok) => { if (ok) setPay(blankPayment); });
+  };
+  const confirmLine = (payment, line) => {
+    const sent = { payment_id: payment.id, line_id: line.line_id };
+    act(() => financeAPI.confirmTaxBankLine({ ...sent, client_request_id: requestIdFor(ids, sent) }), 'Confirmed: that statement line is this payment.');
+  };
+  const unconfirm = (confirmation) => {
+    const sent = { reason: undo.reason };
+    act(() => financeAPI.removeTaxBankConfirmation(confirmation.id, { ...sent, client_request_id: requestIdFor(ids, { confirmation: confirmation.id, ...sent }) }), 'The confirmation is taken back.')
+      .then((ok) => { if (ok) setUndo({ id: null, reason: '' }); });
   };
   const withdraw = (id) => {
     const sent = { reason: undo.reason, confirm: true };
@@ -160,11 +170,11 @@ export default function FinanceTaxFiling({ report, reload }) {
         </form>
       )}
 
-      {report.unrecorded_bank_payments.length > 0 && (
+      {report.unconfirmed_bank_lines.length > 0 && (
         <Notice kind="warning">
-          <strong>Statement lines set aside as tax payments with no payment recorded:</strong>
-          <ul>{report.unrecorded_bank_payments.map((l) => <li key={l.line_id}>{l.date} · {money(l.amount)}</li>)}</ul>
-          Record each payment under the period it paid, or take back the statement mark. Nothing is added to expenses or to what you owe.
+          <strong>Statement lines set aside as tax payments and not confirmed:</strong>
+          <ul>{report.unconfirmed_bank_lines.map((l) => <li key={l.line_id}>{l.date} · {money(l.amount)} · {l.suggested ? 'a recorded payment may be it' : 'no recorded payment fits it'}</li>)}</ul>
+          Confirm each against its payment, under the period it paid. Record a payment that is missing, or take back the statement mark. Nothing is added to expenses or to what you owe.
         </Notice>
       )}
 
@@ -177,10 +187,26 @@ export default function FinanceTaxFiling({ report, reload }) {
               <li key={p.id}>
                 <div className="pos-line-head">
                   <span>{p.paid_on} · confirmation {p.reference}{p.note && <small>{p.note}</small>}
-                    {!p.reversed_at && <small>{p.on_statement ? `Matches a statement line of ${p.on_statement}` : 'No statement line set aside as a tax payment matches it'}</small>}
+                    {!p.reversed_at && Number(p.total_paid) !== Number(p.amount) && <small>This period’s part of a payment of {money(p.total_paid)}</small>}
+                    {!p.reversed_at && Number(p.unallocated) !== 0 && <small>{money(p.unallocated)} of that payment is recorded against no period</small>}
+                    {!p.reversed_at && <small>{p.confirmation ? `Confirmed with the statement line of ${p.confirmation.date}: ${p.confirmation.description}`
+                      : p.suggestions.length ? 'Not confirmed against a statement line. Suggested by amount and date:' : 'Not confirmed: no statement line set aside as a tax payment fits it'}</small>}
                     {p.reversed_at && <small>Reversed: {p.reversal_reason}</small>}</span>
                   <strong>{p.reversed_at ? <s>{money(p.amount)}</s> : money(p.amount)}</strong>
                 </div>
+                {!p.reversed_at && !p.confirmation && p.suggestions.slice(0, 3).map((s) => (
+                  <div className="pos-row" key={s.line_id}>
+                    <span>{s.date} · {money(p.total_paid)} · {s.description}</span>
+                    <button type="button" className="pos-button" disabled={busy} onClick={() => confirmLine(p, s)}>Confirm this is the payment</button>
+                  </div>
+                ))}
+                {!p.reversed_at && p.confirmation && (undo.id === `confirmation-${p.id}` ? (
+                  <div className="pos-row">
+                    <Field label="Why is this the wrong line?"><input maxLength={500} value={undo.reason} onChange={(e) => setUndo({ ...undo, reason: e.target.value })} /></Field>
+                    <button type="button" className="pos-button primary" disabled={busy || undo.reason.trim().length < 5} onClick={() => unconfirm(p.confirmation)}>Take the confirmation back</button>
+                    <button type="button" className="pos-link" onClick={() => setUndo({ id: null, reason: '' })}>Keep it</button>
+                  </div>
+                ) : <><button type="button" className="pos-link" onClick={() => setUndo({ id: `confirmation-${p.id}`, reason: '' })}>Wrong statement line</button>{' '}</>)}
                 {!p.reversed_at && (undo.id === p.id ? (
                   <div className="pos-row">
                     <Field label="Why is this entry wrong?"><input maxLength={500} value={undo.reason} onChange={(e) => setUndo({ ...undo, reason: e.target.value })} /></Field>
@@ -194,13 +220,15 @@ export default function FinanceTaxFiling({ report, reload }) {
           {standing.length > 0 && <form onSubmit={addPayment}>
             <div className="pos-row">
               <Field label="Date paid" small><input type="date" required max={today} value={pay.paid_on} onChange={(e) => setPay({ ...pay, paid_on: e.target.value })} /></Field>
-              <Field label="Amount paid ($)" small><input inputMode="decimal" required value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></Field>
+              <Field label="Paid for this period ($)" small><input inputMode="decimal" required value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></Field>
               <Field label="Payment confirmation number"><input required maxLength={100} value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></Field>
               <button type="submit" className="pos-button" disabled={busy}>Record the payment</button>
             </div>
-            <label className="pos-check"><input type="checkbox" checked={pay.covers_other_period} onChange={(e) => setPay({ ...pay, covers_other_period: e.target.checked })} /> This same payment to the state also paid another period</label>
-            <Field label={pay.covers_other_period ? 'Note: which other period it paid' : 'Note (optional)'}><input maxLength={500} required={pay.covers_other_period} minLength={pay.covers_other_period ? 10 : undefined} value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} /></Field>
-            <p className="pos-muted">Pay the state yourself; this only records it. It is not an expense.</p>
+            <div className="pos-row">
+              <Field label="Whole payment, if larger ($)" small><input inputMode="decimal" value={pay.total_paid} onChange={(e) => setPay({ ...pay, total_paid: e.target.value })} /></Field>
+              <Field label="Note (optional)"><input maxLength={500} value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} /></Field>
+            </div>
+            <p className="pos-muted">Pay the state yourself; this only records it. It is not an expense. Give the whole payment when the same one also paid other periods.</p>
           </form>}
         </>
       )}
