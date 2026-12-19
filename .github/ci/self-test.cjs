@@ -150,6 +150,42 @@ try {
   const leaked = Object.values(synthetic).filter((v) => s.includes(v) || t.includes(v) || out(node([path.join(CI, 'scan-secrets.cjs'), '--tree'], { env: envR })).includes(v));
   expect('no synthetic secret value appears in any output', leaked.length === 0, `${leaked.length} value(s) printed`);
 
+  // 3b. a dump that is committed and removed again before the head, directly or on a merged side branch
+  const hist = path.join(tmp, 'history');
+  fs.mkdirSync(hist);
+  const h = (...x) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=ci-self-test', '-c', 'user.email=ci-self-test@example.invalid', '-c', 'commit.gpgsign=false', ...x], { cwd: hist, encoding: 'utf8' });
+  const put = (f, content, message) => { fs.writeFileSync(path.join(hist, f), content); h('add', '.'); h('commit', '-q', '-m', message); };
+  h('init', '-q');
+  put('README.md', 'clean\n', 'clean');
+  const base = h('rev-parse', 'HEAD').trim();
+  const check = (...x) => node([path.join(CI, 'check-tracked-files.cjs'), ...x], { env: { ...cleanEnv(), CI_SCAN_ROOT: hist } });
+  put('notes.txt', 'fine\n', 'ordinary change');
+  r = check('--range', `${base}..HEAD`);
+  expect('tracked-file guard (range) passes ordinary commits', r.status === 0, out(r).slice(-300));
+  put('export.dump', 'x', 'add');
+  put('renamed.txt', Buffer.concat([Buffer.from('PGDMP'), crypto.randomBytes(16)]), 'add archive');
+  h('rm', '-q', 'export.dump', 'renamed.txt'); h('commit', '-q', '-m', 'remove again');
+  r = check();
+  expect('tracked-file guard (current files) passes once the dump is removed', r.status === 0, out(r).slice(-300));
+  r = check('--range', `${base}..HEAD`);
+  expect('tracked-file guard (range) finds a dump that was added and removed again', r.status === 1 && /export\.dump: database-dump/.test(out(r)) && /renamed\.txt: database-dump/.test(out(r)), out(r).slice(-400));
+  const trunk = h('rev-parse', '--abbrev-ref', 'HEAD').trim();
+  const beforeMerge = h('rev-parse', 'HEAD').trim();
+  h('switch', '-q', '-c', 'side'); put('side.dump', 'x', 'add on side'); h('switch', '-q', trunk);
+  put('more.txt', 'fine\n', 'trunk moves on');
+  h('merge', '-q', '--no-ff', '-m', 'merge', 'side'); h('rm', '-q', 'side.dump'); h('commit', '-q', '-m', 'drop it');
+  r = check('--range', `${beforeMerge}..HEAD`);
+  expect('tracked-file guard (range) finds a dump brought in by a merge and then removed', r.status === 1 && /side\.dump: database-dump/.test(out(r)), out(r).slice(-400));
+
+  // 3c. backup files by name: compressed dumps and the output of server/backup.js
+  const named = ['export.dump.gz', 'export.backup.zip', 'export.pgdump.tar.gz', 'export.dmp', 'export.sql.zst', 'backup_2026-01-01T00-00-00.json', 'server/backups/anything.json'];
+  fs.mkdirSync(path.join(hist, 'server', 'backups'), { recursive: true });
+  for (const f of named) fs.writeFileSync(path.join(hist, f), 'x');
+  h('add', '-f', '.');
+  r = check();
+  const unnoticed = named.filter((f) => !out(r).includes(`${f}: database-dump`));
+  expect('tracked-file guard fails on compressed dumps and backup tool output', r.status === 1 && unnoticed.length === 0, `not reported: ${unnoticed.join(', ')}`);
+
   // 4. Phase 2: database safety guard (no database is needed: every refusal happens before any network traffic).
   // The run-time checks use the real node-postgres client when server dependencies are installed (the database job runs
   // this self-test with --require-real-pg); otherwise (the guards job) a stand-in with the same Client/Pool/types shape.
