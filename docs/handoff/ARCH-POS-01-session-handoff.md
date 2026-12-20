@@ -23,19 +23,19 @@ Then the latest sections of the private POS journal named in the handoff.
 
 Confirm branch, HEAD, git status and that nothing has been pushed, and report
 briefly. Preserve anything uncommitted in the worktree.
-ARCH-POS-14 (final validation, with the owner's targeted corrections) is accepted
-and committed locally as 92ea301. Nothing is pushed. Do not change anything or
-start the release until I say. No commit, push, merge, deployment or hosted
-database change without my explicit instruction.
+ARCH-POS-14 is accepted (92ea301). origin/main 40a2f2c is merged into the branch (1c63d41) and
+validated for a first push. Check git for whether it has been pushed. Do not change anything or start
+the release until I say. No commit, push, merge, deployment or hosted database change without my
+explicit instruction.
 ```
 
 ## 2. State
 
 | Item | Value |
 |---|---|
-| Branch | `feature/ARCH-POS-01-sales` (no upstream; never pushed, so GitHub CI has never run on it) |
-| Base | `origin/main` `18a7742` as last known |
-| Last code commit | `92ea301` (Jira ARCH-POS-14). This handoff is committed just after it; 27 commits ahead of `origin/main`, none pushed |
+| Branch | `feature/ARCH-POS-01-sales` (not yet pushed when this was written, 2026-12-20) |
+| Base | `origin/main` `40a2f2c`, merged in as `1c63d41` |
+| Last code commit | `92ea301` (Jira ARCH-POS-14). Since then: handoff, repository-guard update from `main` and the merge; no application file changed |
 | Documentation commits | `9c6f104` (standards), `e51055c` (D7 and scope clarifications), `fd73ada`, `ab2e702` |
 | ARCH-POS-11 | Finalised after the owner’s independent review (journal 20.8) and committed locally. Not pushed |
 | ARCH-POS-12 | Accepted with safeguards, finalised (journal section 21.7) and committed locally. Not pushed |
@@ -56,7 +56,7 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 | ARCH-POS-11 | Cost and profit | Done and committed (journal section 20). Reporting integration tests 1–5 of journal 19.10 are covered; 6 is ARCH-POS-13 |
 | ARCH-POS-12 | Bank and Chase import and matching | Done and committed (journal section 21) |
 | ARCH-POS-13 | Tax reports, filings, exports | Done and committed (journal section 22; T1–T12 accepted with safeguards; T13 provisionally and T14–T16 with safeguards, decision entries of 2026-12-19) |
-| ARCH-POS-14 | Final validation and release readiness | **Done, accepted and committed `92ea301`** (journal 23). Performance measured; PostgreSQL 17 rehearsals, backup/restore rehearsal, independent review, checklists done. **Not done, needs the owner:** real Chase exports, hosted steps, real devices, the open repository item |
+| ARCH-POS-14 | Final validation and release readiness | **Done, accepted and committed `92ea301`** (journal 23). Performance measured; PostgreSQL 17 rehearsals, backup/restore rehearsal, independent review, checklists done. **Not done, needs the owner:** real Chase exports, hosted steps, real devices |
 
 ## 4. Things to know before the release
 
@@ -79,8 +79,9 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 **One list: `Reports\ARCH-POS-14_release_blockers_checklist.md`** (private, in the ARCH-POS folder), with `ARCH-POS-14_acceptance_checklists.md` for staging, real phone, e-mail, printing and sharing, and `ARCH-POS-14_findings_verification.md`. Summary:
 
 * Not approved: push, merge, deployment, hosted migration, activation. One coordinated release; no merge to `main` before staging acceptance.
-* **Repository security:** one earlier private finding is still open and must be resolved before or with the push; see the private checklist (section 2). Secret scans pass.
+* **Repository security:** the items to check before release are in the private checklist (section 2). Secret scans pass.
 * The staging route for an unmerged branch is open (promotion accepts only `main` commits); suggested: temporarily point Railway staging at the branch.
+* **Before frontend staging validation:** remove the `feature/ARCH-POS-01-sales` entry from `git.deploymentEnabled` in `vercel.json`. It switches Vercel deployments off for this branch only.
 * No migration runner: apply the migration by hand to staging, then production, after a verified, restore-proven backup. The migration is unreleased and amended in place; apply only the final file (hashes in journal 23.5 and the evidence manifest).
 * Application rollback after records exist: never roll the schema back; fix forward. The steps needed before redeploying the previous build are in the private checklist (section 3).
 * **Accounting exports:** removing customers' names is best effort (limitation approved, decision entry of 2026-12-19): read each file before sending it outside.
@@ -106,6 +107,8 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 * Main folder: uncommitted `BUSINESS_DECISIONS.md` (D7) and untracked files, plus `stash@{0}`. Leave them. At merge time the owner will need to reconcile that D7 edit, which the branch now also contains.
 
 ## 8. Last verified results
+
+Pre-push validation of `1c63d41`, 2026-12-20: database suites 733/733 on each profile on PostgreSQL 17.11 and 18; without the POS migration 440/440 on each (17.11); database-free 155/155; frontend 171/171 in UTC, America/New_York and Asia/Kolkata; browser 228/228 (17.11); INV-11 rehearsal 57/57; CI self-test 141/141; build, syntax, migration, classification, tracked-file and secret checks pass.
 
 ARCH-POS-14 after the targeted corrections, 2026-12-19, committed as `92ea301` (before the commit only the decisions entry was added; repository checks and the database-free suite, 155/155, were rerun): database suites 733/733 on each profile on PostgreSQL 17.11 and 18.4; without the POS migration 440/440 on each; database-free 155/155; frontend 171/171; browser 228/228; INV-11 rehearsal 57/57; CI self-test 136/136; build and repository checks pass (journal 23.7). Evidence: `Evidence\ARCH-POS-14_corrections_2026-12-19.zip`.
 
