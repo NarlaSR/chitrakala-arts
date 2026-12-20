@@ -61,7 +61,24 @@ server/.env
 # Database dumps
 *.backup
 *.dump
+*.pgdump
+*.bak
+*.dmp
+*.backup.gz
+*.backup.zip
+*.dump.gz
+*.dump.zip
+*.pgdump.gz
+backup_[0-9][0-9][0-9][0-9]-*.json
 *.sql.gz
+*.sql.bz2
+*.sql.xz
+*.sql.zip
+*.sqlite
+*.sqlite3
+*.db
+*.mdb
+*.accdb
 
 # Local-only test workbooks (corrected copies for dev testing — not for commit)
 __test_workbooks/
