@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { orderRequestsAPI } from '../services/api';
+import { orderRequestsAPI, salesAPI } from '../services/api';
 import { isTerminalOrderStatus, getEditableOrderStatusOptions, terminalOrderMessage } from '../utils/orderStatus';
 import { getNoCandidatesMessage, isMadeToOrderItem, MADE_TO_ORDER_NOTE } from '../utils/reservationMessages';
 import { formatPrice } from '../utils/priceUtils';
@@ -9,6 +9,9 @@ import { getRequestTimeAvailability, getCatalogStatusLabel } from '../utils/orde
 
 import { formatCalendarDate, formatRecordedDate } from '../utils/shipmentStatus';
 import '../styles/AdminOrderRequests.css';
+
+const POS = '/ckk-secure-admin/pos';
+const SALE_STATUS = { DRAFT: 'draft', OPEN: 'held', COMPLETED: 'completed', REFUNDED: 'refunded' };
 
 const QUOTE_BASIS_LABELS = { INR_BASE: 'India (INR)', USD_BASE: 'USA (USD)', USD_INTL_15: 'International (USD + 15%)' };
 
@@ -45,9 +48,26 @@ function getItemFulfillStatus(item) {
   return { eligible: false, label: `Unresolved item type (snapshot: ${item.snapshot_availability ?? 'null'}) — review required` };
 }
 
+// What was left out of a request that became a sale, with the customer's agreement. Read from the sale.
+function SaleOutcome({ saleId }) {
+  const [record, setRecord] = useState(null);
+  useEffect(() => {
+    let live = true;
+    salesAPI.get(saleId).then((s) => { if (live) setRecord(s.request_record); }).catch(() => {});
+    return () => { live = false; };
+  }, [saleId]);
+  if (!record || !record.exclusions.length) return null;
+  return (
+    <ul className="or-sale-exclusions" aria-label="Left out of this request">
+      {record.exclusions.map((x) => <li key={x.item_id}>Not sold, with the customer’s agreement: {x.quantity} × {x.title} ({x.reason})</li>)}
+    </ul>
+  );
+}
+
 const AdminOrderRequests = () => {
   const { logout, isAdmin, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -97,6 +117,15 @@ const AdminOrderRequests = () => {
   }, { ALL: requests.length });
 
   const filtered = filter === 'ALL' ? requests : requests.filter(r => r.status === filter);
+  // A link from a sale (?open=ID) opens that request.
+  const wanted = Number(searchParams.get('open')) || null;
+  useEffect(() => {
+    if (!wanted || loading) return;
+    const found = requests.find((r) => r.id === wanted);
+    if (found && expandedId !== found.id) toggleExpand(found);
+    setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, loading, requests]);
 
   const flash = (msg) => { setActionMsg(msg); setTimeout(() => setActionMsg(''), 4000); };
 
@@ -360,9 +389,12 @@ const AdminOrderRequests = () => {
                             </span>
                           )}
                           {request.quote_total != null && (
-                            <span className="or-quote-total" title="Total quoted to the customer">
-                              {formatPrice(Number(request.quote_total), request.quote_currency)}
+                            <span className="or-quote-total" title="Subtotal quoted to the customer when the request was confirmed: before sales tax and delivery">
+                              Quoted subtotal {formatPrice(Number(request.quote_total), request.quote_currency)}
                             </span>
+                          )}
+                          {request.sale && (
+                            <Link className="or-sale-link" to={`${POS}/sales/${request.sale.id}`}>Sale #{request.sale.id} ({SALE_STATUS[request.sale.status]})</Link>
                           )}
                         </td>
                         <td className="or-td-center">{request.item_count}</td>
@@ -402,6 +434,13 @@ const AdminOrderRequests = () => {
                                             {FILTER_LABELS[detail.status] || detail.status}
                                           </span>
                                           <p className="or-status-final-note">{terminalOrderMessage(detail.status)}</p>
+                                        </div>
+                                      ) : detail.sale ? (
+                                        <div className="or-status-final">
+                                          <span className={`or-status-badge ${STATUS_COLORS[detail.status] || ''}`}>
+                                            {FILTER_LABELS[detail.status] || detail.status}
+                                          </span>
+                                          <p className="or-status-final-note">This request is on sale #{detail.sale.id}. It changes through the sale.</p>
                                         </div>
                                       ) : (
                                       <div className="or-status-edit">
@@ -445,7 +484,7 @@ const AdminOrderRequests = () => {
                                           <th>Price (INR)</th>
                                           <th>Price (USD)</th>
                                           <th>Availability when requested</th>
-                                          <th>Quoted to customer</th>
+                                          <th>Quoted to customer (before tax and delivery)</th>
                                         </tr>
                                       </thead>
                                       <tbody>
@@ -496,7 +535,9 @@ const AdminOrderRequests = () => {
                                                 <>
                                                   {formatPrice(Number(item.quoted_unit_price), item.quoted_currency)}
                                                   {Number(item.quantity) > 1 ? ` × ${item.quantity} = ${formatPrice(Number(item.quoted_line_total), item.quoted_currency)}` : ''}
-                                                  <div className="or-quote-meta">{item.quote_country_code || '—'} · {QUOTE_BASIS_LABELS[item.quote_basis] || item.quote_basis}</div>
+                                                  {[item.quote_country_code, QUOTE_BASIS_LABELS[item.quote_basis] || item.quote_basis].filter(Boolean).length > 0 && (
+                                                    <div className="or-quote-meta">{[item.quote_country_code, QUOTE_BASIS_LABELS[item.quote_basis] || item.quote_basis].filter(Boolean).join(' · ')}</div>
+                                                  )}
                                                 </>
                                               ) : (
                                                 <span className="or-quote-none">No quote recorded</span>
@@ -514,7 +555,8 @@ const AdminOrderRequests = () => {
                                     {(detail.items || []).map(item => {
                                       const isReserved = item.physical_inventory_id != null;
                                       const isConfirmed = detail.status === 'CONFIRMED';
-                                      const isFulfilled = detail.status === 'FULFILLED';
+                                      // The piece's real status: one an earlier sale sold stays linked to its item but is Sold, not Reserved.
+                                      const isFulfilled = detail.status === 'FULFILLED' || item.physical_inventory_status === 'SOLD';
                                       const isTerminal = isFulfilled || detail.status === 'CANCELLED';
                                       const pickerKey = `${detail.id}:${item.id}`;
                                       const isPickerOpenForThis =
@@ -542,7 +584,7 @@ const AdminOrderRequests = () => {
                                           </div>
 
                                           <div className="or-inv-actions">
-                                            {isReserved && !isFulfilled && (
+                                            {isReserved && !isFulfilled && !detail.sale && (
                                               <button
                                                 className="or-btn or-btn-release"
                                                 disabled={actionBusy}
@@ -551,7 +593,7 @@ const AdminOrderRequests = () => {
                                                 Release Reservation
                                               </button>
                                             )}
-                                            {!isReserved && isConfirmed && !isPickerOpenForThis && (
+                                            {!isReserved && isConfirmed && !detail.sale && !isPickerOpenForThis && (
                                               <button
                                                 className="or-btn or-btn-reserve"
                                                 disabled={actionBusy}
@@ -560,7 +602,7 @@ const AdminOrderRequests = () => {
                                                 {isMadeToOrderItem(item) ? 'Reserve a unit (optional)' : 'Reserve Inventory'}
                                               </button>
                                             )}
-                                            {!isReserved && isMadeToOrderItem(item) && !isTerminal && (
+                                            {!isReserved && isMadeToOrderItem(item) && !isTerminal && !detail.sale && (
                                               <span className="or-inv-status-note">{MADE_TO_ORDER_NOTE}</span>
                                             )}
                                             {!isReserved && !isConfirmed && !isTerminal && (
@@ -649,8 +691,34 @@ const AdminOrderRequests = () => {
                                     })}
                                   </div>
 
-                                  {/* Fulfill Order Section — CONFIRMED orders only */}
-                                  {detail.status === 'CONFIRMED' && (() => {
+                                  {/* ARCH-POS-01 (POS-8): once sales can be recorded, a request is fulfilled through its sale. */}
+                                  {(detail.sale || (detail.sales_required && detail.status === 'CONFIRMED')) && (
+                                    <div className="or-fulfill-section">
+                                      <h4 className="or-items-heading or-inv-heading">Sale and payment</h4>
+                                      {detail.sale ? (
+                                        <>
+                                          <p>
+                                            <Link className="or-btn-fulfill or-sale-action" to={`${POS}/sales/${detail.sale.id}`}>Open sale #{detail.sale.id}</Link>
+                                            {' '}{detail.status === 'FULFILLED' ? 'The request was fulfilled by this sale.'
+                                              : detail.sale.status === 'COMPLETED' ? 'The sale is completed, but a piece is kept reserved for the customer, so the request is not fulfilled and is still open. Sell the kept piece to the customer, or the owner closes the request on the sale page.'
+                                                : 'Take payments there. Completing it marks this request fulfilled, unless a piece is kept reserved for the customer.'}
+                                          </p>
+                                          {detail.status === 'CONFIRMED' && detail.sale.status === 'COMPLETED' && (
+                                            <p><Link className="or-btn-fulfill or-sale-action" to={`${POS}/requests/${detail.id}`}>Sell the kept piece</Link></p>
+                                          )}
+                                          <SaleOutcome saleId={detail.sale.id} />
+                                        </>
+                                      ) : (
+                                        <p>
+                                          <Link className="or-btn-fulfill or-sale-action" to={`${POS}/requests/${detail.id}`}>Record the sale</Link>
+                                          {' '}Take the deposit or payment. Completing the sale marks this request fulfilled.
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* Fulfill Order Section — CONFIRMED orders only, before sales are set up */}
+                                  {detail.status === 'CONFIRMED' && !detail.sale && !detail.sales_required && (() => {
                                     const items = detail.items || [];
                                     const fulfillStatuses = items.map(getItemFulfillStatus);
                                     const allEligible = fulfillStatuses.every(s => s.eligible);

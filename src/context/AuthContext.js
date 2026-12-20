@@ -14,8 +14,13 @@ export const AuthProvider = ({ children }) => {
     
     if (token && savedUser) {
       setUser(JSON.parse(savedUser));
-      // Verify token is still valid
-      authAPI.verify().catch(() => {
+      // Verify the token is still valid, and take the account's role as it is now.
+      Promise.resolve(authAPI.verify()).then((data) => {
+        if (data && data.user && localStorage.getItem('authToken') === token) {
+          localStorage.setItem('user', JSON.stringify(data.user));
+          setUser(data.user);
+        }
+      }).catch(() => {
         logout();
       });
     }
@@ -28,7 +33,7 @@ export const AuthProvider = ({ children }) => {
       localStorage.setItem('authToken', data.token);
       localStorage.setItem('user', JSON.stringify(data.user));
       setUser(data.user);
-      return { success: true };
+      return { success: true, user: data.user };
     } catch (error) {
       return {
         success: false,

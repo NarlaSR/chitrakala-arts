@@ -1,0 +1,329 @@
+/* ARCH-POS-01 (POS-6): the sales screens. Phone first: one column, large targets, no sideways scrolling. */
+.pos-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0.75rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.pos-page h1,
+.pos-page h2,
+.pos-page h3 {
+  color: var(--primary-color);
+  margin: 0.5rem 0;
+}
+
+.pos-page h1 { font-size: 1.5rem; }
+.pos-page h2 { font-size: 1.15rem; }
+.pos-page h3 { font-size: 1rem; }
+.pos-page ul { padding-left: 1.2rem; }
+
+.pos-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: center;
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 0.25rem;
+}
+
+.pos-nav a,
+.pos-nav .pos-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.pos-nav a { color: var(--primary-color); font-weight: 600; text-decoration: none; }
+.pos-nav a.active { border-bottom: 3px solid var(--primary-color); }
+.pos-nav .pos-link { margin-left: auto; }
+
+.pos-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+}
+
+@media (min-width: 800px) {
+  .pos-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+.pos-card {
+  display: block;
+  box-sizing: border-box;
+  background: white;
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 0.9rem;
+  margin-bottom: 0.75rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.pos-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  flex: 1 1 9rem;
+  min-width: 0;
+  margin-bottom: 0.6rem;
+  font-size: 0.9rem;
+  color: #555;
+}
+
+.pos-field.small { max-width: 9rem; }
+
+/* 16px keeps phones from zooming into a focused field */
+.pos-field input,
+.pos-field select,
+.pos-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 1px solid #bbb;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 16px;
+  background: white;
+  color: #222;
+}
+
+.pos-check {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+}
+
+.pos-check input { width: 20px; height: 20px; flex: none; }
+
+.pos-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.pos-row.spread { justify-content: space-between; margin-bottom: 0.75rem; }
+/* Fields side by side stay level when one label wraps onto a second line. */
+.pos-row > .pos-field { align-self: flex-end; }
+
+.pos-page .pos-cartbar { position: sticky; bottom: 0.5rem; width: 100%; box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.2); }
+
+@media (min-width: 800px) {
+  .pos-page .pos-cartbar { display: none; }
+}
+
+.pos-button {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--primary-color);
+  border-radius: 6px;
+  background: white;
+  color: var(--primary-color);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pos-page .pos-button small { color: inherit; font-weight: 400; font-size: 0.75rem; }
+.pos-page .pos-button.primary,
+.pos-page .pos-button.selected { background: var(--primary-color); color: white; }
+.pos-button.wide { width: 100%; margin: 0.35rem 0 0.5rem; }
+.pos-button:disabled, .pos-link:disabled { opacity: 0.45; cursor: default; }
+
+.pos-link {
+  min-height: 44px;
+  padding: 0 0.25rem;
+  border: none;
+  background: none;
+  color: var(--primary-color);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.pos-link.danger { color: #a12622; }
+
+.pos-methods { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.6rem; }
+.pos-methods .pos-button { flex: 1 0 auto; padding: 0.4rem 0.6rem; white-space: nowrap; }
+
+.pos-page ul.pos-results,
+.pos-page ul.pos-lines,
+.pos-page ul.pos-sales {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.pos-result { display: flex; gap: 0.6rem; padding: 0.6rem 0; border-bottom: 1px solid #eee; }
+.pos-result img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; flex: none; }
+.pos-result-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.pos-adds { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.35rem; }
+
+.pos-lines > li { padding: 0.6rem 0; border-bottom: 1px solid #eee; }
+.pos-lines > li.pos-void { opacity: 0.6; }
+.pos-card.pos-void, p.pos-void { opacity: 0.6; }
+
+.pos-line-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.6rem; }
+.pos-line-head > span { min-width: 0; flex: 1; }
+.pos-line-head > strong { white-space: nowrap; }
+.pos-page small { display: block; color: #666; font-size: 0.8rem; }
+
+.pos-remove {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  background: white;
+  font-size: 1.4rem;
+  cursor: pointer;
+}
+
+.pos-page details { margin: 0.25rem 0 0.5rem; }
+.pos-page summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; color: var(--primary-color); }
+
+.pos-muted { color: #666; font-size: 0.9rem; margin: 0.25rem 0; }
+
+.pos-total { display: flex; justify-content: space-between; font-size: 1.2rem; margin: 0.75rem 0 0.25rem; }
+
+.pos-totals { display: grid; grid-template-columns: 1fr auto; gap: 0.3rem 1rem; margin: 0.6rem 0; }
+.pos-totals dd { margin: 0; text-align: right; }
+.pos-totals .total { font-size: 1.25rem; font-weight: 700; }
+.pos-totals .due { font-weight: 700; }
+
+.pos-change { font-size: 1.15rem; margin: 0 0 0.6rem; }
+
+.pos-notice { border-radius: 6px; border: 1px solid; padding: 0.6rem 0.75rem; margin: 0.5rem 0; }
+.pos-notice.error { background: #fdecea; border-color: #f5c6cb; color: #8a1f1f; }
+.pos-notice.warning { background: #fff8e1; border-color: #f0d98c; }
+.pos-notice.info { background: #eef4fb; border-color: #bcd3ee; }
+.pos-notice.success { background: #eaf6ec; border-color: #b7dfbf; color: #1d5c2b; }
+
+.pos-badges { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.25rem 0; }
+.pos-badge { display: inline-block; margin-right: 0.4rem; padding: 0.1rem 0.5rem; border-radius: 4px; background: #eee; color: #444; font-size: 0.8rem; }
+.pos-badge.OPEN { background: #fff0c2; }
+.pos-badge.COMPLETED { background: #d8f0dd; }
+.pos-badge.CANCELLED { background: #f6d5d5; }
+.pos-next { display: inline-block; margin-right: 0.5rem; font-size: 0.9rem; font-weight: 600; color: var(--primary-color); }
+
+.pos-ask { flex: 1 1 100%; }
+.pos-hint { text-align: center; }
+.pos-unsure { border: 2px solid #c9a227; }
+
+/* The four ways a card is taken: two by two on a phone. */
+.pos-channels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pos-channels > .pos-muted { grid-column: 1 / -1; margin: 0; }
+
+.pos-compare { width: 100%; border-collapse: collapse; margin: 0.5rem 0; }
+.pos-compare th,
+.pos-compare td { padding: 0.3rem 0.4rem; border-bottom: 1px solid #eee; text-align: right; }
+.pos-compare tbody th { text-align: left; font-weight: 400; }
+
+/* The four lists of the sales history: two by two on a phone. */
+.pos-views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+@media (min-width: 600px) {
+  .pos-views { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+/* ARCH-POS-01 (POS-8): a website request becoming a sale. */
+.pos-request-item { border-bottom: none; padding: 0 0 0.25rem; }
+.pos-picks { display: flex; flex-direction: column; align-items: flex-start; }
+.pos-picks .pos-field { flex: none; }
+.pos-page .pos-notice a { color: var(--primary-color); font-weight: 600; text-decoration: underline; }
+.pos-item-total { display: flex; justify-content: space-between; gap: 0.6rem; margin: 0.25rem 0 0; }
+
+/* ARCH-POS-01 (POS-7): receipts. */
+.pos-receipt-link { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; min-height: 44px; color: inherit; text-decoration: none; }
+.pos-receipt-link > span { min-width: 0; flex: 1; }
+.pos-receipt-link > strong { color: var(--primary-color); text-decoration: underline; }
+.pos-paper-head { display: flex; gap: 0.8rem; align-items: center; border-bottom: 1px solid #ddd; padding-bottom: 0.6rem; }
+.pos-paper-head img { width: 64px; height: 70px; object-fit: contain; flex: none; }
+.pos-paper-head > div { min-width: 0; }
+.pos-paper-band { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1rem; padding: 0.6rem 0.75rem; border-radius: 6px; background: #eaf6ec; font-weight: 700; }
+.pos-paper-band.part { background: #fff0c2; }
+
+.pos-paper-payments { display: flex; justify-content: space-between; gap: 0.6rem; }
+.pos-handover .pos-button { width: 100%; margin: 0.35rem 0 0.5rem; }
+
+.pos-print-only { display: none; }
+
+/* Phone: the ways of handing over a receipt stay at the bottom of the screen, however long the receipt is. */
+.pos-actionbar { display: none; }
+@media screen and (max-width: 799px) {
+  .pos-handover { display: none; }
+  .pos-page .pos-actionbar {
+    display: flex; flex-wrap: wrap; gap: 0.4rem;
+    position: sticky; bottom: 0; z-index: 2; margin: 0 -0.75rem; padding: 0.5rem 0.75rem;
+    background: white; box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.2);
+  }
+  .pos-actionbar .pos-button { flex: 1 1 0; padding: 0.4rem 0.2rem; font-size: 0.875rem; line-height: 1.25; text-align: center; overflow-wrap: normal; word-break: normal; }
+  .pos-actionbar .pos-notice { flex: 1 0 100%; margin: 0; }
+}
+
+/* Printing a receipt prints the receipt alone, on US Letter. */
+@page receipt { size: letter; margin: 0.5in; }
+@media print {
+  .pos-paper { page: receipt; }
+  .pos-page .pos-nav,
+  .pos-page > h1,
+  .pos-page .pos-noprint { display: none; }
+  .pos-page { max-width: none; padding: 0; }
+  .pos-page .pos-columns { display: block; }
+  /* A receipt still waiting for English wording prints as this one line, not as a receipt. */
+  .pos-page .pos-columns.pos-noprint { display: none; }
+  .pos-page .pos-print-only { display: block; }
+  .pos-page .pos-paper { box-shadow: none; padding: 0; }
+  .pos-paper li { break-inside: avoid; }
+  .pos-paper-band { border: 1px solid #999; }
+}
+.pos-page .pos-back a { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary-color); text-decoration: underline; }
+.pos-page .pos-back { margin: 0; }
+.pos-paper > p { margin: 0.6rem 0; }
+
+/* POS-8: decisions on a request (a reserved piece not taken, a past sale). */
+.pos-page .pos-decision { border: 1px solid #d9cdbf; border-radius: 8px; margin: 0.6rem 0; padding: 0.5rem 0.75rem; }
+.pos-page .pos-decision legend { font-size: 0.9rem; font-weight: 600; padding: 0 0.3rem; }
+.pos-page .pos-past-payment { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0.5rem; align-items: end; border-top: 1px solid #eee; padding-top: 0.5rem; margin-top: 0.5rem; }
+
+/* POS-9: a line that has been returned, in whole or part. */
+.pos-lines .pos-returned { color: #8a5a00; font-weight: 600; }
+.pos-methods.pos-stack { flex-direction: column; align-items: stretch; }
+.pos-methods.pos-stack .pos-button { white-space: normal; text-align: left; flex: 0 0 auto; }
+
+/* POS-10: how far a cost is known. */
+.pos-badge.cost-COMPLETE { background: #d8f0dd; }
+.pos-badge.cost-ESTIMATED { background: #fff0c2; }
+.pos-badge.cost-INCOMPLETE { background: #f6d5d5; }
+.pos-totals dt small { font-weight: 400; }
+/* POS-11: statement lines and matching. */
+@media (min-width: 600px) {
+  .pos-views.money-views { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.pos-badge.bank-UNMATCHED, .pos-badge.row-ERROR, .pos-badge.row-CONFLICT { background: #f6d5d5; }
+.pos-badge.bank-PARTIAL, .pos-badge.row-POSSIBLE_DUPLICATE, .pos-badge.row-REPEATED, .pos-badge.row-OTHER_ACCOUNT { background: #fff0c2; }
+.pos-badge.bank-MATCHED, .pos-badge.row-NEW { background: #d8f0dd; }
+.bank-suggestions { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.4rem 0; }
+.pos-page .pos-button.bank-suggestion { align-items: flex-start; text-align: left; font-weight: 400; }
+.bank-suggestion strong { font-weight: 700; }
+.bank-builder { border: 1px solid #d9cdbf; border-radius: 8px; padding: 0.5rem 0.6rem; margin-top: 0.4rem; }
+.pos-check .bank-pick { flex: 1; min-width: 0; }
+
+/* A list whose choices are long takes a line of its own on a phone. */
+.pos-field.wide { flex-basis: 14rem; }
+
+/* POS-12: tax worksheet and books. */
+@media (min-width: 900px) {
+  .pos-views.money-views { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+.pos-badge.tax-PROVISIONAL, .pos-badge.tax-NOT_FILED, .pos-badge.tax-PARTLY_PAID { background: #fff0c2; }
+.pos-badge.tax-UNPAID, .pos-badge.tax-OVERPAID, .pos-badge.tax-CHANGED { background: #f6d5d5; }
+.pos-badge.tax-COMPLETE, .pos-badge.tax-FINAL, .pos-badge.tax-PAID, .pos-badge.tax-NOTHING_DUE { background: #d8f0dd; }
+.tax-downloads { display: flex; flex-wrap: wrap; gap: 0.4rem; }

@@ -4,6 +4,7 @@
 //   builtin     Western European (Windows-1252): the PDF's own Helvetica, nothing embedded
 //   latin       further Latin, Greek and Cyrillic letters, and currency signs such as the rupee: Noto Sans
 //   devanagari  Hindi and other Devanagari text: Noto Sans Devanagari, shaped (conjuncts, vowel-sign order)
+//   telugu      Telugu text, on sales receipts only (withTelugu): Noto Sans Telugu, shaped
 //
 // Every other character (other scripts, emoji, control and direction characters) is unsupported and is never replaced.
 const fs = require('node:fs');
@@ -13,11 +14,38 @@ const fontkit = require('fontkit');
 const FILES = {
   latin: ['NotoSans-Regular.ttf', 'NotoSans-Bold.ttf'],
   devanagari: ['NotoSansDevanagari-Regular.ttf', 'NotoSansDevanagari-Bold.ttf'],
+  telugu: ['NotoSansTelugu-Regular.ttf', 'NotoSansTelugu-Bold.ttf'],
 };
+// fontkit 2.0.4 fails on a mark whose position a font leaves empty, which the OpenType format allows (Noto Sans Telugu
+// does). As other shapers do, treat it as "this rule does not apply". Text that shaped before is shaped the same.
+const NO_ANCHOR = Symbol('no anchor');
+function allowEmptyAnchors(font) {
+  const processor = font._layoutEngine?.engine?.GPOSProcessor;
+  const proto = processor && Object.getPrototypeOf(processor);
+  if (!proto || Object.prototype.hasOwnProperty.call(proto, 'allowsEmptyAnchors')) return;
+  const { applyAnchor, applyLookup } = proto;
+  proto.applyAnchor = function anchor(markRecord, baseAnchor, baseGlyphIndex) {
+    if (!baseAnchor || !markRecord.markAnchor) throw NO_ANCHOR;
+    return applyAnchor.call(this, markRecord, baseAnchor, baseGlyphIndex);
+  };
+  proto.applyLookup = function lookup(...args) {
+    try {
+      return applyLookup.apply(this, args);
+    } catch (error) {
+      if (error === NO_ANCHOR) return false;
+      throw error;
+    }
+  };
+  proto.allowsEmptyAnchors = true;
+}
 const loaded = new Map();
 function fontFile(script, bold) {
   const name = FILES[script][bold ? 1 : 0];
-  if (!loaded.has(name)) loaded.set(name, fontkit.create(fs.readFileSync(path.join(__dirname, 'fonts', name))));
+  if (!loaded.has(name)) {
+    const font = fontkit.create(fs.readFileSync(path.join(__dirname, 'fonts', name)));
+    allowEmptyAnchors(font);
+    loaded.set(name, font);
+  }
   return loaded.get(name);
 }
 const covers = (script, code) => [false, true].every((bold) => fontFile(script, bold).hasGlyphForCodePoint(code));
@@ -41,10 +69,21 @@ const DEVANAGARI = /[ऀ-ॿ꣠-ꣿ‌‍]/;
 // Left-to-right alphabets and signs that need no reordering. Direction overrides and other invisible controls are outside.
 const LATIN = /[Ā-ͯͰ-ϿЀ-ԯḀ-῿‐-‧‰-⁞⁰-₟₠-⃀℀-⅏]/;
 
-// 'builtin' | 'latin' | 'devanagari' | null (cannot be printed)
+let telugu = false;
+// For the length of one synchronous piece of work (a receipt), Telugu can be printed too.
+function withTelugu(work) {
+  const before = telugu;
+  telugu = true;
+  try { return work(); } finally { telugu = before; }
+}
+
+const forReceipt = () => telugu;
+
+// 'builtin' | 'latin' | 'devanagari' | 'telugu' | null (cannot be printed)
 function scriptOf(ch) {
   const code = ch.codePointAt(0);
   if (byteOf(code) !== null) return 'builtin';
+  if (telugu && /[\u0C00-\u0C7F]/.test(ch)) return covers('telugu', code) ? 'telugu' : null;
   if (DEVANAGARI.test(ch)) return covers('devanagari', code) ? 'devanagari' : null;
   if (LATIN.test(ch)) return covers('latin', code) ? 'latin' : null;
   return null;
@@ -61,8 +100,13 @@ function runsOf(text) {
     if (last && last.script === script) last.text += s;
     else runs.push({ script, text: s });
   };
-  for (const part of text.match(/ +|[^ ऀ-ॿ꣠-ꣿ‌‍]+|[ऀ-ॿ꣠-ꣿ‌‍]+/g) || []) {
+  // A Telugu word is its own run; otherwise the text is divided exactly as before.
+  const words = telugu
+    ? / +|[\u0C00-\u0C7F][\u0C00-\u0C7F\u200C\u200D]*|[^ \u0C00-\u0C7Fऀ-ॿ꣠-ꣿ‌‍]+|[ऀ-ॿ꣠-ꣿ‌‍]+/g
+    : / +|[^ ऀ-ॿ꣠-ꣿ‌‍]+|[ऀ-ॿ꣠-ꣿ‌‍]+/g;
+  for (const part of text.match(words) || []) {
     if (part[0] === ' ') add('builtin', part);
+    else if (telugu && /[\u0C00-\u0C7F]/.test(part[0])) add('telugu', part);
     else if (DEVANAGARI.test(part[0])) add('devanagari', part);
     else {
       const chars = [...part];
@@ -134,4 +178,4 @@ function createEmbeddedFonts() {
   };
 }
 
-module.exports = { byteOf, scriptOf, runsOf, shape, utf16, createEmbeddedFonts };
+module.exports = { byteOf, scriptOf, runsOf, shape, utf16, createEmbeddedFonts, withTelugu, forReceipt };

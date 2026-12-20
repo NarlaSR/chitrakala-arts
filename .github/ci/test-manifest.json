@@ -8,7 +8,11 @@
       "server/tests/cicd04_staging_backup_target.test.js",
       "server/tests/arch_inv11_allocation.test.js",
       "server/tests/arch_inv11_staging_runner.test.js",
-      "server/tests/arch_inv11_production_runner.test.js"
+      "server/tests/arch_inv11_production_runner.test.js",
+      "server/tests/arch_pos01_policy.test.js",
+      "server/tests/arch_pos09_math.test.js",
+      "server/tests/arch_pos11_math.test.js",
+      "server/tests/arch_pos12_statement.test.js"
     ],
     "db": {
       "reason": "Connects to PostgreSQL. Phase 2 runs these, in this order, against a disposable chitrakala_scratch_* database built from repository files (.github/ci/db/schema-build.json), once for every profile, under .github/ci/db-safety-guard.cjs.",
@@ -36,7 +40,21 @@
         "server/tests/gate3i_first_shipment_report.test.js",
         "server/tests/cicd03_deployment_endpoints.test.js",
         "server/tests/arch_inv11_invoicing.test.js",
-        "server/tests/arch_inv11_corrections.test.js"
+        "server/tests/arch_inv11_corrections.test.js",
+        "server/tests/arch_pos01_access.test.js",
+        "server/tests/arch_pos01_schema.test.js",
+        "server/tests/arch_pos01_sales.test.js",
+        "server/tests/arch_pos01_tax.test.js",
+        "server/tests/arch_pos01_payments.test.js",
+        "server/tests/arch_pos01_screens.test.js",
+        "server/tests/arch_pos01_receipts.test.js",
+        "server/tests/arch_pos01_requests.test.js",
+        "server/tests/arch_pos01_returns.test.js",
+        "server/tests/arch_pos01_corrections.test.js",
+        "server/tests/arch_pos01_activation_race.test.js",
+        "server/tests/arch_pos11_finance.test.js",
+        "server/tests/arch_pos12_bank.test.js",
+        "server/tests/arch_pos13_tax.test.js"
       ]
     },
     "dbExcluded": {
@@ -57,7 +75,10 @@
       "src/__tests__/gate3fPhysicalInventoryScreen.test.js",
       "src/__tests__/gate3hFinalRemediation.test.js",
       "src/__tests__/archInv11Invoicing.test.js",
-      "src/__tests__/archInv11Corrections.test.js"
+      "src/__tests__/archInv11Corrections.test.js",
+      "src/__tests__/posAccess.test.js",
+      "src/__tests__/posSalesTax.test.js",
+      "src/__tests__/posRequestPlan.test.js"
     ]
   },
   "browser": {
@@ -75,6 +96,15 @@
         "e2e/tests/c_orders.test.js",
         "e2e/tests/inv11_invoicing.test.js",
         "e2e/tests/inv11_corrections.test.js",
+        "e2e/tests/pos05_sales_tax.test.js",
+        "e2e/tests/pos01_access.test.js",
+        "e2e/tests/pos06_sales_screens.test.js",
+        "e2e/tests/pos07_receipts.test.js",
+        "e2e/tests/pos08_website_requests.test.js",
+        "e2e/tests/pos09_refunds.test.js",
+        "e2e/tests/pos11_finance.test.js",
+        "e2e/tests/pos12_bank.test.js",
+        "e2e/tests/pos13_tax.test.js",
         "e2e/tests/z_login_limit.test.js"
       ]
     },

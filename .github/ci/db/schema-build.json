@@ -12,7 +12,8 @@
     { "file": "server/dbMigration/migrate_arch_inv08_reservation_constraint.sql", "idempotent": false, "note": "plain ADD CONSTRAINT: a second run fails with 'already exists'" },
     { "file": "server/dbMigration/migrate_arch_inv10_customer_pricing.sql", "idempotent": true },
     { "file": "server/dbMigration/migrate_arch_inv11_invoicing.sql", "idempotent": true },
-    { "file": "server/dbMigration/migrate_arch_inv11_draft_void.sql", "idempotent": true }
+    { "file": "server/dbMigration/migrate_arch_inv11_draft_void.sql", "idempotent": true },
+    { "file": "server/dbMigration/migrate_arch_pos01_sales.sql", "idempotent": true }
   ],
   "profiles": {
     "current": {
@@ -27,7 +28,8 @@
   "rollbacks": [
     { "file": "server/dbMigration/rollback_arch_inv10_customer_pricing.sql", "reverts": "server/dbMigration/migrate_arch_inv10_customer_pricing.sql" },
     { "file": "server/dbMigration/rollback_arch_inv11_invoicing.sql", "reverts": "server/dbMigration/migrate_arch_inv11_invoicing.sql" },
-    { "file": "server/dbMigration/rollback_arch_inv11_draft_void.sql", "reverts": "server/dbMigration/migrate_arch_inv11_draft_void.sql" }
+    { "file": "server/dbMigration/rollback_arch_inv11_draft_void.sql", "reverts": "server/dbMigration/migrate_arch_inv11_draft_void.sql" },
+    { "file": "server/dbMigration/rollback_arch_pos01_sales.sql", "reverts": "server/dbMigration/migrate_arch_pos01_sales.sql" }
   ],
   "oneOffDataCorrections": {
     "reason": "Environment-specific data corrections that were run once, by hand, with approval. Never run by CI and not part of the schema.",

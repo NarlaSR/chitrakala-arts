@@ -22,7 +22,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (isSessionExpiredError(error) && localStorage.getItem('authToken')) {
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem('user')); } catch { /* no readable sign-in */ }
+    if (isSessionExpiredError(error, stored) && localStorage.getItem('authToken')) {
       localStorage.removeItem('authToken');
       localStorage.removeItem('user');
       markSessionExpired();
@@ -373,3 +375,125 @@ export const invoicingAPI = {
 };
 
 export default api;
+
+// ARCH-POS-01 (POS-5): sales tax locations and rates (owner only).
+export const taxAPI = {
+  list: async () => (await api.get('/admin/tax/locations')).data,
+  reconciliation: async () => (await api.get('/admin/tax/reconciliation')).data,
+  createLocation: async (body) => (await api.post('/admin/tax/locations', body)).data,
+  updateLocation: async (id, body) => (await api.put(`/admin/tax/locations/${id}`, body)).data,
+  addRate: async (locationId, body) => (await api.post(`/admin/tax/locations/${locationId}/rates`, body)).data,
+  updateRate: async (id, body) => (await api.put(`/admin/tax/rates/${id}`, body)).data,
+};
+
+// ARCH-POS-01 (POS-6): sales screens. Staff and the owner; the /admin routes are the owner's.
+const got = async (request) => (await request).data;
+// ARCH-POS-01 (POS-10): costs, expenses and profitability (owner only).
+export const financeAPI = {
+  report: (params) => got(api.get('/admin/finance/report', { params })),
+  choices: () => got(api.get('/admin/finance/report/choices')),
+  expenses: (params) => got(api.get('/admin/finance/expenses', { params })),
+  addExpense: (body) => got(api.post('/admin/finance/expenses', body)),
+  reverseExpense: (id, body) => got(api.post(`/admin/finance/expenses/${id}/reverse`, body)),
+  correctExpense: (id, body) => got(api.post(`/admin/finance/expenses/${id}/correct`, body)),
+  shipments: () => got(api.get('/admin/finance/costs/shipments')),
+  shipment: (id) => got(api.get(`/admin/finance/costs/shipments/${id}`)),
+  previewShipment: (id, body) => got(api.post(`/admin/finance/costs/shipments/${id}/preview`, body)),
+  confirmShipment: (id, body) => got(api.post(`/admin/finance/costs/shipments/${id}/confirm`, body)),
+  lineCosts: () => got(api.get('/admin/finance/costs/lines')),
+  returnedWork: () => got(api.get('/admin/finance/costs/returned-work')),
+  missing: () => got(api.get('/admin/finance/costs/missing')),
+  piece: (id) => got(api.get(`/admin/finance/costs/units/${id}`)),
+  setPieceCost: (id, body) => got(api.post(`/admin/finance/costs/units/${id}`, body)),
+  setLineCost: (id, body) => got(api.post(`/admin/finance/costs/lines/${id}`, body)),
+  stock: () => got(api.get('/admin/finance/stock')),
+  writeOff: (body) => got(api.post('/admin/finance/write-offs', body)),
+  reverseWriteOff: (id, body) => got(api.post(`/admin/finance/write-offs/${id}/reverse`, body)),
+  // POS-11: bank and card statements. A statement file is sent as text to this server and nowhere else.
+  bankColumns: (body) => got(api.post('/admin/finance/bank/imports/columns', body)),
+  bankPreview: (body) => got(api.post('/admin/finance/bank/imports/preview', body)),
+  bankImport: (body) => got(api.post('/admin/finance/bank/imports', body)),
+  bankImports: () => got(api.get('/admin/finance/bank/imports')),
+  excludeImport: (id, body) => got(api.post(`/admin/finance/bank/imports/${id}/exclude`, body)),
+  excludeLine: (id, body) => got(api.post(`/admin/finance/bank/lines/${id}/exclude`, body)),
+  restoreLine: (id, body = {}) => got(api.post(`/admin/finance/bank/lines/${id}/restore`, body)),
+  bankWorkspace: (params) => got(api.get('/admin/finance/bank/workspace', { params })),
+  bankLines: (params) => got(api.get('/admin/finance/bank/lines', { params })),
+  bankSummary: (params) => got(api.get('/admin/finance/bank/summary', { params })),
+  bankMatches: (params) => got(api.get('/admin/finance/bank/matches', { params })),
+  previewMatch: (body) => got(api.post('/admin/finance/bank/matches/preview', body)),
+  createMatch: (body) => got(api.post('/admin/finance/bank/matches', body)),
+  reverseMatch: (id, body) => got(api.post(`/admin/finance/bank/matches/${id}/reverse`, body)),
+  // POS-12: sales and use tax, filings the owner made, the books of a period and the accountant's files.
+  taxPeriods: (params) => got(api.get('/admin/finance/tax/periods', { params })),
+  taxReport: (params) => got(api.get('/admin/finance/tax/report', { params })),
+  recordFiling: (body) => got(api.post('/admin/finance/tax/filings', body)),
+  withdrawFiling: (id, body) => got(api.post(`/admin/finance/tax/filings/${id}/withdraw`, body)),
+  recordTaxPayment: (body) => got(api.post('/admin/finance/tax/payments', body)),
+  reverseTaxPayment: (id, body) => got(api.post(`/admin/finance/tax/payments/${id}/reverse`, body)),
+  confirmTaxBankLine: (body) => got(api.post('/admin/finance/tax/bank-confirmations', body)),
+  removeTaxBankConfirmation: (id, body) => got(api.post(`/admin/finance/tax/bank-confirmations/${id}/remove`, body)),
+  useTax: (params) => got(api.get('/admin/finance/tax/use', { params })),
+  addUseTax: (body) => got(api.post('/admin/finance/tax/use', body)),
+  reverseUseTax: (id, body) => got(api.post(`/admin/finance/tax/use/${id}/reverse`, body)),
+  taxAdjustments: (params) => got(api.get('/admin/finance/tax/adjustments', { params })),
+  addTaxAdjustment: (body) => got(api.post('/admin/finance/tax/adjustments', body)),
+  reverseTaxAdjustment: (id, body) => got(api.post(`/admin/finance/tax/adjustments/${id}/reverse`, body)),
+  books: (params) => got(api.get('/admin/finance/books', { params })),
+  exportFile: (name, params) => api.get(`/admin/finance/export/${name}`, { params, responseType: 'blob' }),
+  filingFile: (id, sheet) => api.get(`/admin/finance/tax/filings/${id}/export`, { params: { sheet }, responseType: 'blob' }),
+};
+
+export const salesAPI = {
+  catalogue: (q) => got(api.get('/sales/catalogue', { params: q ? { q } : {} })),
+  requests: () => got(api.get('/sales/requests')),
+  request: (id) => got(api.get(`/sales/requests/${id}`)),
+  convertRequest: (id, body) => got(api.post(`/sales/requests/${id}`, body)),
+  closeRequest: (id, body) => got(api.post(`/sales/requests/${id}/close`, body)),
+  activation: () => got(api.get('/sales/activation')),
+  activate: (body) => got(api.post('/sales/activation', body)),
+  locations: () => got(api.get('/tax-locations')),
+  list: (params) => got(api.get('/sales', { params })),
+  unfinished: () => got(api.get('/sales/unfinished')),
+  get: (id) => got(api.get(`/sales/${id}`)),
+  create: (body) => got(api.post('/sales', body)),
+  update: (id, body) => got(api.put(`/sales/${id}`, body)),
+  hold: (id, body) => got(api.post(`/sales/${id}/hold`, body || {})),
+  complete: (id, body) => got(api.post(`/sales/${id}/complete`, body || {})),
+  cancel: (id, reason, extra = {}) => got(api.post(`/sales/${id}/cancel`, { reason, ...extra })),
+  pay: (id, body) => got(api.post(`/sales/${id}/payments`, body)),
+  paymentOutcome: (id, requestId) => got(api.get(`/sales/${id}/payments/outcome`, { params: { client_request_id: requestId } })),
+  verify: (paymentId) => got(api.post(`/payments/${paymentId}/verify`, {})),
+  // A refund voided because no money moved also sends the evidence and the owner's confirmation.
+  voidPayment: (paymentId, reason, extra = {}) => got(api.post(`/payments/${paymentId}/void`, { reason, ...extra })),
+  refund: (paymentId, body) => got(api.post(`/payments/${paymentId}/refund`, body)),
+  setFees: (paymentId, body) => got(api.put(`/admin/payments/${paymentId}/fees`, body)),
+  reprice: (id, body) => got(api.post(`/sales/${id}/reprice`, body)),
+  history: (id) => got(api.get(`/admin/sales/${id}/history`)),
+  duplicates: () => got(api.get('/admin/payments/duplicates')),
+  approveDuplicate: (id, body) => got(api.post(`/admin/payments/duplicates/${id}/approve`, body)),
+  rejectDuplicate: (id, body) => got(api.post(`/admin/payments/duplicates/${id}/reject`, body)),
+  receipts: (saleId) => got(api.get(`/sales/${saleId}/receipts`)),
+  issueReceipt: (saleId) => got(api.post(`/sales/${saleId}/receipts`, {})),
+  receipt: (id) => got(api.get(`/receipts/${id}`)),
+  // A receipt that is no longer current is served only to the owner, for the record (audit), never as a customer copy.
+  receiptPdf: (id, audit = false) => got(api.get(`/receipts/${id}/pdf`, { responseType: 'blob', ...(audit ? { params: { audit: 1 } } : {}) })),
+  emailReceipt: (id, body) => got(api.post(`/receipts/${id}/email`, body)),
+  confirmWording: (id, body) => got(api.post(`/receipts/${id}/wording`, body)),
+  // POS-9: returns, refunds, kept deposits and corrected receipts. Owner only.
+  previewReturn: (saleId, body) => got(api.post(`/sales/${saleId}/returns/preview`, body)),
+  recordReturn: (saleId, body) => got(api.post(`/sales/${saleId}/returns`, body)),
+  returnOutcome: (saleId, requestId) => got(api.get(`/sales/${saleId}/returns/outcome`, { params: { client_request_id: requestId } })),
+  forfeit: (saleId, body) => got(api.post(`/sales/${saleId}/forfeit`, body)),
+  reverseReturn: (id, body) => got(api.post(`/returns/${id}/reverse`, body)),
+  reverseForfeiture: (id, body) => got(api.post(`/forfeitures/${id}/reverse`, body)),
+  setDepositTerms: (saleId, body) => got(api.post(`/sales/${saleId}/deposit-terms`, body)),
+  reviewForfeitureTax: (id, body) => got(api.post(`/admin/forfeitures/${id}/tax-review`, body)),
+  reviewReversalTax: (reversalId, body) => got(api.post(`/admin/forfeiture-reversals/${reversalId}/tax-review`, body)),
+  refundReceipt: (paymentId) => got(api.post(`/payments/${paymentId}/refund-receipt`, {})),
+  correctReceipt: (id, body) => got(api.post(`/receipts/${id}/correct`, body)),
+  refundReport: (params) => got(api.get('/admin/refunds/report', { params })),
+  returnedPieces: () => got(api.get('/admin/returns/pieces')),
+  feeRates: () => got(api.get('/admin/payments/fee-rates')),
+  addFeeRate: (body) => got(api.post('/admin/payments/fee-rates', body)),
+};

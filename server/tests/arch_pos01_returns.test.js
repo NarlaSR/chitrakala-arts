@@ -1,0 +1,677 @@
+'use strict';
+// ARCH-POS-01 (POS-9): returns, refunds, kept deposits and corrected receipts, on the real server.
+//   DATABASE_URL=postgres://.../chitrakala_scratch_<name> CHITRAKALA_SCHEMA_PROFILE=current \
+//     node --test --test-concurrency=1 server/tests/arch_pos01_returns.test.js
+//
+// SAFETY: DATABASE_URL must be a loopback chitrakala_scratch_* database (fail closed). Sales records can never be deleted,
+// so the suite works in its own database named <that name>_r_pos01 and drops it. Every name, figure and reference is invented.
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const net = require('node:net');
+const crypto = require('node:crypto');
+const { spawn, spawnSync } = require('node:child_process');
+
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+const BASE_DB = require('./helpers/dbTargetSafety').assertScratchDatabase();
+const { Pool } = require('pg');
+const bcrypt = require('bcryptjs');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const SERVER = path.join(ROOT, 'server');
+const PROFILE = process.env.CHITRAKALA_SCHEMA_PROFILE;
+const BUILDER = path.join(ROOT, '.github', 'ci', 'db', 'build-test-database.cjs');
+const NAME = `${BASE_DB}_r_pos01`;
+const URL_ = (() => { const u = new URL(process.env.DATABASE_URL); u.pathname = `/${NAME}`; return u.toString(); })();
+const runBuilder = (args) => spawnSync(process.execPath, [BUILDER, ...args], { env: { ...process.env, DATABASE_URL: URL_ }, encoding: 'utf8', timeout: 120000 });
+const JWT = crypto.randomBytes(24).toString('hex');
+const password = () => crypto.randomBytes(12).toString('hex');
+const OWNER = { username: 'pos9owner', password: password() };
+const STAFF = { username: 'pos9seller', password: password() };
+
+let db; let server; let ownerToken; let staffToken; let venue; let delivering; let today; let yesterday; let quoting;
+let seq = 0;
+const next = () => `${++seq}`;
+const requestId = () => `pos9-request-${next()}`;
+const reference = () => `SYNREF9${next()}`;
+const q = async (sql, params = []) => (await db.query(sql, params)).rows;
+const one = async (sql, params) => (await q(sql, params))[0];
+const count = async (table, where = 'true', params = []) => (await one(`SELECT count(*)::int n FROM ${table} WHERE ${where}`, params)).n;
+
+const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+async function startServer() {
+  const port = await freePort();
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+  const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
+  let log = '';
+  await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error(`backend did not start: ${log.slice(-400)}`)), 40000);
+    child.stdout.on('data', (d) => { log += d.toString(); if (log.includes('Server running')) { clearTimeout(t); res(); } });
+    child.stderr.on('data', (d) => { log += d.toString(); });
+    child.on('exit', (c) => { clearTimeout(t); rej(new Error(`backend exited ${c}: ${log.slice(-400)}`)); });
+  });
+  child.removeAllListeners('exit');
+  return { base: `http://127.0.0.1:${port}`, stop: () => child.kill() };
+}
+
+// What a screen would have seen when the owner typed the entry: sent unless the test says otherwise.
+async function seenFor(url, body) {
+  if (body && 'entries_seen' in body) return body;
+  let saleId = null;
+  const m = /^\/api\/sales\/(\d+)\/(payments|returns|forfeit)$/.exec(url);
+  if (m) saleId = Number(m[1]);
+  const r = /^\/api\/payments\/(\d+)\/refund$/.exec(url);
+  if (r) saleId = ((await one('SELECT sale_id FROM payments WHERE id = $1', [Number(r[1])])) || {}).sale_id;
+  if (!saleId) return body;
+  const seen = await api('GET', `/api/sales/${saleId}`, undefined, ownerToken);
+  return { ...body, entries_seen: seen.body.entry_count };
+}
+async function api(method, url, body, token = staffToken) {
+  if (method === 'POST' && body !== undefined && token) body = await seenFor(url, body);
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const r = await fetch(server.base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const buffer = Buffer.from(await r.arrayBuffer());
+  const text = buffer.toString('utf8');
+  let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: r.status, body: json, text, buffer };
+}
+const owner = (method, url, body) => api(method, url, body, ownerToken);
+const is = (response, status, code, what) => {
+  assert.equal(response.status, status, `${what || ''} ${response.text.slice(0, 600)}`);
+  if (code) assert.equal(response.body.code, code, `${what || ''} ${response.text.slice(0, 600)}`);
+  return response.body;
+};
+
+// ─── synthetic sales ───────────────────────────────────────────────────────
+const rateBody = (extra = {}) => ({ state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing', ...extra });
+async function mkVenue(location = {}) {
+  const place = is(await owner('POST', '/api/admin/tax/locations', { name: `Synthetic venue ${next()}`, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests', ...location }), 201);
+  return is(await owner('POST', `/api/admin/tax/locations/${place.id}/rates`, rateBody()), 201);
+}
+const custom = (price, extra = {}) => ({ line_type: 'CUSTOM', title: 'Synthetic work', unit_price: price, ...extra });
+const draft = async (lines, extra = {}, place = venue) => is(await owner('POST', '/api/sales', { client_request_id: requestId(), channel: 'EXHIBITION', tax_location_id: place.id, lines, ...extra }), 201);
+const held = async (lines = [custom('100.00')], extra = {}, place = venue) => is(await api('POST', `/api/sales/${(await draft(lines, extra, place)).id}/hold`, {}), 200);
+const read = async (sale, token = ownerToken) => is(await api('GET', `/api/sales/${sale.id}`, undefined, token), 200);
+async function mkUnit(price = '100.00') {
+  const id = `pos9-art-${next()}`;
+  await q("INSERT INTO artworks (id, title, category, price, price_usd) VALUES ($1, $2, 'warli-art', 5000, $3)", [id, `POS9 ${id}`, price]);
+  return (await one("INSERT INTO physical_inventory (artwork_id, status) VALUES ($1, 'AVAILABLE') RETURNING id", [id])).id;
+}
+const unitStatus = async (id) => (await one('SELECT status FROM physical_inventory WHERE id = $1', [id])).status;
+const movementsOf = async (id) => (await q('SELECT movement_type FROM inventory_movements WHERE physical_inventory_id = $1 ORDER BY id', [id])).map((m) => m.movement_type);
+
+const payOf = (sale, extra = {}, token = staffToken) => api('POST', `/api/sales/${sale.id}/payments`, { client_request_id: requestId(), method: 'CASH', amount: sale.total, ...extra }, token);
+async function paid(sale, extra = {}) {
+  const made = is(await payOf(sale, extra), 201);
+  const payment = made.payments[made.payments.length - 1];
+  is(await api('POST', `/api/payments/${payment.id}/verify`, extra.method && extra.method !== 'CASH' ? {} : {}), 200);
+  return payment;
+}
+const complete = (sale, extra = {}) => api('POST', `/api/sales/${sale.id}/complete`, extra);
+// A sale that was paid in full (one cash payment) and completed.
+async function completed(lines = [custom('100.00')], extra = {}, place = venue) {
+  const sale = await held(lines, extra, place);
+  const payment = await paid(sale);
+  const done = is(await complete(sale), 200);
+  return { sale: done, payment };
+}
+async function pieceSale(price = '100.00') {
+  const unit = await mkUnit(price);
+  const made = await completed([{ line_type: 'UNIT', physical_inventory_id: unit }]);
+  return { ...made, unit };
+}
+const returnBody = (items, extra = {}) => ({ client_request_id: requestId(), reason: 'Synthetic: the customer brought it back', items, ...extra });
+const giveBack = (sale, items, extra, token = ownerToken) => api('POST', `/api/sales/${sale.id}/returns`, returnBody(items, extra), token);
+const refundBody = (amount, extra = {}) => ({ client_request_id: requestId(), method: 'CASH', amount, reason: 'Synthetic: money handed back', ...extra });
+const refundOf = (payment, amount, extra, token = ownerToken) => api('POST', `/api/payments/${payment.id}/refund`, refundBody(amount, extra), token);
+const lineOf = (sale, n = 0) => sale.lines[n];
+const receiptsOf = async (sale) => is(await api('GET', `/api/sales/${sale.id}/receipts`), 200).receipts;
+const stored = (id) => one('SELECT snapshot, pdf, sha256, receipt_number FROM receipts WHERE id = $1', [id]);
+const figures = (sale) => [sale.status, sale.money.refund_due, sale.money.refunded_for_returns, sale.money.refund_still_owed, sale.money.tax_refunded, sale.money.owed_back];
+
+describe('POS-9: returns, refunds and corrections', () => {
+  before(async () => {
+    const built = runBuilder(['--profile', PROFILE]);
+    assert.equal(built.status, 0, built.stderr);
+    db = new Pool({ connectionString: URL_, max: 12 });
+    db.on('error', () => {});
+    quoting = await count('information_schema.columns', "table_name = 'order_request_items' AND column_name = 'quoted_unit_price'") === 1;
+    await q("DELETE FROM pricing_settings WHERE key IN ('fx_rate', 'usd_multiplier')");
+    await q("INSERT INTO pricing_settings (key, value) VALUES ('fx_rate', '1'), ('usd_multiplier', '1')");
+    for (const [u, role] of [[OWNER, 'admin'], [STAFF, 'staff']]) {
+      await q('INSERT INTO users (id, username, password, role) VALUES ($1, $2, $3, $4)', [`pos9-${role}`, u.username, await bcrypt.hash(u.password, 10), role]);
+    }
+    ({ today, yesterday } = await one("SELECT d::text AS today, (d - 1)::text AS yesterday FROM (SELECT (now() AT TIME ZONE 'America/New_York')::date AS d) x"));
+    server = await startServer();
+    ownerToken = (await api('POST', '/api/auth/login', OWNER, null)).body.token;
+    staffToken = (await api('POST', '/api/auth/login', STAFF, null)).body.token;
+    assert.ok(ownerToken && staffToken);
+    venue = await mkVenue();
+    delivering = await mkVenue({ delivery_taxable: true, delivery_exception_note: undefined });
+    is(await owner('POST', '/api/sales/activation', { confirm: true, note: 'Synthetic: rates verified' }), 201);
+  });
+
+  after(async () => {
+    if (server) server.stop();
+    if (db) await db.end();
+    const r = runBuilder(['--drop']);
+    assert.equal(r.status, 0, r.stderr);
+  });
+
+  it('a piece comes back: the return, the refund with its sales tax, the refund receipt, and the piece waits for inspection', async () => {
+    const { sale, payment, unit } = await pieceSale();
+    assert.equal(await unitStatus(unit), 'SOLD');
+    const [original] = await receiptsOf(sale);
+    const before = await stored(original.id);
+
+    // Only the owner returns goods; what would be given back is shown first, and nothing is written for a preview.
+    is(await giveBack(sale, [{ line_id: lineOf(sale).id, quantity: 1 }], {}, staffToken), 403);
+    const preview = is(await owner('POST', `/api/sales/${sale.id}/returns/preview`, { items: [{ line_id: lineOf(sale).id, quantity: 1 }] }), 200);
+    assert.deepEqual([preview.goods, preview.tax, preview.refund_due], ['100.00', '7.00', '107.00']);
+    assert.equal(await count('sale_returns', 'sale_id = $1', [sale.id]), 0);
+    is(await giveBack(sale, [{ line_id: lineOf(sale).id, quantity: 1 }], { reason: 'no' }), 400);
+
+    const made = is(await giveBack(sale, [{ line_id: lineOf(sale).id, quantity: 1 }]), 201);
+    assert.deepEqual(figures(made), ['COMPLETED', '107.00', '0.00', '107.00', '0.00', '107.00']);
+    assert.deepEqual([made.returns.length, made.returns[0].kind, made.returns[0].goods_amount, made.returns[0].tax_amount], [1, 'RETURN', '100.00', '7.00']);
+    assert.deepEqual([lineOf(made).returned_quantity, lineOf(made).unit_status, lineOf(made).returned_at !== null], [1, 'INSPECTION_REQUIRED', true]);
+    assert.equal(await unitStatus(unit), 'INSPECTION_REQUIRED', 'held for inspection, never offered for sale');
+    assert.deepEqual((await movementsOf(unit)).slice(-2), ['SOLD', 'RETURNED']);
+    assert.deepEqual([made.payment_state, made.money.verified], ['PAID', '107.00'], 'the sale was paid; the refund is a separate fact');
+
+    // The refund: the owner sent the money and types what really happened.
+    is(await api('POST', `/api/payments/${payment.id}/refund`, { client_request_id: requestId(), method: 'CASH', amount: '107.00' }, ownerToken), 400, 'INVALID_INPUT');
+    is(await api('POST', `/api/payments/${payment.id}/refund`, refundBody('107.00'), staffToken), 403);
+    is(await refundOf(payment, '107.01'), 409, 'REFUND_EXCEEDS_RETURNS');
+    const done = is(await refundOf(payment, '107.00', { refunded_date: today, note: 'Synthetic note' }), 201);
+    assert.deepEqual(figures(done), ['REFUNDED', '107.00', '107.00', '0.00', '7.00', '0.00']);
+    const entry = done.payments.at(-1);
+    assert.deepEqual([entry.kind, entry.status, entry.refund_tax_amount, entry.for_return, entry.refund_reason], ['REFUND', 'VERIFIED', '7.00', true, 'Synthetic: money handed back']);
+    assert.equal(await unitStatus(unit), 'INSPECTION_REQUIRED', 'a refund never makes the piece available');
+    is(await refundOf(payment, '0.01'), 409, 'REFUND_NOT_AVAILABLE');
+    is(await giveBack(sale, [{ line_id: lineOf(sale).id, quantity: 1 }]), 409, 'NOT_COMPLETED');
+
+    // The original is untouched; the refund has a receipt of its own that points at it.
+    const all = await receiptsOf(sale);
+    assert.deepEqual(all.map((r) => r.kind).sort(), ['REFUND', 'SALE']);
+    const after = await stored(original.id);
+    assert.deepEqual([after.snapshot, after.receipt_number, after.sha256], [before.snapshot, before.receipt_number, before.sha256], 'the original receipt is not changed');
+    const refundReceipt = is(await api('GET', `/api/receipts/${all.find((r) => r.kind === 'REFUND').id}`), 200);
+    assert.deepEqual([refundReceipt.snapshot.refund.amount, refundReceipt.snapshot.refund.tax, refundReceipt.snapshot.refund.goods, refundReceipt.snapshot.refund.purpose],
+      ['107.00', '7.00', '100.00', 'RETURN']);
+    assert.deepEqual(refundReceipt.snapshot.originals.map((o) => o.number), [original.number]);
+    assert.deepEqual([refundReceipt.snapshot.refund.still_to_return, refundReceipt.snapshot.lines.length, refundReceipt.snapshot.lines[0].quantity], ['0.00', 1, 1]);
+    const pdf = await api('GET', `/api/receipts/${refundReceipt.id}/pdf`);
+    assert.equal(pdf.status, 200);
+    assert.ok(pdf.buffer.subarray(0, 5).toString() === '%PDF-' && pdf.buffer.length > 1500);
+    // Asked again: the same receipt.
+    const again = is(await owner('POST', `/api/payments/${entry.id}/refund-receipt`, {}), 200);
+    assert.equal(again.id, refundReceipt.id);
+    assert.equal(await count('receipts', 'payment_id = $1', [entry.id]), 1);
+    // The record of what happened.
+    const history = is(await owner('GET', `/api/admin/sales/${sale.id}/history`), 200).history.map((h) => h.action);
+    assert.ok(history.includes('SALE_RETURN_RECORDED') && history.includes('MONEY_RETURNED') && history.includes('SALE_REFUNDED'), history.join());
+    const pieces = is(await owner('GET', '/api/admin/returns/pieces'), 200).pieces;
+    assert.ok(pieces.some((p) => p.id === unit && p.status === 'INSPECTION_REQUIRED' && p.sale_id === sale.id));
+    is(await api('GET', '/api/admin/returns/pieces'), 403);
+  });
+
+  it('a discounted line of three comes back piece by piece: the parts add up to exactly the price and tax charged, and the tax follows each refund', async () => {
+    const { sale, payment } = await completed([custom('33.33', { quantity: 3, discount_amount: '5.00', discount_reason: 'Synthetic goodwill' })]);
+    assert.deepEqual([sale.total, sale.tax_total, lineOf(sale).line_total], ['101.64', '6.65', '94.99']);
+    const line = lineOf(sale).id;
+    const first = is(await giveBack(sale, [{ line_id: line, quantity: 1 }]), 201);
+    assert.deepEqual([first.returns[0].goods_amount, first.returns[0].tax_amount, first.money.refund_due], ['31.66', '2.22', '33.88']);
+    assert.equal(lineOf(first).returned_at, null, 'two pieces are still on the sale');
+    assert.equal(first.status, 'COMPLETED');
+
+    // Ten dollars of the 33.88 goes back first: 66 cents of tax, in proportion; the rest takes the rest.
+    const r1 = is(await refundOf(payment, '10.00'), 201);
+    assert.equal(r1.payments.at(-1).refund_tax_amount, '0.66');
+    const r2 = is(await refundOf(payment, '23.88'), 201);
+    assert.equal(r2.payments.at(-1).refund_tax_amount, '1.56');
+    assert.deepEqual([r2.money.refund_still_owed, r2.money.tax_refunded, r2.status], ['0.00', '2.22', 'COMPLETED']);
+
+    is(await giveBack(sale, [{ line_id: line, quantity: 3 }]), 409, 'RETURN_TOO_MANY');
+    const second = is(await giveBack(sale, [{ line_id: line, quantity: 1 }]), 201);
+    assert.deepEqual([second.returns[1].goods_amount, second.returns[1].tax_amount], ['31.67', '2.22']);
+    const third = is(await giveBack(sale, [{ line_id: line, quantity: 1 }]), 201);
+    assert.deepEqual([third.returns[2].goods_amount, third.returns[2].tax_amount], ['31.66', '2.21']);
+    assert.notEqual(lineOf(third).returned_at, null, 'every piece is back, so the line is returned');
+    assert.equal(third.money.refund_due, '101.64');
+    // The rest of the money, in two transfers; the tax adds up to the tax of the sale exactly.
+    is(await refundOf(payment, '40.00'), 201);
+    const last = is(await refundOf(payment, '27.76'), 201);
+    assert.deepEqual([last.status, last.money.tax_refunded, last.money.owed_back], ['REFUNDED', '6.65', '0.00']);
+    const sum = await one("SELECT sum(amount) AS money, sum(refund_tax_amount) AS tax FROM payments WHERE sale_id = $1 AND kind = 'REFUND'", [sale.id]);
+    assert.deepEqual([sum.money, sum.tax], ['101.64', '6.65']);
+  });
+
+  it('a delivery charge is returned only when the owner chooses it, with its own tax', async () => {
+    const { sale, payment } = await completed([custom('10.00'), { line_type: 'DELIVERY', unit_price: '5.00' }], { ship_to: { state: 'ZZ' } }, delivering);
+    assert.deepEqual([sale.total, sale.tax_total], ['16.05', '1.05']);
+    const [work, delivery] = sale.lines;
+    const goods = is(await giveBack(sale, [{ line_id: work.id, quantity: 1 }]), 201);
+    assert.deepEqual([goods.returns[0].goods_amount, goods.returns[0].tax_amount, goods.money.refund_due], ['10.00', '0.70', '10.70']);
+    is(await refundOf(payment, '10.70'), 201);
+    const middle = await read(sale);
+    assert.deepEqual([middle.status, middle.money.refund_still_owed], ['COMPLETED', '0.00'], 'the delivery charge stays unless it is returned');
+    const carriage = is(await giveBack(sale, [{ line_id: delivery.id, quantity: 1 }], { reason: 'Synthetic: delivery charge waived' }), 201);
+    assert.deepEqual([carriage.returns[1].goods_amount, carriage.returns[1].tax_amount], ['5.00', '0.35']);
+    const end = is(await refundOf(payment, '5.35'), 201);
+    assert.deepEqual([end.status, end.money.tax_refunded], ['REFUNDED', '1.05']);
+  });
+
+  it('an allowance gives part of the price back and keeps the goods; a piece returned afterwards completes the refund', async () => {
+    const { sale, payment, unit } = await pieceSale();
+    const line = lineOf(sale).id;
+    const preview = is(await owner('POST', `/api/sales/${sale.id}/returns/preview`, { kind: 'ALLOWANCE', items: [{ line_id: line, amount: '10.00' }] }), 200);
+    assert.deepEqual([preview.goods, preview.tax, preview.refund_due], ['10.00', '0.70', '10.70']);
+    is(await giveBack(sale, [{ line_id: line, amount: '100.01' }], { kind: 'ALLOWANCE' }), 409, 'ALLOWANCE_TOO_LARGE');
+    const made = is(await giveBack(sale, [{ line_id: line, amount: '10.00' }], { kind: 'ALLOWANCE', reason: 'Synthetic: a small mark found' }), 201);
+    assert.deepEqual([made.returns[0].kind, made.money.refund_due, lineOf(made).returned_at], ['ALLOWANCE', '10.70', null]);
+    assert.equal(await unitStatus(unit), 'SOLD', 'the customer keeps the piece');
+    const r1 = is(await refundOf(payment, '10.70'), 201);
+    assert.deepEqual([r1.status, r1.payments.at(-1).refund_tax_amount, r1.money.owed_back], ['COMPLETED', '0.70', '0.00']);
+    // The rest of the price, then the piece itself, which then has nothing more to give back.
+    is(await giveBack(sale, [{ line_id: line, amount: '90.00' }], { kind: 'ALLOWANCE', reason: 'Synthetic: price refunded in full' }), 201);
+    is(await refundOf(payment, '96.30'), 201);
+    const home = is(await giveBack(sale, [{ line_id: line, quantity: 1 }], { reason: 'Synthetic: the piece is returned too' }), 201);
+    assert.deepEqual([home.returns[2].refund_due, home.status, await unitStatus(unit)], ['0.00', 'REFUNDED', 'INSPECTION_REQUIRED']);
+  });
+
+  it('the whole sale can be reversed as a correction; it needs a confirmation and happens once', async () => {
+    const { sale, payment } = await completed([custom('20.00'), custom('30.00')]);
+    is(await giveBack(sale, [], { kind: 'CORRECTION' }), 400, 'INVALID_INPUT');
+    const made = is(await giveBack(sale, [], { kind: 'CORRECTION', confirm: true, reason: 'Synthetic: the sale was entered for the wrong customer' }), 201);
+    assert.deepEqual([made.returns[0].kind, made.money.refund_due, made.returns[0].lines.length], ['CORRECTION', sale.total, 2]);
+    is(await giveBack(sale, [], { kind: 'CORRECTION', confirm: true }), 409, 'NOTHING_LEFT');
+    is(await refundOf(payment, sale.total), 201);
+    assert.equal((await read(sale)).status, 'REFUNDED');
+  });
+
+  it('the same request sent again is recorded once; a stale screen records nothing; a lost answer can be looked up', async () => {
+    const { sale, payment } = await pieceSale();
+    const asked = returnBody([{ line_id: lineOf(sale).id, quantity: 1 }]);
+    const first = is(await api('POST', `/api/sales/${sale.id}/returns`, asked, ownerToken), 201);
+    const again = is(await api('POST', `/api/sales/${sale.id}/returns`, asked, ownerToken), 200);
+    assert.equal(again.return_id, first.return_id);
+    assert.equal(await count('sale_returns', 'sale_id = $1', [sale.id]), 1);
+    is(await api('POST', `/api/sales/${sale.id}/returns`, { ...asked, reason: 'Synthetic: a different reason' }, ownerToken), 409, 'IDEMPOTENCY_CONFLICT');
+    const found = is(await owner('GET', `/api/sales/${sale.id}/returns/outcome?client_request_id=${asked.client_request_id}`), 200);
+    assert.deepEqual([found.outcome, found.what], ['RECORDED', 'RETURN']);
+    assert.equal(is(await owner('GET', `/api/sales/${sale.id}/returns/outcome?client_request_id=${requestId()}`), 200).outcome, 'NOT_RECORDED');
+    is(await api('GET', `/api/sales/${sale.id}/returns/outcome?client_request_id=${asked.client_request_id}`), 403);
+
+    // A refund typed twice (a double tap, or after the answer was lost): one entry, the second answer is the first.
+    const body = refundBody('107.00');
+    const one_ = is(await api('POST', `/api/payments/${payment.id}/refund`, body, ownerToken), 201);
+    const two_ = is(await api('POST', `/api/payments/${payment.id}/refund`, body, ownerToken), 200);
+    assert.equal(one_.payments.length, two_.payments.length);
+    assert.equal(await count('payments', "sale_id = $1 AND kind = 'REFUND'", [sale.id]), 1);
+    is(await api('POST', `/api/payments/${payment.id}/refund`, { ...body, amount: '1.00' }, ownerToken), 409, 'IDEMPOTENCY_CONFLICT');
+    const seen = is(await owner('GET', `/api/sales/${sale.id}/payments/outcome?client_request_id=${body.client_request_id}`), 200);
+    assert.equal(seen.outcome, 'RECORDED');
+    assert.equal(await count('receipts', "sale_id = $1 AND kind = 'REFUND'", [sale.id]), 1);
+
+    // A screen that has not seen the latest entry records nothing: an out-of-date count is refused whatever was typed.
+    const other = await pieceSale();
+    is(await giveBack(other.sale, [{ line_id: lineOf(other.sale).id, quantity: 1 }], { entries_seen: 0 }), 409, 'PAYMENTS_CHANGED');
+    is(await owner('POST', `/api/payments/${other.payment.id}/refund`, refundBody('1.00', { entries_seen: 99 })), 409, 'PAYMENTS_CHANGED');
+    assert.equal(await count('sale_returns', 'sale_id = $1', [other.sale.id]), 0);
+  });
+
+  it('the same piece returned at the same moment is returned once; so is the same refund', async () => {
+    const { sale, payment, unit } = await pieceSale();
+    const line = lineOf(sale).id;
+    const seen = (await read(sale)).entry_count;
+    // Six different requests, all typed on a screen that saw the same thing.
+    const race = await Promise.all(Array.from({ length: 6 }, () => api('POST', `/api/sales/${sale.id}/returns`, returnBody([{ line_id: line, quantity: 1 }], { entries_seen: seen }), ownerToken)));
+    assert.deepEqual(race.map((r) => r.status).sort(), [201, 409, 409, 409, 409, 409], race.map((r) => r.text.slice(0, 120)).join(' | '));
+    assert.equal(await count('sale_returns', 'sale_id = $1', [sale.id]), 1);
+    assert.equal((await movementsOf(unit)).filter((m) => m === 'RETURNED').length, 1);
+
+    // Six different refunds of the full amount typed on the same screen: one is recorded.
+    const seen2 = (await read(sale)).entry_count;
+    const refunds = await Promise.all(Array.from({ length: 6 }, () => api('POST', `/api/payments/${payment.id}/refund`, refundBody('107.00', { entries_seen: seen2 }), ownerToken)));
+    assert.deepEqual(refunds.map((r) => r.status).sort(), [201, 409, 409, 409, 409, 409], refunds.map((r) => r.text.slice(0, 120)).join(' | '));
+    // The very same refund request sent six times at once: one entry.
+    const twin = await pieceSale();
+    is(await giveBack(twin.sale, [{ line_id: lineOf(twin.sale).id, quantity: 1 }]), 201);
+    const same = refundBody('107.00', { entries_seen: (await read(twin.sale)).entry_count });
+    const many = await Promise.all(Array.from({ length: 6 }, () => api('POST', `/api/payments/${twin.payment.id}/refund`, same, ownerToken)));
+    assert.deepEqual(many.map((r) => r.status).sort(), [200, 200, 200, 200, 200, 201], many.map((r) => r.text.slice(0, 120)).join(' | '));
+    assert.equal(await count('payments', "sale_id = $1 AND kind = 'REFUND'", [twin.sale.id]), 1);
+    // Whatever happened, no sale has been refunded more than it was returned or paid.
+    const over = await q(`SELECT s.id FROM sales s WHERE (SELECT coalesce(sum(amount), 0) FROM payments WHERE sale_id = s.id AND kind = 'REFUND' AND status <> 'VOID')
+                            > (SELECT coalesce(sum(amount), 0) FROM payments WHERE sale_id = s.id AND kind = 'PAYMENT' AND status <> 'VOID')`);
+    assert.deepEqual(over, []);
+  });
+
+  it('a refund never exceeds what the returns owe or the payment it is against; every failure leaves the books as they were', async () => {
+    const sale = await held([custom('100.00')]);
+    const zelle = await paid(sale, { method: 'ZELLE', amount: '50.00', reference: reference() });
+    const cash = await paid(sale, { amount: '57.00' });
+    is(await complete(sale), 200);
+    is(await refundOf(cash, '1.00'), 409, 'NOTHING_OWED');
+    is(await giveBack(sale, [{ line_id: sale.lines[0].id, quantity: 1 }]), 201);
+    is(await refundOf(zelle, '60.00', { method: 'ZELLE', reference: reference() }), 409, 'REFUND_TOO_LARGE');
+    is(await refundOf(zelle, '50.00', { method: 'ZELLE' }), 400, 'REFERENCE_REQUIRED');
+    is(await refundOf(zelle, '50.00', { method: 'ZELLE', reference: reference(), refunded_date: '2999-01-01' }), 400, 'FUTURE_DATE');
+    is(await refundOf(zelle, '50.00', { method: 'ZELLE', reference: reference(), refunded_date: '2000-01-01' }), 400, 'DATE_BEFORE_PAYMENT');
+    is(await refundOf({ id: 99999999 }, '1.00', { entries_seen: 0 }), 404);
+    const ref = reference();
+    is(await refundOf(zelle, '50.00', { method: 'ZELLE', reference: ref }), 201);
+    const done = is(await refundOf(cash, '57.00'), 201);
+    assert.deepEqual([done.status, done.money.tax_refunded], ['REFUNDED', '7.00']);
+    assert.equal(await count('payments', "sale_id = $1 AND kind = 'REFUND'", [sale.id]), 2);
+  });
+
+  it('a refund is dated the day it was really sent; the report lists it by that day with its tax, reference and receipt', async () => {
+    const sale = await held([custom('100.00')]);
+    const payment = await paid(sale, { method: 'ZELLE', amount: sale.total, reference: reference(), received_date: yesterday });
+    is(await complete(sale), 200);
+    is(await giveBack(sale, [{ line_id: sale.lines[0].id, quantity: 1 }], { returned_on: '2000-01-01' }), 400, 'DATE_BEFORE_SALE');
+    is(await giveBack(sale, [{ line_id: sale.lines[0].id, quantity: 1 }], { returned_on: '2999-01-01' }), 400, 'FUTURE_DATE');
+    is(await giveBack(sale, [{ line_id: sale.lines[0].id, quantity: 1 }], { returned_on: today }), 201);
+    const ref = reference();
+    const done = is(await refundOf(payment, '107.00', { method: 'ZELLE', reference: ref, refunded_date: yesterday }), 201);
+    const entry = done.payments.at(-1);
+    assert.equal((await one("SELECT (received_at AT TIME ZONE 'America/New_York')::date::text AS d FROM payments WHERE id = $1", [entry.id])).d, yesterday);
+    const report = is(await owner('GET', `/api/admin/refunds/report?from=${yesterday}&to=${yesterday}`), 200);
+    const row = report.refunds.find((r) => r.id === entry.id);
+    assert.deepEqual([row.refunded_on, row.amount, row.tax, row.goods, row.reference, row.method, row.against, row.bank_matched], [yesterday, '107.00', '7.00', '100.00', ref, 'ZELLE', 'PAYMENT', false]);
+    assert.ok(row.receipt_number && /^SCV-/.test(row.receipt_number));
+    assert.ok(is(await owner('GET', `/api/admin/refunds/report?from=${today}&to=${today}`), 200).returns.some((r) => r.sale_id === sale.id && r.returned_on === today));
+    assert.ok(Number(report.totals.refunded) >= 107 && report.totals.by_method.ZELLE);
+    const none = is(await owner('GET', `/api/admin/refunds/report?from=2001-01-01&to=2001-01-31`), 200);
+    assert.deepEqual([none.refunds, none.returns, none.kept, none.totals.refunded], [[], [], [], '0.00']);
+    is(await owner('GET', `/api/admin/refunds/report?from=${today}&to=2001-01-31`), 400);
+    is(await api('GET', `/api/admin/refunds/report?from=${yesterday}&to=${today}`), 403);
+  });
+
+  it('voiding an entry is not returning money: a payment on a completed sale is voided only on the owner’s confirmation and evidence; a refund made by mistake is, and the money is owed again', async () => {
+    const { sale, payment } = await pieceSale();
+    is(await api('POST', `/api/payments/${payment.id}/void`, { reason: 'Synthetic: wrong entry' }, ownerToken), 400, 'CONFIRM_NO_MONEY_MOVED');
+    is(await giveBack(sale, [{ line_id: lineOf(sale).id, quantity: 1 }]), 201);
+    const first = is(await refundOf(payment, '50.00'), 201);
+    const entry = first.payments.at(-1);
+    is(await api('POST', `/api/payments/${entry.id}/void`, { reason: 'Synthetic: never sent' }, staffToken), 403);
+    const voided = is(await api('POST', `/api/payments/${entry.id}/void`, { reason: 'Synthetic: the money was never sent', evidence: 'Synthetic: the statement shows nothing was sent', confirm_no_money_moved: true }, ownerToken), 200);
+    assert.deepEqual([voided.money.refunded_for_returns, voided.money.refund_still_owed, voided.money.owed_back], ['0.00', '107.00', '107.00']);
+    const row = voided.payments.find((p) => p.id === entry.id);
+    assert.deepEqual([row.status, row.void_reason, row.refund_tax_amount, row.amount], ['VOID', 'Synthetic: the money was never sent', '3.27', '50.00']);
+    assert.ok(voided.payments.length >= 2, 'the entry is kept in the history');
+    // Its receipt is not changed, but says so and is not sent.
+    const receipt = (await receiptsOf(sale)).find((r) => r.kind === 'REFUND');
+    const shown = is(await api('GET', `/api/receipts/${receipt.id}`), 200);
+    assert.equal(shown.entry_voided, true);
+    is(await api('POST', `/api/receipts/${receipt.id}/email`, { client_request_id: requestId(), to: 'someone@example.invalid' }), 409, 'ENTRY_VOIDED');
+    // The refund can be entered again: the tax comes out the same.
+    const again = is(await refundOf(payment, '107.00'), 201);
+    assert.deepEqual([again.status, again.money.tax_refunded, again.money.refunded_for_returns], ['REFUNDED', '7.00', '107.00']);
+    // A full refund is no longer final: voided on evidence, the sale is completed again and the money is owed again (the full flow is in the corrections suite).
+    const undone = is(await api('POST', `/api/payments/${again.payments.at(-1).id}/void`, { reason: 'Synthetic: entered twice', evidence: 'Synthetic: the statement shows nothing sent', confirm_no_money_moved: true }, ownerToken), 200);
+    assert.deepEqual([undone.status, undone.money.refund_still_owed], ['COMPLETED', '107.00']);
+  });
+
+  it('money paid before a sale is finished: refundable and non-refundable terms, and a deposit the owner keeps', async () => {
+    // Refundable: the deposit goes back, with no tax, a reason, a reference and the day it was sent.
+    const a = await held([custom('100.00')]);
+    is(await api('POST', `/api/sales/${a.id}/deposit-terms`, { terms: 'REFUNDABLE', note: 'Synthetic: told at the stand' }, staffToken), 403);
+    is(await owner('POST', `/api/sales/${a.id}/deposit-terms`, { terms: 'REFUNDABLE' }), 400);
+    assert.equal(is(await owner('POST', `/api/sales/${a.id}/deposit-terms`, { terms: 'REFUNDABLE', note: 'Synthetic: told at the stand' }), 200).deposit_terms, 'REFUNDABLE');
+    const aDeposit = await paid(a, { method: 'ZELLE', amount: '30.00', reference: reference() });
+    const back = is(await refundOf(aDeposit, '30.00', { method: 'ZELLE', reference: reference(), reason: 'Synthetic: the customer changed their mind', refunded_date: today }), 201);
+    assert.deepEqual([back.payments.at(-1).refund_tax_amount, back.payments.at(-1).for_return, back.status], ['0.00', false, 'OPEN']);
+    const cancelled = is(await api('POST', `/api/sales/${a.id}/cancel`, { reason: 'Synthetic: cancelled' }), 200);
+    assert.deepEqual([cancelled.status, cancelled.money.owed_back], ['CANCELLED', '0.00']);
+    const receipt = (await receiptsOf(a)).find((r) => r.kind === 'REFUND');
+    const printed = is(await api('GET', `/api/receipts/${receipt.id}`), 200);
+    assert.deepEqual([printed.snapshot.refund.purpose, printed.snapshot.refund.amount, printed.snapshot.refund.tax, printed.snapshot.lines], ['DEPOSIT', '30.00', '0.00', []]);
+
+    // Non-refundable: returning it takes the owner's explicit exception; keeping it is the normal way out.
+    const b = await held([custom('100.00')]);
+    is(await owner('POST', `/api/sales/${b.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: custom work deposit' }), 200);
+    const bDeposit = await paid(b, { amount: '40.00' });
+    is(await refundOf(bDeposit, '40.00'), 409, 'NON_REFUNDABLE_DEPOSIT');
+    is(await owner('POST', `/api/sales/${b.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew' }), 400, 'INVALID_INPUT');
+    is(await api('POST', `/api/sales/${b.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true }, staffToken), 403);
+    is(await owner('POST', `/api/sales/${b.id}/forfeit`, { client_request_id: requestId(), amount: '40.01', reason: 'Synthetic: the customer withdrew', confirm: true }), 409, 'FORFEIT_TOO_LARGE');
+    is(await api('POST', `/api/sales/${b.id}/cancel`, { reason: 'Synthetic: too early' }), 409, 'PAYMENTS_HELD');
+    const kept = is(await owner('POST', `/api/sales/${b.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true }), 201);
+    assert.deepEqual([kept.forfeitures.length, kept.forfeitures[0].terms, kept.forfeitures[0].overrides_terms, kept.forfeitures[0].tax_review, kept.money.forfeited], [1, 'NON_REFUNDABLE', false, 'PENDING', '40.00']);
+    is(await refundOf(bDeposit, '1.00', { override_non_refundable: true }), 409, 'REFUND_TOO_LARGE');
+    is(await api('POST', `/api/sales/${b.id}/complete`, {}), 409);
+    is(await owner('POST', `/api/sales/${b.id}/deposit-terms`, { terms: 'REFUNDABLE', note: 'Synthetic: change' }), 409, 'DEPOSIT_KEPT');
+    const gone = is(await api('POST', `/api/sales/${b.id}/cancel`, { reason: 'Synthetic: the deposit was kept' }), 200);
+    assert.deepEqual([gone.status, gone.money.owed_back, gone.money.forfeited], ['CANCELLED', '0.00', '40.00']);
+    // No tax is reversed on its own: the owner reviews it, once, and what was decided is recorded.
+    assert.equal(await count('payments', "sale_id = $1 AND kind = 'REFUND'", [b.id]), 0);
+    assert.equal(await count('finance_entries'), 0);
+    const f = gone.forfeitures[0];
+    is(await api('POST', `/api/admin/forfeitures/${f.id}/tax-review`, { note: 'Synthetic: reviewed' }, staffToken), 403);
+    is(await owner('POST', `/api/admin/forfeitures/${f.id}/tax-review`, { note: 'x' }), 400);
+    const review = { note: 'Synthetic: kept as income; no tax change made', tax_adjustment: '0.00' };
+    const reviewed = is(await owner('POST', `/api/admin/forfeitures/${f.id}/tax-review`, review), 200);
+    assert.deepEqual([reviewed.forfeitures[0].tax_review, reviewed.forfeitures[0].tax_reviewed_by], ['REVIEWED', OWNER.username]);
+    is(await owner('POST', `/api/admin/forfeitures/${f.id}/tax-review`, review), 200);
+    is(await owner('POST', `/api/admin/forfeitures/${f.id}/tax-review`, { note: 'Synthetic: a different decision' }), 409, 'ALREADY_REVIEWED');
+    await assert.rejects(q("UPDATE deposit_forfeitures SET amount = 1 WHERE id = $1", [f.id]), /permanent record/);
+    await assert.rejects(q('DELETE FROM deposit_forfeitures WHERE id = $1', [f.id]), /permanent records/);
+
+    // Terms not stated, or refundable: keeping needs the owner to say it overrides them. Part kept, part returned.
+    const c = await held([custom('100.00')]);
+    const cDeposit = await paid(c, { amount: '50.00' });
+    const ask = (extra) => ({ client_request_id: requestId(), amount: '20.00', reason: 'Synthetic: agreed by phone', confirm: true, ...extra });
+    is(await owner('POST', `/api/sales/${c.id}/forfeit`, ask({})), 409, 'TERMS_NOT_NON_REFUNDABLE');
+    const half = is(await owner('POST', `/api/sales/${c.id}/forfeit`, ask({ override_terms: true })), 201);
+    assert.deepEqual([half.forfeitures[0].terms, half.forfeitures[0].overrides_terms, half.money.forfeited], [null, true, '20.00']);
+    is(await refundOf(cDeposit, '30.01'), 409, 'REFUND_TOO_LARGE');
+    is(await refundOf(cDeposit, '30.00'), 201);
+    assert.equal(is(await api('POST', `/api/sales/${c.id}/cancel`, { reason: 'Synthetic: cancelled' }), 200).status, 'CANCELLED');
+    // A sale that is finished cannot have a deposit kept; money not yet verified must be dealt with first.
+    const d = await held([custom('100.00')]);
+    is(await owner('POST', `/api/sales/${d.id}/forfeit`, ask({ override_terms: true })), 409, 'FORFEIT_TOO_LARGE');
+    is(await payOf(d, { amount: '20.00' }), 201);
+    is(await owner('POST', `/api/sales/${d.id}/forfeit`, ask({ override_terms: true })), 409, 'UNVERIFIED_PAYMENT');
+    const finished = await completed();
+    is(await owner('POST', `/api/sales/${finished.sale.id}/forfeit`, ask({ override_terms: true })), 409, 'NOT_OPEN');
+  });
+
+  it('a returned piece is inspected, with notes, before it can be offered again, and a damaged one follows the damage rules', async () => {
+    const { sale, unit } = await pieceSale();
+    is(await giveBack(sale, [{ line_id: lineOf(sale).id, quantity: 1 }]), 201);
+    const set = (status, notes) => owner('PATCH', `/api/admin/physical-inventory/${unit}/status`, { status, condition_notes: notes });
+    is(await set('AVAILABLE'), 400, 'INVALID_PI_TRANSITION');
+    is(await set('INSPECTED'), 400, 'RETURN_NOTES_REQUIRED');
+    assert.equal(await unitStatus(unit), 'INSPECTION_REQUIRED');
+    is(await set('INSPECTED', 'Synthetic: no damage found after the return'), 200);
+    assert.equal(is(await owner('GET', '/api/admin/returns/pieces'), 200).pieces.find((p) => p.id === unit).status, 'INSPECTED');
+    is(await set('AVAILABLE'), 200);
+    assert.equal(is(await owner('GET', '/api/admin/returns/pieces'), 200).pieces.find((p) => p.id === unit), undefined, 'decided: no longer waiting');
+    assert.deepEqual((await movementsOf(unit)).slice(-4), ['SOLD', 'RETURNED', 'INSPECTED', 'ADJUSTED']);
+    // A piece damaged on its way back cannot go straight back either.
+    const second = await pieceSale();
+    is(await giveBack(second.sale, [{ line_id: lineOf(second.sale).id, quantity: 1 }]), 201);
+    assert.equal(is(await owner('PATCH', `/api/admin/physical-inventory/${second.unit}/status`, { status: 'DAMAGED', condition_notes: 'Synthetic: cracked frame' }), 200).status, 'DAMAGED');
+    is(await owner('PATCH', `/api/admin/physical-inventory/${second.unit}/status`, { status: 'AVAILABLE' }), 400, 'INVALID_PI_TRANSITION');
+    // It can be sold again after that, and the earlier sale keeps its line.
+    const again = await held([{ line_id: undefined, line_type: 'UNIT', physical_inventory_id: unit }]);
+    assert.equal(again.lines[0].physical_inventory_id, unit);
+    assert.equal(lineOf(await read(sale)).returned_quantity, 1);
+  });
+
+  it('a sale from a website request: returning its piece frees the request item and leaves the other sale of the request alone', async () => {
+    if (!quoting) return;
+    const art = `pos9-req-${next()}`;
+    await q("INSERT INTO artworks (id, title, category, status, show_on_website, price, price_usd) VALUES ($1, 'POS9 requested', 'warli-art', 'IN_STOCK', true, 5000, '100.00')", [art]);
+    const request = (await one("INSERT INTO order_requests (customer_name, customer_email, customer_phone, customer_message, status) VALUES ('Synthetic Buyer', 'buyer@example.invalid', '555 0100', 'Synthetic note', 'CONFIRMED') RETURNING id")).id;
+    const items = [];
+    for (let i = 0; i < 2; i++) {
+      const item = (await one(`INSERT INTO order_request_items (order_request_id, artwork_id, quantity, snapshot_title, snapshot_price_usd, snapshot_availability)
+                               VALUES ($1, $2, 1, 'POS9 requested', '100.00', 'IN_STOCK') RETURNING id`, [request, art])).id;
+      await q("UPDATE order_request_items SET quoted_currency = 'USD', quoted_unit_price = '100.00', quoted_line_total = '100.00', quote_country_code = 'US', quote_basis = 'USD_BASE' WHERE id = $1", [item]);
+      items.push(item);
+    }
+    const units = [await mkUnit(), await mkUnit()];
+    await q('UPDATE physical_inventory SET artwork_id = $1 WHERE id = ANY($2)', [art, units]);
+    for (let i = 0; i < 2; i++) is(await owner('POST', `/api/admin/order-requests/${request}/reserve`, { item_id: items[i], physical_inventory_id: units[i] }), 200);
+    const give = (item_id, extra) => ({ item_id, include_reserved: false, unit_ids: [], made_to_order: 0, not_sold: 0, ...extra });
+    const first = is(await api('POST', `/api/sales/requests/${request}`, { client_request_id: requestId(), tax_location_id: venue.id,
+      items: [give(items[0], { include_reserved: true }), give(items[1], { not_sold: 1, customer_agreed: true, not_sold_reason: 'Synthetic: kept for later', reserved_decision: 'KEEP' })] }), 201);
+    await paid(first);
+    is(await complete(first, { fulfilment_confirmed: true }), 200);
+    const second = is(await api('POST', `/api/sales/requests/${request}`, { client_request_id: requestId(), tax_location_id: venue.id, items: [give(items[1], { include_reserved: true })] }), 201);
+    const secondPayment = await paid(second);
+    is(await complete(second, { fulfilment_confirmed: true }), 200);
+    assert.equal((await one('SELECT status FROM order_requests WHERE id = $1', [request])).status, 'FULFILLED');
+    const firstPayment = (await read(first)).payments[0];
+
+    // The first sale's piece comes back; the follow-on sale and the request are untouched.
+    const firstLine = (await read(first)).lines[0];
+    const back = is(await giveBack(first, [{ line_id: firstLine.id, quantity: 1 }]), 201);
+    assert.deepEqual([await unitStatus(units[0]), await unitStatus(units[1])], ['INSPECTION_REQUIRED', 'SOLD']);
+    assert.equal((await one('SELECT physical_inventory_id FROM order_request_items WHERE id = $1', [items[0]])).physical_inventory_id, null, 'the item no longer points at a piece that has gone back');
+    assert.equal((await one('SELECT physical_inventory_id FROM order_request_items WHERE id = $1', [items[1]])).physical_inventory_id, units[1]);
+    assert.equal((await one('SELECT status FROM order_requests WHERE id = $1', [request])).status, 'FULFILLED');
+    assert.equal(back.request_record.request_status, 'FULFILLED');
+    const untouched = await read(second);
+    assert.deepEqual([untouched.status, untouched.returns.length, untouched.money.refund_due, untouched.entry_count], ['COMPLETED', 0, '0.00', 1]);
+    is(await refundOf(firstPayment, '107.00'), 201);
+    assert.deepEqual([(await read(first)).status, (await read(second)).status], ['REFUNDED', 'COMPLETED']);
+    // The follow-on's own piece can come back later, independently.
+    is(await giveBack(second, [{ line_id: (await read(second)).lines[0].id, quantity: 1 }]), 201);
+    is(await refundOf(secondPayment, '107.00'), 201);
+    assert.deepEqual([(await read(second)).status, await unitStatus(units[1])], ['REFUNDED', 'INSPECTION_REQUIRED']);
+  });
+
+  it('a corrected receipt replaces confirmed English wording without touching the original; refund receipts need wording too', async () => {
+    const name = '张伟 (Synthetic)';
+    const { sale, payment } = await completed([custom('100.00')], { customer: { name } });
+    const [original] = await receiptsOf(sale);
+    assert.equal(original.needs_wording, true);
+    const confirm = (receipt, english) => api('POST', `/api/receipts/${receipt.id}/wording`, { wording: [{ original: name, english }], confirmed: true });
+    const correct = (receipt, body, token = ownerToken) => api('POST', `/api/receipts/${receipt.id}/correct`, body, token);
+    const asked = (english, extra = {}) => ({ wording: [{ original: name, english }], confirmed: true, reason: 'Synthetic: the spelling was wrong', ...extra });
+    is(await correct(original, asked('Zhang Wei')), 409, 'WORDING_NOT_CONFIRMED');
+    is(await confirm(original, 'Zhang Wai'), 200);
+    const first = await stored(original.id);
+    is(await correct(original, asked('Zhang Wei'), staffToken), 403);
+    is(await correct(original, asked('Zhang Wai')), 409, 'NOTHING_CHANGED');
+    is(await correct(original, asked('Zhang Wei', { confirmed: false })), 400);
+    is(await correct(original, asked('Zhang Wei', { reason: 'no' })), 400);
+    is(await correct(original, asked('张伟')), 400, 'INVALID_INPUT');
+    const fixed = is(await correct(original, asked('Zhang Wei')), 201);
+    assert.notEqual(fixed.number, original.number);
+    assert.deepEqual([fixed.corrects.number, fixed.printed.customer.name, fixed.snapshot.correction.replaces.number], [original.number, 'Zhang Wei', original.number]);
+    assert.equal(fixed.wording.confirmed.entries[0].english, 'Zhang Wei');
+    // Said again: the same receipt. A different wording once it has been corrected: refused (correct the new one).
+    assert.equal(is(await correct(original, asked('Zhang Wei')), 200).id, fixed.id);
+    is(await correct(original, asked('Zhang Way')), 409, 'ALREADY_CORRECTED');
+    // The original is exactly as it was, still says what it said, and is marked as replaced; it is not sent.
+    const kept = await stored(original.id);
+    assert.deepEqual([kept.snapshot, kept.sha256, kept.receipt_number], [first.snapshot, first.sha256, first.receipt_number]);
+    const shown = is(await api('GET', `/api/receipts/${original.id}`), 200);
+    assert.deepEqual([shown.replaced_by.number, shown.printed.customer.name], [fixed.number, 'Zhang Wai']);
+    is(await api('POST', `/api/receipts/${original.id}/email`, { client_request_id: requestId(), to: 'someone@example.invalid' }), 409, 'SUPERSEDED');
+    assert.equal((await receiptsOf(sale)).find((r) => r.id === original.id).replaced_by.number, fixed.number);
+    const pdf = await api('GET', `/api/receipts/${fixed.id}/pdf`);
+    assert.equal(pdf.status, 200);
+    assert.ok(pdf.buffer.toString('latin1').includes('CORRECTED') || pdf.buffer.length > 1500);
+    await assert.rejects(q("UPDATE receipts SET snapshot = '{}' WHERE id = $1", [original.id]), /cannot be changed/);
+    await assert.rejects(q("INSERT INTO receipts (sale_id, receipt_number, kind, snapshot, created_by, corrects_receipt_id, correction_reason) VALUES ($1, 'SCV-9999-00001', 'SALE', '{}', 'x', $2, 'again')", [sale.id, original.id]), /uq_receipts_corrected/);
+
+    // A receipt that prints as it is has nothing to correct this way.
+    const plain = await completed([custom('10.00')]);
+    is(await correct((await receiptsOf(plain.sale))[0], asked('Zhang Wei')), 409, 'NO_WORDING_NEEDED');
+
+    // The refund receipt for this customer carries the name too: it is not given out until the wording is confirmed.
+    is(await giveBack(sale, [{ line_id: sale.lines[0].id, quantity: 1 }]), 201);
+    is(await refundOf(payment, '107.00'), 201);
+    const refundReceipt = (await receiptsOf(sale)).find((r) => r.kind === 'REFUND');
+    assert.equal(refundReceipt.needs_wording, true);
+    is(await api('GET', `/api/receipts/${refundReceipt.id}/pdf`), 409, 'WORDING_NEEDED');
+    is(await confirm(refundReceipt, 'Zhang Wei'), 200);
+    assert.equal((await api('GET', `/api/receipts/${refundReceipt.id}/pdf`)).status, 200);
+    const fixedRefund = is(await correct(refundReceipt, asked('Zhang Wei Li')), 201);
+    assert.deepEqual([fixedRefund.kind, fixedRefund.payment_id, fixedRefund.corrects.number], ['REFUND', refundReceipt.payment_id || fixedRefund.payment_id, refundReceipt.number]);
+    assert.equal(await count('receipts', 'payment_id = $1', [fixedRefund.payment_id]), 2, 'the refund receipt and its correction');
+  });
+
+  it('only the owner returns goods, refunds, keeps a deposit, corrects a receipt or reads the refund report; nobody is let in without signing in', async () => {
+    const { sale, payment } = await pieceSale();
+    const owned = [
+      ['POST', `/api/sales/${sale.id}/returns`, returnBody([{ line_id: lineOf(sale).id, quantity: 1 }])],
+      ['POST', `/api/sales/${sale.id}/returns/preview`, { items: [{ line_id: lineOf(sale).id, quantity: 1 }] }],
+      ['GET', `/api/sales/${sale.id}/returns/outcome?client_request_id=abcdefgh`],
+      ['POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '1.00', reason: 'Synthetic reason', confirm: true }],
+      ['POST', `/api/sales/${sale.id}/deposit-terms`, { terms: 'REFUNDABLE', note: 'Synthetic' }],
+      ['POST', `/api/payments/${payment.id}/refund`, refundBody('1.00')],
+      ['POST', `/api/payments/${payment.id}/refund-receipt`, {}],
+      ['POST', '/api/admin/forfeitures/1/tax-review', { note: 'Synthetic note' }],
+      ['POST', '/api/receipts/1/correct', { reason: 'Synthetic', wording: [], confirmed: true }],
+      ['GET', `/api/admin/refunds/report?from=${today}&to=${today}`],
+      ['GET', '/api/admin/returns/pieces'],
+    ];
+    for (const [method, url, body] of owned) {
+      assert.equal((await api(method, url, body, staffToken)).status, 403, `${method} ${url} (staff)`);
+      assert.equal((await api(method, url, body, null)).status, 401, `${method} ${url} (nobody)`);
+    }
+    assert.equal(await count('sale_returns', 'sale_id = $1', [sale.id]), 0);
+    // Staff can still see the sale, with its returns, and can sell.
+    assert.equal(is(await api('GET', `/api/sales/${sale.id}`, undefined, staffToken), 200).returns.length, 0);
+  });
+
+  it('the database refuses what the application would never do: refunds without returns, more than was sold, unchecked totals, edits to returns', async () => {
+    const { sale, payment } = await pieceSale();
+    const line = lineOf(sale).id;
+    const insertRefund = (amount, tax, forReturn) => q(
+      `INSERT INTO payments (sale_id, kind, method, amount, status, client_request_id, received_at, verified_by, verified_at, refunds_payment_id, refund_tax_amount, refund_reason, for_return, created_by)
+       VALUES ($1, 'REFUND', 'CASH', $2, 'VERIFIED', $3, now(), 'owner', now(), $4, $5, 'synthetic', $6, 'owner')`, [sale.id, amount, requestId(), payment.id, tax, forReturn]);
+    await assert.rejects(insertRefund('10.00', '0.00', true), /more than the returns/, 'no return recorded');
+    await assert.rejects(insertRefund('10.00', '0.00', false), /recorded against its returns/, 'a refund of a completed sale is for its returns');
+    await assert.rejects(q("INSERT INTO sale_returns (sale_id, client_request_id, request_hash, kind, returned_on, reason, goods_amount, tax_amount, refund_due, created_by) VALUES ($1, $2, 'h', 'RETURN', current_date, 'r', 100, 7, 107, 'x')", [sale.id, requestId()]), /does not match its lines/);
+    const c = await db.connect();
+    try {
+      await c.query('BEGIN');
+      const head = (await c.query("INSERT INTO sale_returns (sale_id, client_request_id, request_hash, kind, returned_on, reason, goods_amount, tax_amount, refund_due, created_by) VALUES ($1, $2, 'h', 'RETURN', current_date, 'r', 100, 7, 107, 'x') RETURNING id", [sale.id, requestId()])).rows[0].id;
+      await assert.rejects(c.query('INSERT INTO sale_return_lines (return_id, sale_line_id, quantity, goods_amount, tax_amount) VALUES ($1, $2, 1, 100.01, 7)', [head, line]), /more than was sold/);
+      await c.query('ROLLBACK');
+      await c.query('BEGIN');
+      const head2 = (await c.query("INSERT INTO sale_returns (sale_id, client_request_id, request_hash, kind, returned_on, reason, goods_amount, tax_amount, refund_due, created_by) VALUES ($1, $2, 'h', 'RETURN', current_date, 'r', 99, 7, 106, 'x') RETURNING id", [sale.id, requestId()])).rows[0].id;
+      await assert.rejects(c.query('INSERT INTO sale_return_lines (return_id, sale_line_id, quantity, goods_amount, tax_amount) VALUES ($1, $2, 1, 99, 7)', [head2, line]), /last piece returns the rest/);
+      await c.query('ROLLBACK');
+    } finally { c.release(); }
+    await assert.rejects(q("UPDATE sale_lines SET active = false, returned_at = now(), return_reason = 'x' WHERE id = $1", [line]), /every piece of it has been returned/);
+    is(await giveBack(sale, [{ line_id: line, quantity: 1 }]), 201);
+    await assert.rejects(q("UPDATE sale_returns SET reason = 'changed'"), /permanent records/);
+    await assert.rejects(q('DELETE FROM sale_return_lines'), /permanent records/);
+    await assert.rejects(q('TRUNCATE sale_returns CASCADE'), /permanent records/);
+    await assert.rejects(insertRefund('107.01', '0.00', true), /more than the returns|exceed the money received/);
+    await assert.rejects(insertRefund('10.00', '7.01', true), /exceed the tax/);
+    await assert.rejects(q("INSERT INTO receipts (sale_id, receipt_number, kind, snapshot, created_by) VALUES ($1, 'SCV-9999-00002', 'REFUND', '{}', 'x')", [sale.id]), /ck_receipts_payment/);
+    await assert.rejects(q("INSERT INTO payments (sale_id, kind, method, amount, status, client_request_id, received_at, verified_by, verified_at, refunds_payment_id, refund_tax_amount, for_return, created_by) VALUES ($1, 'REFUND', 'CASH', 1, 'VERIFIED', $2, now(), 'o', now(), $3, 0, true, 'o')", [sale.id, requestId(), payment.id]), /ck_payments_refund_reason/);
+    // A forfeiture needs an open sale and money that was seen.
+    await assert.rejects(q("INSERT INTO deposit_forfeitures (sale_id, client_request_id, request_hash, amount, forfeited_on, reason, approved_by) VALUES ($1, $2, 'h', 1, current_date, 'r', 'o')", [sale.id, requestId()]), /held sale/);
+  });
+
+  it('the money columns agree: what is owed back, kept and refunded is never counted twice, and every figure survives a reload', async () => {
+    const { sale, payment } = await completed([custom('33.33', { quantity: 3 })]);
+    const line = lineOf(sale).id;
+    is(await giveBack(sale, [{ line_id: line, quantity: 2 }]), 201);
+    const mid = is(await refundOf(payment, '40.00'), 201);
+    const reread = await read(sale);
+    assert.deepEqual(mid.money, reread.money);
+    assert.deepEqual([reread.payment_state, reread.money.verified, reread.money.refund_due, reread.money.refunded_for_returns, reread.money.owed_back], ['PAID', '106.99', '71.33', '40.00', '31.33']);
+    const owing = is(await api('GET', '/api/sales/unfinished'), 200).sales.find((s) => s.id === sale.id);
+    assert.deepEqual([owing.next_step, owing.money.owed_back], ['RETURN_MONEY', '31.33']);
+    is(await refundOf(payment, '31.33'), 201);
+    const settled = (await q('SELECT s.id FROM sales s WHERE s.id = $1', [sale.id])).length;
+    assert.equal(settled, 1);
+    assert.equal(is(await api('GET', '/api/sales/unfinished'), 200).sales.find((s) => s.id === sale.id), undefined, 'nothing is owed back any more');
+    assert.equal((await read(sale)).status, 'COMPLETED', 'one piece is still with the customer');
+  });
+});

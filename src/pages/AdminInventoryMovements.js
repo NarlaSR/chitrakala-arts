@@ -46,6 +46,9 @@ const Reference = ({ m }) => {
     }
     return <span className="aim-muted">Order request #{m.reference_id} (no longer exists)</span>;
   }
+  if (m.reference_type === 'sale') {
+    return <Link to={`/ckk-secure-admin/pos/sales/${m.reference_id}`}>Sale #{m.reference_id}</Link>;
+  }
   if (m.reference_type === 'physical_inventory') {
     return <span>Unit #{m.reference_id}</span>;
   }

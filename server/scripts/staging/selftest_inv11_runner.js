@@ -72,7 +72,7 @@ const shred = (f) => { if (!fs.existsSync(f)) return; const n = Math.max(64, fs.
 
   // Schema from the repository, without the invoicing migration.
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, '.github', 'ci', 'db', 'schema-build.json'), 'utf8'));
-  manifest.profiles.pre_inv11 = { exclude: ['server/dbMigration/migrate_arch_inv11_invoicing.sql', 'server/dbMigration/migrate_arch_inv11_draft_void.sql'] };
+  manifest.profiles.pre_inv11 = { exclude: ['server/dbMigration/migrate_arch_inv11_invoicing.sql', 'server/dbMigration/migrate_arch_inv11_draft_void.sql', 'server/dbMigration/migrate_arch_pos01_sales.sql'] };
   const manifestFile = path.join(work, 'schema-build.json');
   fs.writeFileSync(manifestFile, JSON.stringify(manifest));
   const built = spawnSync(process.execPath, [path.join(ROOT, '.github', 'ci', 'db', 'build-test-database.cjs'), '--profile', 'pre_inv11', '--manifest', manifestFile], { env: { ...baseEnv(), DATABASE_URL: url }, encoding: 'utf8' });

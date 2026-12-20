@@ -220,6 +220,12 @@ describe('expired admin session messaging', () => {
     expect(isSessionExpiredError(err(403, 'Invalid or expired token', '/auth/login'))).toBe(false);
     expect(isSessionExpiredError(err(409, 'Cannot change the status of a FULFILLED order'))).toBe(false);
     expect(isSessionExpiredError({})).toBe(false);
+    // A sign-in the account no longer backs ends too; an ordinary owner-only refusal of a seller does not.
+    const coded = (code) => ({ response: { status: 403, data: { error: 'no', code } }, config: { url: '/sales' } });
+    expect(isSessionExpiredError(coded('ACCOUNT_INACTIVE'), { role: 'staff' })).toBe(true);
+    expect(isSessionExpiredError(coded('OWNER_ONLY'), { role: 'admin' })).toBe(true);
+    expect(isSessionExpiredError(coded('OWNER_ONLY'), { role: 'staff' })).toBe(false);
+    expect(isSessionExpiredError(coded('PRICE_OVERRIDE_OWNER_ONLY'), { role: 'admin' })).toBe(false);
   });
   test('the notice survives repeated page mounts (peek) and is cleared once consumed on sign-in', () => {
     window.sessionStorage.clear();

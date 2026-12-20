@@ -311,7 +311,7 @@ const AdminDashboard = () => {
         loadArtworks();
       } catch (error) {
         console.error('Failed to delete artwork:', error);
-        alert('Failed to delete artwork');
+        alert(error.response?.data?.error || 'Failed to delete artwork');
       }
     }
   };
@@ -393,6 +393,12 @@ const AdminDashboard = () => {
           </button>
           <button onClick={() => navigate('/ckk-secure-admin/contact')} className="btn-secondary">
             Edit Contact Info
+          </button>
+          <button onClick={() => navigate('/ckk-secure-admin/pos')} className="btn-secondary">
+            Point of Sale
+          </button>
+          <button onClick={() => navigate('/ckk-secure-admin/sales-tax')} className="btn-secondary">
+            Sales Tax
           </button>
           <button onClick={() => navigate('/ckk-secure-admin/settings')} className="btn-secondary">
             Site Settings

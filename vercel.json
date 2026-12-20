@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "remove-old-database-file": false
+      "remove-old-database-file": false,
+      "feature/ARCH-POS-01-sales": false
     }
   }
 }

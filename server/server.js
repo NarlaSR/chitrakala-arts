@@ -25,6 +25,10 @@ const { maybeGenerateSku } = require('./skuUtils');
 const { classifyPublicAvailability } = require('./publicAvailability');
 const { normalizeCountryCode, computeUnitQuote, lineTotal, requestQuote } = require('./quotePricing');
 const { registerInvoicingRoutes } = require('./invoicing/routes');
+const { registerSalesRoutes } = require('./sales/routes');
+const { registerFinanceRoutes } = require('./finance/routes');
+const { createAccessControl, isActiveRole } = require('./accessControl');
+const { isAllowedOrigin } = require('./corsPolicy');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -66,37 +70,13 @@ async function getMaintenanceMode() {
 // Trust Railway proxy to get correct IP addresses for rate limiting
 app.set('trust proxy', 1);
 
-// CORS configuration - restrict to your domains
-const allowedOrigins = [
-  'http://localhost:3000',
-  'http://localhost:3001',
-  'http://localhost:5000',
-  'https://chitrakalaarts-production.up.railway.app',
-  'https://www.chitrakala-arts.com', // Add your actual domain
-  'https://chitrakala-arts.vercel.app', // Add your actual Vercel frontend URL
-  'https://chitrakala-arts-bkclleiho-sanjays-projects-7230cec0.vercel.app', // Added preview Vercel URL
-  'https://chitrakala-arts-git-cka-6-mult-516191-sanjays-projects-7230cec0.vercel.app', // Added new preview Vercel URL
-  'https://chitrakala-arts-a1o06fflo-sanjays-projects-7230cec0.vercel.app', // Added another preview Vercel URL
-  'https://chitrakala-arts-git-wishlist-feature-sanjays-projects-7230cec0.vercel.app', // Added wishlist feature preview Vercel URL
-  process.env.FRONTEND_URL,
-  'http://localhost:3001' // Ensure local dev frontend is allowed
-].filter(Boolean);
-
+// CORS: which origins may call the API, per environment (see corsPolicy.js)
 app.use(cors({
   origin: function (origin, callback) {
-    // Debug log for CORS
-    console.log('CORS request origin:', origin);
-    // Allow requests with no origin (mobile apps, Postman, etc.)
-    if (!origin) return callback(null, true);
-    // Allow all Vercel preview deployments for this project
-    if (origin.endsWith('-sanjays-projects-7230cec0.vercel.app')) {
-      return callback(null, true);
-    }
-    if (allowedOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error('Not allowed by CORS'));
-    }
+    if (isAllowedOrigin(origin)) return callback(null, true);
+    const refused = new Error('Not allowed by CORS');
+    refused.status = 403;
+    return callback(refused);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -154,6 +134,12 @@ app.get('/api/config/maintenance-mode', async (req, res) => {
 app.get('/api/config/maintenance', async (req, res) => {
   const maintenanceMode = await getMaintenanceMode();
   res.json({ maintenanceMode });
+});
+
+// Access control (see accessControl.js). `authenticateToken` is OWNER ONLY, so every route that uses it is closed to
+// staff. A route staff may use must say so by using `authenticateAccount`.
+const { requireOwner: authenticateToken, requireAccount: authenticateAccount } = createAccessControl({
+  jwt, secret: JWT_SECRET, findUser: (username) => db.getUserByUsername(username),
 });
 
 // Admin: read current maintenance mode state and who last changed it
@@ -458,24 +444,6 @@ const compressImage = async (inputBuffer) => {
   }
 };
 
-// Middleware to verify JWT token
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-
-  if (!token) {
-    return res.status(401).json({ error: 'Access token required' });
-  }
-
-  jwt.verify(token, JWT_SECRET, (err, user) => {
-    if (err) {
-      return res.status(403).json({ error: 'Invalid or expired token' });
-    }
-    req.user = user;
-    next();
-  });
-}
-
 // Auth Routes
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
   try {
@@ -496,7 +464,8 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
     }
 
     const validPassword = await bcrypt.compare(password, user.password);
-    if (!validPassword) {
+    // Only the owner and active staff can sign in.
+    if (!validPassword || !isActiveRole(user.role)) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
@@ -520,7 +489,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
   }
 });
 
-app.get('/api/auth/verify', authenticateToken, (req, res) => {
+app.get('/api/auth/verify', authenticateAccount, (req, res) => {
   res.json({ valid: true, user: req.user });
 });
 
@@ -1004,6 +973,9 @@ app.delete('/api/artworks/:id', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'Artwork not found' });
     }
 
+    // Refused (409) when the artwork is part of any record; nothing, the image included, is touched then.
+    await db.deleteArtwork(req.params.id);
+
     // Delete associated image file
     if (artwork.image) {
       const imageUrl = artwork.image;
@@ -1022,9 +994,11 @@ app.delete('/api/artworks/:id', authenticateToken, async (req, res) => {
       }
     }
 
-    await db.deleteArtwork(req.params.id);
     res.json({ message: 'Artwork deleted successfully' });
   } catch (error) {
+    if (error.code === 'ARTWORK_HAS_HISTORY') {
+      return res.status(409).json({ error: error.message, code: error.code, history: error.history });
+    }
     console.error('Error deleting artwork:', error);
     res.status(500).json({ error: 'Failed to delete artwork' });
   }
@@ -1537,6 +1511,12 @@ app.post('/api/about/upload-image', authenticateToken, upload.single('image'), a
 
 // Global error handler - must be after all routes
 app.use((err, req, res, next) => {
+  // A request body that could not be read (ARCH-POS-01): the parser's error carries the whole body, which may be a bank
+  // statement or a password. Only the kind of failure is logged, and nothing of the body is sent back.
+  if (typeof err.type === 'string' && err.status >= 400 && err.status < 500) {
+    console.error(`Request body refused (${err.type}) on ${req.method} ${req.path}`);
+    return res.status(err.status).json({ error: err.type === 'entity.too.large' ? 'That is too large to send.' : 'The request could not be read.' });
+  }
   console.error('Global error handler:', err);
   
   // Don't leak error details in production
@@ -2293,7 +2273,9 @@ app.get('/api/admin/order-requests', authenticateToken, async (req, res) => {
       });
     }
     const orderRequests = await db.getOrderRequestsAdmin(status || null);
-    res.json(orderRequests);
+    // POS-8: the sale each request is on, so the list shows where it stands.
+    const selling = await db.getOrderSaleStates(orderRequests.map((o) => o.id));
+    res.json(orderRequests.map((o) => ({ ...o, sale: selling.sales.get(o.id) || null })));
   } catch (error) {
     console.error('Error fetching order requests:', error);
     res.status(500).json({ error: 'Failed to fetch order requests' });
@@ -2309,7 +2291,8 @@ app.get('/api/admin/order-requests/:id', authenticateToken, async (req, res) => 
     }
     const orderRequest = await db.getOrderRequestById(id);
     if (!orderRequest) return res.status(404).json({ error: 'Order request not found' });
-    res.json(orderRequest);
+    const selling = await db.getOrderSaleStates([id]);
+    res.json({ ...orderRequest, sale: selling.sales.get(id) || null, sales_required: selling.required.has(id) });
   } catch (error) {
     console.error('Error fetching order request:', error);
     res.status(500).json({ error: 'Failed to fetch order request' });
@@ -2336,6 +2319,16 @@ app.patch('/api/admin/order-requests/:id/status', authenticateToken, async (req,
     if (!orderRequest) return res.status(404).json({ error: 'Order request not found' });
     res.json(orderRequest);
   } catch (error) {
+    if (error.code === 'ORDER_ON_SALE' || error.code === 'SALE_REQUIRED') {
+      return res.status(409).json({ error: error.message, code: error.code, ...(error.saleId ? { sale_id: error.saleId } : {}) });
+    }
+    // The database guard answering where the owner turned sales recording on while this was being fulfilled.
+    if (error.code === '23514' && /POS01: record a sale to fulfil/.test(error.message || '')) {
+      return res.status(409).json({ error: 'Sales recording was just turned on. Record the sale to fulfil this request; nothing was changed.', code: 'SALE_REQUIRED' });
+    }
+    if (error.code === '23514' && /POS01: order request \d+ is on a sale/.test(error.message || '')) {
+      return res.status(409).json({ error: 'This request is on a sale. Open the sale to take payment, complete it or cancel it.', code: 'ORDER_ON_SALE' });
+    }
     if (error.code === 'ORDER_ALREADY_TERMINAL' || error.code === 'FULFILLMENT_SIZE_AMBIGUOUS') {
       return res.status(409).json({ error: error.message, ...(error.code === 'FULFILLMENT_SIZE_AMBIGUOUS' ? { code: error.code } : {}) });
     }
@@ -2372,6 +2365,7 @@ app.post('/api/admin/order-requests/:id/reserve', authenticateToken, async (req,
     await db.reservePhysicalInventoryForOrderItem(orderId, itemId, piId, username);
     res.json({ success: true });
   } catch (error) {
+    if (error.code === 'ORDER_ON_SALE') return res.status(409).json({ error: error.message, code: error.code, sale_id: error.saleId });
     if (error.code === 'ORDER_NOT_FOUND' || error.code === 'ITEM_NOT_FOUND' || error.code === 'PI_NOT_FOUND') {
       return res.status(404).json({ error: error.message });
     }
@@ -2411,6 +2405,7 @@ app.post('/api/admin/order-requests/:id/release', authenticateToken, async (req,
     await db.releasePhysicalInventoryForOrderItem(orderId, itemId, username);
     res.json({ success: true });
   } catch (error) {
+    if (error.code === 'ORDER_ON_SALE') return res.status(409).json({ error: error.message, code: error.code, sale_id: error.saleId });
     if (error.code === 'ORDER_NOT_FOUND' || error.code === 'ITEM_NOT_FOUND' || error.code === 'PI_NOT_FOUND') {
       return res.status(404).json({ error: error.message });
     }
@@ -2540,6 +2535,8 @@ app.patch('/api/admin/physical-inventory/:id/status', authenticateToken, async (
   } catch (error) {
     if (error.code === 'INVALID_PI_TRANSITION' ||
         error.code === 'RECOVERY_NOTES_REQUIRED' ||
+        error.code === 'RETURN_NOTES_REQUIRED' ||
+        error.code === 'UNIT_WRITTEN_OFF' ||
         error.code === 'RECOVERY_INSPECTION_REQUIRED') {
       return res.status(400).json({ error: error.message, code: error.code });
     }
@@ -2784,6 +2781,13 @@ app.delete('/api/admin/shipments/:id/items/:item_id', authenticateToken, async (
 
 // ARCH-INV-11: shipment-linked supplier invoices and landed cost (admin only; answers 503 until its migration is applied).
 registerInvoicingRoutes(app, { authenticateToken, pool, multer });
+
+// ARCH-POS-01: sales (owner or staff; answers 503 until its migration is applied).
+registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db,
+  sendEmail: (message, options) => getResend().emails.send(message, options) });
+
+// ARCH-POS-01 (POS-10): costs, expenses and profitability (owner only; 503 until the sales migration is applied).
+registerFinanceRoutes(app, { authenticateToken, pool, db });
 
 // 404 handler
 app.use((req, res) => {

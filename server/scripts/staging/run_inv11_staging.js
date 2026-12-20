@@ -117,7 +117,7 @@ async function look(c) {
   const review = readJson(path.join(ROOT, '.github', 'ci', 'db', 'migration-review.json')).files.find((f) => f.file === migrationFile);
   await gate(C.checkMigrationFile(migrationSql, review && review.sha256, pinned), `migration file is the reviewed content (sha256 ${pinned.slice(0, 12)}…)`);
   // The repository schema (with the draft-void constraints) and the schema of the release before it (staging today).
-  const finalSchema = readJson(path.join(ROOT, '.github', 'ci', 'db', 'expected-schema', 'current.json'));
+  const finalSchema = readJson(path.join(__dirname, 'expected-schema', 'after-draft-void.json')); // that release's schema, not today's
   const beforeDraftVoid = readJson(path.join(__dirname, 'expected-schema', 'before-draft-void.json'));
   const expectedSchema = o['expect-invoicing'] === 'present-before-draft-void' || o.mode === 'apply' ? beforeDraftVoid : finalSchema;
   const load = async (f, label) => { try { return readJson(path.resolve(f)); } catch { return stop(`the ${label} file cannot be read.`); } };

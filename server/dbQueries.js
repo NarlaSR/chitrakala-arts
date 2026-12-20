@@ -492,8 +492,49 @@ async function updateArtworkSku(id, sku) {
   return result.rows[0] || null;
 }
 
+// ARCH-POS-01 (POS-1): an artwork that appears in any business record is never deleted. Deleting it would blank the
+// artwork on website requests (ON DELETE SET NULL) and break inventory, shipment and invoice history.
+const ARTWORK_HISTORY = [
+  ['physical_inventory', 'inventory unit'],
+  ['shipment_items', 'shipment line'],
+  ['order_request_items', 'website request line'],
+  ['inventory_movements', 'inventory movement'],
+  ['shipment_invoice_lines', 'supplier invoice line'],
+  ['expense_allocation_lines', 'cost allocation line'],
+  ['sale_lines', 'sale line'],
+];
+
 async function deleteArtwork(id) {
-  await pool.query('DELETE FROM artworks WHERE id = $1', [id]);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Blocks a concurrent insert that references this artwork until the decision is made.
+    await client.query('SELECT id FROM artworks WHERE id = $1 FOR UPDATE', [id]);
+    const history = [];
+    for (const [table, label] of ARTWORK_HISTORY) {
+      // Some of these tables do not exist before their migration has been applied.
+      const exists = await client.query('SELECT to_regclass($1) IS NOT NULL AS present', [`public.${table}`]);
+      if (!exists.rows[0].present) continue;
+      const used = await client.query(`SELECT COUNT(*)::int AS n FROM ${table} WHERE artwork_id = $1`, [id]);
+      if (used.rows[0].n > 0) history.push({ record: label, count: used.rows[0].n });
+    }
+    if (history.length) {
+      const listed = history.map((h) => `${h.count} ${h.record}${h.count === 1 ? '' : 's'}`).join(', ');
+      const err = new Error(
+        `This artwork has history (${listed}) and cannot be deleted. Turn off "Show on Website" to hide it instead.`
+      );
+      err.code = 'ARTWORK_HAS_HISTORY';
+      err.history = history;
+      throw err;
+    }
+    await client.query('DELETE FROM artworks WHERE id = $1', [id]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 // ── Inventory import helpers ──────────────────────────────────────────────────
@@ -1164,11 +1205,48 @@ async function getOrderRequestById(id) {
   if (!orderRequest) return null;
 
   const itemsResult = await pool.query(
-    'SELECT * FROM order_request_items WHERE order_request_id = $1 ORDER BY id ASC',
+    // The actual inventory status of the linked piece is shown, so a piece an earlier sale sold is not shown as reserved.
+    'SELECT i.*, u.status AS physical_inventory_status FROM order_request_items i LEFT JOIN physical_inventory u ON u.id = i.physical_inventory_id WHERE i.order_request_id = $1 ORDER BY i.id ASC',
     [id]
   );
   orderRequest.items = itemsResult.rows;
   return orderRequest;
+}
+
+// ─── ARCH-POS-01 (POS-8): what sales mean for an order request ──────────────────
+// Nothing applies until the sales migration is there. `sale` is the request's sale, unless that was cancelled. `required`
+// is true once the owner has activated POS (an explicit, permanent decision) and the request is not positively non-US:
+// then it is fulfilled only through a sale, so nothing is handed over without its money being written down. A request is
+// non-US when every item was quoted for a listed country other than the US; a blank, invalid, unlisted or missing code counts as US.
+// One definition of "US" (pos01_request_is_us, in the migration) serves the screens, the activation count and the database
+// guard: only a listed non-US country is positively non-US; blank, malformed or unlisted codes count as the US.
+const SALE_REQUIRED_SQL = 'EXISTS (SELECT 1 FROM pos_activation) AND pos01_request_is_us(o.id)';
+async function orderSaleState(executor, orderId) {
+  const ready = await executor.query("SELECT to_regclass('public.pos_activation') IS NOT NULL AS ok");
+  if (!ready.rows[0].ok) return { sale: null, required: false };
+  // A request can have a completed sale and a follow-on for the piece it kept: the live one first, else the latest.
+  const sale = await executor.query("SELECT id, status FROM sales WHERE order_request_id = $1 AND status <> 'CANCELLED' ORDER BY (status IN ('DRAFT', 'OPEN')) DESC, id DESC LIMIT 1", [orderId]);
+  const required = await executor.query(`SELECT (${SALE_REQUIRED_SQL}) AS ok FROM order_requests o WHERE o.id = $1`, [orderId]);
+  return { sale: sale.rows[0] || null, required: !!(required.rows[0] && required.rows[0].ok) };
+}
+
+// The same for the admin screens: per request, the sale it is on and whether it needs one.
+async function getOrderSaleStates(orderIds) {
+  const ready = await pool.query("SELECT to_regclass('public.pos_activation') IS NOT NULL AS ok");
+  if (!ready.rows[0].ok) return { required: new Set(), sales: new Map() };
+  const sales = await pool.query(
+    "SELECT DISTINCT ON (order_request_id) order_request_id, id, status FROM sales WHERE order_request_id = ANY($1) AND status <> 'CANCELLED' ORDER BY order_request_id, (status IN ('DRAFT', 'OPEN')) DESC, id DESC", [orderIds]);
+  const required = await pool.query(`SELECT o.id FROM order_requests o WHERE o.id = ANY($1) AND (${SALE_REQUIRED_SQL})`, [orderIds]);
+  return { required: new Set(required.rows.map((r) => r.id)), sales: new Map(sales.rows.map((r) => [r.order_request_id, { id: r.id, status: r.status }])) };
+}
+
+// Releasing, reserving or re-labelling a request that is on a sale would pull it apart from the sale.
+function refuseIfOnSale({ sale }) {
+  if (!sale) return;
+  const err = new Error(`This request is on sale #${sale.id}. Open the sale to take payment, complete it or cancel it.`);
+  err.code = 'ORDER_ON_SALE';
+  err.saleId = sale.id;
+  throw err;
 }
 
 // ─── ARCH-INV-09: Order fulfillment — RESERVED → SOLD lifecycle ─────────────────
@@ -1180,6 +1258,16 @@ async function _artworkHasDefinedSizes(executor, artworkId) {
     [artworkId]
   );
   return r.rows[0].has;
+}
+
+// ARCH-POS-01: one inventory movement for a unit whose status the caller has just changed, inside its transaction.
+async function recordMovement(executor, { physicalInventoryId, artworkId, type, referenceType, referenceId, notes, createdBy }) {
+  await executor.query(
+    `INSERT INTO inventory_movements
+       (physical_inventory_id, artwork_id, movement_type, quantity_change, reference_type, reference_id, notes, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [physicalInventoryId, artworkId, type, 0, referenceType, String(referenceId), notes || null, createdBy || null]
+  );
 }
 
 async function fulfillOrderRequest(orderId, username) {
@@ -1201,6 +1289,13 @@ async function fulfillOrderRequest(orderId, username) {
         `Cannot fulfill this order: status is ${orderRes.rows[0].status}. Only CONFIRMED orders may be fulfilled.`
       );
       err.code = 'ORDER_NOT_CONFIRMED_FOR_FULFILLMENT';
+      throw err;
+    }
+    const selling = await orderSaleState(client, orderId);
+    refuseIfOnSale(selling);
+    if (selling.required) {
+      const err = new Error('Record the sale to fulfil this request: the payment is written down there, and completing the sale marks the request fulfilled.');
+      err.code = 'SALE_REQUIRED';
       throw err;
     }
 
@@ -1363,6 +1458,8 @@ async function updateOrderRequestStatus(id, status, username) {
         throw err;
       }
 
+      refuseIfOnSale(await orderSaleState(client, id));
+
       const itemsRes = await client.query(
         'SELECT id, physical_inventory_id FROM order_request_items WHERE order_request_id = $1 ORDER BY id ASC FOR UPDATE',
         [id]
@@ -1424,26 +1521,34 @@ async function updateOrderRequestStatus(id, status, username) {
     }
   }
 
-  // All other statuses: atomic update guarded against concurrent terminal-state writes.
-  const result = await pool.query(
-    `UPDATE order_requests
-     SET status = $2, updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1 AND status NOT IN ('FULFILLED', 'CANCELLED')
-     RETURNING *`,
-    [id, status]
-  );
-  if (result.rows.length === 0) {
-    const check = await pool.query('SELECT status FROM order_requests WHERE id = $1', [id]);
-    if (!check.rows[0]) return null;
-    const s = check.rows[0].status;
+  // All other statuses. The request is locked first, so a sale being made of it at the same moment is seen.
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const current = await client.query('SELECT status FROM order_requests WHERE id = $1 FOR UPDATE', [id]);
+    if (current.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const s = current.rows[0].status;
     if (s === 'FULFILLED' || s === 'CANCELLED') {
       const err = new Error(`Cannot change the status of a ${s} order`);
       err.code = 'ORDER_ALREADY_TERMINAL';
       throw err;
     }
-    return null;
+    if (s !== status) refuseIfOnSale(await orderSaleState(client, id));
+    const result = await client.query(
+      'UPDATE order_requests SET status = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *',
+      [id, status]
+    );
+    await client.query('COMMIT');
+    return result.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
-  return result.rows[0];
 }
 
 // ─── ARCH-INV-08: Physical inventory reservation for order request items ────────
@@ -1468,6 +1573,7 @@ async function reservePhysicalInventoryForOrderItem(orderId, itemId, physicalInv
       err.code = 'ORDER_NOT_CONFIRMED';
       throw err;
     }
+    refuseIfOnSale(await orderSaleState(client, orderId));
 
     const itemRes = await client.query(
       `SELECT id, order_request_id, artwork_id, artwork_size_id, physical_inventory_id
@@ -1571,6 +1677,7 @@ async function releasePhysicalInventoryForOrderItem(orderId, itemId, username) {
       err.code = 'ORDER_NOT_FOUND';
       throw err;
     }
+    refuseIfOnSale(await orderSaleState(client, orderId));
 
     const itemRes = await client.query(
       `SELECT id, artwork_id, physical_inventory_id
@@ -2228,6 +2335,29 @@ async function updatePhysicalInventoryStatusAdmin(piId, newStatus, username, con
       throw _piError('RECOVERY_NOTES_REQUIRED',
         'This unit was damaged. A new inspection must be documented: condition_notes is required to record the recovery inspection.');
     }
+    // POS-9: a piece that came back from a sale is inspected, with notes, before it can be offered again. This only reads the
+    // movement history, so it changes nothing for a database that has never had a sale.
+    if (newStatus === 'INSPECTED' && !conditionNotes) {
+      const back = await client.query(
+        `SELECT EXISTS (SELECT 1 FROM inventory_movements r WHERE r.physical_inventory_id = $1 AND r.movement_type = 'RETURNED'
+                 AND NOT EXISTS (SELECT 1 FROM inventory_movements i WHERE i.physical_inventory_id = $1 AND i.movement_type = 'INSPECTED' AND i.id > r.id)) AS pending`, [piId]);
+      if (back.rows[0].pending) {
+        await client.query('ROLLBACK');
+        throw _piError('RETURN_NOTES_REQUIRED',
+          'This piece was returned by a customer. Document its inspection: condition_notes is required before it can be offered again.');
+      }
+    }
+    // POS-10: a written-off piece is a booked loss and stays out of stock while the write-off stands. Reads nothing on a
+    // database without the sales tables.
+    const retired = (s) => s === 'DAMAGED' || s === 'ARCHIVED';
+    if (retired(pi.status) && !retired(newStatus)) {
+      const table = await client.query("SELECT to_regclass('public.inventory_write_offs') IS NOT NULL AS present");
+      if (table.rows[0].present
+          && (await client.query('SELECT 1 FROM inventory_write_offs WHERE physical_inventory_id = $1 AND reversed_at IS NULL', [piId])).rows.length) {
+        await client.query('ROLLBACK');
+        throw _piError('UNIT_WRITTEN_OFF', 'This piece is written off as a loss. The owner reverses the write-off (Profit, then Losses) before it goes back into stock.');
+      }
+    }
     if (newStatus === 'AVAILABLE' && recovery.pending) {
       await client.query('ROLLBACK');
       throw _piError('RECOVERY_INSPECTION_REQUIRED',
@@ -2462,6 +2592,7 @@ module.exports = {
   createOrderRequest,
   getOrderRequestsAdmin,
   getOrderRequestById,
+  getOrderSaleStates,
   updateOrderRequestStatus,
   getShipmentsAdmin,
   getShipmentByIdAdmin,
@@ -2487,4 +2618,6 @@ module.exports = {
   releasePhysicalInventoryForOrderItem,
   getReservationCandidatesForItem,
   fulfillOrderRequest,
+  recordMovement,
+  artworkHasDefinedSizes: _artworkHasDefinedSizes,
 };

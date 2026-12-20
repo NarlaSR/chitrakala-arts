@@ -1,0 +1,200 @@
+.sales-tax-page {
+  box-sizing: border-box;
+  width: 100%; /* without it a wide rate table stretches the page past a phone screen */
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 1.5rem;
+  text-align: left;
+}
+
+.sales-tax-page h1,
+.sales-tax-page h2 {
+  color: var(--primary-color);
+  margin: 0 0 0.5rem;
+}
+
+.sales-tax-page h2 {
+  font-size: 1.2rem;
+}
+
+.tax-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.tax-location {
+  background: white;
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 1.25rem;
+  margin-bottom: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.tax-location.retired {
+  opacity: 0.7;
+}
+
+.tax-badge {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 4px;
+  background: #eee;
+  color: #555;
+  font-size: 0.8rem;
+}
+
+.tax-current {
+  font-weight: 600;
+}
+
+.tax-warning,
+.tax-note {
+  background: #fff8e1;
+  border: 1px solid #f0d98c;
+  border-radius: 4px;
+  padding: 0.5rem 0.75rem;
+}
+
+.tax-error {
+  background: #fdecea;
+  border: 1px solid #f5c6cb;
+  border-radius: 4px;
+  color: #8a1f1f;
+  padding: 0.5rem 0.75rem;
+}
+
+.tax-table-wrap {
+  overflow-x: auto;
+  margin-bottom: 0.75rem;
+}
+
+.tax-table-wrap table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.tax-table-wrap th,
+.tax-table-wrap td {
+  border-bottom: 1px solid #eee;
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.tax-table-wrap td:nth-child(6) {
+  white-space: normal;
+  min-width: 10rem;
+}
+
+.tax-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.tax-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-weight: 500;
+}
+
+.tax-form label.tax-check {
+  flex-direction: row;
+  align-items: center;
+}
+
+.tax-form input:not([type='checkbox']),
+.tax-form select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 1rem;
+}
+
+.tax-form .tax-wide,
+.tax-form .tax-note,
+.tax-form .tax-error,
+.tax-form .tax-actions {
+  grid-column: 1 / -1;
+}
+
+.tax-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.tax-button {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--primary-color);
+  border-radius: 4px;
+  background: white;
+  color: var(--primary-color);
+  cursor: pointer;
+  font-size: 0.95rem;
+}
+
+.tax-button.primary {
+  background: var(--primary-color);
+  color: white;
+}
+
+.tax-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.sales-tax-page > p {
+  margin-bottom: 1rem;
+}
+
+.tax-review {
+  margin-top: 1.5rem;
+}
+
+/* On a phone each sale is stacked, so the reason is readable without scrolling sideways. */
+@media (max-width: 600px) {
+  .tax-review table,
+  .tax-review tbody {
+    display: block;
+  }
+
+  .tax-review thead {
+    display: none;
+  }
+
+  .tax-review tr {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.75rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #eee;
+  }
+
+  .tax-review .tax-table-wrap td {
+    border: 0;
+    padding: 0;
+  }
+
+  .tax-review .tax-table-wrap td:nth-child(3)::before {
+    content: 'Total ';
+  }
+
+  .tax-review .tax-table-wrap td:nth-child(4)::before {
+    content: 'Tax ';
+  }
+
+  .tax-review .tax-table-wrap td:last-child {
+    flex-basis: 100%;
+    white-space: normal;
+  }
+}
