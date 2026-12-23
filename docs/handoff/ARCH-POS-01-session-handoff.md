@@ -32,7 +32,11 @@ explicit instruction.
 
 ## 2. State
 
-**Update 2026-12-22.** Rows below that say the POS work is unpushed or that no hosted system has it are out of date: PR #47 merged it to `main` (`daaa832`), the POS tables are on staging, staging runs that code with POS switched off, and production is unchanged. The corrections from the UI review and the owner's walkthrough are **one local commit on `fix/ARCH-POS-14-local-corrections`**, not pushed and not accepted. Next, each needing the owner's approval: push and PR, promotion to staging, fresh guarded backup, hosted acceptance run (the runner pins `daaa832` and needs the new id), real phone, printer and e-mail checks. Open owner questions: journal 23.29 and `Reports\ARCH-POS-14_disposition_register_37.md`. Verified on the finished code: journal 23.29.
+**Update 2026-12-22 (evening).** Rows below that say the POS work is unpushed or that no hosted system has it are out of date: PR #47 merged it to `main` (`daaa832`), the POS tables are on staging, staging runs that code with POS switched off, and production is unchanged. On `fix/ARCH-POS-14-local-corrections` there are **two local commits, not pushed**: `a6171da` (accepted by the owner as the correction baseline) and, on top of it, the final business-rule corrections (deposit protection once paid in full, cancelled-shipment costs, review fixes; decision entry and journal 23.30; awaiting the owner's acceptance). ARCH-POS-14 is In Progress.
+
+**Next release step (needs approval):** push the branch and open the PR with its checks. Then promotion to staging, a fresh guarded staging backup, the hosted acceptance run (the runner pins `daaa832` and needs the approved commit id; its business dates are now New York) and real phone, printer and e-mail checks.
+
+**Open owner items:** whether voiding a verified payment on a sale once paid in full needs evidence; confirmation of the cancelled-shipment accounting choices (`Reports\ARCH-POS-14_disposition_register_37.md`); contact details, notification inboxes and fee rates.
 
 | Item | Value |
 |---|---|
@@ -110,6 +114,8 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 * Main folder: uncommitted `BUSINESS_DECISIONS.md` (D7) and untracked files, plus `stash@{0}`. Leave them. At merge time the owner will need to reconcile that D7 edit, which the branch now also contains.
 
 ## 8. Last verified results
+
+Final business-rule corrections, 2026-12-22 evening: database suites 756/756 on each profile on PostgreSQL 17.11 and 18.4; without the POS migration 440/440 on each; database-free 155/155; frontend 189/189 in UTC, America/New_York and Asia/Kolkata; browser 284/284 (24 files); INV-11 rehearsal 57/57; CI self-test 142/142; build, syntax, migration, classification, tracked-file and secret checks pass; lint unchanged (3 errors and 1 warning in two untouched test files). Evidence: `Evidence\ARCH-POS-14_final_2026-12-22.zip`, logs `Logs\ARCH-POS-14_final_regression\`.
 
 Pre-push validation of `1c63d41`, 2026-12-20: database suites 733/733 on each profile on PostgreSQL 17.11 and 18; without the POS migration 440/440 on each (17.11); database-free 155/155; frontend 171/171 in UTC, America/New_York and Asia/Kolkata; browser 228/228 (17.11); INV-11 rehearsal 57/57; CI self-test 141/141; build, syntax, migration, classification, tracked-file and secret checks pass.
 

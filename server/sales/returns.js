@@ -50,7 +50,7 @@ function refundTax({ amount, due, back, tax, taxPaid }) {
 }
 
 function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits }) {
-  const { pool, transaction, view, lockSale, money, businessDate, timeZone } = core;
+  const { pool, transaction, view, lockSale, money, paidInFullOnce, businessDate, timeZone } = core;
 
   const saleAudit = (c, entity, action, saleId, id, actor, details) => c.query(
     'INSERT INTO sales_audit (action, sale_id, entity, entity_id, details, created_by) VALUES ($1, $2, $3, $4, $5, $6)',
@@ -213,18 +213,17 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
     });
   }
 
-  // True when the terms were agreed after the first money was taken (or not dated at all): they then do not stand as terms
-  // agreed before payment.
+  // True when the terms were agreed after the first money was taken, or written down after it (or not dated at all): they then
+  // do not stand as terms agreed before payment. An earlier "agreed on" day typed afterwards does not change that.
   async function agreedAfterPayment(c, s) {
     if (!s.deposit_terms_agreed_on) return true;
-    // Recorded on a later day than the first money, or on the same day but after it was entered.
     const r = await first(c,
       `SELECT (SELECT min((received_at AT TIME ZONE '${timeZone}')::date) FROM payments WHERE sale_id = s.id AND kind IN ('PAYMENT', 'OVERPAYMENT') AND status <> 'VOID')::text AS day,
               (SELECT min(created_at) FROM payments WHERE sale_id = s.id AND kind IN ('PAYMENT', 'OVERPAYMENT') AND status <> 'VOID') AS entered,
               s.deposit_terms_agreed_on::text AS agreed, s.deposit_terms_at AS recorded
          FROM sales s WHERE s.id = $1`, [s.id]);
     if (!r.day) return false;
-    return r.agreed > r.day || (r.agreed === r.day && new Date(r.recorded) > new Date(r.entered));
+    return r.agreed > r.day || new Date(r.recorded) > new Date(r.entered);
   }
 
   async function forfeit(saleId, input, actor) {
@@ -245,10 +244,11 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
       const kept = toMinor((await first(c, 'SELECT coalesce(sum(amount), 0) AS n FROM deposit_forfeitures_live WHERE sale_id = $1', [saleId])).n);
       const available = m.verified - m.refunded - kept;
       if (input.amountMinor > available) refuse(409, 'FORFEIT_TOO_LARGE', `Only ${fromMinor(Math.max(available, 0))} of the money on this sale can be kept.`, { available: fromMinor(Math.max(available, 0)) });
-      // A sale paid in full is no deposit waiting on a balance: that money is kept only where the customer was told it is not
-      // refundable, and no override replaces that. A part payment keeps the owner's recorded exception below.
-      if (!kept && toMinor(s.total) > 0 && m.verified - m.refunded >= toMinor(s.total) && s.deposit_terms !== 'NON_REFUNDABLE') {
-        refuse(409, 'PAID_IN_FULL_NOT_DISCLOSED', 'This sale is paid in full and the customer was not told the money is non-refundable, so it cannot be kept. Complete the sale, or return the money and cancel it.');
+      // A sale that has been paid in full is no deposit waiting on a balance: its money is kept only where the customer was told
+      // it is not refundable, and no override replaces that, even after some of it has gone back. A sale only ever paid in part
+      // keeps the owner's recorded exception below.
+      if (s.deposit_terms !== 'NON_REFUNDABLE' && await paidInFullOnce(c, saleId, toMinor(s.total))) {
+        refuse(409, 'PAID_IN_FULL_NOT_DISCLOSED', 'This sale has been paid in full and the customer was not told the money is non-refundable, so it cannot be kept. Complete the sale once it is paid, or return the money and cancel it.');
       }
       const late = s.deposit_terms === 'NON_REFUNDABLE' && await agreedAfterPayment(c, s);
       const exceptional = s.deposit_terms !== 'NON_REFUNDABLE' || late;

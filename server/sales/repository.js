@@ -84,6 +84,30 @@ function createRepository(pool, db) {
     return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, toMinor(v)]));
   }
 
+  // POS-9: whether the customer's money ever covered the whole sale, read in the order it was entered. An entry voided as a
+  // mistake never happened; money given back afterwards does not take the fact away. A held sale can take a new tax rate,
+  // so the money is measured against the total that was in force while it was there.
+  async function paidInFullOnce(executor, saleId, totalMinor) {
+    const earlier = await rows(executor,
+      `SELECT a.details->'before'->>'total' AS total,
+              coalesce((a.details->>'last_payment_id')::int, (SELECT max(p.id) FROM payments p WHERE p.sale_id = a.sale_id AND p.created_at <= a.created_at), 0) AS upto
+         FROM sales_audit a WHERE a.sale_id = $1 AND a.action = 'SALE_REPRICED' ORDER BY a.id`, [saleId]);
+    const history = await rows(executor,
+      `SELECT p.id, sum(CASE WHEN p.kind = 'PAYMENT' AND p.status = 'VERIFIED' THEN p.amount
+                             WHEN p.kind = 'REFUND' AND o.kind = 'PAYMENT' THEN -p.amount ELSE 0 END) OVER (ORDER BY p.id) AS held
+         FROM payments p LEFT JOIN payments o ON o.id = p.refunds_payment_id
+        WHERE p.sale_id = $1 AND p.status <> 'VOID' ORDER BY p.id`, [saleId]);
+    let from = 0;
+    for (const period of [...earlier.map((e) => ({ upto: e.upto, total: toMinor(e.total) })), { upto: Infinity, total: totalMinor }]) {
+      // The money held at a rate change counts against the old total and the new one, so the boundary is in both periods.
+      const atStart = history.filter((h) => h.id <= from).pop();
+      const within = history.filter((h) => h.id > from && h.id <= period.upto);
+      if (period.total > 0 && [atStart, ...within].some((h) => h && Math.round(Number(h.held) * 100) >= period.total)) return true;
+      from = period.upto;
+    }
+    return false;
+  }
+
   const activeLines = (executor, saleId) => rows(executor, 'SELECT * FROM sale_lines WHERE sale_id = $1 AND active ORDER BY line_no', [saleId]);
 
   // Whether the tax shown is final, an estimate, or missing because nothing is set up (then 0.00 does not mean "no tax").
@@ -198,6 +222,7 @@ function createRepository(pool, db) {
          FROM sales_audit WHERE sale_id = $1 AND action = 'DEPOSIT_TERMS_SET' ORDER BY id`, [saleId]);
     const reversals = (await first(executor, 'SELECT (SELECT count(*) FROM sale_return_reversals WHERE sale_id = $1) + (SELECT count(*) FROM deposit_forfeiture_reversals WHERE sale_id = $1) AS n', [saleId])).n;
     const total = toMinor(s.total);
+    const everPaidInFull = s.status === 'OPEN' && await paidInFullOnce(executor, saleId, total);
     // Money returned for goods taken back from a completed sale does not make the sale less paid: it is shown as refunds.
     const net = m.recorded - (m.returned - m.back);
     const seen = m.verified - (m.refunded - m.back);
@@ -237,6 +262,8 @@ function createRepository(pool, db) {
         tax_refunded: fromMinor(m.tax_back),
         refund_still_owed: fromMinor(Math.max(m.due - m.back, 0)),
         forfeited: fromMinor(m.forfeited),
+        // A held sale whose money covered the total at some time: what is kept of it needs the non-refundable disclosure.
+        paid_in_full_once: everPaidInFull,
         // A held sale whose deposit was kept: what was kept, what is still to go back to the customer before it is cancelled.
         kept_to_return: fromMinor(s.status === 'OPEN' && m.forfeited ? Math.max(net - m.forfeited, 0) : 0),
       },
@@ -758,6 +785,7 @@ function createRepository(pool, db) {
         [id, rate.state_rate, rate.local_rate, rate.id, today]);
       await audit(c, 'SALE_REPRICED', id, actor, {
         reason,
+        last_payment_id: (await first(c, 'SELECT coalesce(max(id), 0) AS n FROM payments WHERE sale_id = $1', [id])).n,
         before: { state_rate: s.state_rate, local_rate: s.local_rate, tax_total: s.tax_total, total: s.total, to_collect: fromMinor(Math.max(toMinor(s.total) - (m.recorded - m.returned), 0)) },
         after: { state_rate: rate.state_rate, local_rate: rate.local_rate, tax_total: fromMinor(t.tax), total: fromMinor(t.total), to_collect: fromMinor(t.total - (m.recorded - m.returned)) },
         collected: fromMinor(m.recorded - m.returned),
@@ -828,7 +856,7 @@ function createRepository(pool, db) {
   }
 
   return { list, get: (id) => view(pool, id), createDraft, updateDraft, hold, cancel, complete, createHistorical, reconciliation, reprice, offerings, transaction, businessDate,
-    core: { pool, transaction, view, lockSale, money, businessDate, isOwner, shownLines: SHOWN_LINES, timeZone: BUSINESS_TIME_ZONE },
+    core: { pool, transaction, view, lockSale, money, paidInFullOnce, businessDate, isOwner, shownLines: SHOWN_LINES, timeZone: BUSINESS_TIME_ZONE },
     // What a website request needs to become a sale (server/sales/requests.js).
     cart: { rows, first, audit, catalogue, listCents, writeCart, holdIn, once, historicalIn, moveUnits, lockUnits } };
 }

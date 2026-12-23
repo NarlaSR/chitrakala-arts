@@ -4,6 +4,7 @@
 //   net sales        = gross sales − discounts − returns and allowances − corrections   (sales tax never included)
 //   gross profit     = net sales − cost of goods sold
 //   operating profit = gross profit − operating expenses − processing fees − inventory written off − use tax
+//                      − cancelled-shipment costs not got back (POS-9)
 //                      − tax penalties and interest + vendor's compensation (POS-12, as recorded on filed returns)
 //   overall profit   = operating profit + kept deposits whose tax has been reviewed, less the tax noted on them
 //
@@ -19,6 +20,7 @@ const { signed, out, sum } = require('./amounts');
 const { staleCosts } = require('./stale');
 const { doubleCounts } = require('./expenses');
 const returnedWork = require('./returnedWork');
+const { cancelledCosts, countedShipment, hasShipmentMoney } = require('./cancelled');
 const { statementOpenItems } = require('./bankViews');
 
 const rowsOf = async (q, sql, params) => (await q.query(sql, params)).rows;
@@ -209,6 +211,8 @@ async function feesOf(q, f) {
 // A write-off counts on its own date and a recovery on the date it was recorded, both at the piece's latest cost, so a
 // later cost correction stays on the original dates. A write-off reversed as a mistake is in no period.
 async function lossesOf(q, f) {
+  // A piece of a cancelled shipment is inside that shipment's cost, which is counted by itself.
+  const notCounted = (await hasShipmentMoney(q)) ? `AND NOT ${countedShipment('u.shipment_id')}` : '';
   const rows = await rowsOf(q,
     `SELECT w.id, w.physical_inventory_id AS unit_id, w.written_off_on::text AS written_off_on, a.title, c.cost_status, c.amount,
             ${LOCAL_DAY('w.reversed_at')}::text AS recovered_on, then_.amount AS amount_at_period_end
@@ -216,7 +220,7 @@ async function lossesOf(q, f) {
        LEFT JOIN LATERAL (SELECT cost_status, amount FROM unit_costs WHERE physical_inventory_id = u.id ORDER BY version DESC LIMIT 1) c ON true
        LEFT JOIN LATERAL (SELECT amount FROM unit_costs WHERE physical_inventory_id = u.id AND ${LOCAL_DAY('created_at')} <= $2::date
                            ORDER BY version DESC LIMIT 1) then_ ON true
-      WHERE w.reversal_kind IS DISTINCT FROM 'MISTAKE'
+      WHERE w.reversal_kind IS DISTINCT FROM 'MISTAKE' ${notCounted}
         AND (w.written_off_on BETWEEN $1 AND $2 OR ${LOCAL_DAY('w.reversed_at')} BETWEEN $1 AND $2)
       ORDER BY w.written_off_on, w.id`, [f.from, f.to]);
   const within = (day) => day !== null && day >= f.from && day <= f.to;
@@ -277,8 +281,10 @@ async function openItems(q, f) {
   const [returns] = await rowsOf(q,
     `SELECT count(*)::int AS n FROM sale_return_reversals v JOIN sale_returns r ON r.id = v.return_id
       WHERE cardinality(v.units_not_restored) > 0 AND r.returned_on BETWEEN $1 AND $2`, [f.from, f.to]);
+  // An archived piece of a cancelled shipment is counted with that shipment, so it is not left open.
+  const counted = (await hasShipmentMoney(q)) ? countedShipment('u.shipment_id') : 'false';
   const [stock] = await rowsOf(q,
-    `SELECT count(*) FILTER (WHERE u.status = 'DAMAGED')::int AS damaged, count(*) FILTER (WHERE u.status = 'ARCHIVED')::int AS archived,
+    `SELECT count(*) FILTER (WHERE u.status = 'DAMAGED')::int AS damaged, count(*) FILTER (WHERE u.status = 'ARCHIVED' AND NOT ${counted})::int AS archived,
             coalesce(sum(c.amount) FILTER (WHERE u.status = 'DAMAGED'), 0) AS damaged_value,
             count(*) FILTER (WHERE u.status = 'DAMAGED' AND c.amount IS NULL)::int AS damaged_without_cost
        FROM physical_inventory u
@@ -331,12 +337,13 @@ async function build(q, f) {
     const expenses = await expensesOf(q, f);
     const fees = await feesOf(q, f);
     const losses = await lossesOf(q, f);
+    const cancelled = await cancelledCosts(q, f.from, f.to);
     const deposits = await depositsOf(q, f);
     const taxes = await taxCostsOf(q, f);
     for (const piece of losses.pieces) if (stale.has(piece.unit_id)) staleUsed.add(piece.unit_id);
     report.possible_double_counts = await doubleCounts(q, f.from, f.to);
     if (report.possible_double_counts.length) reasons.push(`${report.possible_double_counts.length} operating expense(s) look like a cost counted elsewhere (a shipment, a payment fee or tax paid to the state), so they may be counted twice.`);
-    const profit = sales.minor.net - sales.minor.cogs - expenses.total - fees.total - losses.total - taxes.use - taxes.penalties + taxes.compensation;
+    const profit = sales.minor.net - sales.minor.cogs - expenses.total - fees.total - losses.total - cancelled.total - taxes.use - taxes.penalties + taxes.compensation;
     if (taxes.undecided) reasons.push(`${taxes.undecided} purchase(s) are waiting for your use tax decision, so that tax is not counted.`);
     if (expenses.unknown.some((e) => e.nature === 'OPERATING')) reasons.push('An operating expense in rupees has no exchange rate yet, so it is not counted.');
     const cards = fees.unknown.filter((p) => p.method === 'CHASE').length;
@@ -345,15 +352,21 @@ async function build(q, f) {
     if (fees.estimated_payments) reasons.push('Some processing fees are estimates.');
     if (losses.missing) reasons.push(`${losses.missing} written-off piece(s) have no known cost.`);
     if (losses.estimated) reasons.push('Some written-off costs are estimates.');
+    if (cancelled.paid_without_rate) reasons.push(`${cancelled.paid_without_rate} cost(s) of cancelled shipments are in rupees with no exchange rate, so they are not counted.`);
+    if (cancelled.recovered_without_rate) reasons.push(`${cancelled.recovered_without_rate} amount(s) got back on cancelled shipments are not taken off, because they or their cost are in rupees with no exchange rate.`);
+    if (cancelled.unconfirmed) reasons.push(`${cancelled.unconfirmed} cost(s) of cancelled shipments may already be inside the supplier’s price, so they may be counted twice.`);
     if (deposits.pending) reasons.push('A kept deposit is waiting for its tax review. It is not counted in overall profit.');
     if (deposits.reversal_reviews) reasons.push('A reversed kept deposit is waiting for its tax adjustment review.');
-    report.costs_recorded_after_period = out(signed(report.costs_recorded_after_period) + losses.posted_after);
+    report.costs_recorded_after_period = out(signed(report.costs_recorded_after_period) + losses.posted_after + cancelled.posted_after);
     report.operating = {
       expenses: out(expenses.total), expenses_by_category: expenses.by_category, expenses_without_rate: expenses.unknown,
       processing_fees: out(fees.total), processing_fees_actual: out(fees.actual), processing_fees_estimated: out(fees.estimated),
       payments_with_known_fee: fees.known_payments + fees.estimated_payments,
       payments_without_fee: fees.unknown,
       inventory_losses: out(losses.total), written_off: losses.pieces, losses_with_cost: losses.known, losses_without_cost: losses.missing,
+      cancelled_shipment_costs: out(cancelled.total),
+      cancelled_shipments: { paid: out(cancelled.paid), recovered: out(cancelled.recovered), paid_without_rate: cancelled.paid_without_rate,
+        recovered_without_rate: cancelled.recovered_without_rate, shipments: cancelled.shipments },
       use_tax: out(taxes.use), tax_penalties: out(taxes.penalties), vendor_compensation: out(taxes.compensation),
       operating_profit: out(profit),
       eligible_kept_deposits: out(deposits.eligible),

@@ -762,7 +762,7 @@ export default function PosSalePage() {
           {(status === 'COMPLETED' || status === 'CANCELLED' || status === 'REFUNDED') && <Link className="pos-button primary wide" to={POS}>New sale</Link>}
 
           {held && toCents(m.recorded) > toCents(m.forfeited) && (
-            <p className="pos-muted pos-hint">To cancel, the money recorded must first be dealt with: the owner uses Return money for money given back to the customer,{toCents(m.to_collect) > 0 ? ' Keep the deposit if it is being kept,' : ''} or Void for an entry made by mistake.</p>
+            <p className="pos-muted pos-hint">To cancel, the money recorded must first be dealt with: the owner uses Return money for money given back to the customer,{toCents(m.to_collect) > 0 && (!m.paid_in_full_once || sale.deposit_terms === 'NON_REFUNDABLE') ? ' Keep the deposit if it is being kept,' : ''} or Void for an entry made by mistake.</p>
           )}
           <div className="pos-row spread">
             {!unsure && (status === 'DRAFT' || held) && !(sale.reopened_at && sale.lines.some((l) => l.physical_inventory_id)) && <Ask kind="danger" label="Cancel sale" confirm="Cancel this sale" busy={busy} onDone={({ reason }) => act(() => salesAPI.cancel(sale.id, reason))} />}

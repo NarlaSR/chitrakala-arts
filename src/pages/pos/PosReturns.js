@@ -441,8 +441,10 @@ export function DepositPanel({ sale, owner, busy, run, reload }) {
       {done && <Outcome kind={done.kind || 'success'} label="Deposit result" lead={done.lead} watch={done}><p>{done.text}</p></Outcome>}
     </>
   );
-  // Paid in full is no longer a part payment waiting on the customer: what was said about it stays visible, without the deposit actions.
+  // Paid in full is no longer a part payment waiting on the customer: what was said about it stays visible, without the deposit
+  // actions. Once paid in full, returning some of it does not turn the sale back into an ordinary part payment (the server says so).
   const paidInFull = sale.status === 'OPEN' && !forfeitures.some((f) => !f.reversal_id) && money_ > 0 && toCents(m.to_collect) === 0;
+  const everPaidInFull = paidInFull || (m.paid_in_full_once === true && !forfeitures.some((f) => !f.reversal_id));
   const nothingToShow = (sale.status !== 'OPEN' && !forfeitures.length)
     || (sale.status === 'OPEN' && money_ <= 0 && !forfeitures.length && !sale.deposit_terms)
     || (sale.status !== 'OPEN' && sale.status !== 'CANCELLED')
@@ -474,15 +476,18 @@ export function DepositPanel({ sale, owner, busy, run, reload }) {
         </dl>
       )}
       {live.length > 0 && sale.status === 'OPEN' && <Notice kind="warning">A deposit was kept, so no more money is taken on this sale and nothing is left to collect. {toCents(m.kept_to_return) > 0 ? `${money(m.kept_to_return)} of the money held is still to be returned or voided before the sale can be cancelled. ` : ''}Cancelling the sale releases its pieces.</Notice>}
-      {sale.status === 'OPEN' && owner && !live.length && !paidInFull && form !== 'keep' && <TermsForm sale={sale} busy={busy} run={run} reload={reload} open={form === 'terms'} setOpen={(on) => setForm(on ? 'terms' : null)} />}
+      {sale.status === 'OPEN' && owner && !live.length && !everPaidInFull && form !== 'keep' && <TermsForm sale={sale} busy={busy} run={run} reload={reload} open={form === 'terms'} setOpen={(on) => setForm(on ? 'terms' : null)} />}
       {forfeitures.map((f) => <Forfeiture key={f.id} f={f} sale={sale} owner={owner} busy={busy} run={run} reload={reload} />)}
-      {sale.status === 'OPEN' && owner && !pending && money_ > 0 && form !== 'terms' && (!paidInFull || terms === 'NON_REFUNDABLE') && (
-        terms === 'NON_REFUNDABLE' && !paidInFull
+      {sale.status === 'OPEN' && everPaidInFull && !paidInFull && terms !== 'NON_REFUNDABLE' && (
+        <p className="pos-muted">This sale was paid in full before money was returned, so none of it can be kept: the customer was not told it is non-refundable. Take the balance and complete the sale, or return the rest and cancel it.</p>
+      )}
+      {sale.status === 'OPEN' && owner && !pending && money_ > 0 && form !== 'terms' && (!everPaidInFull || terms === 'NON_REFUNDABLE') && (
+        terms === 'NON_REFUNDABLE' && !everPaidInFull
           ? <KeepForm sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settle} open={form === 'keep'} setOpen={(on) => setForm(on ? 'keep' : null)} />
           : (
             <details className="pos-more">
               <summary>The customer is not going ahead?</summary>
-              <p className="pos-muted">{paidInFull ? 'This sale is paid in full. Complete it, or return the money and cancel it. Because the customer was told the money is non-refundable, keeping it is also possible.' : 'A part payment is not by itself a deposit you may keep. Return money is under Payments.'}</p>
+              <p className="pos-muted">{paidInFull ? 'This sale is paid in full. Complete it, or return the money and cancel it. Because the customer was told the money is non-refundable, keeping it is also possible.' : everPaidInFull ? 'This sale was paid in full before money was returned. Because the customer was told the money is non-refundable, keeping what is held is possible.' : 'A part payment is not by itself a deposit you may keep. Return money is under Payments.'}</p>
               <KeepForm sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settle} open={form === 'keep'} setOpen={(on) => setForm(on ? 'keep' : null)} />
             </details>
           )

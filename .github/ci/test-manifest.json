@@ -54,7 +54,8 @@
         "server/tests/arch_pos01_activation_race.test.js",
         "server/tests/arch_pos11_finance.test.js",
         "server/tests/arch_pos12_bank.test.js",
-        "server/tests/arch_pos13_tax.test.js"
+        "server/tests/arch_pos13_tax.test.js",
+        "server/tests/arch_pos14_cancelled.test.js"
       ]
     },
     "dbExcluded": {
@@ -110,6 +111,7 @@
         "e2e/tests/pos13_tax.test.js",
         "e2e/tests/pos14_corrections.test.js",
         "e2e/tests/pos14_recovery.test.js",
+        "e2e/tests/pos14_cancelled.test.js",
         "e2e/tests/z_login_limit.test.js"
       ]
     },

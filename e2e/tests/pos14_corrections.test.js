@@ -1003,13 +1003,16 @@ describe('ARCH-POS-14 corrections', () => {
         const response = await route.fetch();
         const json = await response.json();
         json.operating.payments_without_fee.push({ payment_id: 0, sale_id: 1, method: 'CHASE', amount: '1.00', paid_on: '2026-01-01' });
+        // A plain link inside a list, which the site's own style would show as ordinary text.
+        json.open_items.reopened_sales.push({ sale_id: 2, status: 'OPEN', sale_date: '2026-01-01', total: '1.00', tax_total: '0.00' });
         await route.fulfill({ response, json });
       });
       await goto(page, `${POS}/finance`);
       await page.getByTestId('profit-summary').waitFor();
-      const links = await page.evaluate(() => [...document.querySelectorAll('.pos-page li .pos-link')]
+      const links = await page.evaluate(() => [...document.querySelectorAll('.pos-page li a, .pos-page li button.pos-link')]
         .map((a) => ({ text: a.textContent.trim(), line: getComputedStyle(a).textDecorationLine })));
       assert.ok(links.some((l) => l.text === 'sale #1'), 'the sale link was not looked at');
+      assert.ok(links.some((l) => l.text === 'Sale #2'), 'the reopened sale link was not looked at');
       assert.ok(links.some((l) => l.text === 'Owner screen'), 'the Owner screen link was not looked at');
       assert.deepEqual(links.filter((l) => l.line !== 'underline'), []);
     } finally { await context.close(); }

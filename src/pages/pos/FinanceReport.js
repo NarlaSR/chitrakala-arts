@@ -58,7 +58,9 @@ function Summary({ report }) {
   const unrated = Boolean(o?.expenses_without_rate.some((e) => e.nature === 'OPERATING'));
   const unfeed = Boolean(o?.payments_without_fee.length);
   const unvalued = Boolean(o?.losses_without_cost);
-  const unknown = incomplete || unrated || unfeed || unvalued;
+  const dead = o?.cancelled_shipments;
+  const unconverted = Boolean(dead?.paid_without_rate || dead?.recovered_without_rate);
+  const unknown = incomplete || unrated || unfeed || unvalued || unconverted;
   const costNote = [
     incomplete ? `${s.missing_cost_lines} sold line(s) have no known cost and are not in this figure` : null,
     Number(s.cogs_estimated) !== 0 ? `Actual ${signedMoney(s.cogs_actual)}, estimated ${signedMoney(s.cogs_estimated)}` : null,
@@ -95,6 +97,11 @@ function Summary({ report }) {
               value={known(o.processing_fees, unfeed, o.payments_with_known_fee > 0)} />
             <Row label={unvalued ? 'Known cost written off' : 'Damaged or lost inventory written off'} note={o.written_off.some((w) => w.recovered) ? 'Less pieces recovered in this period' : null}
               value={known(o.inventory_losses, unvalued, o.losses_with_cost > 0)} />
+            {dead && dead.shipments.length > 0 && (
+              <Row label={unconverted ? 'Known cancelled-shipment costs' : 'Cancelled-shipment costs'}
+                note={`Paid ${signedMoney(dead.paid)}${Number(dead.recovered) !== 0 ? `, less ${signedMoney(dead.recovered)} got back` : ''}${unconverted ? '. Rupee amounts without a rate are not in this figure' : ''}`}
+                value={known(o.cancelled_shipment_costs, unconverted, Number(dead.paid) !== 0 || Number(dead.recovered) !== 0)} />
+            )}
             {Number(o.use_tax || 0) !== 0 && <Row label="Use tax on the business's own purchases" value={minus(o.use_tax)} />}
             {Number(o.tax_penalties || 0) !== 0 && <Row label="Sales tax penalties and interest" value={minus(o.tax_penalties)} />}
             {Number(o.vendor_compensation || 0) !== 0 && <Row label="Vendor’s compensation kept on filed returns (added)" value={signedMoney(o.vendor_compensation)} />}
@@ -243,6 +250,22 @@ export default function FinanceReport({ openCosts }) {
                 <p className="pos-muted">{report.cash.note}</p>
               </div>
             </>
+          )}
+
+          {report.operating?.cancelled_shipments?.shipments.length > 0 && (
+            <div className="pos-card" data-testid="cancelled-costs">
+              <h2>Cancelled shipments</h2>
+              <ul className="pos-lines">
+                {report.operating.cancelled_shipments.shipments.map((s) => (
+                  <li key={s.shipment_id}>
+                    <Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link> · cancelled {s.cancelled_on}:
+                    {' '}paid {signedMoney(s.paid)}, got back {signedMoney(s.recovered)}, not got back {signedMoney(s.not_recovered)} in this period.
+                    {s.without_rate > 0 && <small>{s.without_rate} rupee amount(s) have no exchange rate and are not in these figures. Add the rate on the shipment.</small>}
+                  </li>
+                ))}
+              </ul>
+              <p className="pos-muted">Counted once, here. The pieces of these shipments are not written off as well, and the payments are not operating expenses.</p>
+            </div>
           )}
 
           {report.statements && (report.statements.review.length > 0 || report.statements.unexplained.lines > 0 || report.statements.set_aside_deductions > 0 || report.statements.left_out_rows > 0) && (

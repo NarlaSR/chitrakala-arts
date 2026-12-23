@@ -45,7 +45,8 @@ const RULES = [
   ['DROP DEFAULT', /\bDROP\s+DEFAULT\b/g],
   ['TRUNCATE', /\bTRUNCATE\b/g],
   ['DELETE', /\bDELETE\s+FROM\b/g],
-  ['UPDATE', /\bUPDATE\s+[A-Z_."]+\s+SET\b/g],
+  // With or without ONLY, a schema name and an alias ("UPDATE t SET", "UPDATE ONLY s.t AS x SET", "UPDATE t x SET").
+  ['UPDATE', /\bUPDATE\s+(?:ONLY\s+)?[A-Z0-9_."]+(?:\s+(?:AS\s+)?(?!SET\b)[A-Z0-9_"]+)?\s+SET\b/g],
   ['ALTER COLUMN TYPE', /\bALTER\s+(COLUMN\s+)?[A-Z_"]+\s+(SET\s+DATA\s+)?TYPE\b/g],
   ['RENAME', /\bRENAME\b/g],
   ['SET NOT NULL', /\bSET\s+NOT\s+NULL\b/g],

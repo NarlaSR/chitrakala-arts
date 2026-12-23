@@ -74,6 +74,12 @@ function registerInvoicingRoutes(app, { authenticateToken, pool, multer }) {
   route('post', '/shipments/:id/expenses', async (req, res, { actor, body }) => res.status(201).json(await repo.addExpense(shipmentId(req), body, actor)));
   route('put', '/expenses/:expenseId', async (req, res, { actor, body }) => res.json(await repo.updateExpense(expenseId(req), body, actor)));
   route('post', '/expenses/:expenseId/void', async (req, res, { actor, body }) => res.json(await repo.voidExpense(expenseId(req), body, actor)));
+  route('post', '/expenses/:expenseId/recoveries', async (req, res, { actor, body }) => {
+    const out = await repo.recordRecovery(expenseId(req), body, actor);
+    res.status(out.created ? 201 : 200).json(out);
+  });
+  route('post', '/recoveries/:recoveryId/reverse', async (req, res, { actor, body }) =>
+    res.json(await repo.reverseRecovery(V.id(req.params.recoveryId, 'entry id'), body, actor)));
   route('post', '/expenses/:expenseId/allocation/preview', async (req, res, { body }) => res.json(await repo.previewAllocation(expenseId(req), body)));
   route('post', '/expenses/:expenseId/allocation', async (req, res, { actor, body }) => res.status(201).json(await repo.saveAllocation(expenseId(req), body, actor)));
   route('get', '/expenses/:expenseId/allocation/history', async (req, res) => res.json(await repo.allocationHistory(expenseId(req))));

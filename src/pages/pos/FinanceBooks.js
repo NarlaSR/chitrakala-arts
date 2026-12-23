@@ -32,6 +32,7 @@ export default function FinanceBooks() {
     load({ from: `${query.from.slice(0, 7)}-01`, to: monthEndOf(query.to), basis: query.basis });
   };
   const p = books?.profit;
+  const cancelledUnrated = (books?.cancelled_shipments || []).reduce((a, s) => a + s.without_rate, 0);
   const t = books?.tax;
   const incomplete = p && p.missing_cost_lines > 0;
   const scope = books?.profit_scope || {};
@@ -77,6 +78,9 @@ export default function FinanceBooks() {
                   note={unrated ? `${unrated} rupee expense(s) without an exchange rate are not in it` : null} />
                 <Row label="Processing fees" value={minus(p.processing_fees)} note={p.payments_without_fee ? `${p.payments_without_fee} payment(s) with an unknown fee are not in it` : null} />
                 <Row label="Inventory written off" value={minus(p.inventory_losses)} />
+                {(Number(p.cancelled_shipment_costs || 0) !== 0 || cancelledUnrated > 0) && <Row label="Cancelled-shipment costs not got back"
+                  value={cancelledUnrated && !Number(p.cancelled_shipment_costs) ? 'Unknown' : minus(p.cancelled_shipment_costs)}
+                  note={cancelledUnrated ? 'Some are in rupees without an exchange rate and are not in it' : null} />}
                 <Row label="Use tax" value={minus(p.use_tax)} />
                 <Row label="Tax penalties and interest" value={minus(p.tax_penalties)} />
                 <Row label="Vendor’s compensation (added)" value={signedMoney(p.vendor_compensation)} />

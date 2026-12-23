@@ -150,6 +150,13 @@
 
 .pos-link.danger { color: #a12622; }
 
+/* The site gives links the colour of the text around them. Inside a sentence or a list a link has to read as one. */
+.pos-page li a:not([class]),
+.pos-page p a:not([class]),
+.pos-page span a:not([class]),
+.pos-page small a:not([class]),
+.pos-page div a:not([class]) { color: var(--primary-color); text-decoration: underline; }
+
 .pos-methods { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.6rem; }
 .pos-methods .pos-button { flex: 1 0 auto; padding: 0.4rem 0.6rem; white-space: nowrap; }
 

@@ -337,6 +337,16 @@ try {
   writeCfg(cfgFor(), { files: [{ file: mfile('r1.sql'), sha256: sha('r1.sql'), operations: ['DROP COLUMN x1'] }] });
   r = mig();
   expect('migration check fails when a read-only check writes', r.status === 1 && /v1\.sql is classified as a read-only check but contains "DELETE"/.test(out(r)), out(r).slice(-400));
+  // Every way of writing an UPDATE counts (ARCH-POS-14: aliased ones were missed); what only mentions the word does not.
+  fs.writeFileSync(path.join(mdir, 'v1.sql'), 'BEGIN READ ONLY;\nSELECT count(*) FROM t;\nROLLBACK;\n');
+  fs.writeFileSync(path.join(mdir, 'm2_new.sql'), [
+    'UPDATE t2 AS x SET c = NULL;', 'DO $$ BEGIN UPDATE public.t x\n     SET c = 1; END $$;', 'UPDATE ONLY public.t SET c = 2;',
+    'CREATE TRIGGER g BEFORE UPDATE OF status ON t FOR EACH ROW EXECUTE FUNCTION f();', 'CREATE TRIGGER h BEFORE INSERT OR UPDATE ON t FOR EACH ROW EXECUTE FUNCTION f();',
+    'INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET c = 3;', 'SELECT 1 FROM t FOR UPDATE;',
+  ].join('\n'));
+  writeCfg(cfgFor({ schemaMigrations: [{ file: mfile('m1_add.sql') }, { file: mfile('m2_new.sql') }] }), { files: [{ file: mfile('r1.sql'), sha256: sha('r1.sql'), operations: ['DROP COLUMN x1'] }] });
+  r = mig();
+  expect('migration check counts aliased, schema-qualified and ONLY updates, and nothing that merely mentions UPDATE', r.status === 1 && /m2_new\.sql .*contains UPDATE x3 and has no review entry/.test(out(r)), out(r).slice(-500));
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

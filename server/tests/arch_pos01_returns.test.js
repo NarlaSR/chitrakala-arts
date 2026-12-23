@@ -514,6 +514,103 @@ describe('POS-9: returns, refunds and corrections', () => {
     assert.equal(is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({ override_terms: true })), 201).forfeitures[0].overrides_terms, true);
   });
 
+  it('money once paid in full keeps that protection after refunds; a payment voided as a mistake does not count', async () => {
+    const ask = (extra) => ({ client_request_id: requestId(), amount: '1.00', reason: 'Synthetic: the customer did not collect', confirm: true, ...extra });
+    const keep = (sale, extra = {}) => owner('POST', `/api/sales/${sale.id}/forfeit`, ask(extra));
+    const flag = async (sale) => (await read(sale)).money.paid_in_full_once;
+    const refused = async (sale, what) => {
+      assert.equal(await flag(sale), true, what);
+      is(await keep(sale), 409, 'PAID_IN_FULL_NOT_DISCLOSED', what);
+      is(await keep(sale, { override_terms: true }), 409, 'PAID_IN_FULL_NOT_DISCLOSED', what);
+      assert.equal(await count('deposit_forfeitures', 'sale_id = $1', [sale.id]), 0, what);
+    };
+    // One cent back.
+    const cent = await held([custom('100.00')]);
+    is(await refundOf(await paid(cent), '0.01'), 201);
+    await refused(cent, 'one cent refunded');
+    // Most of it back in several parts, with the money said to be refundable.
+    const parts = await held([custom('100.00')]);
+    is(await owner('POST', `/api/sales/${parts.id}/deposit-terms`, { terms: 'REFUNDABLE', note: 'Synthetic: told at the stand' }), 200);
+    const whole = await paid(parts);
+    for (const amount of ['50.00', '30.00', '5.00']) is(await refundOf(whole, amount), 201);
+    await refused(parts, 'several partial refunds');
+    // All of it back, then a part taken again.
+    const again = await held([custom('100.00')]);
+    const first = await paid(again);
+    is(await refundOf(first, first.amount), 201);
+    await paid(again, { amount: '30.00' });
+    await refused(again, 'refunded whole, then part paid again');
+    // Paid in two parts with money returned between the entry of the last part and its verification.
+    const order = await held([custom('100.00')]);
+    const most = await paid(order, { amount: '60.00' });
+    const rest = is(await payOf(order, { amount: (Number(order.total) - 60).toFixed(2) }), 201).payments.at(-1);
+    is(await refundOf(most, '1.00'), 201);
+    is(await api('POST', `/api/payments/${rest.id}/verify`, {}), 200);
+    await refused(order, 'returned before the last part was verified');
+
+    // Entered by mistake and voided: it never happened, so the part payment that follows keeps the owner's exception.
+    const mistake = await held([custom('100.00')]);
+    const wrong = await paid(mistake);
+    is(await api('POST', `/api/payments/${wrong.id}/void`, { reason: 'Synthetic: wrong sale', evidence: 'Synthetic: the till shows nothing was taken', confirm_no_money_moved: true }, ownerToken), 200);
+    assert.equal(await flag(mistake), false);
+    await paid(mistake, { amount: '30.00' });
+    assert.equal(await flag(mistake), false);
+    is(await keep(mistake, { override_terms: true }), 201);
+    // Never more than part paid at any one time, whatever was taken in all.
+    const never = await held([custom('100.00')]);
+    const one60 = await paid(never, { amount: '60.00' });
+    is(await refundOf(one60, '60.00'), 201);
+    await paid(never, { amount: '59.00' });
+    assert.equal(await flag(never), false);
+    is(await keep(never, { override_terms: true }), 201);
+  });
+
+  it('paid in full is judged against the total in force at the time, and a refund voided as a mistake never went back', async () => {
+    const keep = (sale) => owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '1.00', reason: 'Synthetic: the customer did not collect', confirm: true, override_terms: true });
+    const flag = async (sale) => (await read(sale)).money.paid_in_full_once;
+    // A new rate raises the total after the money was all there. A rate cannot change on the day it was used, so the two
+    // sales are held as of yesterday.
+    const stand = await mkVenue();
+    const yesterday = new Date(Date.parse(`${today}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
+    const heldYesterday = async () => {
+      const made = await draft([custom('100.00')], {}, stand);
+      await q(`UPDATE sales s SET status = 'OPEN', state_rate = r.state_rate, local_rate = r.local_rate, county_code = l.county_code,
+                                tax_rate_id = r.id, tax_date = $3, version = s.version + 1
+                 FROM tax_rates r JOIN tax_locations l ON l.id = r.tax_location_id WHERE s.id = $1 AND r.id = $2`, [made.id, stand.rates[0].id, yesterday]);
+      return read(made);
+    };
+    const whole = await heldYesterday();
+    const short = await heldYesterday();
+    is(await refundOf(await paid(whole), '0.01'), 201);
+    await paid(short, { amount: '50.00' });
+    is(await owner('POST', `/api/admin/tax/locations/${stand.id}/rates`, rateBody({ state_rate_percent: '6', effective_from: today })), 201);
+    for (const sale of [whole, short]) assert.equal(is(await owner('POST', `/api/sales/${sale.id}/reprice`, { reason: 'Synthetic: the new rate' }), 200).total, '108.00');
+    assert.equal(await flag(whole), true, 'the new total does not undo it');
+    is(await keep(whole), 409, 'PAID_IN_FULL_NOT_DISCLOSED');
+    assert.equal(await flag(short), false);
+    is(await keep(short), 201);
+    // A refund entered by mistake and voided does not count as money that went back.
+    const sale = await held([custom('100.00')]);
+    const part = await paid(sale, { amount: '60.00' });
+    const back = is(await refundOf(part, '60.00'), 201).payments.at(-1);
+    is(await api('POST', `/api/payments/${back.id}/void`, { reason: 'Synthetic: nothing was handed back', evidence: 'Synthetic: the till count shows the money is there', confirm_no_money_moved: true }, ownerToken), 200);
+    await paid(sale, { amount: (Number(sale.total) - 60).toFixed(2) });
+    assert.equal(await flag(sale), true);
+    is(await keep(sale), 409, 'PAID_IN_FULL_NOT_DISCLOSED');
+  });
+
+  it('terms written down after money was taken are not agreed before payment, whatever "agreed on" day is typed', async () => {
+    const before = new Date(Date.parse(`${today}T12:00:00Z`) - 3 * 86400000).toISOString().slice(0, 10);
+    const ask = (extra) => ({ client_request_id: requestId(), amount: '10.00', reason: 'Synthetic: the customer withdrew', confirm: true, ...extra });
+    for (const amount of ['30.00', undefined]) {
+      const sale = await held([custom('100.00')]);
+      await paid(sale, amount ? { amount } : {});
+      is(await owner('POST', `/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: said at the stand, written down now', agreed_on: before, confirm_customer_agreed: true }), 200);
+      is(await owner('POST', `/api/sales/${sale.id}/forfeit`, ask({})), 409, 'TERMS_NOT_NON_REFUNDABLE');
+      assert.equal(is(await owner('POST', `/api/sales/${sale.id}/forfeit`, ask({ override_terms: true })), 201).forfeitures[0].overrides_terms, true);
+    }
+  });
+
   it('a returned piece is inspected, with notes, before it can be offered again, and a damaged one follows the damage rules', async () => {
     const { sale, unit } = await pieceSale();
     is(await giveBack(sale, [{ line_id: lineOf(sale).id, quantity: 1 }]), 201);

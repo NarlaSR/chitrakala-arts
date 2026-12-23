@@ -21,9 +21,9 @@ const Header = () => {
   const { countryCode } = useCurrency();
 
   const isIndia = countryCode === 'IN';
-  const siteName = isIndia ? 'ChitraKala Sanskriti' : 'Sainar Chitrakala Ventures';
+  const siteName = isIndia ? 'Chitrakala Sanskriti' : 'Sainar Chitrakala Ventures';
   const logoSrc = isIndia ? '/assets/images/logo.png' : '/assets/images/sainar-logo.png';
-  const logoAlt = isIndia ? 'ChitraKala Sanskriti' : 'Sainar Chitrakala Ventures';
+  const logoAlt = isIndia ? 'Chitrakala Sanskriti' : 'Sainar Chitrakala Ventures';
 
   useEffect(() => {
     categoriesAPI.getPublic()

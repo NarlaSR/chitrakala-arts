@@ -160,6 +160,7 @@ async function build(q, records, x) {
     basis: x.basis,
     status: reasons.length ? 'PROVISIONAL' : 'FINAL',
     reasons: [...new Set(reasons)],
+    cancelled_shipments: profit.operating.cancelled_shipments.shipments,
     // Says how much of the profit block is known. Kept beside it: the reconciliation file lists every key of `profit`.
     profit_scope: {
       costed_lines: profit.sales.costed_lines,
@@ -171,6 +172,7 @@ async function build(q, records, x) {
       missing_cost_net_sales: profit.sales.missing_cost_net_sales, gross_profit: profit.sales.gross_profit,
       expenses: profit.operating.expenses, processing_fees: profit.operating.processing_fees, processing_fees_estimated: profit.operating.processing_fees_estimated,
       payments_without_fee: profit.operating.payments_without_fee.length, inventory_losses: profit.operating.inventory_losses,
+      cancelled_shipment_costs: profit.operating.cancelled_shipment_costs,
       use_tax: profit.operating.use_tax, tax_penalties: profit.operating.tax_penalties, vendor_compensation: profit.operating.vendor_compensation,
       operating_profit: profit.operating.operating_profit, eligible_kept_deposits: profit.operating.eligible_kept_deposits, overall_profit: profit.operating.overall_profit,
     },

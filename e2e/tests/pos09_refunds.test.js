@@ -540,4 +540,50 @@ describe('POS-9 screens', () => {
       clean(made);
     } finally { await context.close(); }
   });
+
+  it('money once paid in full keeps that protection after one cent goes back: nothing to keep or restate (desktop and phone)', async () => {
+    const paidThenOneCentBack = async (terms) => {
+      const unit = await piece('50.00');
+      const id = await sale([{ line_type: 'UNIT', physical_inventory_id: unit }], { complete: false, terms });
+      const now = await (await fetch(`${BACK}/api/sales/${id}`, { headers: { Authorization: `Bearer ${ownerToken}` } })).json();
+      await post(`/api/payments/${now.payments[0].id}/refund`, { client_request_id: `pos9e2e-cent-${RUN}-${n++}`, method: 'CASH', amount: '0.01',
+        reason: 'Synthetic: one cent handed back', override_non_refundable: terms.terms === 'NON_REFUNDABLE', entries_seen: now.entry_count });
+      return id;
+    };
+    const id = await paidThenOneCentBack({ terms: 'REFUNDABLE', note: 'Synthetic: told at the stand' });
+    for (const width of [DESKTOP, PHONE]) {
+      const made = await open('owner', width, `${POS}/sales/${id}`);
+      const { page, context } = made;
+      try {
+        const panel = page.getByRole('region', { name: 'Deposit', exact: true });
+        await panel.getByText('This sale was paid in full before money was returned, so none of it can be kept').waitFor();
+        assert.equal(await panel.getByRole('button', { name: /Keep the deposit/ }).count(), 0);
+        assert.equal(await panel.getByText('The customer is not going ahead?').count(), 0);
+        assert.equal(await panel.getByRole('button', { name: /what the customer was told/ }).count(), 0, 'no way to declare it non-refundable afterwards');
+        assert.equal(await page.getByText('Keep the deposit if it is being kept').count(), 0, 'the hint below does not offer it either');
+        await picture(page, `${width === PHONE ? 'phone' : 'desktop'}-26-paid-in-full-then-one-cent-back`);
+        clean(made);
+      } finally { await context.close(); }
+    }
+    // Asked directly, the server says the same, with or without saying the terms are overridden.
+    for (const override_terms of [false, true]) {
+      const now = await (await fetch(`${BACK}/api/sales/${id}`, { headers: { Authorization: `Bearer ${ownerToken}` } })).json();
+      const r = await fetch(`${BACK}/api/sales/${id}/forfeit`, { method: 'POST', headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_request_id: `pos9e2e-keep-${RUN}-${n++}`, amount: '1.00', reason: 'Synthetic: the customer did not collect', confirm: true, override_terms, entries_seen: now.entry_count }) });
+      assert.deepEqual([r.status, (await r.json()).code], [409, 'PAID_IN_FULL_NOT_DISCLOSED']);
+    }
+    assert.equal(await count('SELECT count(*)::int AS n FROM deposit_forfeitures WHERE sale_id = $1', [id]), 0);
+
+    // A customer who was told, before paying, keeps being someone who was told.
+    const told = await paidThenOneCentBack({ terms: 'NON_REFUNDABLE', note: 'Synthetic: told at the stand' });
+    const made = await open('owner', DESKTOP, `${POS}/sales/${told}`);
+    try {
+      const panel = made.page.getByRole('region', { name: 'Deposit', exact: true });
+      await panel.getByText('The customer is not going ahead?').click();
+      await panel.getByText('Because the customer was told the money is non-refundable').waitFor();
+      assert.equal(await panel.getByRole('button', { name: /Keep the deposit/ }).count(), 1);
+      await picture(made.page, 'desktop-27-told-non-refundable-then-one-cent-back');
+      clean(made);
+    } finally { await made.context.close(); }
+  });
 });
