@@ -135,14 +135,17 @@ describe('POS-10 screens', () => {
       try {
         await page.getByText('Provisional. These figures can still change.').waitFor();
         const summary = await page.getByTestId('profit-summary').innerText();
-        assert.match(summary, /Gross profit before missing costs/);
-        assert.match(summary, /Gross margin[\s\S]*Not shown/);
+        // Neither sold work has a cost yet, so no profit or margin is stated at all.
+        assert.match(summary, /no profit or margin is worked out/);
+        const figure = (label) => page.getByTestId('profit-summary').locator('dt', { hasText: new RegExp(`^${label}`) }).locator('xpath=following-sibling::dd[1]').innerText();
+        for (const label of ['Gross profit', 'Gross margin']) assert.equal(await figure(label), 'Unavailable', label);
         const report = await call('GET', `/api/admin/finance/report?from=${today.slice(0, 7)}-01&to=${today}`);
         assert.ok(summary.includes(usd(report.sales.net_sales)), 'the screen shows the server’s net sales');
-        assert.ok(summary.includes(usd(report.operating.operating_profit).replace('$-', '−$')));
+        assert.match(summary, /Operating profit\s+Unavailable/);
         await page.getByRole('heading', { name: 'Sales without a cost' }).waitFor();
         assert.match(summary, /Known cost of goods sold/);
-        assert.match(summary, /overall profit, from known figures/i);
+        assert.match(summary, /Overall profit\s+Unavailable/);
+        assert.match(summary, /operating expenses[\s\S]*processing fees/i); // what is known is still listed
         await page.getByText('Valuation review needed:').waitFor();
         await page.getByText(/cash payment\(s\) from .* are not known to be free of fees/).waitFor();
         await page.getByText(/Each figure counts on its own date/).waitFor();

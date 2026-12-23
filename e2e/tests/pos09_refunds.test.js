@@ -457,7 +457,7 @@ describe('POS-9 screens', () => {
       await page.getByText(/Its receipt is kept for the record but is not to be given to the customer/).waitFor();
       assert.equal((await one('SELECT status FROM sales WHERE id = $1', [id])).status, 'COMPLETED', 'the sale is completed again');
       assert.equal(await count("SELECT count(*)::int AS n FROM sales_audit WHERE sale_id = $1 AND action = 'SALE_REFUND_CORRECTED'", [id]), 1);
-      await page.getByText(/is owed back for returns/).first().waitFor();
+      await page.getByText(/Still owed to the customer: \$107\.00/).first().waitFor();
       await picture(page, 'desktop-23-refund-voided-sale-completed-again');
       clean(made);
     } finally { await context.close(); }

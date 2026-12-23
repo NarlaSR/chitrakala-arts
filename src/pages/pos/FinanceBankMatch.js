@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
-import { POS, Notice, failure, useAction, requestIdFor, methodName } from './posShared';
+import { POS, Notice, Outcome, failure, useAction, requestIdFor, methodName } from './posShared';
 import { signedMoney, natureName, Field } from './financeShared';
 import { LineHead, StateBadge, paymentName, classificationName, settlementName, reviewName } from './bankShared';
 
@@ -129,7 +129,7 @@ function Builder({ line, space, start, onDone, onClose }) {
     const sent = { ...body(), expected_hash: seen.hash };
     try {
       const done = await financeAPI.createMatch({ ...sent, client_request_id: requestIdFor(ids, sent) });
-      await onDone(done.created === false ? 'This was already matched; nothing was added twice.' : 'Matched. It can be undone on the Matched tab.');
+      await onDone(done.created === false ? 'This was already matched; nothing was added twice.' : `Matched. It can be undone on the Matched tab: ${line.date} · ${line.description} (${signedMoney(line.unmatched)}).`);
     } catch (e) {
       const f = failure(e);
       if (f.code !== 'NO_ANSWER') setSeen(null);
@@ -210,7 +210,7 @@ function Builder({ line, space, start, onDone, onClose }) {
   );
 }
 
-export default function FinanceBankMatch() {
+export default function FinanceBankMatch({ onImport }) {
   const [space, setSpace] = useState(null);
   const [find, setFind] = useState('');
   const sought = useRef('');
@@ -223,8 +223,9 @@ export default function FinanceBankMatch() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const start = (line, choice) => { counter.current += 1; setOpen({ id: line.id, start: choice, key: counter.current }); setNotice(null); };
-  const done = async (text) => { setOpen(null); setNotice({ kind: 'success', text }); await load(); };
+  const start = (line, choice) => { counter.current += 1; setOpen({ id: line.id, start: choice, key: counter.current }); setNotice(null); setMatched(null); };
+  const [matched, setMatched] = useState(null); // shown where the list was being worked on
+  const done = async (text) => { setOpen(null); setMatched(null); await load(); setMatched({ text }); };
 
   if (!space) return notice ? <Notice kind={notice.kind}>{notice.text}</Notice> : <p className="pos-muted">Loading…</p>;
   return (
@@ -232,7 +233,19 @@ export default function FinanceBankMatch() {
       {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
       <div className="pos-card">
         <h2>Statement lines to match ({space.open_lines})</h2>
-        {!space.open_lines && <p className="pos-muted">Every statement line is matched, explained or set aside.</p>}
+        {matched && <Outcome kind="success" label="Matching result" watch={matched}><p>{matched.text}</p></Outcome>}
+        {!space.open_lines && space.statement_lines === 0 && (
+          <>
+            <p><strong>No statement has been imported.</strong> Nothing has been checked against the bank yet.</p>
+            {onImport && <button type="button" className="pos-button primary" onClick={onImport}>Import a statement</button>}
+          </>
+        )}
+        {!space.open_lines && space.statement_lines !== 0 && (
+          <p className="pos-muted">No imported line is waiting to be matched.
+            {space.set_aside_lines > 0 ? ` ${space.set_aside_lines} ${space.set_aside_lines === 1 ? 'line was' : 'lines were'} set aside, not matched: see Summary.` : ''}
+            {space.payments.length || space.expenses.length ? ' Money recorded below is still not on a statement.' : ''}
+          </p>
+        )}
         {(space.open_lines > space.lines.length || sought.current) && (
           <>
             <form className="pos-row" onSubmit={(e) => { e.preventDefault(); sought.current = find.trim(); setOpen(null); load(); }}>
@@ -280,7 +293,7 @@ export default function FinanceBankMatch() {
         <h2>Recorded money not yet on a statement</h2>
         {!space.payments.length && !space.expenses.length && <p className="pos-muted">Nothing is outstanding.</p>}
         {space.payments.length > 0 && (
-          <details>
+          <details open={!space.open_lines}>
             <summary>Payments and refunds ({space.payments.length})</summary>
             <ul className="pos-lines">
               {space.payments.map((p) => (
@@ -293,7 +306,7 @@ export default function FinanceBankMatch() {
           </details>
         )}
         {space.expenses.length > 0 && (
-          <details>
+          <details open={!space.open_lines}>
             <summary>Expenses and other records ({space.expenses.length})</summary>
             <ul className="pos-lines">
               {space.expenses.map((e) => (

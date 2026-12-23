@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { salesAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import Comparison from './Comparison';
-import { POS, PosShell, Notice, money, toCents, failure, useAction, useRequireSeller, methodName, methodLabel, chaseChannelName } from './posShared';
+import { POS, PosShell, Notice, Outcome, recordingInto, money, toCents, failure, useAction, useRequireSeller, methodName, methodLabel, chaseChannelName } from './posShared';
 
 const when = (value) => new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 const noRate = { method: 'CHASE', chase_channel: '', percent: '', fixed_amount: '', effective_from: '', source_note: '' };
@@ -27,12 +27,12 @@ function Duplicate({ r, busy, act }) {
         {r.matches.filter((x) => x.source === 'request').map((x) => <li key={`request-${x.id}`}>another request waiting for you</li>)}
       </ul>
       <label className="pos-field">Your note (required)<input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} /></label>
-      <label className="pos-check"><input type="checkbox" checked={excess} onChange={(e) => setExcess(e.target.checked)} /> If it is more than is still due, record the rest as owed back</label>
+      <label className="pos-check"><input type="checkbox" checked={excess} onChange={(e) => setExcess(e.target.checked)} /> If it is more than is still due, record the rest as owed to the customer</label>
       <div className="pos-row">
         <button type="button" className="pos-button primary" disabled={busy || !note.trim()}
-          onClick={() => act(() => salesAPI.approveDuplicate(r.id, { note, record_excess_as_overpayment: excess }), 'Approved and recorded.')}>Approve: record it</button>
+          onClick={() => act(() => salesAPI.approveDuplicate(r.id, { note, record_excess_as_overpayment: excess }), 'Approved and recorded.', 'duplicates')}>Approve: record it</button>
         <button type="button" className="pos-button" disabled={busy || !note.trim()}
-          onClick={() => act(() => salesAPI.rejectDuplicate(r.id, { note }), 'Rejected. Nothing was recorded.')}>Reject</button>
+          onClick={() => act(() => salesAPI.rejectDuplicate(r.id, { note }), 'Rejected. Nothing was recorded.', 'duplicates')}>Reject</button>
       </div>
     </li>
   );
@@ -61,7 +61,7 @@ function Changed({ sale, busy, act, run, setError }) {
               <>
                 <label className="pos-field">Reason<input value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} /></label>
                 <button type="button" className="pos-button primary" disabled={busy || !reason.trim()}
-                  onClick={() => act(() => salesAPI.reprice(sale.id, { reason }), `Today’s rate applied to sale #${sale.id}.`)}>Apply today’s rate</button>
+                  onClick={() => act(() => salesAPI.reprice(sale.id, { reason }), `Today’s rate applied to sale #${sale.id}.`, 'changed')}>Apply today’s rate</button>
               </>
             )}
             <p className="pos-muted">To keep the held rate instead, open the sale and complete it at the held rate.</p>
@@ -110,7 +110,7 @@ function RefundReport() {
     <section aria-label="Refunds report">
       <h2>Refunds and returns report</h2>
       <p className="pos-muted">Money actually returned, by the day it was sent, with the sales tax in it. Voided refunds are not money returned: they are listed apart, below. Returns and kept deposits that were reversed are marked and no longer count.</p>
-      <form className="pos-row" onSubmit={show}>
+      <form data-filter className="pos-row" onSubmit={show}>
         <label className="pos-field">From<input type="date" required value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="pos-field">To<input type="date" required value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <button type="submit" className="pos-button" disabled={busy}>Show</button>
@@ -192,14 +192,18 @@ function RefundReport() {
 }
 
 // The owner's decision that sales are recorded here. Permanent: from then on a US website request is fulfilled only through a sale.
-function Activation({ state, busy, act }) {
+function Activation({ state, busy, act, said }) {
   const [note, setNote] = useState('');
   const [sure, setSure] = useState(false);
   if (!state) return null;
+  const into = recordingInto();
+  const where = <Notice kind={into.live ? 'error' : 'warning'}><strong>{into.text}</strong> Server: {into.host}</Notice>;
   if (state.active) {
     return (
       <section className="pos-card" aria-label="Sales recording">
         <h2>Sales recording is on</h2>
+        {where}
+        {said}
         <p>Turned on by {state.activated_by}, {when(state.activated_at)}: “{state.note}”.</p>
         <p className="pos-muted">US website requests are fulfilled only by recording their sale. Requests quoted for another country keep the older way. This cannot be switched off.</p>
       </section>
@@ -208,15 +212,19 @@ function Activation({ state, busy, act }) {
   return (
     <section className="pos-card" aria-label="Sales recording">
       <h2>Sales recording is not on yet</h2>
+      {where}
       <p>Until you turn it on, website requests are fulfilled the older way, without a sale. Turn it on when you are ready to write every US sale and payment down here.</p>
-      {!state.tax_ready && <Notice kind="warning">First set up a sales location with a tax rate in force today (Sales Tax on the dashboard).</Notice>}
+      <p>Once on, a confirmed US website request can be fulfilled only by recording its sale.</p>
+      {!state.tax_ready && <Notice kind="warning">First set up a sales location with a tax rate in force today.</Notice>}
+      <p><Link className="pos-link" to="/ckk-secure-admin/sales-tax">Set up sales tax locations and rates</Link></p>
       <p className="pos-muted">{state.open_us_requests} confirmed US {state.open_us_requests === 1 ? 'request is' : 'requests are'} still open. Each will need its sale recorded (or a past sale entered) once this is on.</p>
       <label className="pos-field">What you checked before turning it on
         <input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="For example: tax rates and payment methods verified" />
       </label>
       <label className="pos-check"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I understand this cannot be switched off</label>
       <button type="button" className="pos-button primary" disabled={busy || !state.tax_ready || !sure || note.trim().length < 10}
-        onClick={() => act(() => salesAPI.activate({ confirm: true, note: note.trim() }), 'Sales recording is on.')}>Turn on sales recording</button>
+        onClick={() => act(() => salesAPI.activate({ confirm: true, note: note.trim() }), 'Turned on just now. It cannot be switched off.', 'activation')}>Turn on sales recording</button>
+      {said}
     </section>
   );
 }
@@ -230,7 +238,7 @@ export default function PosOwnerPage() {
   const [pieces, setPieces] = useState(null);
   const [rate, setRate] = useState(noRate);
   const [error, setError] = useState(null);
-  const [info, setInfo] = useState(null);
+  const [result, setResult] = useState(null); // what the last action did, said where it was done
   const [busy, run] = useAction();
 
   const load = useCallback(async () => {
@@ -250,10 +258,11 @@ export default function PosOwnerPage() {
     setRate((r) => ({ ...r, effective_from: r.effective_from || businessToday() }));
   }, [ready, load]);
 
-  const act = (work, done) => run(async () => {
-    setError(null); setInfo(null);
-    try { await work(); setInfo(done); await load(); return true; } catch (e) { await load(); setError(failure(e).message); return false; }
+  const act = (work, done, where) => run(async () => {
+    setError(null); setResult(null);
+    try { await work(); await load(); setResult({ where, kind: 'success', text: done }); return true; } catch (e) { await load(); setResult({ where, kind: 'error', text: failure(e).message }); return false; }
   });
+  const said = (where) => (result && result.where === where ? <Outcome kind={result.kind} label="Result" watch={result}><p>{result.text}</p></Outcome> : null);
 
   if (!ready) return null;
   const waiting = (requests || []).filter((r) => r.status === 'PENDING');
@@ -263,11 +272,12 @@ export default function PosOwnerPage() {
   return (
     <PosShell title="Owner">
       <Notice>{error}</Notice>
-      <Notice kind="success">{info}</Notice>
+      {error && <button type="button" className="pos-button" onClick={() => { setError(null); load(); }}>Try again</button>}
 
-      <Activation state={activation} busy={busy} act={act} />
+      <Activation state={activation} busy={busy} act={act} said={said('activation')} />
 
       <h2>Possible duplicate payments{waiting.length ? ` (${waiting.length})` : ''}</h2>
+      {said('duplicates')}
       {requests && !waiting.length && <p className="pos-muted">Nothing is waiting.</p>}
       <ul className="pos-sales">{waiting.map((r) => <Duplicate key={r.id} r={r} busy={busy} act={act} />)}</ul>
       {decided.length > 0 && (
@@ -278,6 +288,7 @@ export default function PosOwnerPage() {
       )}
 
       <h2>Held sales with a changed tax rate{changed && changed.length ? ` (${changed.length})` : ''}</h2>
+      {said('changed')}
       {changed && !changed.length && <p className="pos-muted">None.</p>}
       <ul className="pos-sales">{(changed || []).map((s) => <Changed key={`${s.id}-${s.total}`} sale={s} busy={busy} act={act} run={run} setError={setError} />)}</ul>
 
@@ -302,7 +313,7 @@ export default function PosOwnerPage() {
       <form className="pos-card" aria-label="Add a fee rate" onSubmit={(e) => {
         e.preventDefault();
         const { chase_channel, ...entry } = rate;
-        act(() => salesAPI.addFeeRate(rate.method === 'CHASE' ? rate : entry), 'Fee rate added.').then((ok) => { if (ok) setRate({ ...noRate, effective_from: businessToday() }); });
+        act(() => salesAPI.addFeeRate(rate.method === 'CHASE' ? rate : entry), 'Fee rate added.', 'rate').then((ok) => { if (ok) setRate({ ...noRate, effective_from: businessToday() }); });
       }}>
         <h3>Add a rate</h3>
         <div className="pos-row">
@@ -325,6 +336,7 @@ export default function PosOwnerPage() {
         </div>
         <label className="pos-field">Where the rate comes from<input required maxLength={500} value={rate.source_note} onChange={(e) => setRate({ ...rate, source_note: e.target.value })} /></label>
         <button type="submit" className="pos-button primary" disabled={busy}>Add rate</button>
+        {said('rate')}
       </form>
     </PosShell>
   );

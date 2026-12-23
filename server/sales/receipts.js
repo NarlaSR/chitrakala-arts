@@ -88,6 +88,8 @@ function snapshotOf(sale, kind, { number, issuedAt, location, emails, earlier })
     lines,
     totals: {
       items: fromMinor(itemsMinor), discount: fromMinor(discountMinor), delivery: fromMinor(deliveryMinor),
+      // Receipts issued from now say that "items" is before the discount; one already issued prints as it did.
+      items_before_discount: discountMinor > 0,
       subtotal: fromMinor(subtotalMinor), tax: sale.tax_total, total: sale.total, tax_exempt: !!sale.tax_exempt,
       state_percent: rated ? percent(sale.state_rate) : null, local_percent: rated ? percent(sale.local_rate) : null,
     },

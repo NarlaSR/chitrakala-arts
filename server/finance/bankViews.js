@@ -236,6 +236,9 @@ function createBankViews(pool) {
     });
     return {
       lines: shown, open_lines: open.length, found_lines: found.length,
+      // So that an empty list is not taken to mean the books agree with the bank.
+      // "Set aside" on the screens is the EXCLUDED state; such a line was still imported.
+      statement_lines: lines.length, set_aside_lines: lines.filter((l) => l.state === 'EXCLUDED').length,
       // Every open line can be chosen by hand, not only those listed above.
       choices: open.slice(0, 2000).map(shownLine),
       awaiting_deposit: lines.filter((l) => l.source === 'CHASE' && l.state !== 'EXCLUDED' && l.minor.net_left !== 0).slice(0, 2000).map(shownLine),
@@ -317,7 +320,9 @@ function createBankViews(pool) {
       zelle_received: group(open.filter((p) => p.method === 'ZELLE' && p.kind !== 'REFUND')),
       zelle_returned: group(open.filter((p) => p.method === 'ZELLE' && p.kind === 'REFUND')),
       cash_not_banked: group(open.filter((p) => p.method === 'CASH')),
-      expenses: group(records.expenses.filter((e) => inPeriod(e) && e.left !== null && e.paid_from !== 'OWNER_PERSONAL')),
+      expenses: group(records.expenses.filter((e) => inPeriod(e) && e.left !== null && e.paid_from !== 'OWNER_PERSONAL' && e.nature !== 'OWNER_FUNDING')),
+      // Money coming in, so it is never netted against spending.
+      owner_money: group(records.expenses.filter((e) => inPeriod(e) && e.left !== null && e.nature === 'OWNER_FUNDING')),
       expenses_without_dollars: records.expenses.filter((e) => inPeriod(e) && e.left === null).length,
     };
 

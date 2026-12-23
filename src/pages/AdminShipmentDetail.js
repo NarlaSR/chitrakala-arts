@@ -8,6 +8,7 @@ import { confirmLeave } from '../components/invoicing/unsaved';
 import { isTerminalShipment, getShipmentStatusOptions, describeShipmentDate, getShipmentLockedMessage, READY_TO_SHIP_MANIFEST_NOTE, buildShipmentStatusFields } from '../utils/shipmentStatus';
 import { getPiTransitions } from '../utils/physicalInventoryTransitions';
 import '../styles/AdminShipmentDetail.css';
+import labelCells from '../utils/cellLabels';
 
 const STATUS_LABELS = {
   DRAFT: 'Draft',
@@ -383,6 +384,7 @@ const AdminShipmentDetail = () => {
           {isTerminalShipment(shipment) ? (
             <p className="asd-empty" data-testid="shipment-read-only">
               This shipment is <strong>{STATUS_LABELS[shipment.status] || shipment.status}</strong>. {getShipmentLockedMessage(shipment.status)}
+              {shipment.status === 'CLOSED' && ' Supplier invoices and payments further down are separate records and can still be added.'}
             </p>
           ) : (
           <form className="asd-status-form" onSubmit={handleStatusSubmit}>
@@ -470,7 +472,7 @@ const AdminShipmentDetail = () => {
 
           {shipment.items?.length > 0 ? (
             <div className="asd-table-wrap">
-              <table className="asd-table">
+              <table className="asd-table" ref={(table) => labelCells(table)}>
                 <thead>
                   <tr>
                     <th>Item ID</th>
@@ -625,7 +627,7 @@ const AdminShipmentDetail = () => {
             <p className="asd-empty">No physical inventory rows for this shipment.</p>
           ) : (
             <div className="asd-table-wrap">
-              <table className="asd-table asd-pi-table">
+              <table className="asd-table asd-pi-table" ref={(table) => labelCells(table)}>
                 <thead>
                   <tr>
                     <th>PI ID</th>

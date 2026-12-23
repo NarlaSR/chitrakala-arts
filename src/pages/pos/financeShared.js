@@ -21,6 +21,16 @@ export const natureName = {
   SUPPLIER_SETTLEMENT: 'Settlement with a supplier', OWNER_FUNDING: 'Owner putting money in',
 };
 
+// The two ranges the owner compares between the Profit, Expenses and Books tabs.
+export function RangeButtons({ today, onPick }) {
+  return (
+    <div className="pos-row" role="group" aria-label="Quick date ranges">
+      <button type="button" className="pos-link" onClick={() => onPick({ from: `${today.slice(0, 7)}-01`, to: today })}>This month</button>
+      <button type="button" className="pos-link" onClick={() => onPick({ from: `${today.slice(0, 4)}-01-01`, to: today })}>This year</button>
+    </div>
+  );
+}
+
 export function Field({ label, small, wide, children }) {
   return <label className={`pos-field${small ? ' small' : ''}${wide ? ' wide' : ''}`}>{label}{children}</label>;
 }

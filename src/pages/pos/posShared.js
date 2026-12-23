@@ -1,7 +1,8 @@
 // ARCH-POS-01 (POS-6): what the sales screens share.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useFieldErrors } from '../../utils/fieldErrors';
 import '../../styles/Pos.css';
 
 export const POS = '/ckk-secure-admin/pos';
@@ -37,10 +38,51 @@ export function requestIdFor(ref, body) {
 
 export const failure = (error) => {
   // A gateway error without a code of ours says nothing about whether the server did the work.
-  if (!error.response || (error.response.status >= 500 && !(error.response.data && error.response.data.code))) return { code: 'NO_ANSWER', message: 'No answer from the server, so this may or may not have been saved. Check the connection, then check what is recorded before trying again.' };
+  if (!error.response || (error.response.status >= 500 && !(error.response.data && error.response.data.code))) {
+    // Reading saves nothing, so it is not spoken of as if it might have.
+    const message = error.config?.method === 'get' ? 'No answer from the server. Check the connection, then try again.'
+      : 'No answer from the server, so this may or may not have been saved. Check the connection, then check what is recorded before trying again.';
+    return { code: 'NO_ANSWER', message };
+  }
   const data = error.response.data || {};
   return { ...data, code: data.code, message: data.error || 'The request failed. Nothing was changed.' };
 };
+
+// Money: a server error is no proof that nothing was saved, so it is checked like a lost answer.
+export const uncertain = (problem) => problem.code === 'NO_ANSWER' || problem.code === 'SERVER_ERROR';
+
+/** Brings what a click produced into view and puts the focus on it, so that it is seen and read out. */
+export const reveal = (node) => {
+  if (!node) return;
+  const box = node.getBoundingClientRect();
+  if (box.top < 0 || box.bottom > window.innerHeight) node.scrollIntoView?.({ block: box.height > window.innerHeight ? 'start' : 'center' });
+  node.focus({ preventScroll: true });
+};
+
+/** The result of a click, shown beside where it was made. `watch` changes when there is something new to read. */
+export function Outcome({ kind = 'success', label, lead, watch, children }) {
+  const box = useRef(null);
+  useEffect(() => { reveal(box.current); }, [watch]);
+  return (
+    <section ref={box} tabIndex={-1} className={`pos-notice pos-outcome ${kind}`} aria-label={label}>
+      <div role={kind === 'error' || kind === 'warning' ? 'alert' : 'status'}>
+        {lead && <strong className="pos-lead">{lead}</strong>}
+        {children}
+      </div>
+    </section>
+  );
+}
+
+// Which system this screen records into, told from the server address it was built with. Only the two known hosted
+// addresses are named; anything else is shown as it is, never assumed to be a test.
+export function recordingInto(address = process.env.REACT_APP_API_URL || 'http://localhost:5000') {
+  let host = String(address);
+  try { host = new URL(address).hostname; } catch { /* shown as written */ }
+  if (host === 'chitrakalaarts-production.up.railway.app') return { live: true, text: 'LIVE shop: real records.', host };
+  if (host === 'chitrakalaarts-staging.up.railway.app') return { live: false, text: 'STAGING (test system): not the live shop.', host };
+  if (host === 'localhost' || host === '127.0.0.1') return { live: false, text: 'LOCAL test copy: not the live shop.', host };
+  return { live: false, text: 'Server not recognised: check before turning anything on.', host };
+}
 
 /** One action at a time: a second tap while the first is running does nothing. */
 export function useAction() {
@@ -62,7 +104,7 @@ export function useRequireSeller({ ownerOnly = false } = {}) {
   const owner = user?.role === 'admin';
   const allowed = !!user && (owner || (!ownerOnly && user.role === 'staff'));
   useEffect(() => {
-    if (!loading && !allowed) navigate(user?.role === 'staff' ? POS : '/ckk-secure-admin', { replace: true });
+    if (!loading && !allowed) navigate(user?.role === 'staff' ? POS : '/ckk-secure-admin', { replace: true, state: { ownerOnly: true } });
   }, [loading, allowed, user, navigate]);
   return { ready: !loading && allowed, owner, user };
 }
@@ -71,13 +113,15 @@ export function PosShell({ title, children }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const owner = user?.role === 'admin';
+  const fields = useFieldErrors();
+  const turnedAway = useLocation().state?.ownerOnly && !owner; // sent here from a screen that is the owner's
   const signOut = () => {
     try { window.sessionStorage.removeItem(CART_KEY); } catch { /* storage unavailable */ }
     logout();
     navigate('/ckk-secure-admin');
   };
   return (
-    <div className="pos-page">
+    <div className="pos-page" ref={fields}>
       <nav className="pos-nav">
         <NavLink end to={POS}>New sale</NavLink>
         <NavLink to={`${POS}/sales`}>Sales</NavLink>
@@ -88,6 +132,7 @@ export function PosShell({ title, children }) {
         <button type="button" className="pos-link" onClick={signOut}>Sign out</button>
       </nav>
       <h1>{title}</h1>
+      {turnedAway && <Notice kind="info">That screen is for the owner only, so you are on this one instead.</Notice>}
       {children}
     </div>
   );

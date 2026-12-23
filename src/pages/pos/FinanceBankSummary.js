@@ -26,7 +26,7 @@ function Side({ title, side }) {
 }
 
 const outstandingName = {
-  card_payments: 'Card payments', card_refunds: 'Card refunds', zelle_received: 'Zelle received', zelle_returned: 'Zelle returned', cash_not_banked: 'Cash taken or returned', expenses: 'Expenses and other records',
+  card_payments: 'Card payments', card_refunds: 'Card refunds', zelle_received: 'Zelle received', zelle_returned: 'Zelle returned', cash_not_banked: 'Cash taken or returned', expenses: 'Expenses and other records', owner_money: 'Owner money put in, coming in',
 };
 const filters = { open: 'Unresolved', all: 'All', MATCHED: 'Matched', SET_ASIDE: 'Explained, no record', EXCLUDED: 'Set aside' };
 
@@ -79,7 +79,7 @@ export default function FinanceBankSummary() {
 
   return (
     <>
-      <form className="pos-card" onSubmit={(e) => { e.preventDefault(); setNotice(null); load(period); }}>
+      <form data-filter className="pos-card" onSubmit={(e) => { e.preventDefault(); setNotice(null); load(period); }}>
         <div className="pos-row">
           <Field label="From" small><input type="date" required value={period.from} onChange={(e) => setPeriod({ ...period, from: e.target.value })} /></Field>
           <Field label="To" small><input type="date" required value={period.to} onChange={(e) => setPeriod({ ...period, to: e.target.value })} /></Field>

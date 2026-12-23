@@ -596,7 +596,7 @@ describe('POS-12: sales and use tax, filings and exports', () => {
       description: 'Synthetic narrative two', vendor: '-2+3 Synthetic', reference: '4111 1111 1111 1111' }, 201);
     await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: '1.11', expense_date: today,
       description: 'Card 4111 1111 1111 1111 used', vendor: '\tTabbed' }, 201);
-    await sell([custom('15.00', { title: 'Synthetic narrative title' })], null, { customer: { name: 'Zed Private', email: 'zed@example.invalid', phone: '555-0100' } });
+    const narrated = await sell([custom('15.00', { title: 'Synthetic narrative title' })], null, { customer: { name: 'Zed Private', email: 'zed@example.invalid', phone: '555-0100' } });
 
     const tax = await report(m);
     const sales = csvRows((await download(`/export/sales?${range}`)).text);
@@ -624,8 +624,16 @@ describe('POS-12: sales and use tax, filings and exports', () => {
 
     const books = await ok('GET', `${F}/books?${range}`);
     const sheet = csvRows((await download(`/export/reconciliation?${range}`)).text);
-    assert.equal(sheet.find((x) => x.item === 'overall_profit').amount, books.profit.overall_profit);
+    // Nothing sold in this range has a cost yet: the screens call the profit unknown, and so does the file.
+    assert.equal(books.profit_scope.costed_lines, 0);
+    assert.equal(sheet.find((x) => x.item === 'overall_profit').amount, 'UNKNOWN');
     assert.equal(sheet.find((x) => x.item === 'unexplained').amount, '0.00');
+    // With one cost recorded the file states the profit, and it ties to the books.
+    await ok('POST', `${F}/costs/lines/${await lineId(narrated.sale.id)}`, { client_request_id: requestId(), expected_version: 0, status: 'COMPLETE', amount: '5.00', currency: 'USD', reason: 'Synthetic: materials' }, 201);
+    const costed = await ok('GET', `${F}/books?${range}`);
+    assert.equal(costed.profit_scope.costed_lines, 1);
+    const stated = csvRows((await download(`/export/reconciliation?${range}`)).text);
+    for (const item of ['cogs', 'gross_profit', 'operating_profit', 'overall_profit']) assert.equal(stated.find((x) => x.item === item).amount, costed.profit[item], item);
     csvRows((await download(`/export/filings?${range}`)).text);
 
     const everything = await Promise.all(['sales', 'payments', 'refunds', 'expenses', 'cogs', 'tax-liabilities', 'filings', 'reconciliation']
@@ -1222,5 +1230,24 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     assert.deepEqual([r.unconfirmed_payments.length, r.unconfirmed_lines.length, r.payments.get('R1').confirmation], [1, 4, null]);
     r = await check([{ id: 9, bank_transaction_id: 2, reference_key: 'R1', paid_on: '2026-03-06', total_paid: '7.00' }]);
     assert.deepEqual([r.payments.get('R1').confirmation.line_id, r.unconfirmed_payments.length, r.unconfirmed_lines.map((l) => l.line_id)], [2, 0, [1, 3, 4]]);
+  });
+
+  it('books: the running month is shown apart, what profit covers is said, and a count of months is not exported as money', async () => {
+    const first = `${today.slice(0, 7)}-01`;
+    const range = `from=2020-01-01&to=${month(0).to}&basis=ACCRUAL`;
+    const before = await ok('GET', `${F}/books?${range}`);
+    assert.equal(before.tax.open_month.period_start, first);
+    assert.match(before.tax.open_month.estimated_due, /^-?\d+\.\d\d$/);
+    assert.equal(cents(before.tax.outstanding_total), cents(before.tax.filed_outstanding) + cents(before.tax.unfiled_estimate), 'the running month is not in the outstanding total');
+    const closed = await ok('GET', `${F}/books?from=2020-01-01&to=2020-12-31&basis=ACCRUAL`);
+    assert.equal(closed.tax.open_month, null);
+    await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'INR', amount: '900.00', expense_date: today, description: 'Synthetic: no rate yet' }, 201);
+    const after_ = await ok('GET', `${F}/books?${range}`);
+    assert.equal(after_.profit_scope.operating_without_rate, before.profit_scope.operating_without_rate + 1);
+    assert.equal(after_.profit.expenses, before.profit.expenses, 'a rupee amount with no rate is in no dollar total');
+    assert.ok(Number.isInteger(after_.profit_scope.costed_lines) && Number.isInteger(after_.profit_scope.operating_categories));
+    const rows = csvRows((await download(`/export/reconciliation?${range}`)).text);
+    assert.equal(rows.find((r) => r.item === 'unfiled_months').currency, '');
+    assert.deepEqual(rows.filter((r) => ['open_month', 'costed_lines', 'operating_without_rate', 'operating_categories'].includes(r.item)), []);
   });
 });

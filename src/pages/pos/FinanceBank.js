@@ -16,7 +16,7 @@ export default function FinanceBank() {
           <button key={key} type="button" role="tab" aria-selected={view === key} className={`pos-button${view === key ? ' selected' : ''}`} onClick={() => setView(key)}>{label}</button>
         ))}
       </div>
-      {view === 'match' && <FinanceBankMatch />}
+      {view === 'match' && <FinanceBankMatch onImport={() => setView('import')} />}
       {view === 'import' && <FinanceBankImport />}
       {view === 'matched' && <FinanceBankMatches />}
       {view === 'summary' && <FinanceBankSummary />}

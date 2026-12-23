@@ -968,4 +968,12 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     const full = is(await refundOf(paidSale.payment, '107.00', { refunded_date: today }), 201);
     is(await reverseReturn(full, full.returns[0].id, {}), 409, 'NOT_COMPLETED');
   });
+
+  it('a receipt says its items are before the discount only when there is one', async () => {
+    for (const [extra, expected] of [[{ discount_amount: '5.00', discount_reason: 'synthetic offer' }, true], [{}, false]]) {
+      const { sale } = await completed([custom('40.00', extra)]);
+      const [receipt] = await receiptsOf(sale);
+      assert.equal((await stored(receipt.id)).snapshot.totals.items_before_discount, expected);
+    }
+  });
 });

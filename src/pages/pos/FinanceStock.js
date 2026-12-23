@@ -64,7 +64,7 @@ export default function FinanceStock() {
                 <button type="button" className="pos-link" onClick={() => setOpen(null)}>Cancel</button>
               </div>
             ) : (
-              <button type="button" className="pos-link" onClick={() => { setOpen(p.unit_id); setForm({ written_off_on: today, reason: '', kind: '' }); }}>{p.write_off_id ? 'Reverse the write-off' : 'Write off'}</button>
+              <button type="button" className="pos-link" aria-label={`${p.write_off_id ? 'Reverse the write-off of' : 'Write off'} piece #${p.unit_id}, ${p.title}`} onClick={() => { setOpen(p.unit_id); setForm({ written_off_on: today, reason: '', kind: '' }); }}>{p.write_off_id ? 'Reverse the write-off' : 'Write off'}</button>
             )}
           </li>
         ))}

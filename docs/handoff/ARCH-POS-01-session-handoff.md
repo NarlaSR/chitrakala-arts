@@ -1,6 +1,6 @@
 # ARCH-POS-01 — session handoff (after ARCH-POS-14)
 
-Prepared 2026-12-19 (US Eastern). A pointer document: detail lives in the sources it names. Where it differs from them, they win.
+Prepared 2026-12-19, updated 2026-12-22 (US Eastern). A pointer document: detail lives in the sources it names. Where it differs from them, they win.
 
 ## 1. Bootstrap prompt (paste into the new session)
 
@@ -8,7 +8,7 @@ Prepared 2026-12-19 (US Eastern). A pointer document: detail lives in the source
 Continue Chitrakala Arts, programme ARCH-POS-01.
 
 Work only in the worktree C:\Development\Projects\chitrakala-arts-pos on branch
-feature/ARCH-POS-01-sales. The main folder (chitrakala-arts) is on another branch,
+fix/ARCH-POS-14-local-corrections. The main folder (chitrakala-arts) is on another branch,
 holds uncommitted work that must not be touched, and does NOT have the current
 CLAUDE.md or the engineering standards.
 
@@ -23,13 +23,16 @@ Then the latest sections of the private POS journal named in the handoff.
 
 Confirm branch, HEAD, git status and that nothing has been pushed, and report
 briefly. Preserve anything uncommitted in the worktree.
-ARCH-POS-14 is accepted (92ea301). origin/main 40a2f2c is merged into the branch (1c63d41) and
-validated for a first push. Check git for whether it has been pushed. Do not change anything or start
-the release until I say. No commit, push, merge, deployment or hosted database change without my
+ARCH-POS-14 was merged to main as daaa832 and staging runs it, POS switched off. The local
+corrections that followed are committed on the branch above and not pushed. ARCH-POS-14 is In
+Progress. Do not change anything or start the release until I say. No commit, push, merge,
+deployment or hosted database change without my
 explicit instruction.
 ```
 
 ## 2. State
+
+**Update 2026-12-22.** Rows below that say the POS work is unpushed or that no hosted system has it are out of date: PR #47 merged it to `main` (`daaa832`), the POS tables are on staging, staging runs that code with POS switched off, and production is unchanged. The corrections from the UI review and the owner's walkthrough are **one local commit on `fix/ARCH-POS-14-local-corrections`**, not pushed and not accepted. Next, each needing the owner's approval: push and PR, promotion to staging, fresh guarded backup, hosted acceptance run (the runner pins `daaa832` and needs the new id), real phone, printer and e-mail checks. Open owner questions: journal 23.29 and `Reports\ARCH-POS-14_disposition_register_37.md`. Verified on the finished code: journal 23.29.
 
 | Item | Value |
 |---|---|

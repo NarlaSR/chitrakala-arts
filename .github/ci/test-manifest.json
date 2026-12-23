@@ -78,7 +78,10 @@
       "src/__tests__/archInv11Corrections.test.js",
       "src/__tests__/posAccess.test.js",
       "src/__tests__/posSalesTax.test.js",
-      "src/__tests__/posRequestPlan.test.js"
+      "src/__tests__/posRequestPlan.test.js",
+      "src/__tests__/posCellLabels.test.js",
+      "src/__tests__/posPendingMoney.test.js",
+      "src/__tests__/posProfitCoverage.test.js"
     ]
   },
   "browser": {
@@ -105,6 +108,8 @@
         "e2e/tests/pos11_finance.test.js",
         "e2e/tests/pos12_bank.test.js",
         "e2e/tests/pos13_tax.test.js",
+        "e2e/tests/pos14_corrections.test.js",
+        "e2e/tests/pos14_recovery.test.js",
         "e2e/tests/z_login_limit.test.js"
       ]
     },

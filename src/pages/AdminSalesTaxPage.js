@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useRequireAdmin } from '../utils/useRequireAdmin';
 import { taxAPI } from '../services/api';
+import { useFieldErrors } from '../utils/fieldErrors';
 import '../styles/AdminSalesTax.css';
 
 // ARCH-POS-01 (POS-5): where sales take place and the tax rates in force there, for the owner. No rate is built in.
@@ -27,6 +28,7 @@ const messageOf = (error) => error.response?.data?.error || 'The request failed.
 const AdminSalesTaxPage = () => {
   const navigate = useNavigate();
   useRequireAdmin();
+  const fields = useFieldErrors();
   const [locations, setLocations] = useState(null);
   const [review, setReview] = useState([]);
   const [loadError, setLoadError] = useState('');
@@ -88,13 +90,13 @@ const AdminSalesTaxPage = () => {
 
   const locationForm = () => (
     <form className="tax-form" onSubmit={save} aria-label="Tax location">
-      <label>Name<input id="tax-name" value={form.values.name} onChange={set('name')} maxLength={200} /></label>
+      <label>Name<input id="tax-name" required value={form.values.name} onChange={set('name')} maxLength={200} /></label>
       <label>Kind
         <select id="tax-kind" value={form.values.kind} onChange={set('kind')}>
           {Object.entries(KINDS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
         </select>
       </label>
-      <label>State (two letters)<input id="tax-state" value={form.values.state} onChange={set('state')} maxLength={2} /></label>
+      <label>State (two letters)<input id="tax-state" required minLength={2} value={form.values.state} onChange={set('state')} maxLength={2} /></label>
       <label>County code (optional)<input id="tax-county" value={form.values.county_code} onChange={set('county_code')} maxLength={10} /></label>
       <label>Are delivery charges taxable here?
         <select id="tax-delivery" value={form.values.delivery_taxable} onChange={set('delivery_taxable')}>
@@ -104,7 +106,7 @@ const AdminSalesTaxPage = () => {
       </label>
       {form.values.delivery_taxable === 'no' && (
         <label className="tax-wide">What you verified (the rule for this place)
-          <input id="tax-delivery-note" value={form.values.delivery_exception_note || ''} onChange={set('delivery_exception_note')} maxLength={500} />
+          <input id="tax-delivery-note" required value={form.values.delivery_exception_note || ''} onChange={set('delivery_exception_note')} maxLength={500} />
         </label>
       )}
       {form.mode === 'location' && (
@@ -117,18 +119,18 @@ const AdminSalesTaxPage = () => {
   const rateForm = () => (
     <form className="tax-form" onSubmit={save} aria-label="Tax rate">
       {form.used > 0 && <p className="tax-note">Used by {form.used} {form.used === 1 ? 'sale' : 'sales'}: only the end date and the source can change. For a new percentage, add a new rate.</p>}
-      <label>State rate %<input id="tax-state-rate" inputMode="decimal" value={form.values.state_rate_percent} onChange={set('state_rate_percent')} disabled={form.used > 0} /></label>
-      <label>Local rate %<input id="tax-local-rate" inputMode="decimal" value={form.values.local_rate_percent} onChange={set('local_rate_percent')} disabled={form.used > 0} /></label>
-      <label>Starts on<input id="tax-from" type="date" value={form.values.effective_from} onChange={set('effective_from')} disabled={form.used > 0} /></label>
+      <label>State rate %<input id="tax-state-rate" required inputMode="decimal" value={form.values.state_rate_percent} onChange={set('state_rate_percent')} disabled={form.used > 0} /></label>
+      <label>Local rate %<input id="tax-local-rate" required inputMode="decimal" value={form.values.local_rate_percent} onChange={set('local_rate_percent')} disabled={form.used > 0} /></label>
+      <label>Starts on<input id="tax-from" type="date" required value={form.values.effective_from} onChange={set('effective_from')} disabled={form.used > 0} /></label>
       <label>Ends on (empty: until further notice)<input id="tax-to" type="date" value={form.values.effective_to} onChange={set('effective_to')} /></label>
-      <label className="tax-wide">Where the rate comes from<input id="tax-source" value={form.values.source_note} onChange={set('source_note')} maxLength={500} /></label>
+      <label className="tax-wide">Where the rate comes from<input id="tax-source" required value={form.values.source_note} onChange={set('source_note')} maxLength={500} /></label>
       {actions(form.mode === 'newRate' ? 'Add rate' : 'Save rate')}
     </form>
   );
 
   const today = businessToday();
   return (
-    <div className="sales-tax-page">
+    <div className="sales-tax-page" ref={fields}>
       <div className="tax-header">
         <h1>Sales Tax Locations &amp; Rates</h1>
         <button type="button" className="tax-button" onClick={() => navigate('/ckk-secure-admin/dashboard')}>Back to Dashboard</button>

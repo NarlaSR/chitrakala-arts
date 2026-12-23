@@ -192,7 +192,7 @@ function draw(s) {
   const t = s.totals;
   const rates = t.state_percent !== null ? ` (state ${t.state_percent}% + local ${t.local_percent}%)` : '';
   const totals = [
-    ['Items', dollars(t.items)],
+    [t.items_before_discount ? 'Items before discount' : 'Items', dollars(t.items)],
     ...(Number(t.discount) ? [['Discount', `-${dollars(t.discount)}`]] : []),
     ...(Number(t.delivery) ? [['Delivery charge', dollars(t.delivery)]] : []),
     ['Subtotal before tax', dollars(t.subtotal)],

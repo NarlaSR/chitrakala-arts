@@ -124,6 +124,10 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
   return (
     <>
       <p className="sinv-note">Expenses are kept apart from the invoice. They never change website prices.</p>
+      <p className="sinv-note">
+        Record here what you paid for this shipment: the supplier, freight, duty and other charges. It counts in profit only through the cost of
+        each piece (Profit, then Costs), so do not enter it again under Profit, then Expenses. Delivery to a customer belongs on the sale, not here.
+      </p>
       <Notices action={action} />
       {view.expenses.length === 0 ? <p className="asd-empty">No payments recorded yet.</p> : (
         <Table head={['Type', 'Amount', 'Status', 'Paid', 'Reference', 'Receipts', 'Actions']}>

@@ -251,7 +251,7 @@ describe('POS-6 screens', () => {
       await page.getByRole('button', { name: 'Verify: I have the money' }).click();
       await page.getByRole('button', { name: 'Complete sale' }).and(page.locator(':enabled')).click();
       await page.getByText('Sale completed.').waitFor();
-      assert.equal(await page.getByRole('button', { name: 'Void', exact: true }).count(), 0, 'a completed sale is not voided');
+      assert.equal(await page.getByRole('button', { name: /^Void(: \$|$)/ }).count(), 0, 'a completed sale is not voided');
       assert.deepEqual((await paymentsOf(id)).map((p) => [p.method, p.amount, p.status]), [['ZELLE', '200.00', 'VERIFIED'], ['CASH', '126.35', 'VERIFIED']]);
       for (const w of works) assert.equal((await unitOf(w)).status, 'SOLD');
       await page.getByRole('button', { name: 'Show history' }).click();
@@ -288,7 +288,8 @@ describe('POS-6 screens', () => {
       await page.close();
       page = await seller.context.newPage();
       await goto(page, `${POS}/sales/${id}`);
-      await page.getByText('Not recorded so far: $20.00 Cash. Do not charge the customer again.', { exact: false }).waitFor();
+      await page.getByText('Not recorded so far: $20.00 Cash.', { exact: false }).waitFor();
+      await page.getByRole('region', { name: 'Payment result' }).getByText('Do not charge the customer again.', { exact: true }).waitFor();
       // Staff type a different amount; the retry lands first.
       await page.getByLabel(/Amount \(to collect/).fill('25');
       await page.getByRole('button', { name: 'Cash received' }).click();
@@ -344,7 +345,8 @@ describe('POS-6 screens', () => {
       await page.route(sending, (route) => route.abort('failed'), { times: 1 });
       await page.getByLabel(/Amount \(to collect/).fill('20');
       await page.getByRole('button', { name: 'Cash received' }).click();
-      await page.getByText('Not recorded so far: $20.00 Cash. Do not charge the customer again.', { exact: false }).waitFor();
+      await page.getByText('Not recorded so far: $20.00 Cash.', { exact: false }).waitFor();
+      await page.getByRole('region', { name: 'Payment result' }).getByText('Do not charge the customer again.', { exact: true }).waitFor();
       assert.equal((await paymentsOf(id)).length, 0);
       await picture(page, 'phone-7a-not-saved');
       await page.reload({ waitUntil: 'networkidle' });

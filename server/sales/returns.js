@@ -245,6 +245,11 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
       const kept = toMinor((await first(c, 'SELECT coalesce(sum(amount), 0) AS n FROM deposit_forfeitures_live WHERE sale_id = $1', [saleId])).n);
       const available = m.verified - m.refunded - kept;
       if (input.amountMinor > available) refuse(409, 'FORFEIT_TOO_LARGE', `Only ${fromMinor(Math.max(available, 0))} of the money on this sale can be kept.`, { available: fromMinor(Math.max(available, 0)) });
+      // A sale paid in full is no deposit waiting on a balance: that money is kept only where the customer was told it is not
+      // refundable, and no override replaces that. A part payment keeps the owner's recorded exception below.
+      if (!kept && toMinor(s.total) > 0 && m.verified - m.refunded >= toMinor(s.total) && s.deposit_terms !== 'NON_REFUNDABLE') {
+        refuse(409, 'PAID_IN_FULL_NOT_DISCLOSED', 'This sale is paid in full and the customer was not told the money is non-refundable, so it cannot be kept. Complete the sale, or return the money and cancel it.');
+      }
       const late = s.deposit_terms === 'NON_REFUNDABLE' && await agreedAfterPayment(c, s);
       const exceptional = s.deposit_terms !== 'NON_REFUNDABLE' || late;
       if (exceptional && !input.override) {
@@ -424,11 +429,12 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
     return transaction(async (c) => {
       await lockSale(c, saleId);
       const made = await first(c,
-        `SELECT 'RETURN' AS what FROM sale_returns WHERE sale_id = $1 AND client_request_id = $2
-          UNION ALL SELECT 'FORFEIT' FROM deposit_forfeitures WHERE sale_id = $1 AND client_request_id = $2
-          UNION ALL SELECT 'RETURN_REVERSAL' FROM sale_return_reversals WHERE sale_id = $1 AND client_request_id = $2
-          UNION ALL SELECT 'FORFEIT_REVERSAL' FROM deposit_forfeiture_reversals WHERE sale_id = $1 AND client_request_id = $2 LIMIT 1`, [saleId, requestId]);
-      return { outcome: made ? 'RECORDED' : 'NOT_RECORDED', what: made ? made.what : null, sale: await view(c, saleId) };
+        `SELECT 'RETURN' AS what, kind::text AS kind, NULL::numeric AS amount FROM sale_returns WHERE sale_id = $1 AND client_request_id = $2
+          UNION ALL SELECT 'FORFEIT', NULL, amount FROM deposit_forfeitures WHERE sale_id = $1 AND client_request_id = $2
+          UNION ALL SELECT 'RETURN_REVERSAL', NULL, NULL FROM sale_return_reversals WHERE sale_id = $1 AND client_request_id = $2
+          UNION ALL SELECT 'FORFEIT_REVERSAL', NULL, NULL FROM deposit_forfeiture_reversals WHERE sale_id = $1 AND client_request_id = $2 LIMIT 1`, [saleId, requestId]);
+      const recorded = !made ? null : made.what === 'RETURN' ? { kind: made.kind } : made.what === 'FORFEIT' ? { amount: fromMinor(toMinor(made.amount)) } : null;
+      return { outcome: made ? 'RECORDED' : 'NOT_RECORDED', what: made ? made.what : null, recorded, sale: await view(c, saleId) };
     });
   }
 

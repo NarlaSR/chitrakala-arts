@@ -3,12 +3,21 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import { Notice, failure, useAction, requestIdFor } from './posShared';
-import { signedMoney, inCurrency, categoryName, natureName, Field, RateFields } from './financeShared';
+import { signedMoney, inCurrency, categoryName, natureName, Field, RateFields, RangeButtons } from './financeShared';
 
 const blankExpense = (today) => ({
   expense_date: today, nature: 'OPERATING', category: '', currency: 'USD', amount: '', fx: {}, description: '', vendor: '', reference: '',
   paid_from: 'BUSINESS', duplicate_reason: '', not_on_a_payment: false, reason: '',
 });
+
+// What each type does, so that money put in, goods bought and a supplier paid off are not mistaken for running costs.
+const typeHint = {
+  OPERATING: 'A running cost of the business, counted in profit. Paid with your own money? Say so under “Paid from”: it is still an expense, not money put in.',
+  INVENTORY_PURCHASE: 'Goods bought for sale. Not an expense now: it reaches profit through the cost of each piece when it is sold (Costs tab).',
+  CAPITALIZED_FREIGHT: 'Freight or duty on goods you bought. It is part of their cost, recorded with the shipment, and is not counted again here.',
+  SUPPLIER_SETTLEMENT: 'Paying a supplier what is owed for goods. It is not a new purchase or cost.',
+  OWNER_FUNDING: 'Your own money put into the business. It is not a sale or an expense and does not change profit. Match it to the deposit on the Bank tab.',
+};
 
 export default function FinanceExpenses() {
   const today = businessToday();
@@ -18,12 +27,13 @@ export default function FinanceExpenses() {
   const [duplicate, setDuplicate] = useState(false);
   const [notice, setNotice] = useState(null);
   const [period, setPeriod] = useState({ from: `${today.slice(0, 4)}-01-01`, to: today });
+  const [listed, setListed] = useState({ from: `${today.slice(0, 4)}-01-01`, to: today }); // the dates of the list on screen
   const [entries, setEntries] = useState(null);
   const [reversing, setReversing] = useState({ id: null, reason: '' });
   const ids = useRef(null);
 
   const load = useCallback(async (p) => {
-    try { setEntries((await financeAPI.expenses(p)).expenses); } catch (e) { setNotice({ kind: 'error', text: failure(e).message }); }
+    try { setEntries((await financeAPI.expenses(p)).expenses); setListed(p); } catch (e) { setNotice({ kind: 'error', text: failure(e).message }); }
   }, []);
   useEffect(() => { load({ from: `${today.slice(0, 4)}-01-01`, to: today }); }, [load, today]);
 
@@ -34,15 +44,17 @@ export default function FinanceExpenses() {
     if (key === 'duplicate_reason') setForm(next); else change(next);
   };
 
+  const putIn = form.nature === 'OWNER_FUNDING';
   const body = () => {
     const b = {
       expense_date: form.expense_date, nature: form.nature, currency: form.currency, amount: form.amount.trim(), description: form.description,
-      vendor: form.vendor, reference: form.reference, paid_from: form.paid_from,
+      // Money put in arrives in the business's own money, so it can be matched to the deposit.
+      vendor: form.vendor, reference: form.reference, paid_from: putIn ? 'BUSINESS' : form.paid_from,
     };
     if (form.nature === 'OPERATING') b.category = form.category;
     if (form.currency === 'INR') Object.assign(b, { fx_rate: form.fx.rate || undefined, fx_date: form.fx.date || undefined, fx_source: form.fx.source || undefined });
     if (duplicate && form.duplicate_reason.trim()) b.duplicate_reason = form.duplicate_reason;
-    if (form.category === 'PAYMENT_PROCESSING') b.not_on_a_payment = form.not_on_a_payment;
+    if (form.nature === 'OPERATING' && form.category === 'PAYMENT_PROCESSING') b.not_on_a_payment = form.not_on_a_payment;
     if (fixing) b.reason = form.reason;
     return b;
   };
@@ -55,7 +67,8 @@ export default function FinanceExpenses() {
       const request = { ...sent, client_request_id: requestIdFor(ids, { fixing: fixing?.id || null, sent }) };
       try {
         const done = fixing ? await financeAPI.correctExpense(fixing.id, request) : await financeAPI.addExpense(request);
-        setNotice({ kind: 'success', text: done.created === false ? 'This was already recorded; nothing was added twice.' : fixing ? 'Corrected: the old entry is reversed and the new one recorded.' : 'Recorded.' });
+        const what = `${natureName[sent.nature]}, ${inCurrency(sent.amount, sent.currency)} on ${sent.expense_date}`;
+        setNotice({ kind: 'success', text: done.created === false ? 'This was already recorded; nothing was added twice.' : fixing ? `Corrected: the old entry is reversed and the new one recorded (${what}).` : `Recorded. ${what}.` });
         ids.current = null;
         setForm(blankExpense(today));
         setFixing(null);
@@ -95,16 +108,16 @@ export default function FinanceExpenses() {
   return (
     <>
       <form className="pos-card" onSubmit={save} data-testid="expense-form">
-        <h2>{fixing ? `Correct the entry of ${fixing.expense_date}` : 'Record money spent'}</h2>
+        <h2>{fixing ? `Correct the entry of ${fixing.expense_date}` : putIn ? 'Record money you put in' : 'Record money spent'}</h2>
         <div className="pos-row">
-          <Field label="What it is" wide><select value={form.nature} onChange={set('nature')}>{Object.entries(natureName).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+          <Field label="Transaction type" wide><select value={form.nature} onChange={set('nature')}>{Object.entries(natureName).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
           {form.nature === 'OPERATING' && (
             <Field label="Category" wide><select required value={form.category} onChange={set('category')}><option value="">Choose…</option>{Object.entries(categoryName).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
           )}
         </div>
-        {form.nature !== 'OPERATING' && <p className="pos-muted">Kept for the records and for bank matching. It is not counted again in profit.</p>}
+        <p className="pos-muted">{typeHint[form.nature]}{form.nature === 'OPERATING' && form.category === 'EXHIBITION' ? ' Exhibitions: for example, a booth fee. Record it once.' : ''}</p>
         <div className="pos-row">
-          <Field label="Date spent" small><input type="date" required max={today} value={form.expense_date} onChange={set('expense_date')} /></Field>
+          <Field label={putIn ? 'Date put in' : 'Date spent'} small><input type="date" required max={today} value={form.expense_date} onChange={set('expense_date')} /></Field>
           <Field label="Currency" small><select value={form.currency} onChange={set('currency')}><option value="USD">US dollars</option><option value="INR">Rupees</option></select></Field>
           <Field label="Amount" small><input inputMode="decimal" required value={form.amount} onChange={set('amount')} /></Field>
         </div>
@@ -116,9 +129,9 @@ export default function FinanceExpenses() {
         )}
         <Field label="Description"><input required maxLength={500} value={form.description} onChange={set('description')} /></Field>
         <div className="pos-row">
-          <Field label="Paid to"><input maxLength={255} value={form.vendor} onChange={set('vendor')} /></Field>
+          <Field label={putIn ? 'Who put it in' : 'Paid to'}><input maxLength={255} value={form.vendor} onChange={set('vendor')} /></Field>
           <Field label="Receipt or reference"><input maxLength={255} value={form.reference} onChange={set('reference')} /></Field>
-          <Field label="Paid from" wide><select value={form.paid_from} onChange={set('paid_from')}><option value="BUSINESS">Business money</option><option value="OWNER_PERSONAL">My own money</option></select></Field>
+          {!putIn && <Field label="Paid from" wide><select value={form.paid_from} onChange={set('paid_from')}><option value="BUSINESS">Business money</option><option value="OWNER_PERSONAL">My own money</option></select></Field>}
         </div>
         {form.category === 'PAYMENT_PROCESSING' && form.nature === 'OPERATING' && (
           <label className="pos-check"><input type="checkbox" checked={form.not_on_a_payment} onChange={set('not_on_a_payment')} /> This charge is not on any payment (fees on payments are already counted)</label>
@@ -134,24 +147,31 @@ export default function FinanceExpenses() {
 
       <div className="pos-card">
         <h2>Recorded</h2>
-        <form className="pos-row" onSubmit={(e) => { e.preventDefault(); load(period); }}>
+        <form data-filter className="pos-row" onSubmit={(e) => { e.preventDefault(); load(period); }}>
           <Field label="From" small><input type="date" required value={period.from} onChange={(e) => setPeriod({ ...period, from: e.target.value })} /></Field>
           <Field label="To" small><input type="date" required value={period.to} onChange={(e) => setPeriod({ ...period, to: e.target.value })} /></Field>
           <button type="submit" className="pos-button">Show</button>
         </form>
+        <RangeButtons today={today} onPick={(p) => { setPeriod(p); load(p); }} />
+        <p className="pos-muted">Entries dated {listed.from} to {listed.to}.</p>
         {entries && !entries.length && <p className="pos-muted">Nothing recorded in these dates.</p>}
         <ul className="pos-lines">
           {(entries || []).map((e) => (
             <li key={e.id} className={e.reversed_by_id ? 'pos-void' : ''}>
               <div className="pos-line-head">
                 <span>{e.description}
-                  <small>{e.expense_date} · {e.nature === 'OPERATING' ? categoryName[e.category] : natureName[e.nature]}{e.vendor ? ` · ${e.vendor}` : ''}{e.reference ? ` · ref ${e.reference}` : ''}{e.paid_from === 'OWNER_PERSONAL' ? ' · from my own money' : ''}</small>
+                  <small>{e.expense_date} · {e.nature === 'OPERATING' ? categoryName[e.category] : natureName[e.nature]}{e.nature === 'OWNER_FUNDING' ? ' · money coming in' : ''}{e.vendor ? ` · ${e.vendor}` : ''}{e.reference ? ` · ref ${e.reference}` : ''}{e.paid_from === 'OWNER_PERSONAL' ? ' · from my own money' : ''}</small>
                   {e.original_currency === 'INR' && <small>{inCurrency(e.original_amount, 'INR')}{e.fx_rate ? ` at ${Number(e.fx_rate)} on ${e.fx_date}, ${e.fx_source}` : ' · exchange rate not yet known'}</small>}
                   {e.duplicate_reason && <small>Said to be a separate payment: {e.duplicate_reason}</small>}
                   {e.reversed_by_id && <small>Reversed: {e.reversal_reason}</small>}
                 </span>
-                <strong>{signedMoney(e.usd)}</strong>
+                {e.original_currency === 'INR' && (e.usd === null || e.usd === undefined)
+                  ? <strong>{inCurrency(e.original_amount, 'INR')}<small>US dollar amount missing</small></strong>
+                  : <strong>{signedMoney(e.usd)}</strong>}
               </div>
+              {!e.reversed_by_id && e.original_currency === 'INR' && !e.fx_rate && (
+                <button type="button" className="pos-button" aria-label={`Add the exchange rate for ${e.description}`} onClick={() => startFix(e)}>Add the exchange rate</button>
+              )}
               {!e.reversed_by_id && (reversing.id === e.id
                 ? (
                   <div className="pos-row">
@@ -162,8 +182,8 @@ export default function FinanceExpenses() {
                 )
                 : (
                   <div className="pos-row">
-                    <button type="button" className="pos-link" onClick={() => startFix(e)}>Correct</button>
-                    <button type="button" className="pos-link danger" onClick={() => setReversing({ id: e.id, reason: '' })}>Reverse</button>
+                    <button type="button" className="pos-link" aria-label={`Correct: ${e.description}, ${e.expense_date}`} onClick={() => startFix(e)}>Correct</button>
+                    <button type="button" className="pos-link danger" aria-label={`Reverse: ${e.description}, ${e.expense_date}`} onClick={() => setReversing({ id: e.id, reason: '' })}>Reverse</button>
                   </div>
                 ))}
             </li>

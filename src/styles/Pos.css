@@ -327,3 +327,34 @@
 .pos-badge.tax-UNPAID, .pos-badge.tax-OVERPAID, .pos-badge.tax-CHANGED { background: #f6d5d5; }
 .pos-badge.tax-COMPLETE, .pos-badge.tax-FINAL, .pos-badge.tax-PAID, .pos-badge.tax-NOTHING_DUE { background: #d8f0dd; }
 .tax-downloads { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+
+/* ARCH-POS-14: the result of a click, beside where it was made. */
+.pos-outcome p { margin: 0.35rem 0 0; }
+.pos-outcome .pos-lead { display: block; font-size: 1.1rem; }
+.pos-outcome:focus { outline: 3px solid var(--primary-color); outline-offset: 2px; }
+.pos-page .field-error { display: block; color: #8a1f1f; font-weight: 600; font-size: 0.85rem; }
+.pos-page [aria-invalid='true'] { border: 2px solid #a12622; }
+/* The word sits on the label's own line, so it cannot be read as belonging to the field above. */
+.pos-page label:not(.pos-check):has(> input:required, > select:required, > textarea:required) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.4rem;
+  align-content: start;
+}
+.pos-page label:not(.pos-check):has(> input:required, > select:required, > textarea:required) > * { grid-column: 1 / -1; }
+.pos-page label:has(> input:required, > select:required, > textarea:required)::before {
+  content: 'Required';
+  content: 'Required' / '';
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  font-size: 0.7rem;
+  color: #8a1f1f;
+}
+.pos-page .pos-check:has(> input:required)::before { align-self: center; order: 2; }
+.pos-page form[data-filter] label:has(> input:required, > select:required, > textarea:required)::before { content: none; }
+
+/* A keyboard user sees where they are; an expander looks like one. */
+.pos-page :focus-visible { outline: 3px solid var(--primary-color); outline-offset: 2px; }
+.pos-page summary::before { content: '▸'; content: '▸' / ''; margin-right: 0.4rem; }
+.pos-page details[open] > summary::before { content: '▾'; content: '▾' / ''; }

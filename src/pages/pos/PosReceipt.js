@@ -188,7 +188,7 @@ function Preview({ s }) {
         ))}
       </ul>
       <dl className="pos-totals">
-        {row('Items', money(t.items))}
+        {row(t.items_before_discount ? 'Items before discount' : 'Items', money(t.items))}
         {toCents(t.discount) > 0 && row('Discount', `−${money(t.discount)}`)}
         {toCents(t.delivery) > 0 && row('Delivery charge', money(t.delivery))}
         {row('Subtotal before tax', money(t.subtotal))}

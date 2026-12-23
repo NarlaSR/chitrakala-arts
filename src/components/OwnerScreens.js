@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 export default function OwnerScreens() {
   const { user, loading } = useAuth();
   if (!loading && user && user.role !== 'admin') {
-    return <Navigate to={user.role === 'staff' ? '/ckk-secure-admin/pos' : '/ckk-secure-admin'} replace />;
+    return <Navigate to={user.role === 'staff' ? '/ckk-secure-admin/pos' : '/ckk-secure-admin'} replace state={{ ownerOnly: true }} />;
   }
   return <Outlet />;
 }

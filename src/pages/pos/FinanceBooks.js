@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import { POS, Notice, failure, money } from './posShared';
-import { signedMoney, minus, natureName, Field } from './financeShared';
+import { signedMoney, minus, natureName, Field, RangeButtons } from './financeShared';
 import { classificationName } from './bankShared';
 import { TaxBadge, basisName, periodName, Downloads } from './taxShared';
 
@@ -34,10 +34,13 @@ export default function FinanceBooks() {
   const p = books?.profit;
   const t = books?.tax;
   const incomplete = p && p.missing_cost_lines > 0;
+  const scope = books?.profit_scope || {};
+  const noCost = incomplete && !scope.costed_lines; // not one sold work has a recorded cost: no profit is shown
+  const unrated = scope.operating_without_rate || 0;
 
   return (
     <>
-      <form className="pos-card" onSubmit={show}>
+      <form data-filter className="pos-card" onSubmit={show}>
         <div className="pos-row">
           <Field label="From" small><input type="date" required value={query.from} onChange={set('from')} /></Field>
           <Field label="To" small><input type="date" required value={query.to} onChange={set('to')} /></Field>
@@ -46,6 +49,7 @@ export default function FinanceBooks() {
           </select></Field>
           <button type="submit" className="pos-button primary" disabled={loading}>{loading ? 'Loading…' : 'Show'}</button>
         </div>
+        <RangeButtons today={today} onPick={(range) => { setQuery({ ...query, ...range }); load({ from: range.from, to: monthEndOf(range.to), basis: query.basis }); }} />
         <p className="pos-muted">Whole months are shown: the first day of the starting month to the last day of the ending month.</p>
       </form>
       {error && <Notice kind="error">{error}</Notice>}
@@ -59,19 +63,26 @@ export default function FinanceBooks() {
           <div className="pos-columns">
             <div className="pos-card" data-testid="books-profit">
               <h2>Profit</h2>
+              {incomplete && (
+                <Notice kind="warning">
+                  <strong>Profit cannot be stated yet.</strong> {p.missing_cost_lines} sold line(s) have no cost: {signedMoney(p.missing_cost_net_sales)} of {signedMoney(p.net_sales)} net sales
+                  have no cost taken off.{noCost && ' No sold work has a recorded cost, so no profit is worked out. What is known is listed below.'}
+                </Notice>
+              )}
               <dl className="pos-totals">
                 <Row label="Net sales (sales tax not included)" value={signedMoney(p.net_sales)} />
-                <Row label={incomplete ? 'Known cost of goods sold' : 'Cost of goods sold'} value={minus(p.cogs)}
+                <Row label={incomplete ? 'Known cost of goods sold' : 'Cost of goods sold'} value={noCost ? 'Unknown' : minus(p.cogs)}
                   note={incomplete ? `${p.missing_cost_lines} sold line(s) with ${money(p.missing_cost_net_sales)} of sales have no cost yet` : Number(p.cogs_estimated) ? `${money(p.cogs_estimated)} estimated` : null} />
-                <Row label="Operating expenses" value={minus(p.expenses)} />
+                <Row label={unrated ? 'Known operating expenses' : 'Operating expenses'} value={unrated && !scope.operating_categories ? 'Unknown' : minus(p.expenses)}
+                  note={unrated ? `${unrated} rupee expense(s) without an exchange rate are not in it` : null} />
                 <Row label="Processing fees" value={minus(p.processing_fees)} note={p.payments_without_fee ? `${p.payments_without_fee} payment(s) with an unknown fee are not in it` : null} />
                 <Row label="Inventory written off" value={minus(p.inventory_losses)} />
                 <Row label="Use tax" value={minus(p.use_tax)} />
                 <Row label="Tax penalties and interest" value={minus(p.tax_penalties)} />
                 <Row label="Vendor’s compensation (added)" value={signedMoney(p.vendor_compensation)} />
-                <Row className="due" label={books.status === 'FINAL' ? 'Operating profit' : 'Provisional operating profit'} value={signedMoney(p.operating_profit)} />
+                <Row className="due" label={books.status === 'FINAL' || noCost ? 'Operating profit' : incomplete ? 'Provisional operating profit, before missing costs' : 'Provisional operating profit'} value={noCost ? 'Unavailable' : signedMoney(p.operating_profit)} />
                 <Row label="Kept deposits, tax reviewed" value={signedMoney(p.eligible_kept_deposits)} />
-                <Row className="total" label={books.status === 'FINAL' ? 'Overall profit' : 'Provisional overall profit'} value={signedMoney(p.overall_profit)} />
+                <Row className="total" label={books.status === 'FINAL' || noCost ? 'Overall profit' : incomplete ? 'Provisional overall profit, before missing costs' : 'Provisional overall profit'} value={noCost ? 'Unavailable' : signedMoney(p.overall_profit)} />
               </dl>
             </div>
             <div className="pos-card" data-testid="books-tax">
@@ -86,13 +97,14 @@ export default function FinanceBooks() {
                 <Row label="Noted on kept deposits" value={signedMoney(t.kept_deposit_tax)} />
                 <Row label="Your adjustments" value={signedMoney(t.adjustments)} />
                 <Row label="Use tax" value={signedMoney(t.use_tax)} />
-                <Row className="due" label="Worksheet estimate for these months" value={signedMoney(t.estimated_due)} />
+                <Row className="due" label={`Worksheet estimate, ${periodName(books.period.from, books.period.to)}`} value={signedMoney(t.estimated_due)} />
                 <Row label="Paid to the state in these months" value={signedMoney(t.paid_to_state_in_period)} />
-                <Row className="due" label="Owed on filed returns" value={signedMoney(t.filed_outstanding)} />
+                <Row className="due" label="Filed and not yet paid" value={signedMoney(t.filed_outstanding)} />
                 {Number(t.filed_overpaid) !== 0 && <Row label="Paid above what filed returns showed" note="Not taken off what is owed for other periods" value={signedMoney(t.filed_overpaid)} />}
-                <Row label={`Estimate for months not filed (${t.unfiled_months} with tax)`} value={signedMoney(t.unfiled_estimate)} />
+                <Row label={`Estimate for ended months not filed (${t.unfiled_months} with tax)`} value={signedMoney(t.unfiled_estimate)} />
                 {Number(t.unfiled_credit) !== 0 && <Row label="Months not filed that net to money back" note="Not taken off what is owed" value={signedMoney(t.unfiled_credit)} />}
-                <Row className="total" label="Total outstanding (estimate)" value={signedMoney(t.outstanding_total)} />
+                <Row className="total" label="Total outstanding (estimate)" note="Filed returns and ended months only" value={signedMoney(t.outstanding_total)} />
+                {t.open_month && <Row label={`${periodName(t.open_month.period_start, t.open_month.period_end)}: month still open`} note="Estimate so far, not in the total above" value={signedMoney(t.open_month.estimated_due)} />}
               </dl>
               <p className="pos-muted">Sales tax is money held for the state: it is not part of sales or profit.</p>
               {t.filed.length > 0 && (
@@ -112,7 +124,7 @@ export default function FinanceBooks() {
             {books.money.not_expenses.length > 0 && (
               <>
                 <h3>Recorded, not an expense</h3>
-                <dl className="pos-totals">{books.money.not_expenses.map((n) => <Row key={n.nature} label={natureName[n.nature]} value={signedMoney(n.amount)} />)}</dl>
+                <dl className="pos-totals">{books.money.not_expenses.map((n) => <Row key={n.nature} label={natureName[n.nature]} note={n.nature === 'OWNER_FUNDING' ? 'Money coming in: not sales or profit' : null} value={signedMoney(n.amount)} />)}</dl>
               </>
             )}
             {books.money.set_aside.length > 0 && (

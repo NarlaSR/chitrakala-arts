@@ -87,7 +87,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
     const toCollect = s.status === 'OPEN' ? Math.max(toMinor(s.total) - (m.recorded - m.returned), 0) : 0;
     const excess = Math.max(amountMinor - toCollect, 0);
     if (excess && !input.recordExcess) {
-      const change = method === 'CASH' ? ' If change was handed back, enter cash_tendered with the amount kept.' : '';
+      const change = method === 'CASH' ? ' If change was handed back, set the amount to what was kept and enter what was received under “Cash handed over”.' : '';
       refuse(409, 'AMOUNT_EXCEEDS_BALANCE', `This is more than is still to be collected. Confirm to record the excess as money owed back to the customer.${change}`,
         { to_collect: fromMinor(toCollect), excess: fromMinor(excess) });
     }
@@ -168,10 +168,14 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
   async function outcome(saleId, requestId) {
     return transaction(async (c) => {
       await lockSale(c, saleId);
-      const made = await first(c, 'SELECT 1 FROM payments WHERE sale_id = $1 AND client_request_id IN ($2, $3) LIMIT 1', [saleId, requestId, requestId + OVER]);
-      const asked = made ? null : await first(c, 'SELECT status FROM payment_approvals WHERE sale_id = $1 AND client_request_id = $2', [saleId, requestId]);
-      const found = made ? 'RECORDED' : !asked ? 'NOT_RECORDED' : asked.status === 'PENDING' ? 'WAITING_FOR_OWNER' : 'REJECTED';
-      return { outcome: found, sale: await view(c, saleId) };
+      const made = await rows(c, 'SELECT method, chase_channel, amount FROM payments WHERE sale_id = $1 AND client_request_id IN ($2, $3) ORDER BY id', [saleId, requestId, requestId + OVER]);
+      const asked = made.length ? null : await first(c, 'SELECT status, method, amount, request FROM payment_approvals WHERE sale_id = $1 AND client_request_id = $2', [saleId, requestId]);
+      const found = made.length ? 'RECORDED' : !asked ? 'NOT_RECORDED' : asked.status === 'PENDING' ? 'WAITING_FOR_OWNER' : 'REJECTED';
+      // What the request id actually holds: a screen that sent it more than once cannot know which of them this was.
+      const recorded = made.length
+        ? { method: made[0].method, chase_channel: made[0].chase_channel, amount: fromMinor(made.reduce((a, p) => a + toMinor(p.amount), 0)) }
+        : asked ? { method: asked.method, chase_channel: asked.request.chase_channel || null, amount: fromMinor(toMinor(asked.amount)) } : null;
+      return { outcome: found, recorded, sale: await view(c, saleId) };
     });
   }
 

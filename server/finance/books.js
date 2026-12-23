@@ -147,12 +147,25 @@ async function build(q, records, x) {
   const owed = sum(filed, (f) => Math.max(signed(f.outstanding), 0));
   const unfiled = unfiledMonths(data, filings, electedBasis(filings) || x.basis, x.to);
   const unfiledEstimate = sum(unfiled, (m) => Math.max(signed(m.now.summary.estimated_due), 0));
+  // The month still running is neither filed nor due: shown apart, so that an outstanding total beside it is not misread.
+  const openStart = `${data.today.slice(0, 7)}-01`;
+  const openEnd = tax.monthEnd(openStart);
+  const openMonth = x.from <= openStart && x.to >= openStart && openEnd >= data.today
+    && !filings.some((f) => f.period_start <= openEnd && f.period_end >= openStart)
+    ? { period_start: openStart, period_end: openEnd, estimated_due: tax.compute(data, { from: openStart, to: openEnd, basis: electedBasis(filings) || x.basis }).summary.estimated_due }
+    : null;
   const unfiledCredit = sum(unfiled, (m) => Math.max(-signed(m.now.summary.estimated_due), 0));
   return {
     period: { from: x.from, to: x.to },
     basis: x.basis,
     status: reasons.length ? 'PROVISIONAL' : 'FINAL',
     reasons: [...new Set(reasons)],
+    // Says how much of the profit block is known. Kept beside it: the reconciliation file lists every key of `profit`.
+    profit_scope: {
+      costed_lines: profit.sales.costed_lines,
+      operating_without_rate: profit.operating.expenses_without_rate.filter((e) => e.nature === 'OPERATING').length,
+      operating_categories: profit.operating.expenses_by_category.length,
+    },
     profit: {
       net_sales: profit.sales.net_sales, cogs: profit.sales.cogs, cogs_estimated: profit.sales.cogs_estimated, missing_cost_lines: profit.sales.missing_cost_lines,
       missing_cost_net_sales: profit.sales.missing_cost_net_sales, gross_profit: profit.sales.gross_profit,
@@ -170,6 +183,7 @@ async function build(q, records, x) {
       unfiled_months: unfiled.filter((m) => signed(m.now.summary.estimated_due) > 0).length, unfiled_estimate: out(unfiledEstimate),
       unfiled_credit: out(unfiledCredit),
       outstanding_total: out(owed + unfiledEstimate),
+      open_month: openMonth,
     },
     money: {
       received: profit.cash.received, returned: profit.cash.returned, tax_paid: out(paidInPeriod),

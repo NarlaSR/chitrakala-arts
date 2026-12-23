@@ -45,7 +45,8 @@ export const authAPI = {
   },
   
   verify: async () => {
-    const response = await api.get('/auth/verify');
+    // A server that never answers is treated like one that cannot be reached: the screen then offers to try again.
+    const response = await api.get('/auth/verify', { timeout: 20000 });
     return response.data;
   },
   

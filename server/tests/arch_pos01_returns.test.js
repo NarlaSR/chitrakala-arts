@@ -301,7 +301,7 @@ describe('POS-9: returns, refunds and corrections', () => {
     assert.equal(await count('sale_returns', 'sale_id = $1', [sale.id]), 1);
     is(await api('POST', `/api/sales/${sale.id}/returns`, { ...asked, reason: 'Synthetic: a different reason' }, ownerToken), 409, 'IDEMPOTENCY_CONFLICT');
     const found = is(await owner('GET', `/api/sales/${sale.id}/returns/outcome?client_request_id=${asked.client_request_id}`), 200);
-    assert.deepEqual([found.outcome, found.what], ['RECORDED', 'RETURN']);
+    assert.deepEqual([found.outcome, found.what, found.recorded], ['RECORDED', 'RETURN', { kind: 'RETURN' }]);
     assert.equal(is(await owner('GET', `/api/sales/${sale.id}/returns/outcome?client_request_id=${requestId()}`), 200).outcome, 'NOT_RECORDED');
     is(await api('GET', `/api/sales/${sale.id}/returns/outcome?client_request_id=${asked.client_request_id}`), 403);
 
@@ -314,6 +314,7 @@ describe('POS-9: returns, refunds and corrections', () => {
     is(await api('POST', `/api/payments/${payment.id}/refund`, { ...body, amount: '1.00' }, ownerToken), 409, 'IDEMPOTENCY_CONFLICT');
     const seen = is(await owner('GET', `/api/sales/${sale.id}/payments/outcome?client_request_id=${body.client_request_id}`), 200);
     assert.equal(seen.outcome, 'RECORDED');
+    assert.deepEqual([seen.recorded.method, seen.recorded.amount], [body.method, '107.00']);
     assert.equal(await count('receipts', "sale_id = $1 AND kind = 'REFUND'", [sale.id]), 1);
 
     // A screen that has not seen the latest entry records nothing: an out-of-date count is refused whatever was typed.
@@ -479,6 +480,38 @@ describe('POS-9: returns, refunds and corrections', () => {
     is(await owner('POST', `/api/sales/${d.id}/forfeit`, ask({ override_terms: true })), 409, 'UNVERIFIED_PAYMENT');
     const finished = await completed();
     is(await owner('POST', `/api/sales/${finished.sale.id}/forfeit`, ask({ override_terms: true })), 409, 'NOT_OPEN');
+  });
+
+  it('money on a held sale paid in full is kept only where the customer was told it is not refundable; no override replaces that', async () => {
+    const ask = (extra) => ({ client_request_id: requestId(), amount: '1.00', reason: 'Synthetic: the customer did not collect', confirm: true, ...extra });
+    const rows = async (sale) => (await q('SELECT count(*)::int n FROM deposit_forfeitures WHERE sale_id = $1', [sale.id]))[0].n;
+    const full = async (terms) => {
+      const sale = await held([custom('100.00')]);
+      if (terms) is(await owner('POST', `/api/sales/${sale.id}/deposit-terms`, { terms, note: 'Synthetic: said before any money' }), 200);
+      await paid(sale, { amount: sale.total });
+      return sale;
+    };
+    // Nothing said, or said to be refundable: refused with and without the owner's override, and nothing is written.
+    for (const terms of [null, 'REFUNDABLE']) {
+      const sale = await full(terms);
+      is(await owner('POST', `/api/sales/${sale.id}/forfeit`, ask({})), 409, 'PAID_IN_FULL_NOT_DISCLOSED');
+      is(await owner('POST', `/api/sales/${sale.id}/forfeit`, ask({ override_terms: true })), 409, 'PAID_IN_FULL_NOT_DISCLOSED');
+      is(await owner('POST', `/api/sales/${sale.id}/forfeit`, ask({ amount: sale.total, override_terms: true })), 409, 'PAID_IN_FULL_NOT_DISCLOSED');
+      assert.deepEqual([await rows(sale), (await read(sale)).money.forfeited], [0, '0.00']);
+    }
+    // Told before paying: kept as agreed, by the owner only.
+    const told = await full('NON_REFUNDABLE');
+    is(await api('POST', `/api/sales/${told.id}/forfeit`, ask({}), staffToken), 403);
+    const keeping = ask({ amount: told.total });
+    const kept = is(await owner('POST', `/api/sales/${told.id}/forfeit`, keeping), 201);
+    const asked = is(await owner('GET', `/api/sales/${told.id}/returns/outcome?client_request_id=${keeping.client_request_id}`), 200);
+    assert.deepEqual([asked.what, asked.recorded], ['FORFEIT', { amount: told.total }]);
+    assert.deepEqual([kept.forfeitures[0].overrides_terms, kept.money.forfeited, await rows(told)], [false, told.total, 1]);
+    // Agreed only after the money was paid, and documented: the owner's recorded exception is still asked for, as before.
+    const late = await full(null);
+    is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: agreed later', agreed_on: today, confirm_customer_agreed: true }), 200);
+    is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({})), 409, 'TERMS_NOT_NON_REFUNDABLE');
+    assert.equal(is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({ override_terms: true })), 201).forfeitures[0].overrides_terms, true);
   });
 
   it('a returned piece is inspected, with notes, before it can be offered again, and a damaged one follows the damage rules', async () => {

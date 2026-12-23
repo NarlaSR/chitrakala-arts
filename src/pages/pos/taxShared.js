@@ -45,7 +45,10 @@ export function Downloads({ params, onError }) {
   return (
     <div className="pos-card">
       <h2>Files for your accountant</h2>
-      <p className="pos-muted">CSV files of these dates as the records stand now. A file name ending PROVISIONAL has something unresolved. They hold no customer details and no bank statement text. Descriptions, notes, reasons and custom titles you typed are left out (the seller and reference columns keep what you typed there, without e-mail addresses, telephone numbers and customers’ names, so do not type a person’s name in them); each row has its entry number to look them up here.</p>
+      <p className="pos-muted">CSV files of these dates as the records stand now. A file name ending PROVISIONAL has something unresolved. They have no customer columns and no bank statement text. Descriptions, notes, reasons and custom titles you typed are left out; each row has its entry number to look them up here.</p>
+      <p><strong>Read each file before you send it to anyone.</strong> The seller and reference columns keep what you typed there. E-mail addresses, telephone numbers and customers’ names are taken out where they are recognised, which is not certain: a nickname or a misspelled name can remain.</p>
+      <p className="pos-muted">In the Reconciliation file, cogs is only the cost that is known (UNKNOWN when no sold work has one): missing_cost_lines counts the sold lines with none, and the Cost of goods sold file marks each as UNKNOWN.</p>
+      <p className="pos-muted">In the Payments file, an empty fee is unknown, not zero: COMPLETE there means every payment is verified, not that every fee is known.</p>
       <div className="tax-downloads">
         {exportNames.map(([name, label]) => (
           <button key={name} type="button" className="pos-button" onClick={() => saveFile(() => financeAPI.exportFile(name, params), onError)}>{label}</button>

@@ -383,14 +383,24 @@ describe('POS-4: payments', () => {
     const sale = await held();
     const sent = body({ amount: '10.00' });
     const look = (id, token = staffToken) => api('GET', `/api/sales/${sale.id}/payments/outcome?client_request_id=${id}`, undefined, token);
-    assert.equal(is(await look(sent.client_request_id), 200).outcome, 'NOT_RECORDED');
+    const nothing = is(await look(sent.client_request_id), 200);
+    assert.deepEqual([nothing.outcome, nothing.recorded], ['NOT_RECORDED', null]);
     is(await api('POST', `/api/sales/${sale.id}/payments`, sent), 201);
     const found = is(await look(sent.client_request_id), 200);
     assert.deepEqual([found.outcome, found.sale.money.recorded], ['RECORDED', '10.00']);
+    // What the id holds is the server's to say: a screen that sent it twice cannot know which sending this was.
+    assert.deepEqual(found.recorded, { method: 'CASH', chase_channel: null, amount: '10.00' });
     assert.ok(!/fee_(estimated|actual|amount)/.test(JSON.stringify(found)));
     const second = body({ amount: '10.00', duplicate_evidence: 'synthetic: a second note' });
     is(await api('POST', `/api/sales/${sale.id}/payments`, second), 202);
-    assert.equal(is(await look(second.client_request_id), 200).outcome, 'WAITING_FOR_OWNER');
+    const waiting = is(await look(second.client_request_id), 200);
+    assert.deepEqual([waiting.outcome, waiting.recorded], ['WAITING_FOR_OWNER', { method: 'CASH', chase_channel: null, amount: '10.00' }]);
+    // A transfer above the balance is two rows under one id; it is answered as the one amount that was sent.
+    const big = await held();
+    const over = body({ method: 'ZELLE', amount: '999.00', reference: reference(), record_excess_as_overpayment: true });
+    is(await api('POST', `/api/sales/${big.id}/payments`, over), 201);
+    assert.deepEqual(is(await api('GET', `/api/sales/${big.id}/payments/outcome?client_request_id=${over.client_request_id}`, undefined, staffToken), 200).recorded,
+      { method: 'ZELLE', chase_channel: null, amount: '999.00' });
     is(await look('short'), 400, 'INVALID_INPUT');
     is(await look(sent.client_request_id, null), 401);
 
@@ -520,7 +530,7 @@ describe('POS-4: payments', () => {
   it('cash handed back as change is not money received, and is not money owed', async () => {
     const sale = await held();
     const over = is(await record(sale, { amount: '120.00' }), 409, 'AMOUNT_EXCEEDS_BALANCE');
-    assert.match(over.error, /cash_tendered/);
+    assert.match(over.error, /under “Cash handed over”/); // the field as the screen names it, not the request's field name
     for (const bad of [{ cash_tendered: '100.00' }, { method: 'ZELLE', cash_tendered: '120.00' }, { cash_tendered: 'x' }]) {
       is(await record(sale, bad), 400, 'INVALID_INPUT', JSON.stringify(bad));
     }

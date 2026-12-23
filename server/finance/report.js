@@ -128,7 +128,8 @@ function totals(lines) {
     cogs_actual: out(sum(figured, (l) => l.actual)),
     cogs_estimated: out(sum(figured, (l) => l.estimated)),
     cogs: out(cogs),
-    costed_lines: figured.filter((l) => l.pieces !== 0 && !l.missing && l.line_type !== 'DELIVERY').length,
+    // Sold in the period and still carrying a cost. A return of an earlier sale takes a cost back out; it is not a costed sale.
+    costed_lines: figured.filter((l) => l.sold && l.pieces !== 0 && !l.missing && l.line_type !== 'DELIVERY').length,
     missing_cost_lines: missing.length,
     missing_cost_net_sales: out(net - costedNet),
     missing_cost_known_part: out(sum(missing, (l) => l.known_not_counted)),

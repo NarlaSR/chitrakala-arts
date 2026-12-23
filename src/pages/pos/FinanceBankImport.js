@@ -2,7 +2,7 @@
 // and approves. Nothing is recorded before that. No bank is connected and no file is sent anywhere but this server.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { financeAPI } from '../../services/api';
-import { Notice, failure, useAction, requestIdFor } from './posShared';
+import { Notice, failure, useAction, requestIdFor, Outcome, reveal } from './posShared';
 import { signedMoney, Field } from './financeShared';
 import { sourceName } from './bankShared';
 
@@ -126,6 +126,9 @@ export default function FinanceBankImport() {
     return { source: file.source, account: file.account, account_last4: file.account_last4, content: file.content, file_name: file.file_name, mapping: chosen };
   };
 
+  const shownPreview = useRef(null);
+  useEffect(() => { if (seen) reveal(shownPreview.current); }, [seen]);
+
   const preview = (event) => {
     event.preventDefault();
     run(async () => {
@@ -241,8 +244,8 @@ export default function FinanceBankImport() {
           </div>
           <div className="pos-row">
             {column('amount', card ? 'Gross amount' : 'Amount', !card)}
-            {!card && column('debit', 'Money out (if two columns)', true)}
-            {!card && column('credit', 'Money in (if two columns)', true)}
+            {!card && column('debit', 'Money out, if in its own column', true)}
+            {!card && column('credit', 'Money in, if in its own column', true)}
             {column('reference', 'Reference or transaction id', true)}
           </div>
           {card && (
@@ -291,10 +294,10 @@ export default function FinanceBankImport() {
         </form>
       )}
 
-      {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
+      {notice && <Outcome kind={notice.kind} label="Statement result" watch={notice}><p>{notice.text}</p></Outcome>}
 
       {seen && (
-        <div className="pos-card" data-testid="import-preview">
+        <div className="pos-card" data-testid="import-preview" ref={shownPreview} tabIndex={-1}>
           <h2>Preview: nothing is recorded yet</h2>
           {seen.same_file_imported && <Notice kind="warning">This exact file was already approved on {seen.same_file_imported.created_at.slice(0, 10)} under “{seen.same_file_imported.account_ref}”.</Notice>}
           <p>Account: <strong>{accountName(seen.account)}</strong>{seen.account.is_new ? ' · new' : ''}</p>
