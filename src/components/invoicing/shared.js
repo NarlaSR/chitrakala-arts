@@ -1,4 +1,5 @@
 import React from 'react';
+import labelCells from '../../utils/cellLabels';
 
 export const Field = ({ label, hint, wide, children }) => (
   <label className={`sinv-field${wide ? ' sinv-field--wide' : ''}`}>
@@ -51,7 +52,7 @@ export const Amounts = ({ text }) => text.split(/( \+ |, )/).map((part, i) => (
 
 export const Table =({ head, children }) => (
   <div className="asd-table-wrap">
-    <table className="asd-table sinv-table">
+    <table className="asd-table sinv-table" ref={(table) => labelCells(table)}>
       <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
       <tbody>{children}</tbody>
     </table>

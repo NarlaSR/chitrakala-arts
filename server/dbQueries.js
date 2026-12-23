@@ -1858,7 +1858,9 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
     const isCancelling = status === 'CANCELLED' && currentStatus !== 'CANCELLED';
     if (isCancelling) {
       // Audit line on the shipment itself (who / when / why), appended to any existing notes.
-      const line = `Cancelled by ${username || 'unknown'} at ${new Date().toISOString()}: ${cancellation_reason}`;
+      // On one line: the cancellation date is read back from these notes, and a reason must not be able to write another.
+      const why = String(cancellation_reason).replace(/[\r\n\u2028\u2029]+/g, ' ');
+      const line = `Cancelled by ${username || 'unknown'} at ${new Date().toISOString()}: ${why}`;
       notes = locked.rows[0].notes ? `${locked.rows[0].notes}\n${line}` : line;
     }
     if (departureUnknown) {

@@ -427,3 +427,14 @@
   font-size: 0.8rem;
   color: #8a5a00;
 }
+
+/* ARCH-POS-14: on a phone or small tablet a row is read downwards, so nothing is off the side of the screen. */
+@media (max-width: 800px) {
+  .asd-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .asd-table, .asd-table tbody, .asd-table tfoot, .asd-table tr, .asd-table td { display: block; width: auto; }
+  .asd-table tr { padding: 0.4rem 0; border-bottom: 2px solid var(--border-color, #e5e5e5); }
+  .asd-table tbody tr:last-child { border-bottom: none; }
+  .asd-table td, .asd-pi-table td:last-child { min-width: 0; padding: 0.3rem 0.75rem; border-bottom: none; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .asd-table td:empty { display: none; }
+  .asd-table td[data-label]:not([data-label=''])::before { content: attr(data-label); display: block; font-size: 0.72rem; font-weight: 600; color: #666; }
+}

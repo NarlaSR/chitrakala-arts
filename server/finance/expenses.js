@@ -127,15 +127,17 @@ function createExpenseRepository(core, pool) {
       refuse(409, 'ALREADY_PAYMENT_FEE', 'This looks like a processing fee already recorded on a payment, which is counted with the payment. Recording it here as well would count it twice. If it is a different charge, say why.',
         { sale_id: fee.sale_id });
     }
-    // Freight, customs and the like of a shipment are already in the cost of its pieces.
+    // Freight, customs and the like of a shipment are already in the cost of its pieces, or, for a cancelled shipment,
+    // counted as its loss.
     const present = await first(q, "SELECT to_regclass('public.shipment_expenses') IS NOT NULL AS present", []);
     if (!present.present) return;
     const shipment = await first(q,
-      `SELECT shipment_id, category FROM shipment_expenses WHERE status = 'ACTIVE' AND currency = $1 AND amount = $2
-          AND ((${spaced('$3::text')} <> '' AND ${spaced('reference')} = ${spaced('$3::text')}) OR payment_date = $4) LIMIT 1`,
+      `SELECT x.shipment_id, x.category, s.status = 'CANCELLED' AS cancelled FROM shipment_expenses x JOIN shipments s ON s.id = x.shipment_id
+        WHERE x.status = 'ACTIVE' AND x.currency = $1 AND x.amount = $2
+          AND ((${spaced('$3::text')} <> '' AND ${spaced('x.reference')} = ${spaced('$3::text')}) OR x.payment_date = $4) LIMIT 1`,
       [x.currency, x.original, x.reference, x.entry_date]);
     if (shipment) {
-      refuse(409, 'ALREADY_SHIPMENT_COST', 'This looks like a cost already recorded on a shipment, which reaches profit through the cost of its pieces. Recording it here as well would count it twice. If it is a different payment, say why.',
+      refuse(409, 'ALREADY_SHIPMENT_COST', `This looks like a cost already recorded on a shipment, which ${shipment.cancelled ? 'is counted as a cost of that cancelled shipment' : 'reaches profit through the cost of its pieces'}. Recording it here as well would count it twice. If it is a different payment, say why.`,
         { shipment_id: shipment.shipment_id, category: shipment.category });
     }
   }

@@ -12,6 +12,7 @@ const returnedWork = require('./returnedWork');
 const { BUSINESS_TIME_ZONE } = require('../sales/repository');
 const { readShipment, figuresDiffer, staleCosts } = require('./stale');
 const { signed, out } = require('./amounts');
+const { countedShipment, hasShipmentMoney } = require('./cancelled');
 
 const rowsOf = async (q, sql, params) => (await q.query(sql, params)).rows;
 const first = async (q, sql, params) => (await rowsOf(q, sql, params))[0];
@@ -330,9 +331,10 @@ function createCostRepository(core, pool) {
 
   // ─── damaged and retired stock ───────────────────────────────────────────
   async function stock() {
+    const counted = (await hasShipmentMoney(pool)) ? countedShipment('u.shipment_id') : 'false';
     return rowsOf(pool,
       `SELECT u.id AS unit_id, u.status, a.title, a.sku, z.size_label, c.cost_status, c.amount, c.known_amount, coalesce(c.version, 0) AS version,
-              w.id AS write_off_id, w.written_off_on::text AS written_off_on, w.reason, w.created_by
+              w.id AS write_off_id, w.written_off_on::text AS written_off_on, w.reason, w.created_by, ${counted} AS counted_with_shipment
          FROM physical_inventory u JOIN artworks a ON a.id = u.artwork_id
          LEFT JOIN artwork_sizes z ON z.id = u.artwork_size_id
          LEFT JOIN LATERAL (SELECT cost_status, amount, known_amount, version FROM unit_costs WHERE physical_inventory_id = u.id ORDER BY version DESC LIMIT 1) c ON true
@@ -356,6 +358,9 @@ function createCostRepository(core, pool) {
       }
       if (unit.status !== 'DAMAGED' && unit.status !== 'ARCHIVED') refuse(409, 'NOT_DAMAGED', 'Only a damaged or archived piece is written off. Mark it on the inventory screen first.');
       if (await first(c, 'SELECT 1 FROM sale_lines WHERE physical_inventory_id = $1 AND active', [unit.id])) refuse(409, 'UNIT_ON_SALE', 'This piece is on a sale.');
+      if (await hasShipmentMoney(c) && await first(c, `SELECT 1 FROM physical_inventory u WHERE u.id = $1 AND ${countedShipment('u.shipment_id')}`, [unit.id])) {
+        refuse(409, 'COUNTED_WITH_CANCELLED_SHIPMENT', 'This piece belongs to a cancelled shipment. What was paid for that shipment is already counted as a loss, so writing the piece off would count it twice. If a payment is missing, record it on the shipment.');
+      }
       const counted = await first(c,
         `SELECT l.sale_id FROM sale_lines l JOIN sales s ON s.id = l.sale_id
           WHERE l.physical_inventory_id = $1 AND ${capture.SOLD_SALE} AND ${capture.ON_THE_SALE} AND NOT ${TAKEN_BACK} LIMIT 1`, [unit.id]);

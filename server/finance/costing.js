@@ -16,6 +16,15 @@ const { distribute, perSetSplit } = require('../invoicing/allocation');
 const sizeKey = (artworkId, sizeId) => `${artworkId}|${sizeId === null || sizeId === undefined ? '' : sizeId}`;
 const label = (category) => category.toLowerCase().replace(/_/g, ' ');
 
+// Why a rupee amount has no dollar amount yet, saying what the shipment already holds and what is still to be given. The
+// shipment can hold a rate and a payment date; it never holds where the rate is from.
+function rateMissing(c) {
+  const what = c.name.toLowerCase();
+  if (!c.known_rate) return `No exchange rate, date and source for the ${what}.`;
+  const held = `a rate of ${Number(c.known_rate)} rupees for $1${c.paid_on ? ` and a payment date of ${c.paid_on}` : ''}`;
+  return `The ${what} has no dollar amount yet: the shipment holds ${held}, but ${c.paid_on ? 'where the rate is from is' : 'the rate date and where the rate is from are'} not recorded.`;
+}
+
 // The components of a shipment's cost in their original currencies, with the minor units each line carries.
 function components(view) {
   const lineIds = new Set(view.lines.map((l) => l.shipment_item_id));
@@ -60,7 +69,7 @@ function computeShipment({ view, units, declaration }) {
     const rate = c.currency === 'INR' ? rates[c.key] || null : null;
     const usd = total === 0 ? 0 : toUsdMinor(total, c.currency, rate && rate.date && rate.source ? rate.rate : null);
     if (usd === null) {
-      for (const [itemId] of entries) perLine.get(itemId).missing.push(`No exchange rate, date and source for the ${c.name.toLowerCase()}.`);
+      for (const [itemId] of entries) perLine.get(itemId).missing.push(rateMissing(c));
     } else if (usd > 0) {
       const shares = distribute(usd, entries.map(([, minor]) => BigInt(minor)));
       entries.forEach(([itemId, minor], i) => {

@@ -29,9 +29,9 @@ function Worksheet({ report }) {
       {report.reasons.length > 0 && <Notice kind="warning"><strong>Not settled yet:</strong><ul>{report.reasons.map((r) => <li key={r}>{r}</li>)}</ul></Notice>}
       {report.notes.map((n) => <p key={n} className="pos-muted">{n}</p>)}
       <dl className="pos-totals">
-        <Row label={`Gross sales (${s.sales_count} sale(s), Georgia)`} value={signedMoney(s.gross_sales)} />
+        <Row label={`Gross sales (${s.sales_count} sale(s), Georgia)`} value={signedMoney(s.gross_sales)}
+          note={has(s.delivery_charges) ? `Of which delivery charges: ${money(s.delivery_charges)} (already in this figure)` : null} />
         <Row label="Discounts" value={minus(s.discounts)} />
-        <Row label="Delivery charges included" value={signedMoney(s.delivery_charges)} />
         {returned !== 0 && <Row label="Returns refunded (taxable and exempt)" value={minus(returned.toFixed(2))} />}
         {corrected !== 0 && <Row label="Sales reversed as entered wrongly" value={minus(corrected.toFixed(2))} />}
         <Row label="Total sales" value={signedMoney(s.total_sales)} />
@@ -168,7 +168,7 @@ export default function FinanceTax() {
 
   return (
     <>
-      <form className="pos-card" onSubmit={show}>
+      <form data-filter className="pos-card" onSubmit={show}>
         <div className="pos-row">
           <Field label="First month"><input type="month" required max={today.slice(0, 7)} value={query.first} onChange={(e) => setQuery({ ...query, first: e.target.value, last: query.last < e.target.value ? e.target.value : query.last })} /></Field>
           <Field label="Last month"><input type="month" required max={today.slice(0, 7)} min={query.first} value={query.last} onChange={(e) => setQuery({ ...query, last: e.target.value })} /></Field>

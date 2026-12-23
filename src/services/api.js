@@ -45,7 +45,8 @@ export const authAPI = {
   },
   
   verify: async () => {
-    const response = await api.get('/auth/verify');
+    // A server that never answers is treated like one that cannot be reached: the screen then offers to try again.
+    const response = await api.get('/auth/verify', { timeout: 20000 });
     return response.data;
   },
   
@@ -347,6 +348,8 @@ export const invoicingAPI = {
   addExpense: (shipmentId, body) => data(api.post(`/admin/shipments/${shipmentId}/expenses`, body)),
   updateExpense: (expenseId, body) => data(api.put(`/admin/expenses/${expenseId}`, body)),
   voidExpense: (expenseId, body) => data(api.post(`/admin/expenses/${expenseId}/void`, body)),
+  recordRecovery: (expenseId, body) => data(api.post(`/admin/expenses/${expenseId}/recoveries`, body)),
+  reverseRecovery: (recoveryId, body) => data(api.post(`/admin/recoveries/${recoveryId}/reverse`, body)),
   previewAllocation: (expenseId, body) => data(api.post(`/admin/expenses/${expenseId}/allocation/preview`, body)),
   saveAllocation: (expenseId, body) => data(api.post(`/admin/expenses/${expenseId}/allocation`, body)),
   getAllocationHistory: (expenseId) => data(api.get(`/admin/expenses/${expenseId}/allocation/history`)),

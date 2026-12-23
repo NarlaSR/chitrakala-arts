@@ -7,12 +7,13 @@ const crypto = require('crypto');
 const V = require('./validate');
 const M = require('./invoiceModel');
 const { InvError } = V;
-const { toMinor, fromMinor } = require('./money');
+const { toMinor, fromMinor, toRate, toUsdMinor } = require('./money');
 const { allocate, perSetSplit, METHODS } = require('./allocation');
 const { computeLandedCost, engineLines, componentsBasis, ALLOCATABLE } = require('./landedCost');
 const { renderInvoicePdf, UnprintableTextError } = require('./pdf');
 const { COUNTRY_NAMES } = require('./countries');
 const { lockShipment, issuedCustomsInvoice, lockedMessage } = require('./manifestLock');
+const { businessDay, cancellationOf, liveRecoveries, lateCosts } = require('./cancellation');
 
 const CATEGORIES = ['SUPPLIER_PURCHASE', 'FREIGHT', 'PACKAGING', 'INSURANCE', 'CUSTOMS_DUTY', 'BROKERAGE', 'OTHER'];
 const TREATMENTS = ['SEPARATE', 'INCLUDED_IN_SUPPLIER_PRICE', 'UNCONFIRMED'];
@@ -138,8 +139,13 @@ function createRepository(pool) {
     const units = await many(pool, `SELECT artwork_id, artwork_size_id, status, COUNT(*)::int AS n FROM physical_inventory
                                      WHERE shipment_id = $1 GROUP BY artwork_id, artwork_size_id, status`, [shipmentId]);
     const documents = await many(pool, `SELECT ${DOCUMENT_COLUMNS} FROM shipment_documents WHERE shipment_id = $1 AND expense_id IS NOT NULL ORDER BY id`, [shipmentId]);
+    const cancellation = await cancellationOf(pool, shipmentId);
+    const ids = c.expenses.map((e) => e.id);
+    const back = cancellation ? await liveRecoveries(pool, ids) : [];
+    const late = cancellation ? await lateCosts(pool, shipmentId) : new Map();
     return {
       shipment: c.shipment,
+      cancellation,
       // `components_basis` is what a verification would cover now; saving it back proves the admin saw these records.
       costing: { ...c.costing, components_verified: summary.quantities.components_verified, components_basis: componentsBasis(c.manifest) },
       lines: c.manifest.map((m) => ({
@@ -152,7 +158,8 @@ function createRepository(pool) {
       })),
       expenses: c.expenses.map((e) => {
         const view = summary.expenses.find((x) => x.id === e.id);
-        return { ...e, state: view.state, state_reasons: view.reasons, allocated: view.allocated, unallocated: view.unallocated, documents: documents.filter((d) => d.expense_id === e.id) };
+        return { ...e, state: view.state, state_reasons: view.reasons, allocated: view.allocated, unallocated: view.unallocated, documents: documents.filter((d) => d.expense_id === e.id),
+          recoveries: back.filter((r) => r.expense_id === e.id), recorded_late: late.get(e.id) || null };
       }),
       summary: { lines: summary.lines, totals: summary.totals, status: summary.status, statuses: summary.statuses, quantities: summary.quantities, set_condition: summary.set_condition, warnings: summary.warnings },
     };
@@ -298,17 +305,59 @@ function createRepository(pool) {
   }
 
   const shipmentLock = (q, shipmentId) => lockShipment(q, shipmentId);
+  // Held to the end of the change, so that the shipment cannot be cancelled between the check and the entry.
+  const isCancelled = async (q, shipmentId) => (await one(q, 'SELECT status FROM shipments WHERE id = $1 FOR SHARE', [shipmentId])).status === 'CANCELLED';
+
+  // POS-9: the owner's exception for money already owed when the shipment was cancelled.
+  async function lateCost(q, shipmentId, input, expense) {
+    if (!input || typeof input !== 'object') {
+      throw new InvError(409, 'SHIPMENT_CANCELLED', 'This shipment is cancelled, so no new cost can be added to it. If the money was already owed when it was cancelled, record it as a late cost, with the date it was incurred, the reason and the reference.');
+    }
+    const { on } = await cancellationOf(q, shipmentId);
+    const incurred_on = V.date(input.incurred_on, 'Date the cost was incurred', { required: true });
+    if (incurred_on > on) {
+      throw new InvError(409, 'INCURRED_AFTER_CANCELLATION', `This shipment was cancelled on ${on}. Only a cost incurred on or before that day can be added.`, { cancelled_on: on });
+    }
+    const reason = V.text(input.reason, 'Why it is recorded after the cancellation', 1000, { required: true });
+    if (!expense.reference) throw V.invalid('A receipt or reference number is required for a cost recorded after the cancellation.', 'reference');
+    return { incurred_on, reason, reference: expense.reference, cancelled_on: on };
+  }
+
+  const hasSupplierPayment = async (q, shipmentId) => Boolean(await one(q,
+    "SELECT 1 FROM shipment_expenses WHERE shipment_id = $1 AND status = 'ACTIVE' AND category = 'SUPPLIER_PURCHASE' LIMIT 1", [shipmentId]));
+
+  // Which costs the cancelled-shipment loss counts: one inside the supplier's price is not counted while the payment to the
+  // supplier is recorded.
+  async function countedCosts(q, shipmentId) {
+    const paid = await hasSupplierPayment(q, shipmentId);
+    const found = await many(q, "SELECT id, amount, currency, treatment FROM shipment_expenses WHERE shipment_id = $1 AND status = 'ACTIVE'", [shipmentId]);
+    return found.filter((e) => !(paid && e.treatment === 'INCLUDED_IN_SUPPLIER_PRICE'));
+  }
+  // Money got back stays against a cost that is counted, or more could be taken off than was lost.
+  async function assertRecoveriesCounted(q, shipmentId) {
+    const counted = new Set((await countedCosts(q, shipmentId)).map((e) => e.id));
+    const inside = (await many(q, "SELECT id FROM shipment_expenses WHERE shipment_id = $1 AND status = 'ACTIVE'", [shipmentId]))
+      .map((e) => e.id).filter((id) => !counted.has(id));
+    if ((await liveRecoveries(q, inside)).length) {
+      throw new InvError(409, 'RECOVERY_INSIDE_SUPPLIER', 'Money got back is recorded against a cost that would now be inside the payment to the supplier. Cancel that entry first, then record it against the payment to the supplier.');
+    }
+  }
 
   async function addExpense(shipmentId, body, actor) {
     return tx(async (q) => {
       await shipmentOf(q, shipmentId);
       await shipmentLock(q, shipmentId);
+      const cancelled = await isCancelled(q, shipmentId);
       const next = readExpense(body);
+      const late = cancelled ? await lateCost(q, shipmentId, body.after_cancellation, next) : null;
       await assertNotDuplicate(q, shipmentId, next, null, body.confirm_duplicate);
       const row = await one(q, `INSERT INTO shipment_expenses (category, description, amount, currency, treatment, inr_per_usd, payment_date,
                                   paid_by, reference, shipment_id, created_by, updated_by)
                                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING *`, [...expenseValues(next), shipmentId, actor]);
-      await audit(q, { shipmentId, expenseId: row.id, action: 'EXPENSE_ADDED', actor, details: { after: row } });
+      if (cancelled) await assertRecoveriesCounted(q, shipmentId);
+      await audit(q, late
+        ? { shipmentId, expenseId: row.id, action: 'EXPENSE_ADDED_AFTER_CANCELLATION', actor, details: { ...late, after: row } }
+        : { shipmentId, expenseId: row.id, action: 'EXPENSE_ADDED', actor, details: { after: row } });
       return row;
     });
   }
@@ -326,7 +375,17 @@ function createRepository(pool) {
       assertActive(before);
       V.assertVersion(body.version, before.version);
       await shipmentLock(q, before.shipment_id);
+      const cancelled = await isCancelled(q, before.shipment_id);
       const next = readExpense(body);
+      const countedBefore = cancelled ? await countedCosts(q, before.shipment_id) : [];
+      // A cost recorded late keeps the receipt it was let in with.
+      if (cancelled && !next.reference && (await lateCosts(q, before.shipment_id)).has(expenseId)) {
+        throw V.invalid('A receipt or reference number is required for a cost recorded after the cancellation.', 'reference');
+      }
+      const back = await liveRecoveries(q, [expenseId]);
+      if (back.length && (next.currency !== before.currency || back.reduce((a, r) => a + toMinor(r.in_expense_currency), 0) > toMinor(next.amount))) {
+        throw new InvError(409, 'RECOVERY_EXCEEDS_COST', 'Money got back is recorded against this cost, and it would be more than the corrected amount, or in another currency. Cancel that entry first.');
+      }
       await assertNotDuplicate(q, before.shipment_id, next, expenseId, body.confirm_duplicate);
       // What the allocation was calculated from. Changing it silently would leave artworks carrying amounts in the wrong
       // currency or of the wrong size, so the current allocation is withdrawn, with a reason, and must be made again.
@@ -349,7 +408,18 @@ function createRepository(pool) {
       const after = await one(q, `UPDATE shipment_expenses SET category=$1, description=$2, amount=$3, currency=$4, treatment=$5, inr_per_usd=$6,
                                     payment_date=$7, paid_by=$8, reference=$9, updated_by=$10, updated_at=now(), version=version+1
                                   WHERE id=$11 RETURNING *`, [...expenseValues(next), actor, expenseId]);
-      await audit(q, { shipmentId: before.shipment_id, expenseId, action: 'EXPENSE_CHANGED', actor, details: { before, after, allocation_withdrawn: withdrawn } });
+      // On a cancelled shipment a mistake is still put right, but a change that puts more money into the loss (a higher
+      // amount, another currency, or a cost that starts to be counted) is a late cost like any other.
+      let late = null;
+      if (cancelled) {
+        const counted = new Map(countedBefore.map((e) => [e.id, e]));
+        const more = toMinor(next.amount) > toMinor(before.amount) || next.currency !== before.currency
+          || (await countedCosts(q, before.shipment_id)).some((e) => !counted.has(e.id));
+        if (more) late = await lateCost(q, before.shipment_id, body.after_cancellation, next);
+        await assertRecoveriesCounted(q, before.shipment_id);
+      }
+      await audit(q, { shipmentId: before.shipment_id, expenseId, action: 'EXPENSE_CHANGED', actor,
+        details: { before, after, allocation_withdrawn: withdrawn, after_cancellation: late } });
       return after;
     });
   }
@@ -360,10 +430,81 @@ function createRepository(pool) {
       assertActive(before);
       V.assertVersion(body.version, before.version);
       const reason = V.text(body.reason, 'Reason', 1000, { required: true });
+      if ((await liveRecoveries(q, [expenseId])).length) {
+        throw new InvError(409, 'RECOVERY_RECORDED', 'Money got back is recorded against this cost. Cancel that entry first.');
+      }
       const after = await one(q, `UPDATE shipment_expenses SET status='VOID', void_reason=$1, voided_by=$2, voided_at=now(),
                                     updated_by=$2, updated_at=now(), version=version+1 WHERE id=$3 RETURNING *`, [reason, actor, expenseId]);
       await audit(q, { shipmentId: before.shipment_id, expenseId, action: 'EXPENSE_VOIDED', actor, details: { reason, before } });
       return after;
+    });
+  }
+
+  // ---- money got back on a cancelled shipment ------------------------------------------------------------------
+  // POS-9: a refund or a claim paid. The cost stays as it was paid; what came back is its own entry.
+  async function recordRecovery(expenseId, body, actor) {
+    return tx(async (q) => {
+      const expense = await lockExpense(q, expenseId);
+      const request_id = V.text(body.client_request_id, 'Request id', 64, { required: true });
+      const sent = {
+        amount: V.amount(body.amount, 'Amount got back', { required: true, positive: true }),
+        currency: V.currency(body.currency),
+        inr_per_usd: V.rate(body.inr_per_usd),
+        received_on: V.date(body.received_on, 'Date received', { required: true }),
+        reference: V.text(body.reference, 'Receipt / reference', 255, { required: true }),
+        note: V.text(body.note, 'Note', 500),
+      };
+      const hash = crypto.createHash('sha256').update(JSON.stringify(sent)).digest('hex');
+      const made = await one(q, "SELECT id, details FROM shipment_invoicing_audit WHERE expense_id = $1 AND action = 'RECOVERY_RECORDED' AND details->>'request_id' = $2",
+        [expenseId, request_id]);
+      if (made) {
+        if (made.details.hash !== hash) throw new InvError(409, 'IDEMPOTENCY_CONFLICT', 'That request id was already used for something different.');
+        return { created: false, id: made.id };
+      }
+      assertActive(expense);
+      await shipmentLock(q, expense.shipment_id);
+      if (!(await isCancelled(q, expense.shipment_id))) {
+        throw new InvError(409, 'SHIPMENT_NOT_CANCELLED', 'Money got back is recorded here only for a cancelled shipment.');
+      }
+      if (expense.treatment === 'INCLUDED_IN_SUPPLIER_PRICE' && await hasSupplierPayment(q, expense.shipment_id)) {
+        throw new InvError(409, 'INSIDE_SUPPLIER_PAYMENT', 'This amount is inside the payment to the supplier. Record what came back against that payment.');
+      }
+      if (sent.received_on > businessDay()) throw V.invalid('The date received cannot be in the future.', 'received_on');
+      // The amount in the currency of the cost, so that no more comes back than was paid.
+      let equivalent = toMinor(sent.amount);
+      if (sent.currency !== expense.currency) {
+        if (!sent.inr_per_usd) throw V.invalid('The money came back in another currency than it was paid in: give the exchange rate.', 'inr_per_usd');
+        equivalent = sent.currency === 'INR' ? toUsdMinor(equivalent, 'INR', sent.inr_per_usd)
+          : Number((BigInt(equivalent) * toRate(sent.inr_per_usd) + 500000n) / 1000000n);
+      }
+      const entered = await liveRecoveries(q, [expenseId]);
+      // One refund or claim is recorded once, as one refund reference is on a sale.
+      const plain = (text) => String(text).trim().replace(/\s+/g, ' ').toLowerCase();
+      if (entered.some((r) => plain(r.reference) === plain(sent.reference) && r.currency === sent.currency && toMinor(r.amount) === toMinor(sent.amount))) {
+        throw new InvError(409, 'RECOVERY_ALREADY_RECORDED', 'This amount is already recorded as got back with that reference. If a second payment of the same amount really came in, give it its own reference.');
+      }
+      const already = entered.reduce((a, r) => a + toMinor(r.in_expense_currency), 0);
+      if (already + equivalent > toMinor(expense.amount)) {
+        throw new InvError(409, 'RECOVERY_EXCEEDS_COST', `That is more than was paid: ${expense.currency} ${fromMinor(toMinor(expense.amount) - already)} of this cost has not come back. Record only up to that, and ask your accountant about anything more.`);
+      }
+      const { id } = await one(q, `INSERT INTO shipment_invoicing_audit (shipment_id, expense_id, action, actor, details)
+                                     VALUES ($1, $2, 'RECOVERY_RECORDED', $3, $4) RETURNING id`,
+        [expense.shipment_id, expenseId, actor, JSON.stringify({ ...sent, in_expense_currency: fromMinor(equivalent), request_id, hash })]);
+      return { created: true, id };
+    });
+  }
+
+  async function reverseRecovery(recoveryId, body, actor) {
+    return tx(async (q) => {
+      const found = await one(q, "SELECT expense_id, shipment_id FROM shipment_invoicing_audit WHERE id = $1 AND action = 'RECOVERY_RECORDED'", [recoveryId]);
+      if (!found) throw new InvError(404, 'RECOVERY_NOT_FOUND', 'That entry was not found.');
+      await lockExpense(q, found.expense_id);
+      const reason = V.text(body.reason, 'Reason', 1000, { required: true });
+      if (await one(q, "SELECT 1 FROM shipment_invoicing_audit WHERE action = 'RECOVERY_REVERSED' AND (details->>'recovery_id')::int = $1", [recoveryId])) {
+        return { created: false, id: recoveryId };
+      }
+      await audit(q, { shipmentId: found.shipment_id, expenseId: found.expense_id, action: 'RECOVERY_REVERSED', actor, details: { recovery_id: recoveryId, reason } });
+      return { created: true, id: recoveryId };
     });
   }
 
@@ -867,7 +1008,7 @@ function createRepository(pool) {
   }
 
   return {
-    getCosting, saveLineDetails, saveCostingSettings, addExpense, updateExpense, voidExpense, previewAllocation, saveAllocation,
+    getCosting, saveLineDetails, saveCostingSettings, addExpense, updateExpense, voidExpense, recordRecovery, reverseRecovery, previewAllocation, saveAllocation,
     allocationHistory, addExpenseDocument, getDocument, getSettings, saveSettings, listInvoices, createDraft, getInvoice,
     updateDraft, issueInvoice, reviseInvoice, voidInvoice, attachExternal, previewPdf, auditTrail,
   };

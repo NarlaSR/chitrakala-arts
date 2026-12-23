@@ -123,7 +123,7 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
     answer(res, actor, await pay.record(saleId(req), input.payment(body), actor))));
   app.get('/api/sales/:id/payments/outcome', authenticateAccount, handle(async (req, res, { actor }) => {
     const found = await pay.outcome(saleId(req), input.clientRequestId(req.query.client_request_id));
-    return res.json({ outcome: found.outcome, sale: redact(actor, found.sale) });
+    return res.json({ outcome: found.outcome, recorded: found.recorded, sale: redact(actor, found.sale) });
   }));
   app.post('/api/payments/:id/verify', authenticateAccount, handle(async (req, res, { actor, body }) =>
     send(res, actor, await pay.verify(paymentId(req), V.text(body.reference, 'Reference', 100), actor))));
@@ -152,7 +152,7 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   }));
   app.get('/api/sales/:id/returns/outcome', authenticateToken, handle(async (req, res, { actor }) => {
     const found = await returns.outcome(saleId(req), input.clientRequestId(req.query.client_request_id));
-    return res.json({ outcome: found.outcome, what: found.what, sale: redact(actor, found.sale) });
+    return res.json({ outcome: found.outcome, what: found.what, recorded: found.recorded, sale: redact(actor, found.sale) });
   }));
   // A return or a kept deposit entered by mistake is reversed, never edited or deleted. Moves no money.
   app.post('/api/returns/:id/reverse', authenticateToken, handle(async (req, res, { actor, body }) =>

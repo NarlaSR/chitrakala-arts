@@ -581,7 +581,8 @@ describe('POS-2: the sales schema', () => {
     await sql("UPDATE bank_transactions SET status='MATCHED', difference_amount=0 WHERE id=$1", [line.id]);
     await sql('UPDATE finance_entries SET bank_transaction_id=$2 WHERE id=$1', [expense.id, line.id]);
 
-    const file = () => sql("INSERT INTO tax_filings (period_start, period_end, figures, filed_on, basis, reported_amount, figures_hash, client_request_id, request_hash, created_by) VALUES ('2026-01-01', '2026-01-31', '{}', current_date, 'ACCRUAL', 0, 'x', 'pos2-filing-' || nextval('tax_filings_id_seq'), 'x', 'owner')");
+    // Filed on the business day: the database's own date is already tomorrow on a UTC server in the US evening.
+    const file = () => sql("INSERT INTO tax_filings (period_start, period_end, figures, filed_on, basis, reported_amount, figures_hash, client_request_id, request_hash, created_by) VALUES ('2026-01-01', '2026-01-31', '{}', (now() AT TIME ZONE 'America/New_York')::date, 'ACCRUAL', 0, 'x', 'pos2-filing-' || nextval('tax_filings_id_seq'), 'x', 'owner')");
     await file();
     await refused(file(), /numbered in order|uq_tax_filings_period/);
     await refused(sql("UPDATE tax_filings SET figures='{\"x\":1}'"), /permanent records/);

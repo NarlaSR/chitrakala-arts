@@ -1,6 +1,6 @@
 # ARCH-POS-01 — session handoff (after ARCH-POS-14)
 
-Prepared 2026-12-19 (US Eastern). A pointer document: detail lives in the sources it names. Where it differs from them, they win.
+Prepared 2026-12-19, updated 2026-12-22 (US Eastern). A pointer document: detail lives in the sources it names. Where it differs from them, they win.
 
 ## 1. Bootstrap prompt (paste into the new session)
 
@@ -8,7 +8,7 @@ Prepared 2026-12-19 (US Eastern). A pointer document: detail lives in the source
 Continue Chitrakala Arts, programme ARCH-POS-01.
 
 Work only in the worktree C:\Development\Projects\chitrakala-arts-pos on branch
-feature/ARCH-POS-01-sales. The main folder (chitrakala-arts) is on another branch,
+fix/ARCH-POS-14-local-corrections. The main folder (chitrakala-arts) is on another branch,
 holds uncommitted work that must not be touched, and does NOT have the current
 CLAUDE.md or the engineering standards.
 
@@ -23,13 +23,20 @@ Then the latest sections of the private POS journal named in the handoff.
 
 Confirm branch, HEAD, git status and that nothing has been pushed, and report
 briefly. Preserve anything uncommitted in the worktree.
-ARCH-POS-14 is accepted (92ea301). origin/main 40a2f2c is merged into the branch (1c63d41) and
-validated for a first push. Check git for whether it has been pushed. Do not change anything or start
-the release until I say. No commit, push, merge, deployment or hosted database change without my
+ARCH-POS-14 was merged to main as daaa832 and staging runs it, POS switched off. The local
+corrections that followed are committed on the branch above and not pushed. ARCH-POS-14 is In
+Progress. Do not change anything or start the release until I say. No commit, push, merge,
+deployment or hosted database change without my
 explicit instruction.
 ```
 
 ## 2. State
+
+**Update 2026-12-23.** Rows below that say the POS work is unpushed or that no hosted system has it are out of date: PR #47 merged it to `main` (`daaa832`), the POS tables are on staging, staging runs that code with POS switched off, and production is unchanged. The corrections are on `fix/ARCH-POS-14-local-corrections`, pushed, as **draft PR #48** (not merged): `a6171da` (correction baseline), `77674a5` (business-rule corrections), `f52345b` (payment safeguard, accepted by the owner) and the part-payment safeguard on top (keeping money where nothing says it is non-refundable needs supporting evidence; decision entry of 2026-12-23; awaiting merge approval). The public pages of the preview of `f52345b` call staging only (owner check). ARCH-POS-14 is In Progress.
+
+**Next release step (needs approval):** merge PR #48. Then promotion to staging, a fresh guarded staging backup, the hosted acceptance run (the runner pins `daaa832` and needs the approved commit id; its business dates are New York) and real phone, printer and e-mail checks.
+
+**Open owner items:** whether a part payment with no non-refundable terms may still be kept on the override alone; the foreign-exchange gain accounting (`Reports\ARCH-POS-14_disposition_register_37.md`); contact details, notification inboxes and fee rates.
 
 | Item | Value |
 |---|---|
@@ -107,6 +114,12 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 * Main folder: uncommitted `BUSINESS_DECISIONS.md` (D7) and untracked files, plus `stash@{0}`. Leave them. At merge time the owner will need to reconcile that D7 edit, which the branch now also contains.
 
 ## 8. Last verified results
+
+Part-payment safeguard, 2026-12-23: database suites 771/771 on each schema profile on PostgreSQL 17.11 and 18.7 (UTC); without the POS migration 440/440 on each; database-free 155/155; frontend 189/189 in UTC, America/New_York and Asia/Kolkata; browser 289/289 (24 files, none failed or skipped); INV-11 rehearsal 57/57; CI self-test 142/142; build, syntax, migration, classification, tracked-file and secret checks pass; lint unchanged (3 errors and 1 warning in two untouched test files). Acceptance runner: 136+8 (POS off) and 145+8 (POS on), 27/27 refusals, two interruption self-tests, PowerShell wrapper 126+8 with exit 0; date tests 7/7. Technical debt: two return tests in `arch_pos01_corrections.test.js` date with the database’s own day and fail on a database behind New York between 00:00 and 03:00 New York. Evidence: `Evidence\ARCH-POS-14_partpayment_2026-12-23.zip`, logs `Logs\ARCH-POS-14_partpayment_regression\`.
+
+Payment safeguard, 2026-12-23: Database suites 765/765 on each schema profile on PostgreSQL 17.11 and 18.7 (UTC); without the POS migration 440/440 on each; database-free 155/155; frontend 189/189 in UTC, America/New_York and Asia/Kolkata; browser 288/288 (24 files, none failed or skipped); INV-11 rehearsal 57/57; CI self-test 142/142; build, syntax, migration, classification, tracked-file and secret checks pass; lint unchanged (3 errors and 1 warning in two untouched test files). Acceptance runner: 136+8 (POS off) and 145+8 (POS on), 27/27 refusals, two interruption self-tests, PowerShell wrapper 126+8 with exit 0; date boundary tests 7/7. On the way: the first database run failed 3 tax tests (a test moved a sale into last month but left the agreement day, so it needed the new evidence; test updated). The PC’s own PostgreSQL 18.4 is set to Los Angeles time: from 00:00 to 03:00 New York, three older tests that date a return with the database’s own day fail there (762/765). The application always supplies the New York date and CI runs on UTC; the tests were left as they are. Evidence: `Evidence\ARCH-POS-14_safeguard_2026-12-22.zip`, logs `Logs\ARCH-POS-14_safeguard_regression\`.
+
+Final business-rule corrections, 2026-12-22 evening: database suites 756/756 on each profile on PostgreSQL 17.11 and 18.4; without the POS migration 440/440 on each; database-free 155/155; frontend 189/189 in UTC, America/New_York and Asia/Kolkata; browser 284/284 (24 files); INV-11 rehearsal 57/57; CI self-test 142/142; build, syntax, migration, classification, tracked-file and secret checks pass; lint unchanged (3 errors and 1 warning in two untouched test files). Evidence: `Evidence\ARCH-POS-14_final_2026-12-22.zip`, logs `Logs\ARCH-POS-14_final_regression\`.
 
 Pre-push validation of `1c63d41`, 2026-12-20: database suites 733/733 on each profile on PostgreSQL 17.11 and 18; without the POS migration 440/440 on each (17.11); database-free 155/155; frontend 171/171 in UTC, America/New_York and Asia/Kolkata; browser 228/228 (17.11); INV-11 rehearsal 57/57; CI self-test 141/141; build, syntax, migration, classification, tracked-file and secret checks pass.
 

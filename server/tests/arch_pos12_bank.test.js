@@ -499,6 +499,19 @@ describe('POS-11: bank and card reconciliation', () => {
     const packing = await expense({ category: 'PACKAGING', amount: '18.40', expense_date: day(10), description: 'Synthetic boxes', paid_from: 'BUSINESS' });
     const funding = await expense({ nature: 'OWNER_FUNDING', category: undefined, amount: '1000.00', expense_date: day(10), description: 'Synthetic owner money in' });
     const before = await books();
+    // Money the owner puts in is listed as coming in, never netted against spending, and cannot be marked as the owner's payment.
+    const open = (await summary()).outstanding;
+    assert.ok(cents(open.owner_money.amount) >= 100000 && open.owner_money.count >= 1);
+    assert.ok(cents(open.expenses.amount) < 0, 'spending stays negative: the money put in is not inside it');
+    is(await api('POST', `${FINANCE}/expenses`, { client_request_id: requestId(), nature: 'OWNER_FUNDING', currency: 'USD', amount: '5.00', expense_date: day(10), description: 'Synthetic', paid_from: 'OWNER_PERSONAL' }), 400, 'INVALID_INPUT');
+    is(await api('POST', `${FINANCE}/expenses/${funding.id}/correct`, { client_request_id: requestId(), nature: 'OWNER_FUNDING', currency: 'USD', amount: '1000.00', expense_date: day(10), description: 'Synthetic owner money in', paid_from: 'OWNER_PERSONAL', reason: 'Synthetic: wrong' }), 400, 'INVALID_INPUT');
+    // The accounting file says which way the money went.
+    const monthEnd = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const sheet = await api('GET', `${FINANCE}/export/expenses?from=2020-01-01&to=${monthEnd}&basis=ACCRUAL`);
+    assert.equal(sheet.status, 200, sheet.text);
+    assert.match(sheet.text, /OWNER_FUNDING"?,"?IN"?,/);
+    assert.match(sheet.text, /OPERATING"?,"?OUT"?,/);
+    assert.deepEqual(await books(), before, 'recording and listing owner money adds nothing to sales, expenses or profit');
     await load(bankBody(bankFile([[10, 'Synthetic cash deposit', '60.00'], [10, 'Synthetic ACH SUP-77 supplier', '-300.00'], [10, 'Synthetic box shop', '-18.40'],
       [10, 'Synthetic owner transfer in', '1000.00'], [10, 'Synthetic transfer to savings', '-200.00'], [10, 'Synthetic owner draw', '-50.00']])));
     await load(bankBody(bankFile([[10, 'Synthetic transfer from checking', '200.00']]), { account: 'Synthetic savings 0009' }));
@@ -1237,5 +1250,17 @@ describe('POS-11: bank and card reconciliation', () => {
   it('the application keeps no statement data for staff and the server logs no file contents', () => {
     const source = ['bankImports.js', 'bankMatches.js', 'bankViews.js', 'bankStatement.js'].map((f) => fs.readFileSync(path.join(SERVER, 'finance', f), 'utf8')).join('\n');
     assert.doesNotMatch(source, /console\.(log|info|warn)/);
+  });
+
+  it('the match screen says how many statement lines are in and how many are set aside', async () => {
+    const space = () => ok('GET', `${BANK}/workspace`);
+    const before = await space();
+    await load(bankBody(bankFile([[5, 'Synthetic counted line', '3.33', 'count-1']])));
+    const loaded = await space();
+    assert.deepEqual([loaded.statement_lines, loaded.set_aside_lines, loaded.open_lines], [before.statement_lines + 1, before.set_aside_lines, before.open_lines + 1]);
+    const line = loaded.lines.find((l) => l.description === 'Synthetic counted line');
+    await ok('POST', `${BANK}/lines/${line.id}/exclude`, { reason: 'Synthetic: put aside only so that the count can be checked' });
+    const aside = await space();
+    assert.deepEqual([aside.statement_lines, aside.set_aside_lines, aside.open_lines], [loaded.statement_lines, loaded.set_aside_lines + 1, before.open_lines]);
   });
 });

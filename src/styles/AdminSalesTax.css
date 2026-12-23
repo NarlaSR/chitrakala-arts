@@ -198,3 +198,12 @@
     white-space: normal;
   }
 }
+
+/* ARCH-POS-14: required and invalid fields, and a visible keyboard focus. */
+.sales-tax-page .field-error { display: block; color: #8a1f1f; font-weight: 600; font-size: 0.85rem; }
+.sales-tax-page [aria-invalid='true'] { border: 2px solid #a12622; }
+.sales-tax-page label:not(.tax-check):has(> input:required, > select:required) { display: grid; grid-template-columns: auto 1fr; column-gap: 0.35rem; align-content: start; align-items: baseline; }
+.sales-tax-page label:not(.tax-check):has(> input:required, > select:required) > * { grid-column: 1 / -1; }
+.sales-tax-page label:has(> input:required, > select:required)::after { content: '(required)'; content: '(required)' / ''; color: #8a1f1f; font-size: 0.8rem; white-space: nowrap; }
+.sales-tax-page label:not(.tax-check):has(> input:required, > select:required)::after { grid-row: 1; grid-column: 2; }
+.sales-tax-page :focus-visible { outline: 3px solid var(--primary-color); outline-offset: 2px; }

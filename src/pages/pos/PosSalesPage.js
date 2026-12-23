@@ -15,6 +15,7 @@ export default function PosSalesPage() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const latest = useRef(0);
+  const [tries, setTries] = useState(0);
 
   // A search looks through every sale, whichever list is chosen.
   const searching = query.trim() !== '';
@@ -36,7 +37,7 @@ export default function PosSalesPage() {
       : salesAPI.list({ limit: 100, ...(shown !== 'all' ? { status: shown } : {}), ...(searching ? { q: query.trim() } : {}) });
     request.then((data) => { if (turn === latest.current) setResult(data); })
       .catch((e) => { if (turn === latest.current) setError(failure(e).message); });
-  }, [ready, shown, query, searching]);
+  }, [ready, shown, query, searching, tries]);
 
   const choose = (key) => {
     if (key === 'unfinished') setText('');
@@ -55,6 +56,7 @@ export default function PosSalesPage() {
         ))}
       </div>
       <Notice>{error}</Notice>
+      {error && <button type="button" className="pos-button" onClick={() => setTries(tries + 1)}>Try again</button>}
       {!result && !error && <p className="pos-muted">Loading…</p>}
       {result && !result.sales.length && <p className="pos-muted">{shown === 'unfinished' ? 'Nothing is waiting.' : 'No sales found.'}</p>}
       <ul className="pos-sales">
@@ -71,7 +73,7 @@ export default function PosSalesPage() {
               </div>
               <span className={`pos-badge ${s.status}`}>{statusName[s.status]}</span>
               {s.next_step && <span className="pos-next">{nextStepName[s.next_step]}{s.next_step === 'COLLECT_PAYMENT' ? `: ${money(s.money.to_collect)}` : ''}</span>}
-              {s.money && toCents(s.money.owed_back) > 0 && <span className="pos-next">{money(s.money.owed_back)} owed back</span>}
+              {s.money && toCents(s.money.owed_back) > 0 && <span className="pos-next">{money(s.money.owed_back)} owed to the customer</span>}
             </Link>
           </li>
         ))}

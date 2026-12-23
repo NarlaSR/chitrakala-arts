@@ -19,7 +19,7 @@ const Home = () => {
   const isIndia = countryCode === 'IN';
 
   const heroTitle = isIndia
-    ? 'Welcome to ChitraKala Sanskriti'
+    ? 'Welcome to Chitrakala Sanskriti'
     : 'Authentic Indian Art, Curated for You';
 
   const heroSubtitle = isIndia
@@ -59,7 +59,7 @@ const Home = () => {
           <div className="hero-logo-container">
             <img 
               src={isIndia ? '/assets/images/logo.png' : '/assets/images/sainar-logo.png'}
-              alt={isIndia ? "ChitraKala Sanskriti" : "Sainar Chitrakala Ventures"}
+              alt={isIndia ? "Chitrakala Sanskriti" : "Sainar Chitrakala Ventures"}
               className="hero-logo"
               onError={(e) => {
                 e.target.style.display = 'none';

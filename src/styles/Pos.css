@@ -150,6 +150,13 @@
 
 .pos-link.danger { color: #a12622; }
 
+/* The site gives links the colour of the text around them. Inside a sentence or a list a link has to read as one. */
+.pos-page li a:not([class]),
+.pos-page p a:not([class]),
+.pos-page span a:not([class]),
+.pos-page small a:not([class]),
+.pos-page div a:not([class]) { color: var(--primary-color); text-decoration: underline; }
+
 .pos-methods { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.6rem; }
 .pos-methods .pos-button { flex: 1 0 auto; padding: 0.4rem 0.6rem; white-space: nowrap; }
 
@@ -327,3 +334,38 @@
 .pos-badge.tax-UNPAID, .pos-badge.tax-OVERPAID, .pos-badge.tax-CHANGED { background: #f6d5d5; }
 .pos-badge.tax-COMPLETE, .pos-badge.tax-FINAL, .pos-badge.tax-PAID, .pos-badge.tax-NOTHING_DUE { background: #d8f0dd; }
 .tax-downloads { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+
+/* ARCH-POS-14: the result of a click, beside where it was made. */
+.pos-outcome p { margin: 0.35rem 0 0; }
+.pos-outcome .pos-lead { display: block; font-size: 1.1rem; }
+.pos-outcome:focus { outline: 3px solid var(--primary-color); outline-offset: 2px; }
+.pos-page .field-error { display: block; color: #8a1f1f; font-weight: 600; font-size: 0.85rem; }
+.pos-page [aria-invalid='true'] { border: 2px solid #a12622; }
+/* The word sits on the label's own line, so it cannot be read as belonging to the field above. */
+.pos-page label:not(.pos-check):has(> input:required, > select:required, > textarea:required) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.4rem;
+  align-content: start;
+}
+.pos-page label:not(.pos-check):has(> input:required, > select:required, > textarea:required) > * { grid-column: 1 / -1; }
+.pos-page label:has(> input:required, > select:required, > textarea:required)::before {
+  content: 'Required';
+  content: 'Required' / '';
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  font-size: 0.7rem;
+  color: #8a1f1f;
+}
+.pos-page .pos-check:has(> input:required)::before { align-self: center; order: 2; }
+/* An unticked box says so on a line of its own, so the sentence beside it is not squeezed. */
+.pos-page .pos-check:has(> .field-error) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.pos-page .pos-check:has(> .field-error)::before { grid-column: 3; }
+.pos-page .pos-check > .field-error { grid-column: 2 / -1; }
+.pos-page form[data-filter] label:has(> input:required, > select:required, > textarea:required)::before { content: none; }
+
+/* A keyboard user sees where they are; an expander looks like one. */
+.pos-page :focus-visible { outline: 3px solid var(--primary-color); outline-offset: 2px; }
+.pos-page summary::before { content: '▸'; content: '▸' / ''; margin-right: 0.4rem; }
+.pos-page details[open] > summary::before { content: '▾'; content: '▾' / ''; }

@@ -243,6 +243,16 @@ describe('POS-10: costs, expenses and profitability', () => {
     const noRate = await preview(S.ship.id, { rates: { PURCHASE: rate('83') }, all_costs_recorded: true });
     assert.deepEqual(noRate.pieces.map((p) => p.cost_status), ['INCOMPLETE', 'INCOMPLETE', 'INCOMPLETE', 'INCOMPLETE']);
     assert.match(noRate.lines[0].reasons.join(' '), /No exchange rate/);
+    // The freight line says what the shipment already holds and what is still to be given, not that everything is missing.
+    await q('UPDATE shipment_expenses SET inr_per_usd = 83.25 WHERE id = $1', [S.freight.id]);
+    const dated = await preview(S.ship.id, { rates: { PURCHASE: rate('83') }, all_costs_recorded: true });
+    assert.match(dated.lines[0].reasons.join(' '), /holds a rate of 83\.25 rupees for \$1 and a payment date of 2025-02-03, but where the rate is from is not recorded\./);
+    assert.doesNotMatch(dated.lines[0].reasons.join(' '), /No exchange rate/);
+    assert.deepEqual(dated.pieces.map((p) => p.known_amount), ['20.00', '20.00', '20.00', '30.00'], 'a held rate is not used until it is confirmed');
+    await q('UPDATE shipment_expenses SET payment_date = NULL WHERE id = $1', [S.freight.id]);
+    const undated = await preview(S.ship.id, { rates: { PURCHASE: rate('83') }, all_costs_recorded: true });
+    assert.match(undated.lines[0].reasons.join(' '), /holds a rate of 83\.25 rupees for \$1, but the rate date and where the rate is from are not recorded\./);
+    await q("UPDATE shipment_expenses SET inr_per_usd = NULL, payment_date = '2025-02-03' WHERE id = $1", [S.freight.id]);
     // What is known so far: purchase 10.00 + customs 10.00 per peacock; the freight is left out, not guessed.
     assert.deepEqual(noRate.pieces.map((p) => p.known_amount), ['20.00', '20.00', '20.00', '30.00']);
     is(await api('POST', `${FINANCE}/costs/shipments/${S.ship.id}/preview`, { rates: { PURCHASE: { rate: '83' } } }), 400, 'INVALID_INPUT');
@@ -517,7 +527,7 @@ describe('POS-10: costs, expenses and profitability', () => {
     await verify(await pay(kept, { amount: '20.00' }));
     const salesBefore = r.sales.net_sales;
     const profitBefore = r.operating.operating_profit;
-    await ok('POST', `/api/sales/${kept.id}/forfeit`, { client_request_id: requestId(), amount: '20.00', reason: 'Synthetic: never collected', override_terms: true, confirm: true }, 201);
+    await ok('POST', `/api/sales/${kept.id}/forfeit`, { client_request_id: requestId(), amount: '20.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true }, 201);
     r = await report();
     assert.deepEqual([r.sales.net_sales, r.operating.operating_profit, r.kept_deposits.amount], [salesBefore, profitBefore, '20.00']);
     assert.equal(r.status, 'PROVISIONAL', 'the kept deposit waits for its tax review');
@@ -806,7 +816,7 @@ describe('POS-10: costs, expenses and profitability', () => {
     await verify(await pay(held, { amount: '15.00' }));
     const kept = async () => cents((await report()).kept_deposits.amount);
     const was = await kept();
-    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '15.00', reason: 'Synthetic: never collected', override_terms: true, confirm: true }, 201);
+    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '15.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true }, 201);
     assert.equal(await kept() - was, 1500);
     const { id } = await one('SELECT id FROM deposit_forfeitures WHERE sale_id = $1', [held.id]);
     await ok('POST', `/api/forfeitures/${id}/reverse`, { client_request_id: requestId(), reason: 'Synthetic: entered by mistake', evidence: 'Synthetic: the customer is still coming', confirm: true,
@@ -1061,7 +1071,7 @@ describe('POS-10: costs, expenses and profitability', () => {
   it('review: the tax noted on a kept deposit cannot exceed it, and a Zelle refund can have its fee recorded', async () => {
     const held = await hold([custom('Synthetic kept small')]);
     await verify(await pay(held, { amount: '30.00' }));
-    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: never collected', override_terms: true, confirm: true }, 201);
+    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true }, 201);
     const { id } = await one('SELECT id FROM deposit_forfeitures WHERE sale_id = $1', [held.id]);
     is(await api('POST', `/api/admin/forfeitures/${id}/tax-review`, { note: 'Synthetic: typed wrongly', tax_adjustment: '500.00' }), 400, 'TAX_ADJUSTMENT_TOO_LARGE');
     await ok('POST', `/api/admin/forfeitures/${id}/tax-review`, { note: 'Synthetic: all of it is tax', tax_adjustment: '30.00' });
@@ -1091,7 +1101,7 @@ describe('POS-10: costs, expenses and profitability', () => {
     const moved = async () => profit(await report()).map((v, i) => v - base[i]);
     const held = await hold([custom('Synthetic kept for tax')]);
     await verify(await pay(held, { amount: '30.00' }));
-    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: never collected', override_terms: true, confirm: true }, 201);
+    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true }, 201);
     assert.deepEqual(await moved(), [0, 0, 0, 0]);
     let r = await report();
     assert.equal(r.kept_deposits.pending_count >= 1, true);
@@ -1107,5 +1117,30 @@ describe('POS-10: costs, expenses and profitability', () => {
       entries_seen: (await ok('GET', `/api/sales/${held.id}`)).entry_count }, 201);
     assert.deepEqual(await moved(), [0, 0, 0, 0]);
     assert.match((await report()).reasons.join(' '), /tax adjustment review/);
+  });
+  it('a return of an earlier costed piece does not make a month of uncosted sales look costed, on screen or in the file', async () => {
+    const art = await mkArtwork('Synthetic costed in an earlier month');
+    const { id } = await one("INSERT INTO physical_inventory (artwork_id, status) VALUES ($1, 'AVAILABLE') RETURNING id", [art.id]);
+    await ok('POST', `${FINANCE}/costs/units/${id}`, { client_request_id: requestId(), expected_version: 0, status: 'COMPLETE', amount: '25.00', currency: 'USD', reason: 'Synthetic: supplier receipt' }, 201);
+    const past = (date, lines) => ok('POST', '/api/sales/historical', { client_request_id: requestId(), sale_date: date, already_reported: true,
+      tax_location_id: venue, state_tax: '5.00', local_tax: '2.00', lines, payments: [{ method: 'CASH', amount: '107.00', received_date: date }] }, 201);
+    const sold = await past('2024-03-10', [unitLine(id)]);
+    const made = await mkArtwork('Synthetic uncosted in the later month');
+    await past('2024-04-10', [{ line_type: 'MADE_TO_ORDER', artwork_id: made.id, quantity: 1, unit_price: '100.00' }]);
+    const line = await lineRow(sold.id);
+    await ok('POST', `/api/sales/${sold.id}/returns`, { client_request_id: requestId(), kind: 'RETURN', returned_on: '2024-04-20', reason: 'Synthetic: brought back', items: [{ line_id: line.id, quantity: 1 }] }, 201);
+
+    const file = async (from, to) => {
+      const r = await send('GET', `${FINANCE}/export/reconciliation?from=${from}&to=${to}&basis=ACCRUAL`, undefined, ownerToken);
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      return (item) => r.text.split(/\r?\n/).find((row) => row.replace(/"/g, '').startsWith(`PROFIT,${item},`)).replace(/"/g, '').split(',')[2];
+    };
+    const april = await ok('GET', `${FINANCE}/report?from=2024-04-01&to=2024-04-30`);
+    assert.deepEqual([april.sales.costed_lines, april.sales.missing_cost_lines], [0, 1]);
+    const unknown = await file('2024-04-01', '2024-04-30');
+    assert.deepEqual(['cogs', 'cogs_estimated', 'gross_profit', 'operating_profit', 'overall_profit'].map(unknown), Array(5).fill('UNKNOWN'));
+    assert.equal(unknown('net_sales'), '0.00');
+    // A month whose sale has its cost still states its profit.
+    assert.equal((await file('2024-03-01', '2024-03-31'))('gross_profit'), '75.00');
   });
 });

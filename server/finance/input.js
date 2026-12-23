@@ -110,6 +110,9 @@ function expense(body, today) {
     duplicate_reason: V.text(body.duplicate_reason, 'Why this is not a duplicate', 500),
   };
   if (usd === 0) throw invalid('The amount converts to less than one cent.', 'amount');
+  // Money the owner puts in is money coming in: it arrives in the business's money and is matched to the deposit. Recorded as
+  // paid from the owner's own money it would be left out of that matching.
+  if (nature === 'OWNER_FUNDING' && out.paid_from !== 'BUSINESS') throw invalid('Money the owner puts in comes into the business. It is not paid from the owner’s own money.', 'paid_from');
   if (category === 'PAYMENT_PROCESSING' && body.not_on_a_payment !== true) {
     throw new InvError(400, 'CONFIRM_NOT_ON_PAYMENT', 'Fees recorded on a payment are already counted. Confirm that this is a charge that is not on any payment.', { field: 'not_on_a_payment' });
   }

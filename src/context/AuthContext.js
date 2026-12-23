@@ -1,4 +1,4 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
+import React, { createContext, useState, useContext, useEffect, useRef } from 'react';
 import { authAPI } from '../services/api';
 
 const AuthContext = createContext(null);
@@ -6,6 +6,37 @@ const AuthContext = createContext(null);
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  // A saved sign-in the server could not be asked about: kept, but no administration screen is shown until it answers.
+  const [unverified, setUnverified] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  // True from the first render while a saved sign-in is still being asked about: nothing protected is drawn meanwhile.
+  const [checking, setChecking] = useState(() => !!(localStorage.getItem('authToken') && localStorage.getItem('user')));
+  const asking = useRef(false);
+
+  // Asks the server whether the saved sign-in still stands, and takes the account's role as it is now.
+  const verify = (token) => {
+    asking.current = true;
+    return Promise.resolve(authAPI.verify()).then((data) => {
+      if (data && data.user && localStorage.getItem('authToken') === token) {
+        localStorage.setItem('user', JSON.stringify(data.user));
+        setUser(data.user);
+      }
+      setUnverified(false);
+    }).catch((error) => {
+      const status = error?.response?.status;
+      // Refused is not the same as unreachable: only a refusal ends the sign-in.
+      if (status === 401 || status === 403) logout();
+      else if (localStorage.getItem('authToken') === token) setUnverified(true);
+    }).finally(() => { asking.current = false; });
+  };
+
+  const retry = () => {
+    const token = localStorage.getItem('authToken');
+    if (!token) { logout(); return; }
+    if (asking.current) return;
+    setRetrying(true);
+    verify(token).finally(() => setRetrying(false));
+  };
 
   useEffect(() => {
     // Check if user is logged in on mount
@@ -14,17 +45,11 @@ export const AuthProvider = ({ children }) => {
     
     if (token && savedUser) {
       setUser(JSON.parse(savedUser));
-      // Verify the token is still valid, and take the account's role as it is now.
-      Promise.resolve(authAPI.verify()).then((data) => {
-        if (data && data.user && localStorage.getItem('authToken') === token) {
-          localStorage.setItem('user', JSON.stringify(data.user));
-          setUser(data.user);
-        }
-      }).catch(() => {
-        logout();
-      });
+      verify(token).finally(() => setChecking(false));
     }
     setLoading(false);
+    // Asked once, when the app opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const login = async (username, password) => {
@@ -33,6 +58,7 @@ export const AuthProvider = ({ children }) => {
       localStorage.setItem('authToken', data.token);
       localStorage.setItem('user', JSON.stringify(data.user));
       setUser(data.user);
+      setUnverified(false);
       return { success: true, user: data.user };
     } catch (error) {
       return {
@@ -45,6 +71,7 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     authAPI.logout();
     setUser(null);
+    setUnverified(false);
   };
 
   const isAuthenticated = () => {
@@ -56,7 +83,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, isAuthenticated, isAdmin, loading }}>
+    <AuthContext.Provider value={{ user, login, logout, isAuthenticated, isAdmin, loading, checking, unverified, retrying, retry }}>
       {children}
     </AuthContext.Provider>
   );

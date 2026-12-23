@@ -287,12 +287,13 @@ const SHEETS = {
 
   async expenses(q, x, say) {
     const found = await rowsOf(q,
-      `SELECT 'E-' || e.id AS entry_id, e.entry_date::text AS date, ${DAY('e.created_at')} AS recorded_on, e.nature, e.category, e.vendor,
+      `SELECT 'E-' || e.id AS entry_id, e.entry_date::text AS date, ${DAY('e.created_at')} AS recorded_on, e.nature,
+              CASE WHEN e.nature = 'OWNER_FUNDING' THEN 'IN' ELSE 'OUT' END AS money_direction, e.category, e.vendor,
               e.reference, e.paid_from, e.original_amount, e.original_currency, e.amount AS usd_amount, e.fx_rate, e.fx_date::text AS fx_date,
               'E-' || e.reverses_id AS reverses_entry
          FROM finance_entries e WHERE e.kind = 'EXPENSE' AND e.entry_date BETWEEN $1 AND $2 ORDER BY e.id`, [x.from, x.to]);
     return {
-      columns: ['entry_id', 'date', 'recorded_on', 'nature', 'category', 'vendor', 'reference', 'paid_from', 'original_amount',
+      columns: ['entry_id', 'date', 'recorded_on', 'nature', 'money_direction', 'category', 'vendor', 'reference', 'paid_from', 'original_amount',
         'original_currency', 'usd_amount', 'fx_rate', 'fx_date', 'reverses_entry'],
       // An unknown dollar amount is said to be unknown, never left to look like nothing.
       rows: found.map((r) => ({ ...r, vendor: say.seller(r.vendor), reference: say.ref(r.reference),
@@ -359,10 +360,19 @@ const SHEETS = {
 
   async reconciliation(q, x, books) {
     const b = await books(q, x);
+    const say = await privacy(q);
     const rows = [];
     const add = (section, item, amount) => rows.push({ section, item, amount: amount === null ? 'UNKNOWN' : amount, currency: 'USD' });
-    for (const [k, v] of Object.entries(b.profit)) rows.push({ section: 'PROFIT', item: k, amount: v, currency: /lines|payments_without_fee/.test(k) ? '' : 'USD' });
-    for (const [k, v] of Object.entries(b.tax)) if (k !== 'filed') add('TAX', k, v);
+    // As on the screen: when not one sold work has a cost, the cost of goods and the profit are unknown, not zero.
+    const noProfit = b.profit.missing_cost_lines > 0 && !b.profit_scope.costed_lines;
+    for (const [k, v] of Object.entries(b.profit)) {
+      rows.push({ section: 'PROFIT', item: k, amount: noProfit && /^(cogs|cogs_estimated|(gross|operating|overall)_profit)$/.test(k) ? 'UNKNOWN' : v, currency: /lines|payments_without_fee/.test(k) ? '' : 'USD' });
+    }
+    // open_month is for the screen; the file keeps its rows. A number of months is not an amount of money.
+    for (const [k, v] of Object.entries(b.tax)) {
+      if (k === 'filed' || k === 'open_month') continue;
+      if (k === 'unfiled_months') rows.push({ section: 'TAX', item: k, amount: v, currency: '' }); else add('TAX', k, v);
+    }
     for (const k of ['received', 'returned', 'tax_paid']) add('MONEY', k, b.money[k]);
     for (const r of b.money.not_expenses) add('NOT_AN_EXPENSE', r.nature, r.amount);
     for (const r of b.money.set_aside) add('SET_ASIDE_ON_STATEMENTS', r.classification, r.total);
@@ -375,6 +385,11 @@ const SHEETS = {
     add('IN_THE_PERIOD', 'chargebacks_recorded', e.chargebacks_recorded.total);
     add('IN_THE_PERIOD', 'kept_deposits', e.kept_deposits.amount);
     add('IN_THE_PERIOD', 'costs_recorded_after_period', e.costs_recorded_after_period);
+    for (const s of b.cancelled_shipments) add('CANCELLED_SHIPMENT', `shipment #${s.shipment_id} ${say.ref(s.reference) || ''}, cancelled ${s.cancelled_on}, not got back`, s.without_rate ? null : s.not_recovered);
+    for (const s of b.cancelled_shipments) {
+      if (Number(s.exchange_gain)) add('CANCELLED_SHIPMENT', `shipment #${s.shipment_id}: exchange gain, not counted (accounting not decided)`, s.exchange_gain);
+    }
+    for (const s of b.cancelled_shipment_changes) rows.push({ section: 'CANCELLED_SHIPMENT', item: `shipment #${s.shipment_id}: ${s.changes} cost entry(ies) made or changed after these dates, last on ${s.last_changed_on}`, amount: '', currency: '' });
     for (const s of e.reopened_sales) add('IN_THE_PERIOD', `reopened sale ${s.sale_id} (${s.status}), left out`, s.total);
     for (const r of b.money_differences) add('MONEY_DIFFERENCE', `sale ${r.sale_id}`, r.difference);
     for (const l of b.tax_bank.unconfirmed_lines) add('TAX_BANK_DIFFERENCE', `statement line of ${l.date} not confirmed against a tax payment`, l.amount);

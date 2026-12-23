@@ -331,7 +331,16 @@ function forfeiture(body) {
     forfeited_on: V.date(body.forfeited_on, 'Date'),
     entries_seen: V.whole(body.entries_seen, 'entries_seen', 0, 999999, { required: true }),
     override: flag(body.override_terms, 'override_terms'),
+    evidence: supporting(body.evidence),
+    customerAgreed: body.confirm_customer_agreed === true,
   };
+}
+// What shows that the customer agreed, where the agreement was made after they had paid; and what supports keeping money
+// that nothing says is non-refundable.
+function supporting(value) {
+  const evidence = V.text(value, 'Evidence', 1000) || null;
+  if (evidence && evidence.length < 10) throw invalid('Evidence: say what shows or supports this (at least 10 characters).', 'evidence');
+  return evidence;
 }
 function depositTerms(body) {
   const terms = body.terms === 'NONE' || body.terms === null ? null : V.oneOf(body.terms, 'Terms', ['REFUNDABLE', 'NON_REFUNDABLE']);
@@ -341,6 +350,7 @@ function depositTerms(body) {
     // The day the customer agreed, and the owner's confirmation that they did: needed to change terms or record them late.
     agreedOn: V.date(body.agreed_on, 'Day the customer agreed'),
     confirmed: body.confirm_customer_agreed === true,
+    evidence: supporting(body.evidence),
   };
 }
 function taxReview(body) {

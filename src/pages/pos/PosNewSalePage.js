@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { salesAPI } from '../../services/api';
 import { handleImageError, PLACEHOLDER_IMAGE } from '../../utils/imageFallback';
 import {
-  POS, CART_KEY, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller,
+  POS, CART_KEY, PosShell, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller, Outcome, reveal,
 } from './posShared';
 
 const PLACE_KEY = 'posLocation';
@@ -64,6 +64,8 @@ export default function PosNewSalePage() {
   const request = useRef(null);
   const latest = useRef(0);
   const cartSection = useRef(null);
+  const placeSelect = useRef(null);
+  const [noPlace, setNoPlace] = useState(false); // "take payment" pressed with no sales location chosen
   const [cartInView, setCartInView] = useState(false);
   // The bar below only leads to the cart: once the cart is on screen it goes, so it never covers a field or a button.
   const watcher = useRef(null);
@@ -195,7 +197,8 @@ export default function PosNewSalePage() {
 
   const save = (holdNow) => run(async () => {
     setError(null);
-    if (holdNow && !cart.taxLocationId) { setError({ message: 'Choose where the sale takes place.' }); return; }
+    // Said beside the field that needs it, and the field is brought into view.
+    if (holdNow && !cart.taxLocationId) { setNoPlace(true); reveal(placeSelect.current); return; }
     let sale;
     try {
       if (cart.draftId) {
@@ -226,7 +229,7 @@ export default function PosNewSalePage() {
   return (
     <PosShell title={cart.draftId ? `Change draft #${cart.draftId}` : 'New sale'}>
       {error && (
-        <Notice>{error.message}{error.sale_id ? <> <button type="button" className="pos-link" onClick={() => navigate(`${POS}/sales/${error.sale_id}`)}>Open sale #{error.sale_id}</button></> : null}</Notice>
+        <Outcome kind="error" label="The sale was not saved" watch={error}><p>{error.message}{error.sale_id ? <> <button type="button" className="pos-link" onClick={() => navigate(`${POS}/sales/${error.sale_id}`)}>Open sale #{error.sale_id}</button></> : null}</p></Outcome>
       )}
 
       <div className="pos-columns">
@@ -330,11 +333,13 @@ export default function PosNewSalePage() {
           {owner && <button type="button" className="pos-link" onClick={addCustom}>+ Custom item</button>}
 
           <label className="pos-field">Sales location
-            <select value={cart.taxLocationId} onChange={(e) => change({ taxLocationId: e.target.value })}>
+            <select ref={placeSelect} value={cart.taxLocationId} aria-invalid={noPlace && !cart.taxLocationId ? true : undefined} aria-describedby={noPlace && !cart.taxLocationId ? 'no-place' : undefined}
+              onChange={(e) => change({ taxLocationId: e.target.value })}>
               <option value="">Choose…</option>
               {places.map((p) => <option key={p.id} value={p.id}>{p.name}{p.rate_today ? '' : ' (no tax rate today)'}</option>)}
             </select>
           </label>
+          {noPlace && !cart.taxLocationId && <p id="no-place" className="field-error" role="alert">Choose where the sale takes place.</p>}
           {!places.length && <p className="pos-muted">No sales location is set up yet{owner ? ': add one under Sales Tax on the dashboard.' : '. Ask the owner.'}</p>}
           <label className="pos-field">Type of sale
             <select value={cart.channel} disabled={!!cart.draftId} onChange={(e) => change({ channel: e.target.value })}>

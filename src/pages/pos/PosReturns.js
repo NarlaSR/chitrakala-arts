@@ -1,9 +1,10 @@
 // ARCH-POS-01 (POS-9): returns, refunds and kept deposits on one sale. Owner only. The shop sends refunds by hand
 // (cash, Zelle, Chase); this screen records what really happened, once, and never moves money itself.
 // Every figure is the server's: a preview before a return is recorded, the sale as the server has it afterwards.
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { salesAPI } from '../../services/api';
-import { Notice, money, toCents, centsToText, failure, requestIdFor, methodName, methodLabel } from './posShared';
+import { Notice, Outcome, money, toCents, centsToText, failure, uncertain, requestIdFor, methodName, methodLabel } from './posShared';
+import { pendingStore, beginAttempt, askAfter, attemptMessage, attemptName, replacedBy } from './pendingMoney';
 
 const METHODS = ['CASH', 'ZELLE', 'CHASE'];
 const KINDS = {
@@ -50,7 +51,7 @@ function Preview({ shown }) {
   );
 }
 
-function ReturnForm({ sale, busy, run, reload }) {
+function ReturnForm({ sale, busy, run, reload, say, settle }) {
   const lines = sale.lines.filter((l) => !l.returned_at);
   const [kind, setKind] = useState('RETURN');
   const [amounts, setAmounts] = useState({});
@@ -59,7 +60,6 @@ function ReturnForm({ sale, busy, run, reload }) {
   const [confirmed, setConfirmed] = useState(false);
   const [shown, setShown] = useState(null);
   const [problem, setProblem] = useState(null);
-  const request = useRef(null);
 
   const left = (l) => l.quantity - (l.returned_quantity || 0);
   const items = kind === 'CORRECTION' ? [] : lines
@@ -74,23 +74,28 @@ function ReturnForm({ sale, busy, run, reload }) {
     try { setShown(await salesAPI.previewReturn(sale.id, base)); } catch (e) { setShown(null); setProblem(failure(e)); }
   });
   const record = () => run(async () => {
-    setProblem(null);
+    setProblem(null); say(null);
     const body = { ...base, reason: reason.trim(), ...(kind === 'CORRECTION' ? { confirm: true } : {}) };
+    // Written down before it is sent, so that a reload or a closed browser asks about it.
+    const attempt = beginAttempt(sale, 'return', { kind });
     try {
-      await salesAPI.recordReturn(sale.id, { client_request_id: requestIdFor(request, { sale: sale.id, ...body }), entries_seen: sale.entry_count, ...body });
-      request.current = null; setAmounts({}); setShown(null); setReason(''); setConfirmed(false);
-    } catch (e) { setProblem(failure(e)); }
-    await reload();
-  });
-  const check = () => run(async () => {
-    if (!request.current) return;
-    try {
-      const found = await salesAPI.returnOutcome(sale.id, request.current.id);
-      setProblem(found.outcome === 'RECORDED'
-        ? { code: 'INFO', message: 'It was saved. Do not enter it again: it is in the list of returns above.' }
-        : { code: 'INFO', message: 'It was not saved. You can record it again.' });
-      if (found.outcome === 'RECORDED') request.current = null;
-    } catch (e) { setProblem(failure(e)); }
+      const after = await salesAPI.recordReturn(sale.id, { client_request_id: attempt.requestId, entries_seen: sale.entry_count, ...body });
+      attempt.saved(); setAmounts({}); setShown(null); setReason(''); setConfirmed(false);
+      const owed = after?.money?.refund_still_owed;
+      const what = kind === 'ALLOWANCE' ? 'Price refund recorded as owed' : kind === 'CORRECTION' ? 'Whole sale reversed' : 'Return recorded';
+      await reload();
+      say({ mark: stateOf(after), text: `${what}.${owed === undefined ? '' : ` ${money(owed)} is now owed to the customer. No money has moved.`}${replacedBy('return', attempt, { kind })}` });
+      return;
+    } catch (e) {
+      const found = failure(e);
+      // Asked and answered beside the list: this form is replaced when the list of returns changes, and would forget.
+      if (uncertain(found)) { attempt.unanswered(); await settle(); }
+      else if (attempt.earlier && found.code === 'IDEMPOTENCY_CONFLICT') { attempt.unanswered(); await settle(EARLIER); }
+      else {
+        attempt.refused();
+        say({ kind: 'warning', lead: 'Nothing was recorded.', text: `Not recorded: ${attemptName('return', { kind })}. ${found.message}` });
+      }
+    }
     await reload();
   });
 
@@ -136,8 +141,7 @@ function ReturnForm({ sale, busy, run, reload }) {
       <label className="pos-field">Why (kept in the record; not printed on the receipt)
         <input required minLength={5} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
-      {problem && <Notice kind={problem.code === 'INFO' ? 'info' : 'error'}>{problem.message}</Notice>}
-      {problem && problem.code === 'NO_ANSWER' && <button type="button" className="pos-button wide" disabled={busy} onClick={check}>Check what was recorded</button>}
+      {problem && <Notice>{problem.message}</Notice>}
       {shown && <Preview shown={shown} />}
       {!shown && kind !== 'CORRECTION' && <button type="submit" className="pos-button primary wide" disabled={busy || !ready}>See what this comes to</button>}
       {(shown || kind === 'CORRECTION') && (
@@ -151,7 +155,7 @@ function ReturnForm({ sale, busy, run, reload }) {
   );
 }
 
-function RefundForm({ sale, busy, run, reload }) {
+function RefundForm({ sale, busy, run, reload, say, settle }) {
   const m = sale.money;
   const payments = sale.payments.filter((p) => p.kind === 'PAYMENT' && p.status === 'VERIFIED' && remainingOn(sale, p) > 0);
   const [paymentId, setPaymentId] = useState('');
@@ -164,7 +168,6 @@ function RefundForm({ sale, busy, run, reload }) {
   const [exception, setException] = useState('');
   const [sent, setSent] = useState(false);
   const [problem, setProblem] = useState(null);
-  const request = useRef(null);
   if (!chosen) return <Notice kind="warning">{money(m.refund_still_owed)} is owed to the customer, but no verified payment is left to return it against. Tell the owner.</Notice>;
 
   const way = method || chosen.method;
@@ -176,20 +179,31 @@ function RefundForm({ sale, busy, run, reload }) {
     ...(another ? { method_exception: exception.trim() } : {}) };
 
   const submit = () => run(async () => {
-    setProblem(null);
+    setProblem(null); say(null);
+    const what = `${money(amount)} by ${methodName[way]}`;
+    const attempt = beginAttempt(sale, 'refund', { method: way, amount });
+    const replaced = replacedBy('refund', attempt, { method: way, amount });
     try {
-      await salesAPI.refund(chosen.id, { client_request_id: requestIdFor(request, { payment: chosen.id, ...body }), entries_seen: sale.entry_count, ...body });
-      request.current = null; setTyped(null); setReference(''); setReason(''); setException(''); setSent(false);
-    } catch (e) { setProblem(failure(e)); }
-    await reload();
-  });
-  const check = () => run(async () => {
-    if (!request.current) return;
-    try {
-      const found = await salesAPI.paymentOutcome(sale.id, request.current.id);
-      setProblem({ code: 'INFO', message: found.outcome === 'RECORDED' ? 'The refund was saved. Do not send or enter it again: it is in the payments list.' : 'No refund was saved. Check whether the money really went before entering it again.' });
-      if (found.outcome === 'RECORDED') request.current = null;
-    } catch (e) { setProblem(failure(e)); }
+      const after = await salesAPI.refund(chosen.id, { client_request_id: attempt.requestId, entries_seen: sale.entry_count, ...body });
+      attempt.saved(); setTyped(null); setReference(''); setReason(''); setException(''); setSent(false);
+      const owed = after?.money?.refund_still_owed;
+      await reload();
+      if (after.payments.every((p) => sale.payments.some((x) => x.id === p.id))) {
+        say({ mark: stateOf(after), kind: 'warning', lead: 'Nothing new was added.', text: `This refund was already on record: ${what}. Check the payments list.` });
+        return;
+      }
+      say({ mark: stateOf(after), text: `Refund recorded and verified: ${what}.${owed === undefined ? '' : ` Still owed to the customer: ${money(owed)}.`}${replaced}` });
+      return;
+    } catch (e) {
+      const found = failure(e);
+      // A server error or a lost answer is no proof that nothing was saved: ask the server before anything else is done.
+      if (uncertain(found)) { attempt.unanswered(); await settle(); }
+      else if (attempt.earlier && found.code === 'IDEMPOTENCY_CONFLICT') { attempt.unanswered(); await settle(EARLIER); }
+      else {
+        attempt.refused();
+        say({ kind: 'warning', lead: 'Nothing was recorded.', text: `Not recorded: ${what}. ${found.message}` });
+      }
+    }
     await reload();
   });
 
@@ -235,8 +249,7 @@ function RefundForm({ sale, busy, run, reload }) {
         <input required minLength={5} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       <label className="pos-check"><input type="checkbox" checked={sent} onChange={(e) => setSent(e.target.checked)} /> I have sent this money to the customer</label>
-      {problem && <Notice kind={problem.code === 'INFO' ? 'info' : 'error'}>{problem.message}</Notice>}
-      {problem && problem.code === 'NO_ANSWER' && <button type="button" className="pos-button wide" disabled={busy} onClick={check}>Check what was recorded</button>}
+      {problem && <Notice>{problem.message}</Notice>}
       <button type="submit" className="pos-button primary wide" disabled={busy || !sent || reason.trim().length < 5 || (another && exception.trim().length < 5)}>Record {money(amount)} returned</button>
     </form>
   );
@@ -313,42 +326,130 @@ function ReturnList({ sale, owner, busy, run, reload }) {
   );
 }
 
+// A retry reached the server after the attempt it replaces had been saved under the same request id.
+const EARLIER = 'The earlier attempt had arrived after all, so what you just entered was not recorded. Check the list.';
+
+// The figures a message about a return or a refund speaks of.
+const stateOf = (s) => (s?.money ? [s.status, s.money.refund_due, s.money.refunded_for_returns].join('|') : undefined);
+
 /** Returns, and the money that goes back for them. */
 export function ReturnsPanel({ sale, owner, busy, run, reload }) {
   const m = sale.money;
   const may = sale.status === 'COMPLETED';
-  if (!may && !sale.returns.length) return null;
   const anyLive = sale.returns.some((r) => !r.reversal_id);
   const owing = toCents(m.refund_still_owed) > 0;
+  const [done, say] = useState(null); // what was just recorded, said beside the forms
+  // What was sent and is not yet known to be saved, also after a reload or a closed browser.
+  const [pending, setPending] = useState(() => (owner ? pendingStore.read(sale.id, 'refund') : null));
+  const [pendingReturn, setPendingReturn] = useState(() => (owner ? pendingStore.read(sale.id, 'return') : null));
+  const now = stateOf(sale);
+  useEffect(() => {
+    say((d) => {
+      if (!d || !d.mark) return d;
+      if (d.mark === now) return d.seen ? d : { ...d, seen: true };
+      return d.seen ? null : d; // not yet read back: keep it
+    });
+  }, [now, done]);
+  const settleSlot = async (slot, ask, keep, note) => {
+    say(null);
+    try {
+      const found = await askAfter(sale.id, slot, ask);
+      keep(null);
+      if (!found) return;
+      say({ mark: stateOf(found.sale), ...attemptMessage(slot, found, note) });
+    } catch {
+      keep(pendingStore.read(sale.id, slot));
+    }
+  };
+  const settle = (note) => settleSlot('refund', salesAPI.paymentOutcome, setPending, note);
+  const settleReturn = (note) => settleSlot('return', salesAPI.returnOutcome, setPendingReturn, note);
+  // Anything left unanswered is asked about as soon as the sale is opened.
+  useEffect(() => {
+    if (!owner) return;
+    const ask = async () => {
+      if (pendingStore.read(sale.id, 'return')) await settleReturn();
+      if (pendingStore.read(sale.id, 'refund')) await settle();
+      await reload();
+    };
+    if (pendingStore.read(sale.id, 'return') || pendingStore.read(sale.id, 'refund')) ask();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!may && !sale.returns.length) return null;
   return (
     <section className="pos-card" aria-label="Returns and refunds">
       <h2>Returns and refunds</h2>
       {sale.returns.length > 0 && <ReturnList sale={sale} owner={owner} busy={busy} run={run} reload={reload} />}
       {sale.returns.length > 0 && (
         <dl className="pos-totals">
-          <dt>Refunds recorded as owed to the customer</dt><dd>{money(m.refund_due)}</dd>
+          <dt>Refunds owed to the customer for returns</dt><dd>{money(m.refund_due)}</dd>
           <dt>Money actually returned so far</dt><dd>{money(m.refunded_for_returns)}</dd>
           <dt>Sales tax returned with it</dt><dd>{money(m.tax_refunded)}</dd>
-          <dt className={owing ? 'due' : ''}>Still to return</dt><dd className={owing ? 'due' : ''}>{money(m.refund_still_owed)}</dd>
+          <dt className={owing ? 'due' : ''}>Still to return to the customer</dt><dd className={owing ? 'due' : ''}>{money(m.refund_still_owed)}</dd>
         </dl>
       )}
       {!owner && <p className="pos-muted">Only the owner records returns and refunds. A customer who wants to return something should be told the owner will deal with it.</p>}
-      {owner && owing && <RefundForm key={sale.entry_count} sale={sale} busy={busy} run={run} reload={reload} />}
-      {owner && may && <ReturnForm key={`return-${sale.returns.length}`} sale={sale} busy={busy} run={run} reload={reload} />}
+      {pending && (
+        <Outcome kind="warning" label="Refund not confirmed" lead="Do not send the money again." watch={pending}>
+          <p>Not known yet: the refund of {attemptName('refund', pending)} may or may not have been saved.</p>
+          <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(async () => { await settle(); await reload(); })}>Check what was recorded</button>
+        </Outcome>
+      )}
+      {pendingReturn && (
+        <Outcome kind="warning" label="Return not confirmed" lead="Do not enter it again yet." watch={pendingReturn}>
+          <p>Not known yet: {attemptName('return', pendingReturn)} may or may not have been saved.</p>
+          <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(async () => { await settleReturn(); await reload(); })}>Check what was recorded</button>
+        </Outcome>
+      )}
+      {done && <Outcome kind={done.kind || 'success'} label="Returns result" lead={done.lead} watch={done}><p>{done.text}</p></Outcome>}
+      {owner && owing && !pending && <RefundForm key={sale.entry_count} sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settle} />}
+      {owner && may && !pendingReturn && <ReturnForm key={`return-${sale.returns.length}`} sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settleReturn} />}
       {owner && sale.status === 'REFUNDED' && <p className="pos-muted">Everything on this sale has been returned and refunded. The records and the receipts stay as they were.</p>}
-      {owner && may && sale.returns.length > 0 && !anyLive && <p className="pos-muted">Every return recorded on this sale has been reversed. Nothing is owed back.</p>}
+      {owner && may && sale.returns.length > 0 && !anyLive && <p className="pos-muted">Every return recorded on this sale has been reversed. Nothing is owed to the customer.</p>}
     </section>
   );
 }
 
 /** What the customer was told about a deposit, and the owner's decision to keep one. */
 export function DepositPanel({ sale, owner, busy, run, reload }) {
+  const [form, setForm] = useState(null); // one deposit form at a time: 'terms' or 'keep'
+  const [done, say] = useState(null);
+  const [pending, setPending] = useState(() => (owner ? pendingStore.read(sale.id, 'forfeit') : null));
+  const settle = async (note) => {
+    say(null);
+    try {
+      const found = await askAfter(sale.id, 'forfeit', salesAPI.returnOutcome);
+      setPending(null);
+      if (found) say(attemptMessage('forfeit', found, note));
+    } catch {
+      setPending(pendingStore.read(sale.id, 'forfeit'));
+    }
+  };
+  useEffect(() => {
+    if (owner && pendingStore.read(sale.id, 'forfeit')) settle().then(reload);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const m = sale.money;
   const money_ = toCents(m.verified);
   const forfeitures = sale.forfeitures || [];
-  if (sale.status !== 'OPEN' && !forfeitures.length) return null;
-  if (sale.status === 'OPEN' && money_ <= 0 && !forfeitures.length && !sale.deposit_terms) return null;
-  if (sale.status !== 'OPEN' && sale.status !== 'CANCELLED') return null;
+  // What was sent and is not known to be saved, or what became of it: said whether or not the rest of the panel is shown.
+  const said = (
+    <>
+      {pending && (
+        <Outcome kind="warning" label="Deposit not confirmed" lead="Do not enter it again yet." watch={pending}>
+          <p>Not known yet: {attemptName('forfeit', pending)} may or may not have been saved.</p>
+          <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(async () => { await settle(); await reload(); })}>Check what was recorded</button>
+        </Outcome>
+      )}
+      {done && <Outcome kind={done.kind || 'success'} label="Deposit result" lead={done.lead} watch={done}><p>{done.text}</p></Outcome>}
+    </>
+  );
+  // Paid in full is no longer a part payment waiting on the customer: what was said about it stays visible, without the deposit
+  // actions. Once paid in full, returning some of it does not turn the sale back into an ordinary part payment (the server says so).
+  const paidInFull = sale.status === 'OPEN' && !forfeitures.some((f) => !f.reversal_id) && money_ > 0 && toCents(m.to_collect) === 0;
+  const everPaidInFull = paidInFull || (m.paid_in_full_once === true && !forfeitures.some((f) => !f.reversal_id));
+  const nothingToShow = (sale.status !== 'OPEN' && !forfeitures.length)
+    || (sale.status === 'OPEN' && money_ <= 0 && !forfeitures.length && !sale.deposit_terms)
+    || (sale.status !== 'OPEN' && sale.status !== 'CANCELLED')
+    || (paidInFull && !sale.deposit_terms && !forfeitures.length);
+  if (nothingToShow) return pending || done ? <section className="pos-card" aria-label="Deposit"><h2>Deposit</h2>{said}</section> : null;
   const terms = sale.deposit_terms;
   const termsName = { REFUNDABLE: 'Refundable', NON_REFUNDABLE: 'Non-refundable' };
   const live = forfeitures.filter((f) => !f.reversal_id);
@@ -357,12 +458,13 @@ export function DepositPanel({ sale, owner, busy, run, reload }) {
   return (
     <section className="pos-card" aria-label="Deposit">
       <h2>Deposit</h2>
-      <p>{terms ? <>The customer was told: <strong>{termsName[terms]}</strong>{sale.deposit_terms_agreed_on ? ` (agreed ${dayText(sale.deposit_terms_agreed_on)})` : ''}. <span className="pos-muted">{sale.deposit_terms_note}{sale.deposit_terms_by ? ` (${sale.deposit_terms_by})` : ''}</span></> : 'Nothing is recorded about what the customer was told about this deposit.'}</p>
+      {said}
+      <p>{terms ? <>The customer was told: <strong>{termsName[terms]}</strong>{sale.deposit_terms_agreed_on ? ` (agreed ${dayText(sale.deposit_terms_agreed_on)})` : ''}. <span className="pos-muted">{sale.deposit_terms_note}{sale.deposit_terms_by ? ` (${sale.deposit_terms_by})` : ''}</span></> : 'No deposit terms are recorded for this sale.'}</p>
       {history.length > 1 && (
         <ul className="pos-lines" aria-label="What the customer was told, over time">
           {history.map((h, i) => (
             <li key={i}><span>{h.before ? `${termsName[h.before]} → ${termsName[h.after]}` : termsName[h.after]}
-              <small>Agreed {dayText(h.agreed_on)} · {h.note} · recorded by {h.by}{h.money_held && toCents(h.money_held) > 0 ? ` · ${money(h.money_held)} was already paid` : ''}</small></span></li>
+              <small>Agreed {dayText(h.agreed_on)} · {h.note}{h.evidence ? ` · Evidence: ${h.evidence}` : ''} · recorded by {h.by}{h.money_held && toCents(h.money_held) > 0 ? ` · ${money(h.money_held)} was already paid` : ''}</small></span></li>
           ))}
         </ul>
       )}
@@ -374,27 +476,44 @@ export function DepositPanel({ sale, owner, busy, run, reload }) {
         </dl>
       )}
       {live.length > 0 && sale.status === 'OPEN' && <Notice kind="warning">A deposit was kept, so no more money is taken on this sale and nothing is left to collect. {toCents(m.kept_to_return) > 0 ? `${money(m.kept_to_return)} of the money held is still to be returned or voided before the sale can be cancelled. ` : ''}Cancelling the sale releases its pieces.</Notice>}
-      {sale.status === 'OPEN' && owner && !live.length && <TermsForm sale={sale} busy={busy} run={run} reload={reload} />}
+      {sale.status === 'OPEN' && owner && !live.length && !everPaidInFull && form !== 'keep' && <TermsForm sale={sale} busy={busy} run={run} reload={reload} open={form === 'terms'} setOpen={(on) => setForm(on ? 'terms' : null)} />}
       {forfeitures.map((f) => <Forfeiture key={f.id} f={f} sale={sale} owner={owner} busy={busy} run={run} reload={reload} />)}
-      {sale.status === 'OPEN' && owner && money_ > 0 && <KeepForm sale={sale} busy={busy} run={run} reload={reload} />}
+      {sale.status === 'OPEN' && everPaidInFull && !paidInFull && terms !== 'NON_REFUNDABLE' && (
+        <p className="pos-muted">This sale was paid in full before money was returned, so none of it can be kept: the customer was not told it is non-refundable. Take the balance and complete the sale, or return the rest and cancel it.</p>
+      )}
+      {sale.status === 'OPEN' && owner && !pending && money_ > 0 && form !== 'terms' && (!everPaidInFull || terms === 'NON_REFUNDABLE') && (
+        terms === 'NON_REFUNDABLE' && !everPaidInFull
+          ? <KeepForm sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settle} open={form === 'keep'} setOpen={(on) => setForm(on ? 'keep' : null)} />
+          : (
+            <details className="pos-more">
+              <summary>The customer is not going ahead?</summary>
+              <p className="pos-muted">{paidInFull ? 'This sale is paid in full. Complete it, or return the money and cancel it. Because the customer was told the money is non-refundable, keeping it is also possible.' : everPaidInFull ? 'This sale was paid in full before money was returned. Because the customer was told the money is non-refundable, keeping what is held is possible.' : 'A part payment is not by itself a deposit you may keep. Return money is under Payments.'}</p>
+              <KeepForm sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settle} open={form === 'keep'} setOpen={(on) => setForm(on ? 'keep' : null)} />
+            </details>
+          )
+      )}
       {sale.status === 'OPEN' && !owner && <p className="pos-muted">Only the owner returns a deposit or keeps it.</p>}
     </section>
   );
 }
 
-function TermsForm({ sale, busy, run, reload }) {
-  const [open, setOpen] = useState(false);
+function TermsForm({ sale, busy, run, reload, open, setOpen }) {
   const [terms, setTerms] = useState(sale.deposit_terms || 'REFUNDABLE');
   const [note, setNote] = useState('');
   const [agreedOn, setAgreedOn] = useState(businessToday());
   const [agreed, setAgreed] = useState(false);
+  const [evidence, setEvidence] = useState('');
   const [problem, setProblem] = useState(null);
-  const documented = !!sale.deposit_terms || toCents(sale.money.recorded) > 0;
+  // As the server counts it: an entry voided with only a reason was still money entered.
+  const paid = sale.money.money_entered === true;
+  const documented = !!sale.deposit_terms || paid;
+  // Money already paid becomes non-refundable only with what shows the customer agreed.
+  const showEvidence = paid && terms === 'NON_REFUNDABLE';
   const toNon = sale.deposit_terms === 'REFUNDABLE' && terms === 'NON_REFUNDABLE';
   if (!open) return <button type="button" className="pos-link" onClick={() => setOpen(true)}>{sale.deposit_terms ? 'Change what the customer was told' : 'Record what the customer was told'}</button>;
   const save = () => run(async () => {
     setProblem(null);
-    try { await salesAPI.setDepositTerms(sale.id, { terms, note: note.trim(), ...(documented ? { agreed_on: agreedOn, confirm_customer_agreed: agreed } : {}) }); setOpen(false); } catch (e) { setProblem(failure(e)); }
+    try { await salesAPI.setDepositTerms(sale.id, { terms, note: note.trim(), ...(documented ? { agreed_on: agreedOn, confirm_customer_agreed: agreed } : {}), ...(showEvidence ? { evidence: evidence.trim() } : {}) }); setOpen(false); } catch (e) { setProblem(failure(e)); }
     await reload();
   });
   return (
@@ -407,7 +526,7 @@ function TermsForm({ sale, busy, run, reload }) {
       {documented && (
         <Notice kind="warning">{sale.deposit_terms
           ? 'The customer was already told these terms. A change needs the customer’s agreement: the day they agreed, a new note of what was agreed and how, and your confirmation.'
-          : 'Money was already taken on this sale. Recording what the customer was told now needs the day they agreed, a note of what was agreed, and your confirmation.'}
+          : 'Money was already entered on this sale. Recording what the customer was told now needs the day they agreed, a note of what was agreed, and your confirmation.'}
           {toNon && ' Do not make a refundable deposit non-refundable unless the customer agreed to it.'}</Notice>
       )}
       <label className="pos-field">{documented ? 'What did the customer agree to, and how was it agreed?' : 'What was the customer told, and when?'}
@@ -418,6 +537,11 @@ function TermsForm({ sale, busy, run, reload }) {
           <label className="pos-field">Day the customer agreed
             <input type="date" required max={businessToday()} value={agreedOn} onChange={(e) => setAgreedOn(e.target.value)} />
           </label>
+          {showEvidence && (
+            <label className="pos-field">What shows the customer agreed? (for example, their message or signed note)
+              <input required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+            </label>
+          )}
           <label className="pos-check"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> The customer agreed to this</label>
         </>
       )}
@@ -430,8 +554,7 @@ function TermsForm({ sale, busy, run, reload }) {
   );
 }
 
-function KeepForm({ sale, busy, run, reload }) {
-  const [open, setOpen] = useState(false);
+function KeepForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
   const m = sale.money;
   const available = centsToText(toCents(m.verified) - toCents(m.forfeited));
   const [amount, setAmount] = useState(null);
@@ -440,17 +563,33 @@ function KeepForm({ sale, busy, run, reload }) {
   const [confirmed, setConfirmed] = useState(false);
   const [override, setOverride] = useState(false);
   const [problem, setProblem] = useState(null);
-  const request = useRef(null);
-  const exceptional = sale.deposit_terms !== 'NON_REFUNDABLE';
+  // Terms recorded after the money was paid: only the server knows, and says so; the owner's own decision is then asked for.
+  const [late, setLate] = useState(false);
+  const [evidence, setEvidence] = useState('');
+  const exceptional = sale.deposit_terms !== 'NON_REFUNDABLE' || late;
+  // Agreed after payment: the customer's agreement and what shows it are asked for here where they are not on record.
+  const agreement = (sale.deposit_terms_history || []).slice(-1)[0];
+  const needEvidence = late && !agreement?.evidence;
+  // Nothing says the money is non-refundable: the decision to keep it needs what supports it.
+  const untold = sale.deposit_terms !== 'NON_REFUNDABLE';
+  const needAgreed = late && agreement?.confirmed !== 'true';
+  const [customerAgreed, setCustomerAgreed] = useState(false);
   if (toCents(available) <= 0) return null;
   if (!open) return <button type="button" className="pos-button wide" onClick={() => setOpen(true)}>Keep the deposit</button>;
-  const body = { amount: amount ?? available, forfeited_on: date, reason: reason.trim(), confirm: true, ...(exceptional && override ? { override_terms: true } : {}) };
+  const body = { amount: amount ?? available, forfeited_on: date, reason: reason.trim(), confirm: true, ...(exceptional && override ? { override_terms: true } : {}), ...(needEvidence || untold ? { evidence: evidence.trim() } : {}), ...(needAgreed ? { confirm_customer_agreed: customerAgreed } : {}) };
   const keep = () => run(async () => {
-    setProblem(null);
+    setProblem(null); say(null);
+    const attempt = beginAttempt(sale, 'forfeit', { amount: body.amount });
     try {
-      await salesAPI.forfeit(sale.id, { client_request_id: requestIdFor(request, { sale: sale.id, ...body }), entries_seen: sale.entry_count, ...body });
-      request.current = null; setOpen(false);
-    } catch (e) { setProblem(failure(e)); }
+      await salesAPI.forfeit(sale.id, { client_request_id: attempt.requestId, entries_seen: sale.entry_count, ...body });
+      attempt.saved(); setOpen(false);
+      if (attempt.earlier) say({ text: `Saved: ${attemptName('forfeit', { amount: body.amount })}.${replacedBy('forfeit', attempt, { amount: body.amount })}` });
+    } catch (e) {
+      const found = failure(e);
+      if (uncertain(found)) { attempt.unanswered(); await settle(); setOpen(false); }
+      else if (attempt.earlier && found.code === 'IDEMPOTENCY_CONFLICT') { attempt.unanswered(); await settle('The earlier attempt had arrived after all, so what you just entered was not recorded.'); setOpen(false); }
+      else { attempt.refused(); if (found.code === 'TERMS_NOT_NON_REFUNDABLE' || found.code === 'AGREEMENT_EVIDENCE_REQUIRED' || found.code === 'AGREEMENT_REQUIRED') setLate(sale.deposit_terms === 'NON_REFUNDABLE'); setProblem(found); }
+    }
     await reload();
   });
   return (
@@ -466,7 +605,21 @@ function KeepForm({ sale, busy, run, reload }) {
         <input required minLength={5} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       {exceptional && (
-        <label className="pos-check"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /> The customer was not told this deposit is non-refundable; I am keeping it as my own decision</label>
+        <label className="pos-check"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /> {late ? 'The terms were recorded after the money was paid; I am keeping it as my own decision' : 'The customer was not told this deposit is non-refundable; I am keeping it as my own decision'}</label>
+      )}
+      {needEvidence && (
+        <label className="pos-field">What shows the customer agreed? (for example, their message or signed note)
+          <input required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+        </label>
+      )}
+      {untold && (
+        <label className="pos-field">What supports keeping it? (for example, the customer’s message, a signed note, or your dated note of the conversation)
+          <input required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+          <small className="pos-muted">Needed because nothing here says the customer was told this money is non-refundable. It is kept in the record with your reason.</small>
+        </label>
+      )}
+      {needAgreed && (
+        <label className="pos-check"><input type="checkbox" required checked={customerAgreed} onChange={(e) => setCustomerAgreed(e.target.checked)} /> The customer agreed to this</label>
       )}
       <label className="pos-check"><input type="checkbox" required checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I am keeping this money</label>
       {problem && <Notice>{problem.message}</Notice>}

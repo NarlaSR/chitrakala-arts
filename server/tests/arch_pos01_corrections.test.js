@@ -469,7 +469,7 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     await assert.rejects(q('UPDATE sales SET deposit_terms = NULL WHERE id = $1', [sale.id]), /not removed/);
     assert.equal((await read(sale)).deposit_terms, 'REFUNDABLE');
     is(await api('POST', `/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: agreed', agreed_on: today, confirm_customer_agreed: true }, staffToken), 403);
-    const changed = is(await set('NON_REFUNDABLE', { note: 'Synthetic: the customer agreed by phone to a non-refundable deposit', agreed_on: today, confirm_customer_agreed: true }), 200);
+    const changed = is(await set('NON_REFUNDABLE', { note: 'Synthetic: the customer agreed by phone to a non-refundable deposit', agreed_on: today, confirm_customer_agreed: true, evidence: 'Synthetic: the customer’s message' }), 200);
     assert.deepEqual([changed.deposit_terms, changed.deposit_terms_agreed_on], ['NON_REFUNDABLE', today]);
     // The history: what it was, what it became, who agreed, when, and how much money was held.
     const history = changed.deposit_terms_history;
@@ -480,7 +480,7 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     const late = await held([custom('100.00')]);
     await paid(late, { amount: '30.00' });
     is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: said later' }), 409, 'AGREEMENT_REQUIRED');
-    is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: said later', agreed_on: today, confirm_customer_agreed: true }), 200);
+    is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: said later', agreed_on: today, confirm_customer_agreed: true, evidence: 'Synthetic: the customer’s message' }), 200);
     const ask = (extra) => ({ client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: the customer withdrew', confirm: true, ...extra });
     is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({})), 409, 'TERMS_NOT_NON_REFUNDABLE');
     const kept = is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({ override_terms: true })), 201);
@@ -920,7 +920,7 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     const slip = is(await api('POST', `/api/sales/${sale.id}/receipts`, {}), 201);
     assert.equal(slip.kind, 'DEPOSIT');
     // While a deposit is kept from that money, in the application and in the database, it cannot be voided.
-    const kept = is(await owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true, override_terms: true }), 201);
+    const kept = is(await owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true, override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it' }), 201);
     is(await voidIt(money_, proof), 409, 'DEPOSIT_KEPT_FROM_IT');
     await assert.rejects(q("UPDATE payments SET status = 'VOID', voided_by = 'direct', voided_at = now(), void_reason = 'Synthetic', void_evidence = 'Synthetic' WHERE id = $1", [money_.id]), /kept from this money/);
     const reversal = { client_request_id: requestId(), entries_seen: (await read(sale)).entry_count, reason: 'Synthetic: kept by mistake', evidence: 'Synthetic: the customer is still buying', confirm: true };
@@ -967,5 +967,13 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     is(await giveBack(paidSale.sale, [{ line_id: lineOf(paidSale.sale).id, quantity: 1 }]), 201);
     const full = is(await refundOf(paidSale.payment, '107.00', { refunded_date: today }), 201);
     is(await reverseReturn(full, full.returns[0].id, {}), 409, 'NOT_COMPLETED');
+  });
+
+  it('a receipt says its items are before the discount only when there is one', async () => {
+    for (const [extra, expected] of [[{ discount_amount: '5.00', discount_reason: 'synthetic offer' }, true], [{}, false]]) {
+      const { sale } = await completed([custom('40.00', extra)]);
+      const [receipt] = await receiptsOf(sale);
+      assert.equal((await stored(receipt.id)).snapshot.totals.items_before_discount, expected);
+    }
   });
 });

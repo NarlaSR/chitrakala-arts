@@ -11,6 +11,9 @@
   padding: 2rem;
 }
 
+/* The sale, shipment and request a movement points to read as links. */
+.aim-content a:not([class]) { color: var(--primary-color); text-decoration: underline; }
+
 .aim-intro {
   color: var(--text-light, #666);
   font-size: 0.9rem;

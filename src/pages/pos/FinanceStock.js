@@ -63,8 +63,10 @@ export default function FinanceStock() {
                 <button type="button" className="pos-button primary" disabled={busy || form.reason.trim().length < 5 || (p.write_off_id && !form.kind)} onClick={() => act(p)}>{p.write_off_id ? 'Reverse' : 'Write off'}</button>
                 <button type="button" className="pos-link" onClick={() => setOpen(null)}>Cancel</button>
               </div>
+            ) : p.counted_with_shipment && !p.write_off_id ? (
+              <p className="pos-muted">Its shipment was cancelled, and what was paid for it is already counted as a loss. It is not written off as well.</p>
             ) : (
-              <button type="button" className="pos-link" onClick={() => { setOpen(p.unit_id); setForm({ written_off_on: today, reason: '', kind: '' }); }}>{p.write_off_id ? 'Reverse the write-off' : 'Write off'}</button>
+              <button type="button" className="pos-link" aria-label={`${p.write_off_id ? 'Reverse the write-off of' : 'Write off'} piece #${p.unit_id}, ${p.title}`} onClick={() => { setOpen(p.unit_id); setForm({ written_off_on: today, reason: '', kind: '' }); }}>{p.write_off_id ? 'Reverse the write-off' : 'Write off'}</button>
             )}
           </li>
         ))}
