@@ -796,7 +796,7 @@ export default function PosSalePage() {
               <h2>History</h2>
               <ul className="pos-lines">
                 {history.map((h, i) => (
-                  <li key={i}><span>{actionName(h.action)}<small>{h.by} · {when(h.at)}{h.details && h.details.reason ? ` · ${h.details.reason}` : ''}</small></span></li>
+                  <li key={i}><span>{actionName(h.action)}<small>{h.by} · {when(h.at)}{h.details && h.details.reason ? ` · ${h.details.reason}` : ''}{h.details && (h.details.supporting_evidence || h.details.agreement_evidence) ? ` · Evidence: ${h.details.supporting_evidence || h.details.agreement_evidence}` : ''}</small></span></li>
                 ))}
               </ul>
             </section>

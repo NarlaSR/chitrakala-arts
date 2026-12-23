@@ -342,7 +342,7 @@ describe('POS-10 screens', () => {
     await post(`/api/sales/${held.id}/hold`, {});
     const deposit = await post(`/api/sales/${held.id}/payments`, { client_request_id: `pos11e2e-deppay-${RUN}`, method: 'CASH', amount: '40.00', entries_seen: 0 });
     await post(`/api/payments/${deposit.payments.at(-1).id}/verify`, {}, staffToken);
-    await post(`/api/sales/${held.id}/forfeit`, { client_request_id: `pos11e2e-forfeit-${RUN}`, amount: '40.00', reason: 'Synthetic: never collected', override_terms: true, confirm: true, entries_seen: await seen(held.id) });
+    await post(`/api/sales/${held.id}/forfeit`, { client_request_id: `pos11e2e-forfeit-${RUN}`, amount: '40.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true, entries_seen: await seen(held.id) });
     const kept = await one('SELECT id FROM deposit_forfeitures WHERE sale_id = $1', [held.id]);
     await post(`/api/admin/forfeitures/${kept.id}/tax-review`, { note: 'Synthetic: tax due on part of it', tax_adjustment: '2.80' });
 

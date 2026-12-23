@@ -335,10 +335,11 @@ function forfeiture(body) {
     customerAgreed: body.confirm_customer_agreed === true,
   };
 }
-// What shows that the customer agreed, where the agreement was made after they had paid.
+// What shows that the customer agreed, where the agreement was made after they had paid; and what supports keeping money
+// that nothing says is non-refundable.
 function supporting(value) {
   const evidence = V.text(value, 'Evidence', 1000) || null;
-  if (evidence && evidence.length < 10) throw invalid('Say what shows that the customer agreed (at least 10 characters).', 'evidence');
+  if (evidence && evidence.length < 10) throw invalid('Evidence: say what shows or supports this (at least 10 characters).', 'evidence');
   return evidence;
 }
 function depositTerms(body) {

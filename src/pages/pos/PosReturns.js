@@ -570,11 +570,13 @@ function KeepForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
   // Agreed after payment: the customer's agreement and what shows it are asked for here where they are not on record.
   const agreement = (sale.deposit_terms_history || []).slice(-1)[0];
   const needEvidence = late && !agreement?.evidence;
+  // Nothing says the money is non-refundable: the decision to keep it needs what supports it.
+  const untold = sale.deposit_terms !== 'NON_REFUNDABLE';
   const needAgreed = late && agreement?.confirmed !== 'true';
   const [customerAgreed, setCustomerAgreed] = useState(false);
   if (toCents(available) <= 0) return null;
   if (!open) return <button type="button" className="pos-button wide" onClick={() => setOpen(true)}>Keep the deposit</button>;
-  const body = { amount: amount ?? available, forfeited_on: date, reason: reason.trim(), confirm: true, ...(exceptional && override ? { override_terms: true } : {}), ...(needEvidence ? { evidence: evidence.trim() } : {}), ...(needAgreed ? { confirm_customer_agreed: customerAgreed } : {}) };
+  const body = { amount: amount ?? available, forfeited_on: date, reason: reason.trim(), confirm: true, ...(exceptional && override ? { override_terms: true } : {}), ...(needEvidence || untold ? { evidence: evidence.trim() } : {}), ...(needAgreed ? { confirm_customer_agreed: customerAgreed } : {}) };
   const keep = () => run(async () => {
     setProblem(null); say(null);
     const attempt = beginAttempt(sale, 'forfeit', { amount: body.amount });
@@ -608,6 +610,12 @@ function KeepForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
       {needEvidence && (
         <label className="pos-field">What shows the customer agreed? (for example, their message or signed note)
           <input required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+        </label>
+      )}
+      {untold && (
+        <label className="pos-field">What supports keeping it? (for example, the customer’s message, a signed note, or your dated note of the conversation)
+          <input required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+          <small className="pos-muted">Needed because nothing here says the customer was told this money is non-refundable. It is kept in the record with your reason.</small>
         </label>
       )}
       {needAgreed && (

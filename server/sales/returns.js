@@ -221,13 +221,14 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
   }
 
   // True when the terms were agreed after the first money was taken, or written down after it (or not dated at all): they then
-  // do not stand as terms agreed before payment. An earlier "agreed on" day typed afterwards does not change that.
+  // do not stand as terms agreed before payment. An earlier "agreed on" day typed afterwards does not change that. "Written
+  // down after it" covers both money entered before the terms and money entered later as received on an earlier day.
   async function agreedAfterPayment(c, s) {
     if (!s.deposit_terms_agreed_on) return true;
     const money = await enteredMoney(c, s.id);
     if (!money.any) return false;
-    const r = await first(c, 'SELECT deposit_terms_agreed_on::text AS agreed, deposit_terms_at AS recorded FROM sales WHERE id = $1', [s.id]);
-    return r.agreed > money.day || new Date(r.recorded) > new Date(money.entered);
+    const r = await first(c, 'SELECT deposit_terms_agreed_on::text AS agreed, deposit_terms_at AS recorded, (deposit_terms_at AT TIME ZONE $2)::date::text AS recorded_day FROM sales WHERE id = $1', [s.id, timeZone]);
+    return r.agreed > money.day || r.recorded_day > money.day || new Date(r.recorded) > new Date(money.entered);
   }
 
   async function forfeit(saleId, input, actor) {
@@ -263,6 +264,12 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
           : late ? 'The non-refundable terms were recorded as agreed after the money was paid, so they do not stand as terms agreed before payment. Keeping the deposit needs the owner to confirm it is the owner’s own decision.'
             : 'No terms were recorded for this deposit. Keeping it needs the owner to confirm that it was agreed to be non-refundable.');
       }
+      // Where nothing says the money is non-refundable (no terms, or refundable ones), the owner's decision to keep it also
+      // needs what supports it, given with this decision and kept in the audit beside the reason.
+      const untold = s.deposit_terms !== 'NON_REFUNDABLE';
+      if (untold && !input.evidence) {
+        refuse(409, 'KEEP_EVIDENCE_REQUIRED', 'Nothing on this sale says the customer was told the money is non-refundable. Keeping it needs what supports your decision (for example: the customer’s message, a signed note, or your dated note of the conversation). It is kept in the record with your reason.');
+      }
       // Terms agreed after payment stand only with the customer's explicit agreement and what shows it: recorded with
       // them, or given now, and always beside the owner's own decision.
       let shown = null;
@@ -285,6 +292,7 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
       await saleAudit(c, 'forfeiture', 'DEPOSIT_KEPT', saleId, id, actor, {
         request_hash: hash, amount: fromMinor(input.amountMinor), forfeited_on: day, reason: input.reason, terms: s.deposit_terms || null,
         overrides_terms: exceptional, terms_agreed_after_payment: late || undefined, agreement_evidence: shown || undefined, customer_agreed_confirmed: late || undefined,
+        supporting_evidence: untold ? input.evidence : undefined,
         tax: 'Not adjusted. The owner reviews the tax on a kept deposit; nothing is reversed automatically.',
       });
       return { created: true, sale: await view(c, saleId) };

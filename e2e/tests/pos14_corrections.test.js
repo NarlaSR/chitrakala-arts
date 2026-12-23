@@ -534,7 +534,7 @@ describe('ARCH-POS-14 corrections', () => {
       await result.getByText(/Not recorded so far: \$5\.00 Cash/).waitFor();
       await page.unroute(payUrl(sale.id));
       const now = await call('GET', `/api/sales/${sale.id}`);
-      await post(`/api/sales/${sale.id}/forfeit`, { client_request_id: id(), entries_seen: now.entry_count, amount: '10.00', reason: 'Synthetic: kept on another device', confirm: true, override_terms: true });
+      await post(`/api/sales/${sale.id}/forfeit`, { client_request_id: id(), entries_seen: now.entry_count, amount: '10.00', reason: 'Synthetic: kept on another device', confirm: true, override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it' });
       await page.reload();
       await result.getByText(/Nothing is left to collect on this sale, so do not collect it\./).waitFor();
       assert.equal(await result.getByText(/collect it, then enter it/).count(), 0);
@@ -727,6 +727,44 @@ describe('ARCH-POS-14 corrections', () => {
       assert.equal(await count("SELECT count(*)::int AS n FROM sales_audit WHERE sale_id = $1 AND action = 'DEPOSIT_KEPT' AND details->>'agreement_evidence' IS NOT NULL", [sale.id]), 1);
       clean(made);
     } finally { await context.close(); }
+  });
+
+  it('a part payment with nothing saying it is non-refundable is kept only with a reason, what supports it and both confirmations (phone and desktop)', async () => {
+    const sale = await held([{ line_type: 'CUSTOM', title: `POS14 untold part ${RUN}`, unit_price: '40.00' }]);
+    const paid = await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount: '10.00', entries_seen: 0 });
+    await post(`/api/payments/${paid.payments.at(-1).id}/verify`, {});
+    const kept = () => count('SELECT count(*)::int AS n FROM deposit_forfeitures WHERE sale_id = $1', [sale.id]);
+    for (const width of [PHONE, DESKTOP]) {
+      const made = await session(width, { route: `${POS}/sales/${sale.id}` });
+      const { page, context } = made;
+      try {
+        await page.getByText('The customer is not going ahead?').click();
+        await page.getByRole('button', { name: 'Keep the deposit' }).click();
+        const form = page.getByRole('form', { name: 'Keep the deposit' });
+        await form.getByText(/Needed because nothing here says the customer was told this money is non-refundable/).waitFor();
+        await form.getByLabel('Why it is being kept').fill('Synthetic: the customer is not going ahead');
+        await form.getByLabel('I am keeping this money').check();
+        const submit = form.getByRole('button', { name: /^Keep \$/ });
+        assert.equal(await submit.isDisabled(), true, 'needs the owner’s own decision');
+        await form.getByLabel(/I am keeping it as my own decision/).check();
+        await submit.click();
+        assert.equal(await form.getByLabel(/^What supports keeping it\?/).evaluate((e) => e.validity.valueMissing), true, 'the browser asks for what supports it');
+        assert.equal(await kept(), 0, 'the form is not sent without it');
+        await form.getByLabel(/^What supports keeping it\?/).fill('Synthetic: the customer’s message saying to keep it');
+        await noSideways(page, `keep form at ${width}`);
+        await shot(page, 'POS14', `${width < 600 ? 'phone' : 'desktop'}-44-keep-part-payment-needs-support`);
+        if (width === DESKTOP) {
+          await submit.click();
+          await page.getByText('Money kept by you').waitFor();
+          assert.equal(await count("SELECT count(*)::int AS n FROM sales_audit WHERE sale_id = $1 AND action = 'DEPOSIT_KEPT' AND details->>'supporting_evidence' IS NOT NULL", [sale.id]), 1);
+          await shot(page, 'POS14', 'desktop-45-part-payment-kept');
+          await page.getByRole('button', { name: 'Show history' }).click();
+          await page.getByText(/Evidence: Synthetic: the customer’s message saying to keep it/).waitFor();
+        }
+        clean(made);
+      } finally { await context.close(); }
+    }
+    assert.equal(await kept(), 1);
   });
 
   it('the owner can say on screen that a mistyped part payment never arrived', async () => {

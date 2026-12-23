@@ -527,7 +527,7 @@ describe('POS-10: costs, expenses and profitability', () => {
     await verify(await pay(kept, { amount: '20.00' }));
     const salesBefore = r.sales.net_sales;
     const profitBefore = r.operating.operating_profit;
-    await ok('POST', `/api/sales/${kept.id}/forfeit`, { client_request_id: requestId(), amount: '20.00', reason: 'Synthetic: never collected', override_terms: true, confirm: true }, 201);
+    await ok('POST', `/api/sales/${kept.id}/forfeit`, { client_request_id: requestId(), amount: '20.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true }, 201);
     r = await report();
     assert.deepEqual([r.sales.net_sales, r.operating.operating_profit, r.kept_deposits.amount], [salesBefore, profitBefore, '20.00']);
     assert.equal(r.status, 'PROVISIONAL', 'the kept deposit waits for its tax review');
@@ -816,7 +816,7 @@ describe('POS-10: costs, expenses and profitability', () => {
     await verify(await pay(held, { amount: '15.00' }));
     const kept = async () => cents((await report()).kept_deposits.amount);
     const was = await kept();
-    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '15.00', reason: 'Synthetic: never collected', override_terms: true, confirm: true }, 201);
+    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '15.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true }, 201);
     assert.equal(await kept() - was, 1500);
     const { id } = await one('SELECT id FROM deposit_forfeitures WHERE sale_id = $1', [held.id]);
     await ok('POST', `/api/forfeitures/${id}/reverse`, { client_request_id: requestId(), reason: 'Synthetic: entered by mistake', evidence: 'Synthetic: the customer is still coming', confirm: true,
@@ -1071,7 +1071,7 @@ describe('POS-10: costs, expenses and profitability', () => {
   it('review: the tax noted on a kept deposit cannot exceed it, and a Zelle refund can have its fee recorded', async () => {
     const held = await hold([custom('Synthetic kept small')]);
     await verify(await pay(held, { amount: '30.00' }));
-    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: never collected', override_terms: true, confirm: true }, 201);
+    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true }, 201);
     const { id } = await one('SELECT id FROM deposit_forfeitures WHERE sale_id = $1', [held.id]);
     is(await api('POST', `/api/admin/forfeitures/${id}/tax-review`, { note: 'Synthetic: typed wrongly', tax_adjustment: '500.00' }), 400, 'TAX_ADJUSTMENT_TOO_LARGE');
     await ok('POST', `/api/admin/forfeitures/${id}/tax-review`, { note: 'Synthetic: all of it is tax', tax_adjustment: '30.00' });
@@ -1101,7 +1101,7 @@ describe('POS-10: costs, expenses and profitability', () => {
     const moved = async () => profit(await report()).map((v, i) => v - base[i]);
     const held = await hold([custom('Synthetic kept for tax')]);
     await verify(await pay(held, { amount: '30.00' }));
-    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: never collected', override_terms: true, confirm: true }, 201);
+    await ok('POST', `/api/sales/${held.id}/forfeit`, { client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true }, 201);
     assert.deepEqual(await moved(), [0, 0, 0, 0]);
     let r = await report();
     assert.equal(r.kept_deposits.pending_count >= 1, true);

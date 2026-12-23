@@ -920,7 +920,7 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     const slip = is(await api('POST', `/api/sales/${sale.id}/receipts`, {}), 201);
     assert.equal(slip.kind, 'DEPOSIT');
     // While a deposit is kept from that money, in the application and in the database, it cannot be voided.
-    const kept = is(await owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true, override_terms: true }), 201);
+    const kept = is(await owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true, override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it' }), 201);
     is(await voidIt(money_, proof), 409, 'DEPOSIT_KEPT_FROM_IT');
     await assert.rejects(q("UPDATE payments SET status = 'VOID', voided_by = 'direct', voided_at = now(), void_reason = 'Synthetic', void_evidence = 'Synthetic' WHERE id = $1", [money_.id]), /kept from this money/);
     const reversal = { client_request_id: requestId(), entries_seen: (await read(sale)).entry_count, reason: 'Synthetic: kept by mistake', evidence: 'Synthetic: the customer is still buying', confirm: true };

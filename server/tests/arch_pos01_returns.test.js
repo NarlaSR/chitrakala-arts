@@ -468,7 +468,7 @@ describe('POS-9: returns, refunds and corrections', () => {
     const cDeposit = await paid(c, { amount: '50.00' });
     const ask = (extra) => ({ client_request_id: requestId(), amount: '20.00', reason: 'Synthetic: agreed by phone', confirm: true, ...extra });
     is(await owner('POST', `/api/sales/${c.id}/forfeit`, ask({})), 409, 'TERMS_NOT_NON_REFUNDABLE');
-    const half = is(await owner('POST', `/api/sales/${c.id}/forfeit`, ask({ override_terms: true })), 201);
+    const half = is(await owner('POST', `/api/sales/${c.id}/forfeit`, ask({ override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it' })), 201);
     assert.deepEqual([half.forfeitures[0].terms, half.forfeitures[0].overrides_terms, half.money.forfeited], [null, true, '20.00']);
     is(await refundOf(cDeposit, '30.01'), 409, 'REFUND_TOO_LARGE');
     is(await refundOf(cDeposit, '30.00'), 201);
@@ -555,18 +555,18 @@ describe('POS-9: returns, refunds and corrections', () => {
     assert.equal(await flag(mistake), false);
     await paid(mistake, { amount: '30.00' });
     assert.equal(await flag(mistake), false);
-    is(await keep(mistake, { override_terms: true }), 201);
+    is(await keep(mistake, { override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it' }), 201);
     // Never more than part paid at any one time, whatever was taken in all.
     const never = await held([custom('100.00')]);
     const one60 = await paid(never, { amount: '60.00' });
     is(await refundOf(one60, '60.00'), 201);
     await paid(never, { amount: '59.00' });
     assert.equal(await flag(never), false);
-    is(await keep(never, { override_terms: true }), 201);
+    is(await keep(never, { override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it' }), 201);
   });
 
   it('paid in full is judged against the total in force at the time, and a refund voided as a mistake never went back', async () => {
-    const keep = (sale) => owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '1.00', reason: 'Synthetic: the customer did not collect', confirm: true, override_terms: true });
+    const keep = (sale) => owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '1.00', reason: 'Synthetic: the customer did not collect', confirm: true, override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it' });
     const flag = async (sale) => (await read(sale)).money.paid_in_full_once;
     // A new rate raises the total after the money was all there. A rate cannot change on the day it was used, so the two
     // sales are held as of yesterday.
@@ -638,6 +638,19 @@ describe('POS-9: returns, refunds and corrections', () => {
     assert.equal((await one("SELECT details->>'agreement_evidence' AS e FROM sales_audit WHERE sale_id = $1 AND action = 'DEPOSIT_KEPT'", [dated.id])).e, 'Synthetic: the customer’s message');
   });
 
+  it('money received before the terms were written down stays late, however early the "agreed on" day is typed', async () => {
+    const sale = await held([custom('100.00')]);
+    // Terms typed first, with an old day, then the money entered as received yesterday: it was in hand before they were written.
+    is(await owner('POST', `/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: typed first', agreed_on: '2020-01-02' }), 200);
+    await paid(sale, { amount: '40.00', received_date: yesterday });
+    const ask = (extra) => ({ client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true, ...extra });
+    is(await owner('POST', `/api/sales/${sale.id}/forfeit`, ask({})), 409, 'TERMS_NOT_NON_REFUNDABLE');
+    is(await owner('POST', `/api/sales/${sale.id}/forfeit`, ask({ override_terms: true })), 409, 'AGREEMENT_EVIDENCE_REQUIRED');
+    is(await owner('POST', `/api/sales/${sale.id}/forfeit`, ask({ override_terms: true, evidence: 'Synthetic: the customer’s message' })), 409, 'AGREEMENT_REQUIRED');
+    assert.equal(await count('deposit_forfeitures', 'sale_id = $1', [sale.id]), 0);
+    is(await owner('POST', `/api/sales/${sale.id}/forfeit`, ask({ override_terms: true, evidence: 'Synthetic: the customer’s message', confirm_customer_agreed: true })), 201);
+  });
+
   it('voiding a part payment with only a reason and entering it again does not turn late terms into terms told before payment', async () => {
     const reason = 'Synthetic: entered by mistake';
     const earlier = new Date(Date.parse(`${today}T12:00:00Z`) - 5 * 86400000).toISOString().slice(0, 10);
@@ -659,7 +672,7 @@ describe('POS-9: returns, refunds and corrections', () => {
     is(await tell(untold, { agreed_on: today, confirm_customer_agreed: true, evidence: 'Synthetic: the customer’s message' }), 200);
     await paid(untold, { amount: '40.00' });
     is(await keep(untold), 409, 'TERMS_NOT_NON_REFUNDABLE');
-    assert.equal(is(await keep(untold, { override_terms: true }), 201).forfeitures[0].overrides_terms, true);
+    assert.equal(is(await keep(untold, { override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it' }), 201).forfeitures[0].overrides_terms, true);
     // A payment shown never to have arrived is as if it was never entered.
     const never = await held([custom('100.00')]);
     const whole = await paid(never);
@@ -692,7 +705,7 @@ describe('POS-9: returns, refunds and corrections', () => {
     const reason = 'Synthetic: entered by mistake';
     const proof = { reason, evidence: 'Synthetic: the till count shows nothing was taken', confirm_no_money_moved: true };
     const voidIt = (payment, body, token = ownerToken) => api('POST', `/api/payments/${payment.id}/void`, body, token);
-    const keep = (sale, extra = {}) => owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '10.00', reason: 'Synthetic: the customer did not collect', confirm: true, override_terms: true, ...extra });
+    const keep = (sale, extra = {}) => owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '10.00', reason: 'Synthetic: the customer did not collect', confirm: true, override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', ...extra });
     const statuses = async (sale) => (await q('SELECT status FROM payments WHERE sale_id = $1 ORDER BY id', [sale.id])).map((p) => p.status);
     const voids = (sale) => q("SELECT details, created_by FROM sales_audit WHERE sale_id = $1 AND action = 'PAYMENT_VOIDED' ORDER BY id", [sale.id]);
     // A held sale of exactly 100.00, paid 60.00 and then 40.00.
@@ -887,6 +900,90 @@ describe('POS-9: returns, refunds and corrections', () => {
     const fixedRefund = is(await correct(refundReceipt, asked('Zhang Wei Li')), 201);
     assert.deepEqual([fixedRefund.kind, fixedRefund.payment_id, fixedRefund.corrects.number], ['REFUND', refundReceipt.payment_id || fixedRefund.payment_id, refundReceipt.number]);
     assert.equal(await count('receipts', 'payment_id = $1', [fixedRefund.payment_id]), 2, 'the refund receipt and its correction');
+  });
+
+  describe('keeping a part payment where nothing says it is non-refundable', () => {
+    const reason = 'Synthetic: the customer is not going ahead';
+    const evidence = 'Synthetic: the customer’s message saying to keep it';
+    const body = (extra = {}) => ({ client_request_id: requestId(), amount: '40.00', reason, confirm: true, override_terms: true, evidence, ...extra });
+    const keep = (sale, sent, token = ownerToken) => api('POST', `/api/sales/${sale.id}/forfeit`, sent, token);
+    const partPaid = async (terms, ...amounts) => {
+      const sale = await held([custom('100.00')]);
+      if (terms) is(await owner('POST', `/api/sales/${sale.id}/deposit-terms`, { terms, note: 'Synthetic: said before any money' }), 200);
+      for (const amount of amounts.length ? amounts : ['50.00']) await paid(sale, { amount });
+      return sale;
+    };
+    const written = async (sale) => [await count('deposit_forfeitures', 'sale_id = $1', [sale.id]), await count('sales_audit', "sale_id = $1 AND action = 'DEPOSIT_KEPT'", [sale.id])];
+
+    it('is refused without the evidence, the reason or either confirmation, and nothing is written', async () => {
+      for (const terms of [null, 'REFUNDABLE']) {
+        const sale = await partPaid(terms);
+        for (const missing of [undefined, null, '', '   ']) is(await keep(sale, body({ evidence: missing })), 409, 'KEEP_EVIDENCE_REQUIRED', `${terms} ${JSON.stringify(missing)}`);
+        is(await keep(sale, body({ evidence: 'too short' })), 400, 'INVALID_INPUT');
+        for (const missing of [undefined, '', '    ', 'no']) is(await keep(sale, body({ reason: missing })), 400);
+        is(await keep(sale, body({ confirm: undefined })), 400, 'INVALID_INPUT');
+        is(await keep(sale, body({ confirm: 'true' })), 400, 'INVALID_INPUT');
+        is(await keep(sale, body({ override_terms: undefined })), 409, 'TERMS_NOT_NON_REFUNDABLE');
+        is(await keep(sale, body({ override_terms: false })), 409, 'TERMS_NOT_NON_REFUNDABLE');
+        assert.deepEqual(await written(sale), [0, 0]);
+        assert.equal((await read(sale)).money.forfeited, '0.00');
+      }
+    });
+
+    it('is refused to staff with everything filled in, who cannot record terms to get round it either', async () => {
+      const sale = await partPaid(null);
+      is(await keep(sale, body(), staffToken), 403);
+      is(await api('POST', `/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: by staff', agreed_on: today, confirm_customer_agreed: true, evidence }, staffToken), 403);
+      assert.deepEqual(await written(sale), [0, 0]);
+    });
+
+    it('is recorded once with the reason and evidence, in an audit that cannot be changed, and reported once', async () => {
+      const sale = await partPaid(null);
+      const sent = body();
+      const kept = is(await keep(sale, sent), 201);
+      assert.deepEqual([kept.forfeitures.length, kept.forfeitures[0].overrides_terms, kept.forfeitures[0].reason, kept.forfeitures[0].tax_review, kept.money.forfeited, kept.money.kept_to_return], [1, true, reason, 'PENDING', '40.00', '10.00']);
+      const audit = await one("SELECT id, created_by, details FROM sales_audit WHERE sale_id = $1 AND action = 'DEPOSIT_KEPT'", [sale.id]);
+      assert.deepEqual([audit.created_by, audit.details.reason, audit.details.supporting_evidence, audit.details.overrides_terms, audit.details.amount], [OWNER.username, reason, evidence, true, '40.00']);
+      await assert.rejects(q("UPDATE sales_audit SET details = '{}' WHERE id = $1", [audit.id]));
+      await assert.rejects(q('DELETE FROM sales_audit WHERE id = $1', [audit.id]));
+      // Sent again: the same answer, nothing more. The same request with other evidence is not the same request.
+      is(await keep(sale, sent), 200);
+      is(await keep(sale, { ...sent, evidence: 'Synthetic: a different paper' }), 409, 'IDEMPOTENCY_CONFLICT');
+      assert.deepEqual(await written(sale), [1, 1]);
+      const report = is(await owner('GET', `/api/admin/refunds/report?from=${today}&to=${today}`), 200);
+      const mine = JSON.stringify(report).split(`"sale_id":${sale.id},`).length - 1;
+      assert.equal(mine, 1, 'the kept money appears once in the report');
+    });
+
+    it('holds after partial refunds and split payments, for no more than is held; a sale once paid in full is still never kept', async () => {
+      const split = await partPaid(null, '30.00', '29.00');
+      const [first] = (await read(split)).payments;
+      is(await refundOf(first, '25.00'), 201);
+      is(await keep(split, body({ amount: '34.00', evidence: undefined })), 409, 'KEEP_EVIDENCE_REQUIRED');
+      is(await keep(split, body({ amount: '34.01' })), 409, 'FORFEIT_TOO_LARGE');
+      assert.equal(is(await keep(split, body({ amount: '34.00' })), 201).money.forfeited, '34.00');
+      const full = await held([custom('100.00')]);
+      const all = await paid(full);
+      is(await refundOf(all, '80.00'), 201);
+      is(await keep(full, body({ amount: '10.00' })), 409, 'PAID_IN_FULL_NOT_DISCLOSED');
+      assert.deepEqual(await written(full), [0, 0]);
+    });
+
+    it('keeps it once when asked many times at once, and asks for the evidence again after a reversal', async () => {
+      const sale = await partPaid(null);
+      const sent = body();
+      const same = await Promise.all([keep(sale, sent), keep(sale, sent), keep(sale, sent)]);
+      assert.deepEqual(same.map((r) => r.status).sort(), [200, 200, 201]);
+      assert.deepEqual(await written(sale), [1, 1]);
+      const other = await partPaid(null);
+      const tries = await Promise.all([keep(other, body()), keep(other, body()), keep(other, body({ evidence: undefined })), keep(other, body(), staffToken)]);
+      assert.equal(tries.filter((r) => r.status === 201).length, 1);
+      assert.deepEqual(await written(other), [1, 1]);
+      const id = (await read(other)).forfeitures[0].id;
+      is(await owner('POST', `/api/forfeitures/${id}/reverse`, { client_request_id: requestId(), entries_seen: (await read(other)).entry_count, reason: 'Synthetic: kept by mistake', evidence: 'Synthetic: the customer is going ahead', confirm: true }), 201);
+      is(await keep(other, body({ evidence: undefined })), 409, 'KEEP_EVIDENCE_REQUIRED');
+      is(await keep(other, body()), 201);
+    });
   });
 
   it('only the owner returns goods, refunds, keeps a deposit, corrects a receipt or reads the refund report; nobody is let in without signing in', async () => {
