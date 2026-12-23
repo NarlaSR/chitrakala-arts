@@ -50,7 +50,7 @@ function refundTax({ amount, due, back, tax, taxPaid }) {
 }
 
 function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits }) {
-  const { pool, transaction, view, lockSale, money, paidInFullOnce, businessDate, timeZone } = core;
+  const { pool, transaction, view, lockSale, money, paidInFullOnce, enteredMoney, businessDate, timeZone } = core;
 
   const saleAudit = (c, entity, action, saleId, id, actor, details) => c.query(
     'INSERT INTO sales_audit (action, sale_id, entity, entity_id, details, created_by) VALUES ($1, $2, $3, $4, $5, $6)',
@@ -185,7 +185,7 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
   // What the customer was told about money paid in advance. Recorded before money is taken it is simply noted. Once recorded, or
   // once money has been taken, a change is the customer's documented agreement (the day, a new note, the owner's
   // confirmation) and is never silent; the earlier terms stay in the history. Terms are not removed.
-  async function setTerms(saleId, { terms, note, agreedOn, confirmed }, actor) {
+  async function setTerms(saleId, { terms, note, agreedOn, confirmed, evidence }, actor) {
     return transaction(async (c) => {
       const s = await lockSale(c, saleId);
       if (s.status !== 'DRAFT' && s.status !== 'OPEN') refuse(409, 'SALE_CLOSED', 'The terms of money paid in advance are set while the sale is still open.');
@@ -193,20 +193,27 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
       if ((s.deposit_terms || null) === (terms || null)) return view(c, saleId);
       if (!terms) refuse(409, 'TERMS_NOT_REMOVED', 'Terms that were recorded are not removed. Record what the customer agreed to instead.');
       const held = toMinor((await first(c, "SELECT coalesce(sum(amount), 0) AS n FROM payments WHERE sale_id = $1 AND kind IN ('PAYMENT', 'OVERPAYMENT') AND status <> 'VOID'", [saleId])).n);
-      const documented = !!s.deposit_terms || held > 0;
+      // Money voided without showing it never arrived was still there when these terms were not.
+      const entered = (await enteredMoney(c, saleId)).any;
+      const documented = !!s.deposit_terms || entered;
       const day = await today(c, agreedOn);
       if (documented) {
         if (!agreedOn || !confirmed) {
           refuse(409, 'AGREEMENT_REQUIRED', s.deposit_terms
             ? 'The customer was already told these terms. Changing them needs the day the customer agreed to the change, a new note of what was agreed, and your confirmation that they agreed.'
-            : 'Money was already taken on this sale. Recording what the customer was told now needs the day they agreed, a note of what was agreed, and your confirmation that they agreed.');
+            : 'Money was already entered on this sale. Recording what the customer was told now needs the day they agreed, a note of what was agreed, and your confirmation that they agreed.');
         }
         if (note === s.deposit_terms_note) refuse(409, 'AGREEMENT_REQUIRED', 'Write a new note: what the customer agreed to, and how it was agreed.');
+        // Making money already paid non-refundable also needs what shows the customer agreed.
+        if (terms === 'NON_REFUNDABLE' && entered && !evidence) {
+          refuse(409, 'AGREEMENT_EVIDENCE_REQUIRED', 'Money was already entered on this sale. Making it non-refundable now needs what shows the customer agreed (for example: their message or signed note).');
+        }
       }
       await c.query('UPDATE sales SET deposit_terms = $2, deposit_terms_note = $3, deposit_terms_by = $4, deposit_terms_at = now(), deposit_terms_agreed_on = $5 WHERE id = $1',
         [saleId, terms, note, actor.username, day]);
       await saleAudit(c, 'sale', 'DEPOSIT_TERMS_SET', saleId, saleId, actor, {
         before: s.deposit_terms || null, after: terms, note, agreed_on: day, money_held: fromMinor(held), customer_agreed_confirmed: documented,
+        ...(evidence ? { evidence } : {}),
         ...(s.deposit_terms === 'REFUNDABLE' && terms === 'NON_REFUNDABLE' ? { converted_to_non_refundable: true } : {}),
       });
       return view(c, saleId);
@@ -217,17 +224,15 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
   // do not stand as terms agreed before payment. An earlier "agreed on" day typed afterwards does not change that.
   async function agreedAfterPayment(c, s) {
     if (!s.deposit_terms_agreed_on) return true;
-    const r = await first(c,
-      `SELECT (SELECT min((received_at AT TIME ZONE '${timeZone}')::date) FROM payments WHERE sale_id = s.id AND kind IN ('PAYMENT', 'OVERPAYMENT') AND status <> 'VOID')::text AS day,
-              (SELECT min(created_at) FROM payments WHERE sale_id = s.id AND kind IN ('PAYMENT', 'OVERPAYMENT') AND status <> 'VOID') AS entered,
-              s.deposit_terms_agreed_on::text AS agreed, s.deposit_terms_at AS recorded
-         FROM sales s WHERE s.id = $1`, [s.id]);
-    if (!r.day) return false;
-    return r.agreed > r.day || new Date(r.recorded) > new Date(r.entered);
+    const money = await enteredMoney(c, s.id);
+    if (!money.any) return false;
+    const r = await first(c, 'SELECT deposit_terms_agreed_on::text AS agreed, deposit_terms_at AS recorded FROM sales WHERE id = $1', [s.id]);
+    return r.agreed > money.day || new Date(r.recorded) > new Date(money.entered);
   }
 
   async function forfeit(saleId, input, actor) {
-    const hash = fingerprint({ saleId, amount: input.amountMinor, reason: input.reason, forfeited_on: input.forfeited_on, override: input.override });
+    const hash = fingerprint({ saleId, amount: input.amountMinor, reason: input.reason, forfeited_on: input.forfeited_on, override: input.override,
+      evidence: input.evidence || undefined, customerAgreed: input.customerAgreed || undefined });
     return transaction(async (c) => {
       const s = await lockSale(c, saleId);
       const again = await repeated(c, 'deposit_forfeitures', 'forfeiture', input.client_request_id, saleId, hash);
@@ -258,6 +263,19 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
           : late ? 'The non-refundable terms were recorded as agreed after the money was paid, so they do not stand as terms agreed before payment. Keeping the deposit needs the owner to confirm it is the owner’s own decision.'
             : 'No terms were recorded for this deposit. Keeping it needs the owner to confirm that it was agreed to be non-refundable.');
       }
+      // Terms agreed after payment stand only with the customer's explicit agreement and what shows it: recorded with
+      // them, or given now, and always beside the owner's own decision.
+      let shown = null;
+      if (late) {
+        const agreement = await first(c, "SELECT details->>'evidence' AS evidence, details->>'customer_agreed_confirmed' AS confirmed FROM sales_audit WHERE sale_id = $1 AND action = 'DEPOSIT_TERMS_SET' ORDER BY id DESC LIMIT 1", [saleId]);
+        shown = input.evidence || agreement?.evidence || null;
+        if (!shown) {
+          refuse(409, 'AGREEMENT_EVIDENCE_REQUIRED', 'These terms were agreed after the money was paid. Keeping the deposit needs what shows the customer agreed (for example: their message or signed note).');
+        }
+        if (agreement?.confirmed !== 'true' && !input.customerAgreed) {
+          refuse(409, 'AGREEMENT_REQUIRED', 'These terms were agreed after the money was paid. Keeping the deposit needs your confirmation that the customer agreed to them.');
+        }
+      }
       const day = await today(c, input.forfeited_on);
       const { id } = await first(c,
         `INSERT INTO deposit_forfeitures (sale_id, client_request_id, request_hash, amount, forfeited_on, reason, terms, overrides_terms, approved_by)
@@ -266,7 +284,7 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
           exceptional, actor.username]);
       await saleAudit(c, 'forfeiture', 'DEPOSIT_KEPT', saleId, id, actor, {
         request_hash: hash, amount: fromMinor(input.amountMinor), forfeited_on: day, reason: input.reason, terms: s.deposit_terms || null,
-        overrides_terms: exceptional, terms_agreed_after_payment: late || undefined,
+        overrides_terms: exceptional, terms_agreed_after_payment: late || undefined, agreement_evidence: shown || undefined, customer_agreed_confirmed: late || undefined,
         tax: 'Not adjusted. The owner reviews the tax on a kept deposit; nothing is reversed automatically.',
       });
       return { created: true, sale: await view(c, saleId) };

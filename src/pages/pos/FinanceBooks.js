@@ -33,6 +33,9 @@ export default function FinanceBooks() {
   };
   const p = books?.profit;
   const cancelledUnrated = (books?.cancelled_shipments || []).reduce((a, s) => a + s.without_rate, 0);
+  const cancelledUnconfirmed = (books?.cancelled_shipments || []).reduce((a, s) => a + s.unconfirmed, 0);
+  const cancelledNote = [cancelledUnrated ? 'Some are in rupees without an exchange rate and are not in it' : null,
+    cancelledUnconfirmed ? 'Provisional: some are not confirmed as paid apart from the supplier’s price' : null].filter(Boolean).join('. ');
   const t = books?.tax;
   const incomplete = p && p.missing_cost_lines > 0;
   const scope = books?.profit_scope || {};
@@ -80,7 +83,7 @@ export default function FinanceBooks() {
                 <Row label="Inventory written off" value={minus(p.inventory_losses)} />
                 {(Number(p.cancelled_shipment_costs || 0) !== 0 || cancelledUnrated > 0) && <Row label="Cancelled-shipment costs not got back"
                   value={cancelledUnrated && !Number(p.cancelled_shipment_costs) ? 'Unknown' : minus(p.cancelled_shipment_costs)}
-                  note={cancelledUnrated ? 'Some are in rupees without an exchange rate and are not in it' : null} />}
+                  note={cancelledNote || null} />}
                 <Row label="Use tax" value={minus(p.use_tax)} />
                 <Row label="Tax penalties and interest" value={minus(p.tax_penalties)} />
                 <Row label="Vendor’s compensation (added)" value={signedMoney(p.vendor_compensation)} />
@@ -169,6 +172,13 @@ export default function FinanceBooks() {
                 note={books.events.kept_deposits.waiting_for_tax_review ? `${books.events.kept_deposits.waiting_for_tax_review} waiting for tax review` : null} />
               <Row label="Costs recorded after these months, counted in them" value={signedMoney(books.events.costs_recorded_after_period)} />
             </dl>
+            {(books.cancelled_shipment_changes || []).length > 0 && (
+              <ul className="pos-lines" aria-label="Cancelled shipments changed afterwards">
+                {books.cancelled_shipment_changes.map((s) => (
+                  <li key={s.shipment_id}><Link to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {s.changes} cost entry(ies) made or changed after these months, last on {s.last_changed_on}. The figures show them as they are now.</li>
+                ))}
+              </ul>
+            )}
             {books.events.reopened_sales.length > 0 && (
               <ul className="pos-lines">
                 {books.events.reopened_sales.map((s) => <li key={s.sale_id}><Link to={`${POS}/sales/${s.sale_id}`}>Sale #{s.sale_id}</Link>: reopened, {s.status === 'OPEN' ? 'not completed again' : 'cancelled'}, {money(s.total)} left out</li>)}

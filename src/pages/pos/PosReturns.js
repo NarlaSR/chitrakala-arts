@@ -464,7 +464,7 @@ export function DepositPanel({ sale, owner, busy, run, reload }) {
         <ul className="pos-lines" aria-label="What the customer was told, over time">
           {history.map((h, i) => (
             <li key={i}><span>{h.before ? `${termsName[h.before]} → ${termsName[h.after]}` : termsName[h.after]}
-              <small>Agreed {dayText(h.agreed_on)} · {h.note} · recorded by {h.by}{h.money_held && toCents(h.money_held) > 0 ? ` · ${money(h.money_held)} was already paid` : ''}</small></span></li>
+              <small>Agreed {dayText(h.agreed_on)} · {h.note}{h.evidence ? ` · Evidence: ${h.evidence}` : ''} · recorded by {h.by}{h.money_held && toCents(h.money_held) > 0 ? ` · ${money(h.money_held)} was already paid` : ''}</small></span></li>
           ))}
         </ul>
       )}
@@ -502,13 +502,18 @@ function TermsForm({ sale, busy, run, reload, open, setOpen }) {
   const [note, setNote] = useState('');
   const [agreedOn, setAgreedOn] = useState(businessToday());
   const [agreed, setAgreed] = useState(false);
+  const [evidence, setEvidence] = useState('');
   const [problem, setProblem] = useState(null);
-  const documented = !!sale.deposit_terms || toCents(sale.money.recorded) > 0;
+  // As the server counts it: an entry voided with only a reason was still money entered.
+  const paid = sale.money.money_entered === true;
+  const documented = !!sale.deposit_terms || paid;
+  // Money already paid becomes non-refundable only with what shows the customer agreed.
+  const showEvidence = paid && terms === 'NON_REFUNDABLE';
   const toNon = sale.deposit_terms === 'REFUNDABLE' && terms === 'NON_REFUNDABLE';
   if (!open) return <button type="button" className="pos-link" onClick={() => setOpen(true)}>{sale.deposit_terms ? 'Change what the customer was told' : 'Record what the customer was told'}</button>;
   const save = () => run(async () => {
     setProblem(null);
-    try { await salesAPI.setDepositTerms(sale.id, { terms, note: note.trim(), ...(documented ? { agreed_on: agreedOn, confirm_customer_agreed: agreed } : {}) }); setOpen(false); } catch (e) { setProblem(failure(e)); }
+    try { await salesAPI.setDepositTerms(sale.id, { terms, note: note.trim(), ...(documented ? { agreed_on: agreedOn, confirm_customer_agreed: agreed } : {}), ...(showEvidence ? { evidence: evidence.trim() } : {}) }); setOpen(false); } catch (e) { setProblem(failure(e)); }
     await reload();
   });
   return (
@@ -521,7 +526,7 @@ function TermsForm({ sale, busy, run, reload, open, setOpen }) {
       {documented && (
         <Notice kind="warning">{sale.deposit_terms
           ? 'The customer was already told these terms. A change needs the customer’s agreement: the day they agreed, a new note of what was agreed and how, and your confirmation.'
-          : 'Money was already taken on this sale. Recording what the customer was told now needs the day they agreed, a note of what was agreed, and your confirmation.'}
+          : 'Money was already entered on this sale. Recording what the customer was told now needs the day they agreed, a note of what was agreed, and your confirmation.'}
           {toNon && ' Do not make a refundable deposit non-refundable unless the customer agreed to it.'}</Notice>
       )}
       <label className="pos-field">{documented ? 'What did the customer agree to, and how was it agreed?' : 'What was the customer told, and when?'}
@@ -532,6 +537,11 @@ function TermsForm({ sale, busy, run, reload, open, setOpen }) {
           <label className="pos-field">Day the customer agreed
             <input type="date" required max={businessToday()} value={agreedOn} onChange={(e) => setAgreedOn(e.target.value)} />
           </label>
+          {showEvidence && (
+            <label className="pos-field">What shows the customer agreed? (for example, their message or signed note)
+              <input required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+            </label>
+          )}
           <label className="pos-check"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> The customer agreed to this</label>
         </>
       )}
@@ -555,10 +565,16 @@ function KeepForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
   const [problem, setProblem] = useState(null);
   // Terms recorded after the money was paid: only the server knows, and says so; the owner's own decision is then asked for.
   const [late, setLate] = useState(false);
+  const [evidence, setEvidence] = useState('');
   const exceptional = sale.deposit_terms !== 'NON_REFUNDABLE' || late;
+  // Agreed after payment: the customer's agreement and what shows it are asked for here where they are not on record.
+  const agreement = (sale.deposit_terms_history || []).slice(-1)[0];
+  const needEvidence = late && !agreement?.evidence;
+  const needAgreed = late && agreement?.confirmed !== 'true';
+  const [customerAgreed, setCustomerAgreed] = useState(false);
   if (toCents(available) <= 0) return null;
   if (!open) return <button type="button" className="pos-button wide" onClick={() => setOpen(true)}>Keep the deposit</button>;
-  const body = { amount: amount ?? available, forfeited_on: date, reason: reason.trim(), confirm: true, ...(exceptional && override ? { override_terms: true } : {}) };
+  const body = { amount: amount ?? available, forfeited_on: date, reason: reason.trim(), confirm: true, ...(exceptional && override ? { override_terms: true } : {}), ...(needEvidence ? { evidence: evidence.trim() } : {}), ...(needAgreed ? { confirm_customer_agreed: customerAgreed } : {}) };
   const keep = () => run(async () => {
     setProblem(null); say(null);
     const attempt = beginAttempt(sale, 'forfeit', { amount: body.amount });
@@ -570,7 +586,7 @@ function KeepForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
       const found = failure(e);
       if (uncertain(found)) { attempt.unanswered(); await settle(); setOpen(false); }
       else if (attempt.earlier && found.code === 'IDEMPOTENCY_CONFLICT') { attempt.unanswered(); await settle('The earlier attempt had arrived after all, so what you just entered was not recorded.'); setOpen(false); }
-      else { attempt.refused(); if (found.code === 'TERMS_NOT_NON_REFUNDABLE') setLate(true); setProblem(found); }
+      else { attempt.refused(); if (found.code === 'TERMS_NOT_NON_REFUNDABLE' || found.code === 'AGREEMENT_EVIDENCE_REQUIRED' || found.code === 'AGREEMENT_REQUIRED') setLate(sale.deposit_terms === 'NON_REFUNDABLE'); setProblem(found); }
     }
     await reload();
   });
@@ -588,6 +604,14 @@ function KeepForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
       </label>
       {exceptional && (
         <label className="pos-check"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /> {late ? 'The terms were recorded after the money was paid; I am keeping it as my own decision' : 'The customer was not told this deposit is non-refundable; I am keeping it as my own decision'}</label>
+      )}
+      {needEvidence && (
+        <label className="pos-field">What shows the customer agreed? (for example, their message or signed note)
+          <input required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+        </label>
+      )}
+      {needAgreed && (
+        <label className="pos-check"><input type="checkbox" required checked={customerAgreed} onChange={(e) => setCustomerAgreed(e.target.checked)} /> The customer agreed to this</label>
       )}
       <label className="pos-check"><input type="checkbox" required checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I am keeping this money</label>
       {problem && <Notice>{problem.message}</Notice>}

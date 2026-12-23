@@ -161,6 +161,7 @@ async function build(q, records, x) {
     status: reasons.length ? 'PROVISIONAL' : 'FINAL',
     reasons: [...new Set(reasons)],
     cancelled_shipments: profit.operating.cancelled_shipments.shipments,
+      cancelled_shipment_changes: profit.operating.cancelled_shipments.late_changes,
     // Says how much of the profit block is known. Kept beside it: the reconciliation file lists every key of `profit`.
     profit_scope: {
       costed_lines: profit.sales.costed_lines,

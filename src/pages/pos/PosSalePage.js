@@ -232,7 +232,9 @@ function Payment({ p, sale, owner, user, busy, act, held }) {
   // back, or the sale cannot simply be held again. On a completed sale the owner may void a payment entered by mistake, on evidence.
   const onCompleted = p.kind !== 'REFUND' && sale.status === 'COMPLETED';
   const settled = p.kind === 'PAYMENT' && (sale.status === 'REFUNDED' || (onCompleted && (!owner || p.bank_matched || sale.order_request_id || (sale.returns || []).some((r) => !r.reversal_id))));
-  const evidenceNeeded = returned || onCompleted || (p.kind === 'OVERPAYMENT' && p.status === 'VERIFIED');
+  // A verified payment of a sale that was ever paid in full is voided as on a completed sale: with what shows nothing arrived.
+  const heldPaid = p.kind === 'PAYMENT' && p.status === 'VERIFIED' && !onCompleted && sale.money.paid_in_full_once === true;
+  const evidenceNeeded = returned || onCompleted || heldPaid || (p.kind === 'OVERPAYMENT' && p.status === 'VERIFIED');
   const reopens = p.kind === 'PAYMENT' && onCompleted;
   // A refund the bank statement already shows is final; the refunds of a refunded sale are corrected by the owner with the bank record, not here.
   const reconciled = returned && p.bank_matched;
@@ -267,6 +269,7 @@ function Payment({ p, sale, owner, user, busy, act, held }) {
         <small className="pos-muted">
           {canVoid && 'Void is only for an entry made by mistake: no money moved. '}
           {canReturn && 'If money was given back to the customer, use Return money.'}
+          {canVoid && heldPaid && ' This sale was paid in full, so a void also needs what shows that no money arrived.'}
         </small>
       )}
       <div className="pos-row">
@@ -279,7 +282,16 @@ function Payment({ p, sale, owner, user, busy, act, held }) {
                 { name: 'confirm', type: 'checkbox', required: true, label: returned ? 'I confirm that no money was actually sent for this refund' : 'I confirm that no money was actually received for this payment' },
               ]}
               onDone={({ reason, evidence, confirm }) => act(() => salesAPI.voidPayment(p.id, reason, { evidence, confirm_no_money_moved: !!confirm }), { done: `Voided: the entry of ${money(p.amount)} ${methodLabel(p)}. No money moved.` })} />
-          : <Ask row={row} label="Void" confirm="Void this entry" busy={busy} fields={[{ name: 'reason', label: 'What was wrong with this entry?' }]} onDone={({ reason }) => act(() => salesAPI.voidPayment(p.id, reason), { done: `Voided: the entry of ${money(p.amount)} ${methodLabel(p)}. No money moved.` })} />)}
+          : <Ask row={row} label="Void" confirm="Void this entry" busy={busy}
+              fields={[
+                { name: 'reason', label: 'What was wrong with this entry?' },
+                // Without these two the entry still counts as money paid when deposit terms are judged.
+                ...(owner ? [
+                  { name: 'evidence', optional: true, label: 'If no money arrived at all: what shows that? (optional)' },
+                  { name: 'confirm', type: 'checkbox', label: 'No money arrived: do not count this as paid for deposit terms (optional)' },
+                ] : []),
+              ]}
+              onDone={({ reason, evidence, confirm }) => act(() => salesAPI.voidPayment(p.id, reason, { ...(evidence ? { evidence } : {}), ...(confirm ? { confirm_no_money_moved: true } : {}) }), { done: `Voided: the entry of ${money(p.amount)} ${methodLabel(p)}. No money moved.` })} />)}
         {canReturn && (
           <Ask row={row} label="Return money" confirm="Record money returned" busy={busy}
             fields={[

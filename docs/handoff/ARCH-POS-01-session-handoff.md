@@ -32,11 +32,11 @@ explicit instruction.
 
 ## 2. State
 
-**Update 2026-12-22 (evening).** Rows below that say the POS work is unpushed or that no hosted system has it are out of date: PR #47 merged it to `main` (`daaa832`), the POS tables are on staging, staging runs that code with POS switched off, and production is unchanged. On `fix/ARCH-POS-14-local-corrections` there are **two local commits, not pushed**: `a6171da` (accepted by the owner as the correction baseline) and, on top of it, the final business-rule corrections (deposit protection once paid in full, cancelled-shipment costs, review fixes; decision entry and journal 23.30; awaiting the owner's acceptance). ARCH-POS-14 is In Progress.
+**Update 2026-12-22 (evening).** Rows below that say the POS work is unpushed or that no hosted system has it are out of date: PR #47 merged it to `main` (`daaa832`), the POS tables are on staging, staging runs that code with POS switched off, and production is unchanged. On `fix/ARCH-POS-14-local-corrections` there are **three local commits, not pushed**: `a6171da` (accepted by the owner as the correction baseline), `77674a5` (business-rule corrections; results accepted subject to the safeguard below) and the payment safeguard on top (void of a once-paid-in-full sale, evidence for late agreements, visible unconfirmed costs and exchange gain; decision entry and journal 23.31; awaiting acceptance). ARCH-POS-14 is In Progress.
 
 **Next release step (needs approval):** push the branch and open the PR with its checks. Then promotion to staging, a fresh guarded staging backup, the hosted acceptance run (the runner pins `daaa832` and needs the approved commit id; its business dates are now New York) and real phone, printer and e-mail checks.
 
-**Open owner items:** whether voiding a verified payment on a sale once paid in full needs evidence; confirmation of the cancelled-shipment accounting choices (`Reports\ARCH-POS-14_disposition_register_37.md`); contact details, notification inboxes and fee rates.
+**Open owner items:** whether a part payment with no non-refundable terms may still be kept on the override alone; the foreign-exchange gain accounting (`Reports\ARCH-POS-14_disposition_register_37.md`); contact details, notification inboxes and fee rates.
 
 | Item | Value |
 |---|---|
@@ -114,6 +114,8 @@ Titles are taken from the journal plan (sections 9.3 and 10.6), mapped onto Jira
 * Main folder: uncommitted `BUSINESS_DECISIONS.md` (D7) and untracked files, plus `stash@{0}`. Leave them. At merge time the owner will need to reconcile that D7 edit, which the branch now also contains.
 
 ## 8. Last verified results
+
+Payment safeguard, 2026-12-23: Database suites 765/765 on each schema profile on PostgreSQL 17.11 and 18.7 (UTC); without the POS migration 440/440 on each; database-free 155/155; frontend 189/189 in UTC, America/New_York and Asia/Kolkata; browser 288/288 (24 files, none failed or skipped); INV-11 rehearsal 57/57; CI self-test 142/142; build, syntax, migration, classification, tracked-file and secret checks pass; lint unchanged (3 errors and 1 warning in two untouched test files). Acceptance runner: 136+8 (POS off) and 145+8 (POS on), 27/27 refusals, two interruption self-tests, PowerShell wrapper 126+8 with exit 0; date boundary tests 7/7. On the way: the first database run failed 3 tax tests (a test moved a sale into last month but left the agreement day, so it needed the new evidence; test updated). The PC’s own PostgreSQL 18.4 is set to Los Angeles time: from 00:00 to 03:00 New York, three older tests that date a return with the database’s own day fail there (762/765). The application always supplies the New York date and CI runs on UTC; the tests were left as they are. Evidence: `Evidence\ARCH-POS-14_safeguard_2026-12-22.zip`, logs `Logs\ARCH-POS-14_safeguard_regression\`.
 
 Final business-rule corrections, 2026-12-22 evening: database suites 756/756 on each profile on PostgreSQL 17.11 and 18.4; without the POS migration 440/440 on each; database-free 155/155; frontend 189/189 in UTC, America/New_York and Asia/Kolkata; browser 284/284 (24 files); INV-11 rehearsal 57/57; CI self-test 142/142; build, syntax, migration, classification, tracked-file and secret checks pass; lint unchanged (3 errors and 1 warning in two untouched test files). Evidence: `Evidence\ARCH-POS-14_final_2026-12-22.zip`, logs `Logs\ARCH-POS-14_final_regression\`.
 

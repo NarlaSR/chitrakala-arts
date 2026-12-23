@@ -384,6 +384,10 @@ describe('POS-9 screens', () => {
       assert.equal(await save.isDisabled(), true, 'needs the customer’s agreement');
       await picture(page, 'phone-7-change-deposit-terms');
       await page.getByLabel('The customer agreed to this').check();
+      // Money is in: it becomes non-refundable only with what shows the customer agreed.
+      await save.click();
+      assert.equal(await count("SELECT count(*)::int AS n FROM sales_audit WHERE action = 'DEPOSIT_TERMS_SET' AND sale_id = $1", [id]), 1);
+      await page.getByLabel(/^What shows the customer agreed\?/).fill('Synthetic: the customer’s text message');
       await save.click();
       await page.getByText(/agreed .* 20\d\d\)/).waitFor();
       const history = await page.getByLabel('What the customer was told, over time').innerText();

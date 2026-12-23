@@ -184,4 +184,32 @@ describe('ARCH-POS-14 cancelled shipment costs', () => {
       } finally { await context.close(); }
     }
   });
+
+  it('the dates of a cancellation say when a cost was unconfirmed, an exchange gain was left out, and entries came later (desktop and phone)', async () => {
+    const day = (offset) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
+    const reference = `POS14-LATER-${RUN}`;
+    const other = (await call('POST', '/api/admin/shipments', { reference_number: reference, source_location: 'Synthetic Origin', destination_location: 'Synthetic Destination' })).id;
+    const freight = await call('POST', `/api/admin/shipments/${other}/expenses`, { category: 'FREIGHT', treatment: 'UNCONFIRMED', amount: '8000.00', currency: 'INR', inr_per_usd: '80', reference: `FX-${RUN}` });
+    await call('PATCH', `/api/admin/shipments/${other}`, { status: 'CANCELLED', cancellation_reason: 'Synthetic: the supplier could not ship' });
+    // Cancelled forty days ago, so that what is recorded now comes after those dates.
+    await pool.query('UPDATE shipments SET notes = $2 WHERE id = $1', [other, `Cancelled by owner at ${day(-40)}T16:00:00.000Z: Synthetic`]);
+    await call('POST', `/api/admin/expenses/${freight.id}/recoveries`, { client_request_id: `pos14e2e-back-${RUN}`, amount: '4000.00', currency: 'INR', inr_per_usd: '75', received_on: day(-38), reference: `FXB-${RUN}` });
+    for (const width of [DESKTOP, PHONE]) {
+      const made = await open(width, `${ADMIN}/pos/finance`);
+      const { page, context } = made;
+      try {
+        await page.getByRole('tab', { name: 'Profit' }).click();
+        await page.getByLabel('From', { exact: true }).fill(day(-45));
+        await page.getByLabel('To', { exact: true }).fill(day(-35));
+        await page.getByRole('button', { name: 'Show', exact: true }).click();
+        const card = page.getByTestId('cancelled-costs');
+        const line = card.locator('li', { hasText: reference });
+        await line.waitFor();
+        assert.match(await textOf(line), /paid \$100\.00, got back \$50\.00, not got back \$50\.00 .*Provisional: 1 cost\(s\).*Exchange gain of \$3\.33 is not counted/);
+        await page.getByText('Cancelled-shipment costs of these dates were changed afterwards.').waitFor();
+        await picture(page, `${width === PHONE ? 'phone' : 'desktop'}-36-cancelled-costs-changed-afterwards`);
+        clean(made);
+      } finally { await context.close(); }
+    }
+  });
 });

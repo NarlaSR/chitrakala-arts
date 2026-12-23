@@ -631,7 +631,7 @@ describe('ARCH-POS-14 corrections', () => {
   it('a sale paid in full whose non-refundable terms were agreed late: the owner is asked for their own decision, and can give it', async () => {
     const sale = await held([{ line_type: 'CUSTOM', title: `POS14 late terms ${RUN}`, unit_price: '40.00' }]);
     await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount: sale.money.to_collect, entries_seen: 0 });
-    await post(`/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: agreed after paying', agreed_on: new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), confirm_customer_agreed: true });
+    await post(`/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: agreed after paying', agreed_on: new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), confirm_customer_agreed: true, evidence: 'Synthetic: the customer’s signed note' });
     const made = await session(PHONE, { route: `${POS}/sales/${sale.id}` });
     const { page, context } = made;
     try {
@@ -650,6 +650,101 @@ describe('ARCH-POS-14 corrections', () => {
       await form.getByRole('button', { name: /^Keep \$/ }).click();
       await page.getByText('Money kept by you').waitFor();
       assert.equal(await count('SELECT count(*)::int AS n FROM deposit_forfeitures WHERE sale_id = $1 AND overrides_terms', [sale.id]), 1);
+      clean(made);
+    } finally { await context.close(); }
+  });
+
+  it('a payment of a sale once paid in full is voided only with the confirmation and what shows nothing arrived (60.00 + 40.00)', async () => {
+    const sale = await held([{ line_type: 'CUSTOM', title: `POS14 sixty forty ${RUN}`, unit_price: '93.46' }]);
+    assert.equal(sale.total, '100.00');
+    const taken = [];
+    for (const [seen, amount] of ['60.00', '40.00'].entries()) {
+      const paid = await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount, entries_seen: seen });
+      taken.push(paid.payments.at(-1).id);
+      await post(`/api/payments/${taken.at(-1)}/verify`, {});
+    }
+    // Sent directly, with only a reason: refused for either part, and nothing changes.
+    for (const payment of taken) {
+      const r = await fetch(`${BACK}/api/payments/${payment}/void`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'Synthetic: by mistake' }) });
+      assert.deepEqual([r.status, (await r.json()).code], [400, 'CONFIRM_NO_MONEY_MOVED']);
+    }
+    const seller = await session(PHONE, { who: 'staff', route: `${POS}/sales/${sale.id}` });
+    try {
+      await seller.page.getByRole('region', { name: 'Payments', exact: true }).waitFor();
+      assert.equal(await seller.page.getByRole('button', { name: /^Void/ }).count(), 0, 'staff are offered no void of a verified payment');
+      clean(seller);
+    } finally { await seller.context.close(); }
+    for (const width of [PHONE, DESKTOP]) {
+      const made = await session(width, { route: `${POS}/sales/${sale.id}` });
+      const { page, context } = made;
+      try {
+        await page.getByRole('button', { name: `Void: no money was received: $40.00 Cash, payment #${taken[1]}` }).click();
+        await page.getByText(/This sale was paid in full, so a void also needs what shows that no money arrived/).first().waitFor();
+        const form = page.locator('form.pos-ask');
+        await form.getByLabel('What was wrong with this entry?').fill('Synthetic: entered twice');
+        await form.getByRole('button', { name: 'Void this payment' }).click();
+        assert.equal(await count("SELECT count(*)::int AS n FROM payments WHERE sale_id = $1 AND status = 'VOID'", [sale.id]), 0, 'the form is not sent without them');
+        await form.getByLabel(/^What shows that no money was received/).fill('Synthetic: the till count shows nothing extra');
+        await form.getByRole('button', { name: 'Void this payment' }).click();
+        assert.equal(await count("SELECT count(*)::int AS n FROM payments WHERE sale_id = $1 AND status = 'VOID'", [sale.id]), 0, 'nor without the confirmation');
+        await noSideways(page, `void form at ${width}`);
+        await shot(page, 'POS14', `${width < 600 ? 'phone' : 'desktop'}-40-void-paid-in-full`);
+        if (width === DESKTOP) {
+          await form.getByLabel('I confirm that no money was actually received for this payment').check();
+          await form.getByRole('button', { name: 'Void this payment' }).click();
+          await page.getByText('Voided: the entry of $40.00 Cash. No money moved.').waitFor();
+          // What is left is a part payment: the owner's own exception is offered again.
+          await page.getByText('The customer is not going ahead?').waitFor();
+          assert.equal(await count("SELECT count(*)::int AS n FROM sales_audit WHERE sale_id = $1 AND action = 'PAYMENT_VOIDED' AND details->>'sale_was_paid_in_full' = 'true'", [sale.id]), 1);
+          await shot(page, 'POS14', 'desktop-41-voided-with-evidence');
+        }
+        clean(made);
+      } finally { await context.close(); }
+    }
+  });
+
+  it('terms agreed after payment with nothing on record that shows it: keeping the deposit asks for the evidence', async () => {
+    const sale = await held([{ line_type: 'CUSTOM', title: `POS14 dated payment ${RUN}`, unit_price: '40.00' }]);
+    await post(`/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: told at the stand' });
+    const yesterday = new Date(Date.now() - 86400000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const paid = await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount: '10.00', received_date: yesterday, entries_seen: 0 });
+    await post(`/api/payments/${paid.payments.at(-1).id}/verify`, {});
+    const made = await session(PHONE, { route: `${POS}/sales/${sale.id}` });
+    const { page, context } = made;
+    try {
+      await page.getByRole('button', { name: 'Keep the deposit' }).click();
+      const form = page.getByRole('form', { name: 'Keep the deposit' });
+      await form.getByLabel('Why it is being kept').fill('Synthetic: the customer did not collect');
+      await form.getByLabel('I am keeping this money').check();
+      await form.getByRole('button', { name: /^Keep \$/ }).click();
+      await form.getByLabel('The terms were recorded after the money was paid; I am keeping it as my own decision').check();
+      await form.getByLabel(/^What shows the customer agreed\?/).fill('Synthetic: the customer’s message');
+      await form.getByLabel('The customer agreed to this').check();
+      await form.locator('button[type="submit"]:not([disabled])').waitFor();
+      await shot(page, 'POS14', 'phone-42-keep-needs-evidence');
+      await form.getByRole('button', { name: /^Keep \$/ }).click();
+      await page.getByText('Money kept by you').waitFor();
+      assert.equal(await count("SELECT count(*)::int AS n FROM sales_audit WHERE sale_id = $1 AND action = 'DEPOSIT_KEPT' AND details->>'agreement_evidence' IS NOT NULL", [sale.id]), 1);
+      clean(made);
+    } finally { await context.close(); }
+  });
+
+  it('the owner can say on screen that a mistyped part payment never arrived', async () => {
+    const sale = await held([{ line_type: 'CUSTOM', title: `POS14 mistyped ${RUN}`, unit_price: '40.00' }]);
+    await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount: '10.00', entries_seen: 0 });
+    const made = await session(PHONE, { route: `${POS}/sales/${sale.id}` });
+    const { page, context } = made;
+    try {
+      await page.getByRole('button', { name: /^Void: \$10\.00 Cash/ }).click();
+      const form = page.locator('form.pos-ask');
+      await form.getByLabel('What was wrong with this entry?').fill('Synthetic: the wrong amount was typed');
+      await form.getByLabel(/^If no money arrived at all/).fill('Synthetic: the till count shows nothing extra');
+      await form.getByLabel(/No money arrived: do not count this as paid/).check();
+      await noSideways(page, 'void form with the optional boxes');
+      await shot(page, 'POS14', 'phone-43-void-part-payment-never-arrived');
+      await form.getByRole('button', { name: 'Void this entry' }).click();
+      await page.getByText('Voided: the entry of $10.00 Cash. No money moved.').waitFor();
+      assert.equal(await count("SELECT count(*)::int AS n FROM sales_audit WHERE sale_id = $1 AND action = 'PAYMENT_VOIDED' AND details->>'confirmed_no_money_moved' = 'true'", [sale.id]), 1);
       clean(made);
     } finally { await context.close(); }
   });

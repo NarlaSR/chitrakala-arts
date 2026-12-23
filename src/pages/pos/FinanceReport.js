@@ -199,7 +199,7 @@ export default function FinanceReport({ openCosts }) {
           )}
           <Summary report={report} />
           {Number(report.costs_recorded_after_period) !== 0 && (
-            <p className="pos-muted">Includes {signedMoney(report.costs_recorded_after_period)} of cost recorded after {report.period.to} for sales and write-offs dated in this period.</p>
+            <p className="pos-muted">Includes {signedMoney(report.costs_recorded_after_period)} of cost recorded after {report.period.to} for sales, write-offs and cancelled shipments dated in this period.</p>
           )}
 
           {report.missing_costs.length > 0 && (
@@ -252,6 +252,14 @@ export default function FinanceReport({ openCosts }) {
             </>
           )}
 
+          {(report.operating?.cancelled_shipments?.late_changes || []).length > 0 && (
+            <Notice kind="warning">
+              <strong>Cancelled-shipment costs of these dates were changed afterwards.</strong> The figures show them as they are now.
+              <ul>{report.operating.cancelled_shipments.late_changes.map((s) => (
+                <li key={s.shipment_id}><Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {s.changes} cost entry(ies) made or changed after {report.period.to}, last on {s.last_changed_on}</li>
+              ))}</ul>
+            </Notice>
+          )}
           {report.operating?.cancelled_shipments?.shipments.length > 0 && (
             <div className="pos-card" data-testid="cancelled-costs">
               <h2>Cancelled shipments</h2>
@@ -261,6 +269,8 @@ export default function FinanceReport({ openCosts }) {
                     <Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link> · cancelled {s.cancelled_on}:
                     {' '}paid {signedMoney(s.paid)}, got back {signedMoney(s.recovered)}, not got back {signedMoney(s.not_recovered)} in this period.
                     {s.without_rate > 0 && <small>{s.without_rate} rupee amount(s) have no exchange rate and are not in these figures. Add the rate on the shipment.</small>}
+                    {s.unconfirmed > 0 && <small>Provisional: {s.unconfirmed} cost(s) are not confirmed as paid apart from the supplier’s price.</small>}
+                    {Number(s.exchange_gain) !== 0 && <small>Exchange gain of {signedMoney(s.exchange_gain)} is not counted in profit: how to account for it is not yet decided.</small>}
                   </li>
                 ))}
               </ul>

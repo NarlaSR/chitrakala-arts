@@ -161,7 +161,7 @@ describe('POS-9: cancelled shipment costs', () => {
     assert.equal(r.operating.operating_profit, '-140.00');
     assert.equal(r.operating.expenses, '0.00', 'not an operating expense as well');
     assert.deepEqual(r.operating.cancelled_shipments.shipments,
-      [{ shipment_id: S.ship, reference: 'POS14-CANCEL', cancelled_on: today, paid: '140.00', recovered: '0.00', without_rate: 0, not_recovered: '140.00' }]);
+      [{ shipment_id: S.ship, reference: 'POS14-CANCEL', cancelled_on: today, paid: '140.00', recovered: '0.00', without_rate: 0, unconfirmed: 0, exchange_gain: '0.00', not_recovered: '140.00' }]);
     assert.equal(r.status, 'FINAL', r.reasons.join(' '));
     assert.equal((await report('2020-01-01', day(-1))).operating.cancelled_shipment_costs, '0.00', 'on the day of the cancellation, not before');
     assert.equal((await view(S.ship)).cancellation.on, today);
@@ -257,7 +257,9 @@ describe('POS-9: cancelled shipment costs', () => {
     r = await report();
     assert.equal(r.operating.cancelled_shipment_costs, '122.00');
     assert.match(r.reasons.join(' '), /in rupees with no exchange rate/);
-    assert.match(r.reasons.join(' '), /may already be inside the supplier/);
+    assert.match(r.reasons.join(' '), /not confirmed as paid apart from the supplier/);
+    const marked = r.operating.cancelled_shipments;
+    assert.deepEqual([marked.unconfirmed, marked.shipments.reduce((a, x) => a + x.unconfirmed, 0)], [1, 1]);
     await ok('PUT', `/api/admin/expenses/${unrated.id}`, { ...unrated, inr_per_usd: '83', version: unrated.version });
     assert.equal(await lost(), '127.00');
   });
@@ -350,6 +352,70 @@ describe('POS-9: cancelled shipment costs', () => {
     assert.equal(file.status, 200, file.text.slice(0, 300));
     assert.match(file.text, new RegExp(`shipment #${ship} `));
     assert.doesNotMatch(file.text, /555-0199|pos14\.person|example\.com/);
+  });
+
+  it('a dollar gain from a changed rate is shown by itself and never taken off the loss', async () => {
+    const ship = await draftShipment('POS14-FX', S.art, 1);
+    // 8000.00 rupees at 80 to the dollar: 100.00 dollars.
+    const paid = await add(ship, { category: 'FREIGHT', currency: 'INR', amount: '8000.00', inr_per_usd: '80', reference: 'FX-1' });
+    is(await cancelShipment(ship), 200);
+    const before = await report();
+    const of = (r) => r.operating.cancelled_shipments.shipments.find((x) => x.shipment_id === ship);
+    // Half comes back when a dollar buys fewer rupees (worth 53.33, cost 50.00): 50.00 is taken off, 3.33 is kept apart.
+    is(await back(paid, { amount: '4000.00', currency: 'INR', inr_per_usd: '75' }), 201);
+    let r = await report();
+    assert.deepEqual([of(r).recovered, of(r).not_recovered, of(r).exchange_gain], ['50.00', '50.00', '3.33']);
+    assert.equal(r.operating.cancelled_shipments.exchange_gain_not_counted, '3.33');
+    assert.equal(r.status, 'PROVISIONAL');
+    assert.match(r.reasons.join(' '), /exchange gain of \$3\.33 .* not yet decided/);
+    // The rest at a worse rate (worth 44.44): what was really got back is taken off, and no gain is added.
+    is(await back(paid, { amount: '4000.00', currency: 'INR', inr_per_usd: '90' }), 201);
+    r = await report();
+    assert.deepEqual([of(r).recovered, of(r).not_recovered, of(r).exchange_gain], ['94.44', '5.56', '3.33']);
+    assert.equal(Math.round((Number(before.operating.cancelled_shipment_costs) - Number(r.operating.cancelled_shipment_costs)) * 100), 9444);
+    // In parts at the rate it was paid at, the parts add up to exactly the cost.
+    const thirds = await draftShipment('POS14-FX2', S.art, 1);
+    // At 80, each third alone rounds to 0.42 dollars; together they are the 1.25 that was paid, not 1.26.
+    const whole = await add(thirds, { category: 'FREIGHT', currency: 'INR', treatment: 'UNCONFIRMED', amount: '100.00', inr_per_usd: '80', reference: 'FX-2' });
+    is(await cancelShipment(thirds), 200);
+    for (const amount of ['33.33', '33.33', '33.34']) is(await back(whole, { amount, currency: 'INR', inr_per_usd: '80' }), 201);
+    const all = (await report()).operating.cancelled_shipments.shipments.find((x) => x.shipment_id === thirds);
+    assert.deepEqual([all.paid, all.recovered, all.not_recovered, all.exchange_gain], ['1.25', '1.25', '0.00', '0.00']);
+    // Unconfirmed is shown as such with no payment to the supplier on record too.
+    assert.equal(all.unconfirmed, 1);
+    const file = await send('GET', `${FINANCE}/export/reconciliation?${month()}`, undefined, ownerToken);
+    assert.match(file.text, new RegExp(`shipment #${ship}: exchange gain, not counted[^\\n]*3\\.33`));
+  });
+
+  it('a cost changed after the dates of a report is said so', async () => {
+    const ship = await draftShipment('POS14-LATE', S.art, 1);
+    const freight = await add(ship, { category: 'FREIGHT', amount: '70.00', reference: 'LATE-1' });
+    const duty = await add(ship, { category: 'CUSTOMS_DUTY', amount: '20.00', reference: 'LATE-2' });
+    is(await cancelShipment(ship), 200);
+    // Cancelled forty days ago, so that everything done now is after that period.
+    await q("UPDATE shipments SET notes = $2 WHERE id = $1", [ship, `Cancelled by owner at ${day(-40)}T16:00:00.000Z: Synthetic`]);
+    const then = () => report(day(-45), day(-35));
+    const changes = (r) => r.operating.cancelled_shipments.late_changes.filter((c) => c.shipment_id === ship);
+    assert.deepEqual([(await then()).operating.cancelled_shipment_costs, changes(await then()).length], ['90.00', 0]);
+    // A correction of words only changes no figure.
+    const worded = await ok('PUT', `/api/admin/expenses/${freight.id}`, { ...freight, description: 'Synthetic: sea freight', version: freight.version });
+    assert.equal(changes(await then()).length, 0);
+    // Lowered, voided, got back and cancelled again: each is an entry, and the period says so.
+    await ok('PUT', `/api/admin/expenses/${freight.id}`, { ...worded, amount: '50.00', version: worded.version });
+    await ok('POST', `/api/admin/expenses/${duty.id}/void`, { reason: 'Synthetic: entered twice', version: duty.version });
+    let r = await then();
+    assert.equal(r.operating.cancelled_shipment_costs, '50.00');
+    assert.deepEqual(changes(r).map((c) => [c.changes, c.cancelled_on, c.last_changed_on]), [[2, day(-40), today]]);
+    const got = is(await back(worded, { amount: '5.00', received_on: day(-38) }), 201);
+    await ok('POST', `/api/admin/recoveries/${got.id}/reverse`, { reason: 'Synthetic: wrong shipment' });
+    // Money received after the period is not a change to it.
+    is(await back(worded, { amount: '1.00' }), 201);
+    r = await then();
+    assert.equal(changes(r)[0].changes, 4);
+    assert.equal(changes(await report()).length, 0);
+    const [y, m] = day(-40).split('-').map(Number);
+    const books = await ok('GET', `${FINANCE}/books?from=${day(-40).slice(0, 7)}-01&to=${new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)}&basis=ACCRUAL`);
+    assert.ok(Array.isArray(books.cancelled_shipment_changes));
   });
 
   it('a reason cannot write itself a different cancellation date', async () => {

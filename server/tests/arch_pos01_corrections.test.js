@@ -469,7 +469,7 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     await assert.rejects(q('UPDATE sales SET deposit_terms = NULL WHERE id = $1', [sale.id]), /not removed/);
     assert.equal((await read(sale)).deposit_terms, 'REFUNDABLE');
     is(await api('POST', `/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: agreed', agreed_on: today, confirm_customer_agreed: true }, staffToken), 403);
-    const changed = is(await set('NON_REFUNDABLE', { note: 'Synthetic: the customer agreed by phone to a non-refundable deposit', agreed_on: today, confirm_customer_agreed: true }), 200);
+    const changed = is(await set('NON_REFUNDABLE', { note: 'Synthetic: the customer agreed by phone to a non-refundable deposit', agreed_on: today, confirm_customer_agreed: true, evidence: 'Synthetic: the customer’s message' }), 200);
     assert.deepEqual([changed.deposit_terms, changed.deposit_terms_agreed_on], ['NON_REFUNDABLE', today]);
     // The history: what it was, what it became, who agreed, when, and how much money was held.
     const history = changed.deposit_terms_history;
@@ -480,7 +480,7 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     const late = await held([custom('100.00')]);
     await paid(late, { amount: '30.00' });
     is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: said later' }), 409, 'AGREEMENT_REQUIRED');
-    is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: said later', agreed_on: today, confirm_customer_agreed: true }), 200);
+    is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: said later', agreed_on: today, confirm_customer_agreed: true, evidence: 'Synthetic: the customer’s message' }), 200);
     const ask = (extra) => ({ client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: the customer withdrew', confirm: true, ...extra });
     is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({})), 409, 'TERMS_NOT_NON_REFUNDABLE');
     const kept = is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({ override_terms: true })), 201);

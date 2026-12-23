@@ -354,7 +354,8 @@ async function build(q, f) {
     if (losses.estimated) reasons.push('Some written-off costs are estimates.');
     if (cancelled.paid_without_rate) reasons.push(`${cancelled.paid_without_rate} cost(s) of cancelled shipments are in rupees with no exchange rate, so they are not counted.`);
     if (cancelled.recovered_without_rate) reasons.push(`${cancelled.recovered_without_rate} amount(s) got back on cancelled shipments are not taken off, because they or their cost are in rupees with no exchange rate.`);
-    if (cancelled.unconfirmed) reasons.push(`${cancelled.unconfirmed} cost(s) of cancelled shipments may already be inside the supplier’s price, so they may be counted twice.`);
+    if (cancelled.unconfirmed) reasons.push(`${cancelled.unconfirmed} cost(s) of cancelled shipments are not confirmed as paid apart from the supplier’s price, so they may be counted twice.`);
+    if (cancelled.exchange_gain) reasons.push(`An exchange gain of $${out(cancelled.exchange_gain)} on money got back for cancelled shipments is not counted: how to account for it is not yet decided.`);
     if (deposits.pending) reasons.push('A kept deposit is waiting for its tax review. It is not counted in overall profit.');
     if (deposits.reversal_reviews) reasons.push('A reversed kept deposit is waiting for its tax adjustment review.');
     report.costs_recorded_after_period = out(signed(report.costs_recorded_after_period) + losses.posted_after + cancelled.posted_after);
@@ -366,7 +367,8 @@ async function build(q, f) {
       inventory_losses: out(losses.total), written_off: losses.pieces, losses_with_cost: losses.known, losses_without_cost: losses.missing,
       cancelled_shipment_costs: out(cancelled.total),
       cancelled_shipments: { paid: out(cancelled.paid), recovered: out(cancelled.recovered), paid_without_rate: cancelled.paid_without_rate,
-        recovered_without_rate: cancelled.recovered_without_rate, shipments: cancelled.shipments },
+        recovered_without_rate: cancelled.recovered_without_rate, unconfirmed: cancelled.unconfirmed, exchange_gain_not_counted: out(cancelled.exchange_gain),
+        shipments: cancelled.shipments, late_changes: cancelled.late_changes },
       use_tax: out(taxes.use), tax_penalties: out(taxes.penalties), vendor_compensation: out(taxes.compensation),
       operating_profit: out(profit),
       eligible_kept_deposits: out(deposits.eligible),

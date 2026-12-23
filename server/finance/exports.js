@@ -386,6 +386,10 @@ const SHEETS = {
     add('IN_THE_PERIOD', 'kept_deposits', e.kept_deposits.amount);
     add('IN_THE_PERIOD', 'costs_recorded_after_period', e.costs_recorded_after_period);
     for (const s of b.cancelled_shipments) add('CANCELLED_SHIPMENT', `shipment #${s.shipment_id} ${say.ref(s.reference) || ''}, cancelled ${s.cancelled_on}, not got back`, s.without_rate ? null : s.not_recovered);
+    for (const s of b.cancelled_shipments) {
+      if (Number(s.exchange_gain)) add('CANCELLED_SHIPMENT', `shipment #${s.shipment_id}: exchange gain, not counted (accounting not decided)`, s.exchange_gain);
+    }
+    for (const s of b.cancelled_shipment_changes) rows.push({ section: 'CANCELLED_SHIPMENT', item: `shipment #${s.shipment_id}: ${s.changes} cost entry(ies) made or changed after these dates, last on ${s.last_changed_on}`, amount: '', currency: '' });
     for (const s of e.reopened_sales) add('IN_THE_PERIOD', `reopened sale ${s.sale_id} (${s.status}), left out`, s.total);
     for (const r of b.money_differences) add('MONEY_DIFFERENCE', `sale ${r.sale_id}`, r.difference);
     for (const l of b.tax_bank.unconfirmed_lines) add('TAX_BANK_DIFFERENCE', `statement line of ${l.date} not confirmed against a tax payment`, l.amount);

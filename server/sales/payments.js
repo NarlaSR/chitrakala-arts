@@ -17,7 +17,7 @@ const fingerprint = (value) => crypto.createHash('sha256').update(JSON.stringify
 const OVER = '.over';
 const transferId = (p) => p.client_request_id.replace(/\.over$/, '');
 
-function createPaymentRepository({ pool, transaction, view, lockSale, money, businessDate, isOwner, shownLines, timeZone }, returns, cart) {
+function createPaymentRepository({ pool, transaction, view, lockSale, money, paidInFullOnce, businessDate, isOwner, shownLines, timeZone }, returns, cart) {
   const rows = async (executor, sql, params) => (await executor.query(sql, params)).rows;
   const first = async (executor, sql, params) => (await rows(executor, sql, params))[0];
   const audit = (executor, action, saleId, paymentId, actor, details) => executor.query(
@@ -256,7 +256,8 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
   }
 
   // The entry was wrong, or the money never arrived. It stays in the history; nothing is released.
-  // A refund entered by mistake, and a payment entered by mistake on a completed sale, are voided only by the owner, who confirms
+  // A refund entered by mistake, and a payment entered by mistake on a completed sale or on a sale that was ever paid in full,
+  // are voided only by the owner, who confirms
   // that no money actually moved and gives the evidence; one already matched to a bank transaction cannot be voided. Their
   // receipts stay on file as issued but are no longer to be given to the customer.
   //  * Voiding the refund of a fully refunded sale completes the sale again: the refund is owed once more.
@@ -276,11 +277,15 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
       const refunds = live.filter((x) => x.kind === 'REFUND');
       // Verified money held beyond the total is owed to the customer: it is not voided on a reason alone either.
       const surplus = live.some((x) => x.kind === 'OVERPAYMENT' && x.status === 'VERIFIED');
-      const received = onCompleted || surplus;
+      // A verified payment of a sale that was ever paid in full is what keeps its protection, held or not: it is voided as on a
+      // completed sale. Read before anything is voided, under the sale's lock.
+      const heldPaid = payment && !onCompleted && live.some((x) => x.kind === 'PAYMENT' && x.status === 'VERIFIED')
+        && await paidInFullOnce(c, s.id, toMinor(s.total));
+      const received = onCompleted || surplus || heldPaid;
       if (refunds.length || received) {
         if (!confirmedNoMoneyMoved) {
           refuse(400, 'CONFIRM_NO_MONEY_MOVED', received
-            ? 'Confirm that no money was actually received for this payment. A payment that really arrived is not voided: it stays recorded.'
+            ? `${heldPaid ? 'This sale was paid in full. ' : ''}Confirm that no money was actually received for this payment. A payment that really arrived is not voided: it stays recorded${heldPaid ? ', and money given back to the customer is entered with Return money' : ''}.`
             : 'Confirm that no money actually moved. Money that was really sent back is not voided: it stays recorded.');
         }
         if (!evidence || evidence.length < 10) {
@@ -296,6 +301,12 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
         if (await first(c, 'SELECT 1 FROM sale_returns_live WHERE sale_id = $1 LIMIT 1', [s.id])) {
           refuse(409, 'RETURNS_RECORDED', 'Returns are recorded on this sale. Reverse them first (a return entered by mistake is reversed with its reason and evidence); then the payment can be voided.');
         }
+      }
+      // On any other payment the owner may also say, with what shows it, that no money arrived. Only then does the entry
+      // count as never made when deposit terms are judged; staff cannot say it.
+      const declared = isOwner(actor) && confirmedNoMoneyMoved;
+      if (declared && !evidence) {
+        refuse(400, 'EVIDENCE_REQUIRED', 'Say what shows that no money was received (for example: the Zelle or bank statement was checked and shows nothing from this customer).');
       }
       // A kept deposit rests on verified money: that money is not voided from under it.
       const taken = live.filter((x) => x.kind === 'PAYMENT' && x.status === 'VERIFIED').reduce((a, x) => a + toMinor(x.amount), 0);
@@ -334,7 +345,8 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, bus
       const invalid = refunds.length ? (await rows(c, 'SELECT receipt_number FROM receipts WHERE payment_id = ANY($1) ORDER BY id', [refunds.map((x) => x.id)])).map((r) => r.receipt_number) : [];
       await audit(c, 'PAYMENT_VOIDED', s.id, p.id, actor, {
         payment_ids: ids, reason, ...(evidence ? { evidence } : {}),
-        ...(refunds.length || received ? { confirmed_no_money_moved: true } : {}),
+        ...(refunds.length || received || declared ? { confirmed_no_money_moved: true } : {}),
+        ...(heldPaid ? { sale_was_paid_in_full: true } : {}),
         ...(refunds.length ? { receipts_no_longer_to_be_given: invalid } : {}),
       });
       if (refunds.length && s.status === 'REFUNDED') {

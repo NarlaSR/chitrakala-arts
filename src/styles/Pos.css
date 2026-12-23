@@ -359,6 +359,10 @@
   color: #8a1f1f;
 }
 .pos-page .pos-check:has(> input:required)::before { align-self: center; order: 2; }
+/* An unticked box says so on a line of its own, so the sentence beside it is not squeezed. */
+.pos-page .pos-check:has(> .field-error) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.pos-page .pos-check:has(> .field-error)::before { grid-column: 3; }
+.pos-page .pos-check > .field-error { grid-column: 2 / -1; }
 .pos-page form[data-filter] label:has(> input:required, > select:required, > textarea:required)::before { content: none; }
 
 /* A keyboard user sees where they are; an expander looks like one. */

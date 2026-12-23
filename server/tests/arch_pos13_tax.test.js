@@ -364,7 +364,9 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     const p = await pay(sale, '40.00');
     await backdate([['UPDATE sales SET deposit_terms_at = $2, created_at = $2 WHERE id = $1', [sale.id, at(m.day(1))]]]);
     await movePayment(p.id, m.day(2));
-    await ok('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', confirm: true, override_terms: true, reason: 'Synthetic: customer did not return', forfeited_on: m.day(3) }, 201);
+    await ok('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', confirm: true, override_terms: true, reason: 'Synthetic: customer did not return', forfeited_on: m.day(3),
+      // The time travel leaves the agreement day at today, so these are terms agreed after payment.
+      evidence: 'Synthetic: the customer’s message agreeing', confirm_customer_agreed: true }, 201);
     let r = await report(m);
     assert.deepEqual([r.summary.kept_deposit_tax, r.deposits.kept.length, r.status], ['0.00', 1, 'PROVISIONAL']);
     assert.match(r.reasons.join(' '), /waiting for your tax review/);
