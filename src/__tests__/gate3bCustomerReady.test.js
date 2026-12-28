@@ -30,6 +30,12 @@ const { artworksAPI, categoriesAPI } = require('../services/api');
 const serverPrice = require('../../server/priceUtils');
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
+
+// The simulated NETWORK country of the visitor; the server's answer depends only on it.
+let mockNetwork = 'US';
+const mockAnswer = () => (mockNetwork && mockNetwork !== 'IN' ? { mode: 'shown', country: mockNetwork } : { mode: 'inquiry', country: mockNetwork });
+jest.mock('../services/storefront', () => ({ fetchAccess: () => Promise.resolve(mockAnswer()) }));
+const answered = (record) => ({ ...record, public_pricing: mockAnswer().mode, pricing_for: mockNetwork });
 beforeEach(() => { window.scrollTo = () => {}; });
 
 const SIZED = {
@@ -42,7 +48,7 @@ const SIZED = {
 };
 
 async function mount(ui, { geo = 'US', path = '/' } = {}) {
-  window.history.pushState({}, '', `/?geo=${geo}`);
+  mockNetwork = geo;
   window.sessionStorage.clear();
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -83,7 +89,7 @@ describe('D6 availability helpers', () => {
 
 describe('D6 rendered artwork page', () => {
   beforeEach(() => {
-    artworksAPI.getById.mockResolvedValue(SIZED);
+    artworksAPI.getById.mockImplementation(async () => answered(SIZED));
     categoriesAPI.getById.mockResolvedValue({ id: 'dot-mandala', name: 'Dot Mandala' });
   });
 
@@ -158,12 +164,12 @@ describe('D6 rendered artwork page', () => {
   });
 
   test('made-to-order and unsized artworks render their own states', async () => {
-    artworksAPI.getById.mockResolvedValue({ ...SIZED, status: 'MADE_TO_ORDER', availability: 'MADE_TO_ORDER', sizes: [] });
+    artworksAPI.getById.mockImplementation(async () => answered({ ...SIZED, status: 'MADE_TO_ORDER', availability: 'MADE_TO_ORDER', sizes: [] }));
     const a = await page('US'); await settle();
     expect(a.container.querySelector('[data-testid=artwork-availability]').textContent).toMatch(/Made to Order/);
     await a.unmount();
 
-    artworksAPI.getById.mockResolvedValue({ ...SIZED, availability: 'UNAVAILABLE', sizes: [], dimensions: '12 inch' });
+    artworksAPI.getById.mockImplementation(async () => answered({ ...SIZED, availability: 'UNAVAILABLE', sizes: [], dimensions: '12 inch' }));
     const b = await page('US'); await settle();
     expect(b.container.querySelector('[data-testid=artwork-availability]').textContent).toMatch(/Currently Unavailable/);
     expect([...b.container.querySelectorAll('button')].some((x) => x.textContent === 'Request Availability' && !x.disabled)).toBe(true);
@@ -184,7 +190,7 @@ describe('D6 listing cards', () => {
 
 describe('D6 request modal and confirmation wording', () => {
   test('the cart modal labels by availability; the confirmation says "in stock when requested" (not a reservation)', async () => {
-    window.history.pushState({}, '', '/?geo=US');
+    mockNetwork = 'US';
     window.sessionStorage.setItem('orderRequestCart', JSON.stringify([
       { artwork_id: 'G3R-01', artwork_size_id: 11, title: 'Lotus', image: null, category: 'dot-mandala', size_label: 'Small', availability: 'IN_STOCK', price_inr: 1000, price_usd: 21 },
     ]));
@@ -243,15 +249,15 @@ describe('D1 one price per size across the customer journey (US, India, internat
   const cart = { artwork_size_id: 12, price_inr: 4000, price_usd: 84 };
   const snap = { artwork_size_id: 12, snapshot_price_inr: '4000.00', snapshot_price_usd: '84.00' };
 
-  test.each([['US', '$84.00'], ['IN', '₹4,000'], ['GB', '$96.60'], ['AU', '$96.60'], ['DE', '$96.60']])(
+  test.each([['US', '$84.00'], ['IN', 'Contact us for pricing'], ['GB', '$96.60'], ['AU', '$96.60'], ['DE', '$96.60']])(
     '%s sees %s on the page, the cart and the confirmation — the markup is applied exactly once', (cc, expected) => {
       expect(getLinePriceLabel(line, cc)).toBe(expected);
       expect(getCartItemPriceLabel(cart, cc)).toBe(expected);
       expect(getSnapshotPriceLabel(snap, cc)).toBe(expected);
     });
 
-  test('the markup is not applied to INR, and not twice to the snapshot', () => {
-    expect(getSnapshotPriceLabel(snap, 'IN')).toBe('₹4,000');
+  test('India is given no amount, and the markup is not applied twice to the snapshot', () => {
+    expect(getSnapshotPriceLabel(snap, 'IN')).toBe('Contact us for pricing');
     expect(getSnapshotPriceLabel(snap, 'GB')).not.toBe(`$${(84 * 1.15 * 1.15).toFixed(2)}`);
   });
 });

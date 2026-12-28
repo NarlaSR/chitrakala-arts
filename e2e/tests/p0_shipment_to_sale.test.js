@@ -7,7 +7,7 @@
 //   CONFIRMED -> reserve exact unit -> fulfil -> order FULFILLED / unit SOLD -> audit trails and counts reconcile.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { launch, newPage, goto, shot } = require('../lib/browser');
+const { launch, newPage, goto, shot, openRequestList, waitForConfirmation } = require('../lib/browser');
 const { adminLogin, api } = require('../lib/env');
 const { connect, requireDisposable } = require('../lib/db');
 
@@ -215,16 +215,16 @@ describe('P0 shipment creation through completed sale', () => {
 
   it('7. customer request through the public site: stored quote, no reservation, no change to any unit', async () => {
     const unitsBefore = await units();
-    await withPage({ width: 1280 }, async ({ page }) => {
-      await goto(page, `/art/${S.sized.id}?geo=GB`);
+    await withPage({ width: 1280, country: 'GB' }, async ({ page }) => {
+      await goto(page, `/art/${S.sized.id}`);
       const idx = (await api('GET', `/api/artworks/${S.sized.id}`)).body.sizes.findIndex((s) => s.size_label === 'Small');
       await page.selectOption('#request-size-select', String(idx));
       await page.click('[data-testid=request-button]');
-      await page.locator('.request-cart-btn:visible').first().click();
+      await openRequestList(page);
       await page.fill('.request-details-form input[type=text]', `${TAG} Lifecycle Customer`);
       await page.fill('.request-details-form input[type=email]', 'lifecycle@example.invalid');
       await page.click('.request-details-form button[type=submit]');
-      await page.waitForURL(/request-confirmation/, { timeout: 15000 });
+      await waitForConfirmation(page);
       await shot(page, 'P0-lifecycle', '06-customer-confirmation');
     });
     const [order] = await q(`SELECT id, status FROM order_requests WHERE customer_email = 'lifecycle@example.invalid' ORDER BY id DESC LIMIT 1`);

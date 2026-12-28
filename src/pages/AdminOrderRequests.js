@@ -364,6 +364,12 @@ const AdminOrderRequests = () => {
                               {formatPrice(Number(request.quote_total), request.quote_currency)}
                             </span>
                           )}
+                          {request.quote_total == null && request.quote_country_code && (
+                            <span className="or-quote-total" data-testid="list-no-quote" title="Open the request to see what was quoted">
+                              {request.quote_country_code === 'IN' ? 'India inquiry: no price quoted'
+                                : request.quote_country_code === 'ZZ' ? 'Location not confirmed: no price quoted' : 'No total quoted'}
+                            </span>
+                          )}
                         </td>
                         <td className="or-td-center">{request.item_count}</td>
                         <td className="or-td-date">
@@ -499,7 +505,11 @@ const AdminOrderRequests = () => {
                                                   <div className="or-quote-meta">{item.quote_country_code || '—'} · {QUOTE_BASIS_LABELS[item.quote_basis] || item.quote_basis}</div>
                                                 </>
                                               ) : (
-                                                <span className="or-quote-none">No quote recorded</span>
+                                                <span className="or-quote-none">
+                                                  {item.quote_country_code === 'IN' ? 'India inquiry: no price was quoted to the customer.'
+                                                    : item.quote_country_code === 'ZZ' ? 'Visitor location not confirmed: no price was quoted to the customer.'
+                                                    : item.quote_country_code ? 'No price was quoted to the customer.' : 'No quote recorded'}
+                                                </span>
                                               )}
                                             </td>
                                           </tr>

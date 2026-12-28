@@ -1,0 +1,9 @@
+.pricing-bar {
+  max-width: 1200px;
+  margin: 0 auto 0.5rem;
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  color: #555;
+  text-align: center;
+}
+.pricing-bar p { margin: 0.2rem 0; }

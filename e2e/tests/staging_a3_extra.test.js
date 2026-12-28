@@ -100,7 +100,7 @@ describe('A3 focused regression and negative checks', () => {
     assert.deepEqual([line.snapshot_availability, line.inquiry_type, line.physical_inventory_id], ['MADE_TO_ORDER', 'ORDER', null]);
     const after = await snap(); assert.equal(after.pi, before.pi, 'no unit created or changed'); assert.equal(after.mov, before.mov);
     const c = await newPage(browser, { width: 1280 });
-    try { await goto(c.page, `/art/${m.id}?geo=US`); assert.match(await c.page.textContent('[data-testid=artwork-availability]'), /Made to Order/i); await shot(c.page, 'A3-staging', 'made-to-order-public'); } finally { await c.context.close(); }
+    try { await goto(c.page, `/art/${m.id}`); assert.match(await c.page.textContent('[data-testid=artwork-availability]'), /Made to Order/i); await shot(c.page, 'A3-staging', 'made-to-order-public'); } finally { await c.context.close(); }
   });
 
   it('public availability matches the data: only the size with an AVAILABLE unit is In Stock', async () => {

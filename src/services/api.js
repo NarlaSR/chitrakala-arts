@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { isSessionExpiredError, markSessionExpired } from '../utils/sessionExpiry';
+import { fetchArtworks, fetchArtwork, submitRequest } from './storefront';
 
 const API_BASE_URL = `${process.env.REACT_APP_API_URL || 'http://localhost:5000'}/api`;
 
@@ -55,15 +56,10 @@ export const authAPI = {
 
 // Artworks
 export const artworksAPI = {
-  getAll: async () => {
-    const response = await api.get('/artworks');
-    return response.data;
-  },
+  // What a visitor may be shown depends on the access location, so these go through the storefront calls.
+  getAll: () => fetchArtworks(),
 
-  getById: async (id) => {
-    const response = await api.get(`/artworks/${id}`);
-    return response.data;
-  },
+  getById: (id) => fetchArtwork(id),
   
   create: async (formData) => {
     const response = await api.post('/artworks', formData, {
@@ -198,10 +194,7 @@ export const inventorySyncAPI = {
 // Order Requests (ORD-01 admin viewing + ORD-02 public submission)
 export const orderRequestsAPI = {
   // Public: submit a new order request. { name, email, phone?, message?, items: [{ artwork_id, artwork_size_id?, quantity? }] }
-  create: async (payload) => {
-    const response = await api.post('/order-requests', payload);
-    return response.data;
-  },
+  create: (payload, options) => submitRequest(payload, options),
 
   getAll: async (status = null) => {
     const response = await api.get('/admin/order-requests', {

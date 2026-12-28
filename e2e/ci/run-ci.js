@@ -13,8 +13,8 @@
 //      mode and no e-mail key; /api/version and /api/health/ready must answer before anything else runs;
 //   3. synthetic fixtures (server/scripts/retest/retest-env.js seed);
 //   4. the frontend DEVELOPMENT server (react-scripts start) on localhost:3100, API = the loopback backend. The suites
-//      need it: they choose the customer's country with the ?geo= test override, which production builds compile out
-//      (src/utils/geoOverride.js). The production build itself is checked by the frontend job;
+//      need it: there the website relay runs (src/setupProxy.js) with the visitor's network country simulated by each
+//      test (e2e/lib/browser.js). The production build itself is checked by the frontend job;
 //   5. the suites in test-manifest.json browser.ci, in order, in one node --test run (spec + JSON results); the browser may
 //      reach loopback addresses only (e2e/lib/browser.js);
 //   6. the completeness gate (check-test-results.cjs --browser) and a report (browser-report.json / .md);
@@ -171,12 +171,12 @@ function writeReport({ jsonl, gate, phases, startedAt }) {
     stateDir = retest.STATE_DIR;
     fs.rmSync(stateDir, { recursive: true, force: true }); // fresh throwaway secrets for every run
     const s = retest.secrets();
-    secretsToHide.push(s.adminPassword, s.jwt);
+    secretsToHide.push(s.adminPassword, s.jwt, s.edge);
 
     log('starting the backend under the CI database guard');
     const backend = startDetached('backend', process.execPath, ['server.js'], { cwd: SERVER, env: {
       ...childEnvBase(), DATABASE_URL: e2eUrl, PORT: String(BACK_PORT), JWT_SECRET: s.jwt, DEFAULT_ADMIN_PASSWORD: s.adminPassword,
-      NODE_ENV: 'test', CONTACT_FORM_DRY_RUN: 'true', RESEND_API_KEY: '', FRONTEND_URL: `http://localhost:${FRONT_PORT}`,
+      NODE_ENV: 'test', CONTACT_FORM_DRY_RUN: 'true', PRICING_EDGE_SECRET: s.edge, RESEND_API_KEY: '', FRONTEND_URL: `http://localhost:${FRONT_PORT}`,
       BASE_URL: `http://localhost:${BACK_PORT}`, GIT_COMMIT_SHA: COMMIT, NODE_OPTIONS: guardOptions } });
     await waitFor(async () => (await getJson(`http://127.0.0.1:${BACK_PORT}/api/health/ready`)).status === 200, 90000, 'backend readiness', backend);
     const v = await getJson(`http://127.0.0.1:${BACK_PORT}/api/version`);
@@ -194,7 +194,7 @@ function writeReport({ jsonl, gate, phases, startedAt }) {
     // loopback, that check adds nothing here.
     const frontend = startDetached('frontend', process.execPath, [path.join(ROOT, 'node_modules', 'react-scripts', 'bin', 'react-scripts.js'), 'start'], { cwd: ROOT, env: {
       ...childEnvBase(), DATABASE_URL: '', BROWSER: 'none', HOST: 'localhost', DANGEROUSLY_DISABLE_HOST_CHECK: 'true', PORT: String(FRONT_PORT), GENERATE_SOURCEMAP: 'false',
-      REACT_APP_API_URL: `http://localhost:${BACK_PORT}`, REACT_APP_GIT_COMMIT_SHA: COMMIT } });
+      REACT_APP_API_URL: `http://localhost:${BACK_PORT}`, REACT_APP_GIT_COMMIT_SHA: COMMIT, PRICING_EDGE_SECRET: s.edge } });
     // the development server answers only once the first compilation has finished
     await waitFor(async () => { const r = await fetch(`http://localhost:${FRONT_PORT}/`); return r.status === 200 && /<div id="root">/.test(await r.text()); }, 300000, 'the frontend development server', frontend);
     // prove the binding: the development server must not answer on any of this machine's non-loopback addresses
@@ -216,7 +216,7 @@ function writeReport({ jsonl, gate, phases, startedAt }) {
       '--test-reporter=spec', '--test-reporter-destination=stdout',
       `--test-reporter=${require('node:url').pathToFileURL(path.join(CI_DIR, 'node-test-json-reporter.mjs')).href}`, `--test-reporter-destination=${jsonl}`, ...files],
     { cwd: path.join(ROOT, 'e2e'), encoding: 'utf8', maxBuffer: 256 * 1024 * 1024,
-      env: { ...childEnvBase(), E2E_PROFILE: 'e2e', E2E_EXPECT_COMMIT: COMMIT, DATABASE_URL: e2eUrl, E2E_EVIDENCE_DIR: evidence, CHITRAKALA_ARTIFACT_ROOT: path.join(REPORT_DIR, 'artifacts') } });
+      env: { ...childEnvBase(), PRICING_EDGE_SECRET: s.edge, E2E_PROFILE: 'e2e', E2E_EXPECT_COMMIT: COMMIT, DATABASE_URL: e2eUrl, E2E_EVIDENCE_DIR: evidence, CHITRAKALA_ARTIFACT_ROOT: path.join(REPORT_DIR, 'artifacts') } });
     fs.writeFileSync(path.join(REPORT_DIR, 'browser-tests.log'), scrub(`${r.stdout || ''}${r.stderr || ''}`));
     log(`node --test exited ${r.status}`);
     phase('browser suites');

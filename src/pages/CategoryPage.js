@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import ArtCard from '../components/ArtCard';
+import { useCurrency } from '../context/CurrencyContext';
 import { artworksAPI, categoriesAPI } from '../services/api';
 import '../styles/CategoryPage.css';
 
@@ -10,14 +11,17 @@ const CategoryPage = () => {
   const [artworks, setArtworks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const { status, epoch, observe } = useCurrency();
 
   useEffect(() => {
+    let superseded = false; // a later change of access location has its own load
     const loadData = async () => {
       try {
         const [categoryData, artworksData] = await Promise.all([
           categoriesAPI.getById(categoryId),
           artworksAPI.getAll()
         ]);
+        if (superseded) return;
         if (!categoryData) {
           setNotFound(true);
         } else {
@@ -25,17 +29,22 @@ const CategoryPage = () => {
           setArtworks(artworksData.filter(art => art.category === categoryId));
         }
       } catch (error) {
+        if (superseded) return;
         if (error.response?.status === 404) {
           setNotFound(true);
         } else {
           console.error('Failed to load category data:', error);
         }
       } finally {
-        setLoading(false);
+        // A superseded load must not end the loading state: the page would read "Category Not Found" while the newer one runs.
+        if (!superseded) setLoading(false);
       }
     };
     loadData();
-  }, [categoryId]);
+    return () => { superseded = true; };
+  }, [categoryId, epoch]);
+
+  useEffect(() => { observe(artworks[0]); }, [artworks, status, observe]);
 
   if (loading) {
     return (

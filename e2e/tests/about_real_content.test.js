@@ -17,7 +17,7 @@ describe('About page with the real content (manual retest environment)', { skip:
       assert.ok(about && about.story.paragraphs.length >= 3, 'the real About content is present in this environment');
       const { page, context, consoleErrors } = await newPage(browser, { width });
       try {
-        await goto(page, '/about?geo=US');
+        await goto(page, '/about');
         await page.waitForLoadState('networkidle');
         const text = await page.innerText('.about-page');
         for (const p of about.story.paragraphs) assert.ok(text.includes(p.slice(0, 50)), `paragraph shown: ${p.slice(0, 40)}`);

@@ -8,6 +8,7 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { RELAY_SECRET, networkStatedBy } = require('./helpers/relayNetwork');
 const path = require('node:path');
 const net = require('node:net');
 const crypto = require('node:crypto');
@@ -39,7 +40,7 @@ const freePort = () => new Promise((res, rej) => {
 });
 const q = async (sql, params = []) => (await pool.query(sql, params)).rows;
 async function api(method, url, body, auth = true, headers = {}) {
-  const h = { 'Content-Type': 'application/json', ...headers };
+  const h = { 'Content-Type': 'application/json', ...networkStatedBy(url, body), ...headers };
   if (auth && token) h.Authorization = `Bearer ${token}`;
   const r = await fetch(base + url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
   let json = null; try { json = await r.json(); } catch { /* empty */ }
@@ -68,7 +69,7 @@ const today = async () => (await q('SELECT CURRENT_DATE::text AS d'))[0].d;
 async function startServer() {
   const port = await freePort(); base = `http://127.0.0.1:${port}`; serverLog = '';
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: process.env.DATABASE_URL, PORT: String(port), JWT_SECRET: JWT, DEFAULT_ADMIN_PASSWORD: ADMIN_PW, NODE_ENV: 'test' };
+    DATABASE_URL: process.env.DATABASE_URL, PORT: String(port), JWT_SECRET: JWT, DEFAULT_ADMIN_PASSWORD: ADMIN_PW, NODE_ENV: 'test', PRICING_EDGE_SECRET: RELAY_SECRET };
   server = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env });
   await new Promise((res, rej) => {
     const t = setTimeout(() => rej(new Error('backend did not start: ' + serverLog.slice(-500))), 40000);
@@ -221,7 +222,7 @@ describe('Final Gate 3A remediation — HTTP', { skip: SKIP || false }, () => {
   // ── FIX-06 ────────────────────────────────────────────────────────────────────────────────────────────────────
   describe('FIX-06 legacy USD pricing safeguards', () => {
     const sizeUsd = async (artworkId) => q('SELECT id, size_label, price::float8 AS price, price_usd::float8 AS usd FROM artwork_sizes WHERE artwork_id = $1 ORDER BY price', [artworkId]);
-    const pubSizes = async (id) => (await api('GET', `/api/artworks/${id}`, undefined, false)).body.sizes.map(s => [s.size_label, Number(s.price_usd)]);
+    const pubSizes = async (id) => (await api('GET', `/api/artworks/${id}?country=US`, undefined, false)).body.sizes.map(s => [s.size_label, Number(s.price_usd)]);
     let legacy; let stored; let plain; const sizeIds = {};
 
     before(async () => {
@@ -294,7 +295,7 @@ describe('Final Gate 3A remediation — HTTP', { skip: SKIP || false }, () => {
       const art = await mkPublic('fix06-quote', { price: '2000' });
       await q('UPDATE artworks SET fx_rate_used = 92.4, multiplier_used = 2.25, price_usd = 49.99 WHERE id = $1', [art.id]);
       await mkUnit(art.id, 'AVAILABLE');
-      const order = await api('POST', '/api/order-requests', { name: 'G3G Customer', email: 'g3g@example.invalid', country_code: 'US', items: [{ artwork_id: art.id, quantity: 1 }] }, false);
+      const order = await api('POST', '/api/order-requests', { name: 'G3G Customer', email: 'g3g@example.invalid', country_code: 'US', items: [{ artwork_id: art.id, quantity: 1, displayed_unit_price: 49.99, displayed_currency: 'USD' }] }, false);
       assert.equal(order.status, 201, JSON.stringify(order.body));
       const before = await q('SELECT quoted_unit_price::float8 AS p, quoted_line_total::float8 AS t FROM order_request_items WHERE order_request_id = $1', [order.body.orderRequest.id]);
       await q('UPDATE artworks SET price_usd = 99.99 WHERE id = $1', [art.id]);
@@ -373,7 +374,7 @@ describe('Final Gate 3A remediation — HTTP', { skip: SKIP || false }, () => {
       await q('UPDATE artworks SET fx_rate_used = 92.4, multiplier_used = 2.25, price_usd = 40 WHERE id = $1', [art.id]);
       await mkUnit(art.id, 'AVAILABLE');
       const spoof = { 'X-Forwarded-For': '103.21.244.5', 'CF-IPCountry': 'IN', 'X-Country-Code': 'IN', 'X-Vercel-IP-Country': 'IN', 'X-Appengine-Country': 'IN' };
-      const r = await api('POST', '/api/order-requests', { name: 'G3G Customer', email: 'g3g@example.invalid', country_code: 'GB', items: [{ artwork_id: art.id, quantity: 1 }] }, false, spoof);
+      const r = await api('POST', '/api/order-requests', { name: 'G3G Customer', email: 'g3g@example.invalid', country_code: 'GB', items: [{ artwork_id: art.id, quantity: 1, displayed_unit_price: 46, displayed_currency: 'USD' }] }, false, spoof);
       assert.equal(r.status, 201, JSON.stringify(r.body));
       const row = (await q('SELECT quote_country_code, quote_currency, quote_total::float8 AS total FROM order_requests WHERE id = $1', [r.body.orderRequest.id]))[0];
       assert.equal(row.quote_country_code, 'GB'); assert.equal(row.quote_currency, 'USD'); assert.equal(row.total, 46, '40 + 15%, no header changed the currency');

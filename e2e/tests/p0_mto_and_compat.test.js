@@ -4,8 +4,8 @@
 // Disposable environment only.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { launch, newPage, goto, shot } = require('../lib/browser');
-const { adminLogin, api } = require('../lib/env');
+const { launch, newPage, goto, shot, openRequestList, waitForConfirmation } = require('../lib/browser');
+const { adminLogin, api, publicApi } = require('../lib/env');
 const { connect, requireDisposable } = require('../lib/db');
 
 describe('P0 made-to-order inquiry and legacy compatibility', () => {
@@ -24,14 +24,14 @@ describe('P0 made-to-order inquiry and legacy compatibility', () => {
     { id: 'G3R-11', label: 'sized made-to-order, size with NO unit at all', size: 'Large' },
   ]) {
     it(`B: ${c.id} ${c.label}: price, currency, request, stored quote, administrator view, no inventory touched`, async () => {
-      const art = (await api('GET', `/api/artworks/${c.id}`)).body;
+      const art = (await publicApi(`/api/artworks/${c.id}`, 'GB')).body;
       const sizeObj = c.size ? art.sizes.find((s) => s.size_label === c.size) : null;
       const baseUsd = sizeObj ? sizeObj.price_usd : art.price_usd;
       const want = gb(baseUsd);
       const email = `mto-${c.id}-${c.size || 'none'}@example.invalid`.toLowerCase();
       const before = await unitsHash();
-      await withPage({ width: 1280 }, async ({ page }) => {
-        await goto(page, `/art/${c.id}?geo=GB`);
+      await withPage({ width: 1280, country: 'GB' }, async ({ page }) => {
+        await goto(page, `/art/${c.id}`);
         assert.match(await page.textContent('[data-testid=artwork-availability]'), /Made to Order/i);
         if (c.size) {
           const idx = art.sizes.findIndex((s) => s.size_label === c.size);
@@ -41,17 +41,17 @@ describe('P0 made-to-order inquiry and legacy compatibility', () => {
           assert.ok(option.includes(want), `selector shows ${want}: ${option}`);
         }
         assert.ok((await page.innerText('.art-specifications')).includes(want), `page shows ${want} (USD + 15%)`);
-        assert.ok(/15% international markup/.test(await page.innerText('.art-specifications')));
+        assert.ok(!/15%|markup/i.test(await page.innerText('.art-specifications')), 'D-4: the percentage is not stated to customers');
         assert.match(await page.textContent('[data-testid=request-button]'), /Add to/i, 'orderable, not "Request Availability"');
         await page.click('[data-testid=request-button]');
-        await page.locator('.request-cart-btn:visible').first().click();
+        await openRequestList(page);
         const cart = await page.innerText('.request-cart-modal');
         assert.ok(cart.includes(want) && /Made to Order/i.test(cart), 'cart shows the price and the made-to-order label');
         assert.equal(await page.locator('[data-testid=availability-request-notice]').count(), 0, 'it is an order inquiry, not an availability request');
         await page.fill('.request-details-form input[type=text]', 'E2E MTO Customer');
         await page.fill('.request-details-form input[type=email]', email);
         await page.click('.request-details-form button[type=submit]');
-        await page.waitForURL(/request-confirmation/, { timeout: 15000 });
+        await waitForConfirmation(page);
         assert.ok((await page.innerText('body')).includes(want), 'confirmation shows the same price');
         await shot(page, 'P0-made-to-order', `confirmation-${c.id}-${c.size || 'unsized'}`);
       });

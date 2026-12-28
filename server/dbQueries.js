@@ -1060,7 +1060,7 @@ async function getArtworkSizeForArtwork(sizeId, artworkId) {
 // customer (`item.quote`: currency, unit_price, line_total, basis, country_code), the request stores its total
 // (`quote`), and each line records its inquiry type (ORDER / AVAILABILITY). Without the migration only the
 // original snapshot columns are written, exactly as before.
-async function createOrderRequest({ customer_name, customer_email, customer_phone, customer_message, items, quote }) {
+async function createOrderRequest({ customer_name, customer_email, customer_phone, customer_message, items, quote, stated_country }) {
   const caps = await getSchemaCaps();
   const client = await pool.connect();
   try {
@@ -1073,7 +1073,7 @@ async function createOrderRequest({ customer_name, customer_email, customer_phon
            VALUES ($1, $2, $3, $4, $5, $6, $7)
            RETURNING *`,
           [customer_name, customer_email, customer_phone || null, customer_message || null,
-           quote?.country_code || null, quote?.currency || null, quote ? quote.total : null]
+           quote?.country_code || stated_country || null, quote?.currency || null, quote ? quote.total : null]
         )
       : await client.query(
           `INSERT INTO order_requests (customer_name, customer_email, customer_phone, customer_message)
@@ -1110,7 +1110,7 @@ async function createOrderRequest({ customer_name, customer_email, customer_phon
              RETURNING *`,
             [...base,
              item.quote?.currency || null, item.quote ? item.quote.unit_price : null, item.quote ? item.quote.line_total : null,
-             item.quote?.country_code || null, item.quote?.basis || null, item.inquiry_type || 'ORDER']
+             item.quote?.country_code || stated_country || null, item.quote?.basis || null, item.inquiry_type || 'ORDER']
           )
         : await client.query(
             `INSERT INTO order_request_items (

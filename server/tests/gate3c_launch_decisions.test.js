@@ -8,6 +8,7 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { RELAY_SECRET, networkStatedBy } = require('./helpers/relayNetwork');
 const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -45,7 +46,7 @@ const freePort = () => new Promise((res, rej) => {
 });
 async function q(sql, params = []) { return (await pool.query(sql, params)).rows; }
 async function api(method, url, body, auth = true) {
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json', ...networkStatedBy(url, body) };
   if (auth && token) headers.Authorization = `Bearer ${token}`;
   const r = await fetch(base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   let json = null; try { json = await r.json(); } catch { /* empty */ }
@@ -87,20 +88,27 @@ const mkUnit = async (artworkId, status, sizeId = null) => (await q(
   `INSERT INTO physical_inventory (artwork_id, artwork_size_id, status, source, created_at, updated_at)
    VALUES ($1,$2,$3,'g3c-test',now(),now()) RETURNING id`, [artworkId, sizeId, status]))[0].id;
 const sizeRows = async (artworkId) => q(`SELECT id, size_label, price${(await hasCol('artwork_sizes', 'price_usd')) ? ', price_usd' : ''} FROM artwork_sizes WHERE artwork_id=$1 ORDER BY price`, [artworkId]);
-const pub = async (id) => (await api('GET', `/api/artworks/${id}`, undefined, false)).body;
+// Public amounts are sent only to a stated priced country (owner decision 2026-12-27), so these read as a US visitor.
+const pub = async (id) => (await api('GET', `/api/artworks/${id}?country=US`, undefined, false)).body;
 const adminArt = async (id) => (await api('GET', '/api/admin/artworks')).body.find(a => a.id === id);
 const setSetting = (key, value) => q(`INSERT INTO pricing_settings (key, value, updated_at) VALUES ($1,$2,now())
                                       ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=now()`, [key, value]);
 const movs = (id) => q('SELECT * FROM inventory_movements WHERE physical_inventory_id=$1 ORDER BY id', [id]);
 async function hasCol(t, c) { return (await q(`SELECT 1 FROM information_schema.columns WHERE table_name=$1 AND column_name=$2`, [t, c])).length === 1; }
-const placeOrder = (items, extra = {}) => api('POST', '/api/order-requests',
-  { name: 'G3C Customer', email: 'g3c@example.invalid', items, ...extra }, false);
+// The visitor's response no longer carries base prices or the pricing basis, so what was SAVED is read from the staff record.
+const placeOrder = async (items, extra = {}) => {
+  const r = await api('POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', items, ...extra }, false);
+  if (r.status === 201) r.body.orderRequest = (await api('GET', `/api/admin/order-requests/${r.body.orderRequest.id}`)).body;
+  return r;
+};
+// What the website showed for a line, sent with the request: a line that does not say so is saved without a quote.
+const saw = (amount) => ({ displayed_unit_price: amount, displayed_currency: 'USD' });
 
 async function startServer() {
   stopServer(); // never leave an earlier backend running if a previous test failed
   const port = await freePort(); base = `http://127.0.0.1:${port}`; serverLog = '';
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: process.env.DATABASE_URL, PORT: String(port), JWT_SECRET: JWT, DEFAULT_ADMIN_PASSWORD: ADMIN_PW, NODE_ENV: 'test' };
+    DATABASE_URL: process.env.DATABASE_URL, PORT: String(port), JWT_SECRET: JWT, DEFAULT_ADMIN_PASSWORD: ADMIN_PW, NODE_ENV: 'test', PRICING_EDGE_SECRET: RELAY_SECRET };
   server = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env });
   await new Promise((res, rej) => {
     const t = setTimeout(() => rej(new Error('backend did not start: ' + serverLog.slice(-500))), 40000);
@@ -234,7 +242,7 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
       assert.deepEqual(adminSizes.map(s => s.price_usd), [48.99, 199]);
       assert.ok(adminSizes.every(s => s.price_usd_stored === true));
       assert.ok(publicSizes.every(s => !('price_usd_stored' in s)), 'internal flag is not public');
-      const order = await placeOrder([{ artwork_id: A.id, artwork_size_id: small.id, quantity: 1 }], { country_code: 'US' });
+      const order = await placeOrder([{ artwork_id: A.id, artwork_size_id: small.id, quantity: 1, ...saw(48.99) }], { country_code: 'US' });
       assert.equal(Number(order.body.orderRequest.items[0].snapshot_price_usd), 48.99);
       assert.equal(Number(order.body.orderRequest.items[0].quoted_unit_price), 48.99);
     });
@@ -324,17 +332,18 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
     });
     const line = (size, quantity = 1, extra = {}) => ({ artwork_id: A.id, artwork_size_id: size.id, quantity, ...extra });
 
-    it('India: INR; USA: USD; other countries: USD + 15% rounded to the nearest cent exactly once', async () => {
-      const inr = (await placeOrder([line(small, 2)], { country_code: 'IN' })).body.orderRequest;
-      assert.deepEqual([inr.items[0].quoted_currency, Number(inr.items[0].quoted_unit_price), Number(inr.items[0].quoted_line_total), inr.items[0].quote_basis, inr.items[0].quote_country_code],
-        ['INR', 4000, 8000, 'INR_BASE', 'IN']);
-      assert.deepEqual([inr.quote_currency, Number(inr.quote_total), inr.quote_country_code], ['INR', 8000, 'IN']);
+    it('India: no quote; USA: USD; other countries: USD + 15% rounded to the nearest cent exactly once', async () => {
+      const india = (await placeOrder([line(small, 2)], { country_code: 'IN' })).body.orderRequest;
+      assert.deepEqual([india.items[0].quoted_currency, india.items[0].quoted_unit_price, india.items[0].quoted_line_total, india.items[0].quote_basis, india.items[0].quote_country_code],
+        [null, null, null, null, 'IN']);
+      assert.deepEqual([india.quote_currency, india.quote_total, india.quote_country_code], [null, null, 'IN']);
+      assert.equal(Number(india.items[0].snapshot_price_inr), 4000, 'staff still see the catalogue price');
 
-      const us = (await placeOrder([line(small, 3)], { country_code: 'us' })).body.orderRequest;     // lower case is normalised
+      const us = (await placeOrder([line(small, 3, saw(40.99))], { country_code: 'us' })).body.orderRequest;     // lower case is normalised
       assert.deepEqual([us.items[0].quoted_currency, Number(us.items[0].quoted_unit_price), Number(us.items[0].quoted_line_total), us.items[0].quote_basis],
         ['USD', 40.99, 122.97, 'USD_BASE']);
 
-      const gb = (await placeOrder([line(small, 1)], { country_code: 'GB' })).body.orderRequest;
+      const gb = (await placeOrder([line(small, 1, saw(47.14))], { country_code: 'GB' })).body.orderRequest;
       const want = internationalUsd(40.99);                                                           // 47.14 (40.99 x 1.15 = 47.1385)
       assert.equal(want, 47.14);
       assert.deepEqual([gb.items[0].quoted_currency, Number(gb.items[0].quoted_unit_price), gb.items[0].quote_basis, gb.items[0].quote_country_code], ['USD', 47.14, 'USD_INTL_15', 'GB']);
@@ -344,13 +353,13 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
     });
 
     it('the request total sums the lines; quantities multiply in whole cents; a mixed or unpriced request has no total', async () => {
-      const r = (await placeOrder([line(small, 2), line(large, 3)], { country_code: 'AU' })).body.orderRequest;
       const unit = (x) => internationalUsd(x);
+      const r = (await placeOrder([line(small, 2, saw(unit(40.99))), line(large, 3, saw(unit(80.99)))], { country_code: 'AU' })).body.orderRequest;
       assert.deepEqual(r.items.map(i => Number(i.quoted_line_total)), [Math.round(unit(40.99) * 200) / 100, Math.round(unit(80.99) * 300) / 100]);
       assert.equal(Number(r.quote_total), Math.round((Math.round(unit(40.99) * 200) + Math.round(unit(80.99) * 300))) / 100);
       const nopriceArt = await mkArtwork('D1Q no price', {});
       await mkUnit(nopriceArt.id, 'AVAILABLE'); await publish(nopriceArt.id);
-      const mixed = (await placeOrder([line(small), { artwork_id: nopriceArt.id, quantity: 1 }], { country_code: 'US' })).body.orderRequest;
+      const mixed = (await placeOrder([line(small, 1, saw(40.99)), { artwork_id: nopriceArt.id, quantity: 1, displayed_unit_price: null }], { country_code: 'US' })).body.orderRequest;
       assert.equal(mixed.items[1].quoted_unit_price, null, 'Price on request has no quote');
       assert.equal(mixed.quote_total, null, 'a partly unpriced request has no total');
     });
@@ -360,14 +369,65 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
         items: [line(small, 1, { displayed_unit_price: 40.99, displayed_currency: 'USD' })] }, 'QUOTE_MISMATCH', false);   // forgot the markup
       await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'US',
         items: [line(small, 1, { displayed_unit_price: 1, displayed_currency: 'USD' })] }, 'QUOTE_MISMATCH', false);
+      // India is inquiry-only: an amount still on the visitor's screen is one that disappeared, so it is refused for review;
+      // without it the inquiry is saved and nothing is quoted.
       await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'IN',
-        items: [line(small, 1, { displayed_unit_price: 4000, displayed_currency: 'USD' })] }, 'QUOTE_MISMATCH', false);
+        items: [line(small, 1, { displayed_unit_price: 4000, displayed_currency: 'INR' })] }, 'QUOTE_MISMATCH', false);
+      const india = await placeOrder([line(small, 1)], { country_code: 'IN' });
+      assert.equal(india.status, 201, JSON.stringify(india.body));
+      assert.deepEqual([india.body.orderRequest.items[0].quoted_unit_price, india.body.orderRequest.quote_total], [null, null]);
+      // Shown “Price on request”, and priced since: not quoted unseen.
+      await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'US',
+        items: [line(small, 1, { displayed_unit_price: null })] }, 'QUOTE_MISMATCH', false);
       const ok = await placeOrder([line(small, 1, { displayed_unit_price: 47.14, displayed_currency: 'USD' })], { country_code: 'GB' });
       assert.equal(ok.status, 201, JSON.stringify(ok.body));
     });
 
+    // ARCH-POS-14 F-12: an older unsized artwork may hold its rupee price only in `price`. That amount is no longer public.
+    it('an unsized artwork priced only in the older price column is never quoted in rupees; staff still see its price', async () => {
+      const U = await mkArtwork('D1Q unsized', { price: '3500' });
+      await mkUnit(U.id, 'AVAILABLE'); await publish(U.id);
+      await q('UPDATE artworks SET price = 3500, price_inr = NULL WHERE id = $1', [U.id]);
+      const seen = await placeOrder([{ artwork_id: U.id, quantity: 1, displayed_currency: 'INR', displayed_unit_price: 3500 }], { country_code: 'IN' });
+      assert.deepEqual([seen.status, seen.body.reason], [409, 'PRICE_NOT_SHOWN'], JSON.stringify(seen.body));
+      assert.ok(!JSON.stringify(seen.body).includes('3500'), 'the refusal repeats no amount');
+      const r = await placeOrder([{ artwork_id: U.id, quantity: 1 }], { country_code: 'IN' });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const saved = r.body.orderRequest.items[0];
+      assert.deepEqual([saved.quoted_unit_price, Number(saved.snapshot_price_inr)], [null, 3500]);
+    });
+
+    it('a price withdrawn after the visitor saw it is refused too, and nothing is saved; price on request still goes through', async () => {
+      const W = await mkArtwork('D1Q withdrawn', { price: '3500' });
+      await mkUnit(W.id, 'AVAILABLE'); await publish(W.id);
+      const email = 'g3c-withdrawn@example.invalid';
+      const saved = async () => (await q('SELECT count(*)::int AS n FROM order_requests WHERE customer_email = $1', [email]))[0].n;
+      const ask = (country, item) => api('POST', '/api/order-requests', { name: 'G3C Customer', email, country_code: country, items: [{ artwork_id: W.id, quantity: 1, ...item }] }, false);
+      // Priced, then withdrawn while the artwork stays public.
+      await q('UPDATE artworks SET price = NULL, price_inr = NULL, price_usd = NULL WHERE id = $1', [W.id]);
+      for (const [country, amount, currency] of [['US', 60, 'USD'], ['GB', 69, 'USD']]) {
+        for (const shown of [amount, String(amount), 0, 'sixty', '']) {
+          const r = await ask(country, { displayed_unit_price: shown, displayed_currency: currency });
+          assert.deepEqual([r.status, r.body.code], [409, 'QUOTE_MISMATCH'], `${country} ${JSON.stringify(shown)}: ${JSON.stringify(r.body)}`);
+        }
+      }
+      assert.equal(await saved(), 0);
+      // The visitor who was shown "Price on request", and an older client that mentions no price, can still ask.
+      for (const item of [{ displayed_unit_price: null }, {}]) {
+        const r = await ask('US', item);
+        assert.equal(r.status, 201, JSON.stringify(r.body));
+        assert.deepEqual([r.body.orderRequest.items[0].quoted_unit_price, r.body.orderRequest.quote_total], [null, null]);
+      }
+      assert.equal(await saved(), 2);
+      // One line of several is out of date: the whole request is refused.
+      const mixed = await api('POST', '/api/order-requests', { name: 'G3C Customer', email, country_code: 'US',
+        items: [line(small, 1, { displayed_unit_price: 40.99, displayed_currency: 'USD' }), { artwork_id: W.id, quantity: 1, displayed_unit_price: 60, displayed_currency: 'USD' }] }, false);
+      assert.equal(mixed.status, 409, JSON.stringify(mixed.body));
+      assert.equal(await saved(), 2);
+    });
+
     it('client-supplied amounts, totals and currencies are ignored', async () => {
-      const r = await placeOrder([line(small, 1, { quoted_unit_price: 1, quoted_line_total: 1, quoted_currency: 'INR' })],
+      const r = await placeOrder([line(small, 1, { ...saw(40.99), quoted_unit_price: 1, quoted_line_total: 1, quoted_currency: 'INR' })],
         { country_code: 'US', quote_total: 1, quote_currency: 'INR' });
       assert.equal(r.status, 201);
       const o = r.body.orderRequest;
@@ -385,7 +445,7 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
     });
 
     it('the quote is a snapshot: later price changes never alter it; administrators see it (detail and list)', async () => {
-      const r = (await placeOrder([line(large, 2)], { country_code: 'GB' })).body.orderRequest;
+      const r = (await placeOrder([line(large, 2, saw(internationalUsd(80.99)))], { country_code: 'GB' })).body.orderRequest;
       const before = (await q('SELECT quoted_currency, quoted_unit_price, quoted_line_total, quote_basis, quote_country_code FROM order_request_items WHERE order_request_id=$1', [r.id]))[0];
       await setSetting('fx_rate', '50');
       assert.equal((await api('PUT', `/api/artworks/${A.id}`, { sizes: JSON.stringify([{ id: small.id, size: 'Small', price: '4000' }, { id: large.id, size: 'Large', price: '12000' }]) })).status, 200);
@@ -405,7 +465,7 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
         const q1 = computeUnitQuote('GB', { priceInr: 1, priceUsd: usd });
         assert.equal(q1.unit_price, Math.round(Math.round(usd * 100) * 115 / 100) / 100);
       }
-      assert.equal(computeUnitQuote('IN', { priceInr: 4000, priceUsd: 84 }).unit_price, 4000);
+      assert.equal(computeUnitQuote('IN', { priceInr: 4000, priceUsd: 84 }), null); // inquiry-only
       assert.equal(computeUnitQuote('US', { priceInr: 4000, priceUsd: null }), null);
       assert.equal(computeUnitQuote('', { priceInr: 4000, priceUsd: 84 }), null);
     });
@@ -429,7 +489,7 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
 
       const r = await placeOrder([
         { artwork_id: A.id, artwork_size_id: small.id, quantity: 1 },
-        { artwork_id: A.id, artwork_size_id: large.id, quantity: 1 },
+        { artwork_id: A.id, artwork_size_id: large.id, quantity: 1, ...saw(Number((await pub(A.id)).sizes[1].price_usd)) },
         { artwork_id: M.id, quantity: 1 },
         { artwork_id: S.id, quantity: 1 },
       ], { country_code: 'US' });

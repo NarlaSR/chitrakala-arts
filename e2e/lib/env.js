@@ -53,6 +53,7 @@ function backendAddressFor(raw) {
   try { u = new URL(raw); } catch { return null; }
   if (!['http:'].includes(u.protocol) || !LOOPBACK_HOSTS.has(u.hostname) || u.port !== String(CFG.front)) return null;
   if (!u.pathname.startsWith('/api/') && !u.pathname.startsWith('/uploads/')) return null;
+  if (u.pathname.startsWith('/api/store/')) return null; // the website's own relay, answered by the development server
   return `${BACK}${u.pathname}${u.search}`;
 }
 const EVIDENCE = process.env.E2E_EVIDENCE_DIR   // default: <artifact root>\ARCH-INV-10\Evidence\Gate3A_Automated_Evidence_<date>
@@ -62,6 +63,14 @@ function password() {
   const s = JSON.parse(fs.readFileSync(path.join(CFG.state, 'state.json'), 'utf8'));
   if (!s.adminPassword) throw new Error('no throwaway admin password in the state folder');
   return s.adminPassword;
+}
+
+/** A public catalogue address as a visitor connecting from "country" gets it (the headers the website's relay sends). */
+async function publicApi(url, country = 'US') {
+  const secret = process.env.PRICING_EDGE_SECRET || JSON.parse(fs.readFileSync(path.join(CFG.state, 'state.json'), 'utf8')).edge;
+  const headers = { 'x-ck-edge-secret': secret, ...(country ? { 'x-ck-access-country': country } : {}) };
+  const r = await fetch(`${BACK}${url}`, { headers });
+  return { status: r.status, body: await r.json() };
 }
 
 async function adminLogin() {
@@ -96,4 +105,4 @@ async function api(method, url, body, token) {
   return { status: r.status, body: json };
 }
 
-module.exports = { CFG, FRONT, BACK, EVIDENCE, IN_CI, isAllowedUrl, backendAddressFor, adminLogin, api };
+module.exports = { CFG, FRONT, BACK, EVIDENCE, IN_CI, isAllowedUrl, backendAddressFor, adminLogin, api, publicApi };

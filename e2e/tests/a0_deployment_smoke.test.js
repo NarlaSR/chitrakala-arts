@@ -31,7 +31,7 @@ describe('A0 — deployment smoke (read-only)', () => {
   it('A0.2 the frontend carries its release and the home page renders cleanly', async () => {
     const ctx = await newPage(browser, { width: 1440 });
     try {
-      await goto(ctx.page, '/?geo=US');
+      await goto(ctx.page, '/');
       const release = await ctx.page.getAttribute('html', 'data-release');
       if (EXPECT) assert.equal(release, EXPECT, 'frontend commit');
       else assert.ok(release === 'unknown' || /^[0-9a-f]{40}$/.test(release), `data-release ${release}`);
@@ -45,7 +45,7 @@ describe('A0 — deployment smoke (read-only)', () => {
   it('A0.3 a request outside the environment under test (another host, or another local port) is blocked inside the browser', async () => {
     const ctx = await newPage(browser, { width: 1024 });
     try {
-      await goto(ctx.page, '/?geo=US');
+      await goto(ctx.page, '/');
       const attempt = (url) => ctx.page.evaluate(async (u) => {
         try { await fetch(u, { mode: 'no-cors' }); return 'reached'; } catch { return 'blocked'; }
       }, url);

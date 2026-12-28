@@ -14,7 +14,7 @@ const About = () => {
   const isIndia = countryCode === 'IN';
 
   const aboutHeroTitle = isIndia
-    ? 'About ChitraKala Sanskriti'
+    ? 'About Chitrakala Sanskriti'
     : 'About Sainar Chitrakala Ventures';
 
   const aboutHeroSubtitle = isIndia

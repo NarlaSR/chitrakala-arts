@@ -70,6 +70,7 @@ function secrets() {
   ensureState();
   const s = readState();
   if (!s.jwt) s.jwt = crypto.randomBytes(24).toString('hex');
+  if (!s.edge) s.edge = crypto.randomBytes(24).toString('hex'); // stands in for the website host's PRICING_EDGE_SECRET
   if (!s.adminPassword) {
     s.adminPassword = crypto.randomBytes(9).toString('hex');
     fs.writeFileSync(F.creds,
@@ -144,7 +145,7 @@ async function startBackend() {
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
     DATABASE_URL: dbUrl(DB_NAME), PORT: String(BACKEND_PORT), JWT_SECRET: s.jwt, DEFAULT_ADMIN_PASSWORD: s.adminPassword,
-    NODE_ENV: 'test', CONTACT_FORM_DRY_RUN: 'true',
+    NODE_ENV: 'test', CONTACT_FORM_DRY_RUN: 'true', PRICING_EDGE_SECRET: s.edge,
     FRONTEND_URL: `http://localhost:${FRONTEND_PORT}`, // lets the (non-default) frontend port of an automated profile pass CORS
   };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER_DIR, env, detached: true, stdio: ['ignore', out, out], windowsHide: true });
@@ -156,7 +157,10 @@ async function startBackend() {
 async function startFrontend() {
   if (await portOpen(FRONTEND_PORT)) { log(`Something already listens on ${FRONTEND_PORT}; assuming the frontend is running.`); return; }
   const out = fs.openSync(F.frontendLog, 'a');
-  const env = { ...process.env, BROWSER: 'none', PORT: String(FRONTEND_PORT), REACT_APP_API_URL: `http://localhost:${BACKEND_PORT}` };
+  // The development server stands in for the website host (src/setupProxy.js). Manual retests are made as a visitor from
+  // the United States; set SIM_ACCESS_COUNTRY=IN (or ZZ) before starting to see the other experiences.
+  const env = { ...process.env, BROWSER: 'none', PORT: String(FRONTEND_PORT), REACT_APP_API_URL: `http://localhost:${BACKEND_PORT}`,
+    PRICING_EDGE_SECRET: secrets().edge, SIM_ACCESS_COUNTRY: process.env.SIM_ACCESS_COUNTRY || 'US' };
   delete env.DATABASE_URL;
   const child = spawn(IS_WINDOWS ? 'npm.cmd' : 'npm', ['start'], { cwd: REPO_DIR, env, detached: true, stdio: ['ignore', out, out], windowsHide: true, shell: IS_WINDOWS });
   child.unref();

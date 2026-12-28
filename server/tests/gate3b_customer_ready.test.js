@@ -11,6 +11,7 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { RELAY_SECRET, networkStatedBy } = require('./helpers/relayNetwork');
 const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -45,7 +46,7 @@ const freePort = () => new Promise((res, rej) => {
 });
 async function q(sql, params = []) { return (await pool.query(sql, params)).rows; }
 async function api(method, url, body, auth = true) {
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json', ...networkStatedBy(url, body) };
   if (auth && token) headers.Authorization = `Bearer ${token}`;
   const r = await fetch(base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   let json = null; try { json = await r.json(); } catch { /* empty */ }
@@ -87,7 +88,8 @@ const mkUnit = async (artworkId, status, sizeId = null) => (await q(
   `INSERT INTO physical_inventory (artwork_id, artwork_size_id, status, source, created_at, updated_at)
    VALUES ($1,$2,$3,'g3b-test',now(),now()) RETURNING id`, [artworkId, sizeId, status]))[0].id;
 const sizeIds = async (artworkId) => (await q('SELECT id,size_label FROM artwork_sizes WHERE artwork_id=$1 ORDER BY price', [artworkId]));
-const pub = async (id) => (await api('GET', `/api/artworks/${id}`, undefined, false)).body;
+// Public amounts are sent only to a stated priced country (owner decision 2026-12-27), so these read as a US visitor.
+const pub = async (id) => (await api('GET', `/api/artworks/${id}?country=US`, undefined, false)).body;
 const movs = (id) => q('SELECT * FROM inventory_movements WHERE physical_inventory_id=$1 ORDER BY id', [id]);
 
 describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SKIP || false }, () => {
@@ -98,7 +100,7 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
       DATABASE_URL: process.env.DATABASE_URL, PORT: String(port), JWT_SECRET: JWT, DEFAULT_ADMIN_PASSWORD: ADMIN_PW,
-      NODE_ENV: 'test', CONTACT_FORM_DRY_RUN: 'true' };
+      NODE_ENV: 'test', CONTACT_FORM_DRY_RUN: 'true', PRICING_EDGE_SECRET: RELAY_SECRET };
     server = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env });
     await new Promise((res, rej) => {
       const t = setTimeout(() => rej(new Error('backend did not start: ' + serverLog.slice(-500))), 40000);
@@ -379,11 +381,11 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
       await api('POST', `/api/admin/shipments/${sh.id}/items`, { artwork_id: A.id, artwork_size_id: small.id, quantity: 1 });
       await mkUnit(A.id, 'AVAILABLE', small.id);
       const detail = await pub(A.id);
-      const list = (await api('GET', '/api/artworks', undefined, false)).body.find(a => a.id === A.id);
+      const list = (await api('GET', '/api/artworks?country=US', undefined, false)).body.find(a => a.id === A.id);
       for (const body of [detail, list]) {
         const text = JSON.stringify(body);
         assert.ok(!/physical|shipment|unit|quantity|sku|snapshot/i.test(text.replace(new RegExp(TAG, 'g'), '')), `leaks stock detail: ${text}`);
-        assert.deepEqual(Object.keys(body.sizes[0]).sort(), ['availability', 'id', 'price', 'price_usd', 'size_label']);
+        assert.deepEqual(Object.keys(body.sizes[0]).sort(), ['availability', 'id', 'price_usd', 'size_label']); // no rupee price
         assert.ok(['IN_STOCK', 'MADE_TO_ORDER', 'UNAVAILABLE'].includes(body.availability));
       }
       assert.equal(list.availability, detail.availability, 'listing and detail agree');
@@ -461,7 +463,8 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
       await publish(A.id);
       const created = await api('POST', '/api/order-requests', { name: 'G3B D1', email: 'd1@example.invalid', items: [{ artwork_id: A.id, artwork_size_id: small.id, quantity: 1 }], country: 'GB', currency: 'USD', quoted_price: '999' }, false);
       assert.equal(created.status, 201, JSON.stringify(created.body));
-      const item = created.body.orderRequest.items[0];
+      // The base prices are no longer sent back to the visitor: what was saved is read from the staff record.
+      const item = (await api('GET', `/api/admin/order-requests/${created.body.orderRequest.id}`)).body.items[0];
       assert.equal(Number(item.snapshot_price_inr), 10000);
       const published = (await pub(A.id)).sizes[0].price_usd;
       assert.equal(Number(item.snapshot_price_usd), Number(published), 'the base USD of the exact size as published, not x1.15');

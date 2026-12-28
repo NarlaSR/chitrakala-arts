@@ -150,9 +150,15 @@
 }
 
 .art-description p {
+  white-space: pre-line; /* lists typed one item per line stay readable */
   color: var(--text-dark);
   line-height: 1.8;
   font-size: 1rem;
+}
+
+.art-pricing-prompt {
+  margin: 0 0 0.75rem;
+  font-weight: 600;
 }
 
 .art-specifications ul {

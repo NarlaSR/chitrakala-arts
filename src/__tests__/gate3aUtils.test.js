@@ -32,9 +32,10 @@ describe('currency consistency across the customer journey (supplemental W9/W10 
   const xl = { inr: 4000, usd: 84, sized: true };
   const small = { inr: 1000, usd: 21, sized: true };
 
-  test('US shows USD, India shows INR, international shows USD with the existing 15% markup', () => {
+  // Owner decision 2026-12-27: India is inquiry-only, so no amount and never a rupee amount.
+  test('US shows USD, India is asked to contact us, international shows USD with the existing 15% markup', () => {
     expect(getLinePriceLabel(xl, 'US')).toBe('$84.00');
-    expect(getLinePriceLabel(xl, 'IN')).toBe('₹4,000');
+    expect(getLinePriceLabel(xl, 'IN')).toBe('Contact us for pricing');
     expect(getLinePriceLabel(xl, 'DE')).toBe(`$${(84 * INTERNATIONAL_MARKUP).toFixed(2)}`);
     expect(INTERNATIONAL_MARKUP).toBe(1.15);
   });
@@ -50,7 +51,7 @@ describe('currency consistency across the customer journey (supplemental W9/W10 
     const line = { artwork_size_id: 7, snapshot_price_inr: '1000.00', snapshot_price_usd: '21.00' };
     const frozen = JSON.stringify(line);
     expect(getSnapshotPriceLabel(line, 'US')).toBe('$21.00');
-    expect(getSnapshotPriceLabel(line, 'IN')).toBe('₹1,000');
+    expect(getSnapshotPriceLabel(line, 'IN')).toBe('Contact us for pricing');
     expect(getSnapshotPriceLabel(line, 'FR')).toBe('$24.15');
     expect(JSON.stringify(line)).toBe(frozen); // snapshots untouched
   });
@@ -58,12 +59,12 @@ describe('currency consistency across the customer journey (supplemental W9/W10 
   test('a US customer never sees INR (the original defect) and a missing price reads "Price on request"', () => {
     expect(getCartItemPriceLabel({ artwork_size_id: 1, price_inr: 4000, price_usd: 84 }, 'US')).not.toMatch(/₹/);
     expect(getLinePriceLabel({ inr: 4000, usd: null, sized: true }, 'US')).toBe('Price on request');
-    expect(getLinePriceLabel({ inr: null, usd: 84, sized: true }, 'IN')).toBe('Price on request');
+    expect(getLinePriceLabel({ inr: 4000, usd: 84, sized: true }, 'IN')).toBe('Contact us for pricing');
   });
 
   test('an artwork without sizes keeps the long-standing getPriceForCountry behaviour', () => {
     expect(getCartItemPriceLabel({ artwork_size_id: null, price_inr: 5000, price_usd: 105 }, 'US')).toBe('$105.00');
-    expect(getCartItemPriceLabel({ artwork_size_id: null, price_inr: 5000, price_usd: 105 }, 'IN')).toBe('₹5,000');
+    expect(getCartItemPriceLabel({ artwork_size_id: null, price_inr: 5000, price_usd: 105 }, 'IN')).toBe('Contact us for pricing');
   });
 });
 

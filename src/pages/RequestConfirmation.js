@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import '../styles/RequestConfirmation.css';
 import { useCurrency } from '../context/CurrencyContext';
-import { getSnapshotPriceLabel, getStoredQuoteLabel, formatPrice } from '../utils/priceUtils';
+import { getStoredQuoteLabel, formatPrice, readableText, CONTACT_FOR_PRICING_LABEL, CHECKING_PRICE_LABEL } from '../utils/priceUtils';
 import { AVAILABILITY_REQUEST_NOTICE } from '../utils/availability';
 
 const STORAGE_KEY = 'orderRequestConfirmation';
@@ -40,12 +40,16 @@ function readConfirmation(locationState) {
 
 const RequestConfirmation = () => {
   const location = useLocation();
-  const { countryCode } = useCurrency();
+  const access = useCurrency();
+  const { countryCode, showsAmounts, status, recheck } = access;
   const [{ data: confirmation, fresh }] = useState(() => readConfirmation(location.state));
 
   useEffect(() => {
     window.scrollTo(0, 0);
   }, []);
+
+  // Stored amounts are shown only after asking again, so that none is drawn from an answer given earlier.
+  useLayoutEffect(() => { recheck({ hide: true }); }, [recheck]);
 
   if (!confirmation) {
     return (
@@ -62,6 +66,16 @@ const RequestConfirmation = () => {
       </div>
     );
   }
+
+  // The stored confirmation is history: its amounts are shown only where prices are shown now, and never for an India
+  // inquiry, even if an earlier copy of the website or server stored one. A rupee amount is never shown.
+  const withheld = !showsAmounts || confirmation.quote_country_code === 'IN'
+    || (confirmation.items || []).some((i) => i.quote_country_code === 'IN');
+  const lineAmount = (item) => {
+    if (status !== 'ready') return CHECKING_PRICE_LABEL;
+    if (withheld) return CONTACT_FOR_PRICING_LABEL;
+    return (item.quoted_currency !== 'INR' && getStoredQuoteLabel(item)) || 'Price on request';
+  };
 
   return (
     <div className="request-confirmation-page">
@@ -116,12 +130,12 @@ const RequestConfirmation = () => {
               {confirmation.items.map((item) => (
                 <li key={item.id} className="request-confirmation-item">
                   <div className="request-confirmation-item-title">
-                    {item.snapshot_title}
+                    {readableText(access, { pricing_for: countryCode }, item.snapshot_title)}
                     {item.quantity > 1 ? ` × ${item.quantity}` : ''}
                   </div>
                   <div className="request-confirmation-item-meta">
                     {item.snapshot_sku && <span>SKU: {item.snapshot_sku}</span>}
-                    {item.snapshot_size_label && <span>{item.snapshot_size_label}</span>}
+                    {item.snapshot_size_label && <span>{readableText(access, { pricing_for: countryCode }, item.snapshot_size_label)}</span>}
                     {item.inquiry_type === 'AVAILABILITY' ? (
                       <span className="request-confirmation-availability request-confirmation-availability--request" data-testid="availability-request-tag">
                         Availability request
@@ -136,15 +150,15 @@ const RequestConfirmation = () => {
                       </span>
                     )}
                   </div>
-                  {/* D1-Q: the exact amount quoted when the request was submitted (never recomputed). Requests made
-                      before quotes were stored fall back to the snapshot price in the customer's currency. */}
+                  {/* D1-Q: the exact amount quoted when the request was submitted (never recomputed). A line without a
+                      quote shows no amount: nothing is worked out from the catalogue afterwards. */}
                   <div className="request-confirmation-item-price">
-                    {getStoredQuoteLabel(item) || getSnapshotPriceLabel(item, countryCode)}
+                    {lineAmount(item)}
                   </div>
                 </li>
               ))}
             </ul>
-            {confirmation.quote_total != null && (
+            {!withheld && confirmation.quote_total != null && confirmation.quote_currency !== 'INR' && (
               <p className="request-confirmation-total" data-testid="confirmation-total">
                 Quoted total: <strong>{formatPrice(Number(confirmation.quote_total), confirmation.quote_currency)}</strong>
                 <span> (excludes shipping and taxes; not a charge)</span>

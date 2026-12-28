@@ -34,7 +34,8 @@ const Footer = () => {
 
   const { countryCode } = useCurrency();
 
-  const displayName = countryCode === 'IN' ? settings.siteName : 'Sainar Chitrakala Ventures';
+  // The approved names (D-3), the same as the header and the copyright line.
+  const displayName = countryCode === 'IN' ? 'Chitrakala Sanskriti' : 'Sainar Chitrakala Ventures';
   const displayCopyright = countryCode === 'IN'
     ? '© {year} Chitrakala Sanskriti. All rights reserved.'
     : '© {year} Sainar Chitrakala Ventures. All rights reserved.';

@@ -21,8 +21,8 @@ The **manual retest environment** (`chitrakala_scratch_retest`, ports 5000/3000)
 
 | File | Group | What it checks |
 |---|---|---|
-| `tests/f_customer_pages.test.js` | F | Home and categories, images and placeholders, sized artwork (GB pricing), sold-out / made-to-order / not-found / hidden pages, the request flow and stored quote, About (real and empty), Contact, footer, contact form validation and dry-run, in-app footer links |
-| `tests/f2_currency_journeys.test.js` | F | US / India / international journeys: page, cart, confirmation, stored quote and admin all show one amount; legacy single-price page; dashboard navigation |
+| `tests/f_customer_pages.test.js` | F | Home and categories, images and placeholders, sized artwork (GB pricing), sold-out / made-to-order / not-found / hidden pages, the request flow and stored quote, access-location pricing (from India, a changing connection, relay missing or location unknown), About (real and empty), Contact, footer, contact form validation and dry-run, in-app footer links |
+| `tests/f2_currency_journeys.test.js` | F | Visitors connecting from the US, India and another country: page, cart, confirmation, stored quote and admin agree (India: no amount); legacy single-price page; dashboard navigation |
 | `tests/h_responsive.test.js` | H | 390 / 768 / 900 / 1440 px for every public and admin screen (layout health, not just a screenshot), the header at 820–1440 px, the request cart modal on a phone |
 | `tests/admin_screens.test.js` | A B D E G | Login / token / logout / session expiry, Review Queue, Physical Inventory (counts, offerability, panel vs public site), Movements (230-row pagination, filters), Shipments (wording, dates, READY_TO_SHIP), artwork editor (no-change save, size refusal, publication warnings) |
 | `tests/p0_shipment_to_sale.test.js` | P0 | A new shipment from the creation form to a completed sale: add sized and unsized artworks, units, invalid transitions and rollback, lifecycle with carrier and dates, receiving, inspection, publishing, customer request, reserve, fulfil, audit trails and counts |
@@ -46,7 +46,9 @@ The `browser` job in `.github/workflows/ci.yml` runs `node e2e/ci/run-ci.js --re
 
 It builds its own `chitrakala_scratch_e2e` database from repository files, starts the backend under the CI database
 guard, adds the synthetic fixtures, and starts the frontend development server on `localhost:3100`. The development
-server is needed for the `?geo=` override. It then runs the suites listed in `.github/ci/test-manifest.json`
+server is needed because it stands in for the website host: `src/setupProxy.js` runs the pricing relay there and takes
+the visitor's network country from the test (`newPage({ country })` / `setNetwork`; the United States by default). A
+throwaway `PRICING_EDGE_SECRET` is created for each run. It then runs the suites listed in `.github/ci/test-manifest.json`
 `browser.ci`, checks that every suite ran, writes `browser-report.json`/`.md`, and always drops the database.
 
 The browser may reach only the environment's own two ports on loopback (`lib/env.js`, `lib/browser.js`). Anything

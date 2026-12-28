@@ -81,7 +81,8 @@ const Contact = () => {
       }
     } catch (error) {
       console.error('Error sending message:', error);
-      setSubmitStatus({ type: 'error', message: 'Failed to send message. Please try again later.' });
+      // The reply never arrived: the message may or may not have been sent.
+      setSubmitStatus({ type: 'error', message: 'We could not confirm that your message was sent. If you do not hear from us, please try again later.' });
     } finally {
       setSubmitting(false);
     }
