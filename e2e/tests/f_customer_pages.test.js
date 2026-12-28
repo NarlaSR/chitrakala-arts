@@ -66,24 +66,23 @@ describe('Group F — customer-facing pages', () => {
     });
   });
 
-  it('F3 sized artwork: size selection updates the label, price and button per size (GB pricing)', async () => {
+  it('RECOVERY F3 sized artwork: size selection updates the label and button per size, and no size shows a price (GB)', async () => {
     await withPage({ width: 1440, country: 'GB' }, async ({ page }) => {
+      const data = watchData(page);
       await goto(page, '/art/G3R-01');
+      await page.waitForSelector('[data-testid=pricing-prompt]');
       const art = (await publicApi('/api/artworks/G3R-01')).body;
-      const expectGb = (usd) => `$${(Math.round(usd * 100 * 115 / 100) / 100).toFixed(2)}`;
-      const list = (await page.$$eval('.art-specifications li', (ls) => ls.map((l) => l.innerText))).join('\n');
-      for (const s of art.sizes) assert.ok(list.includes(expectGb(Number(s.price_usd))), `${s.size_label} shows ${expectGb(Number(s.price_usd))}`);
-      assert.ok(!/15%|markup/i.test(list), 'D-4: the percentage is not stated to customers');
       const options = await page.$$eval('#request-size-select option', (os) => os.map((o) => o.textContent));
       assert.equal(options.length, art.sizes.length);
+      assert.ok(!AMOUNT.test(await page.innerText('.art-details')) && !options.some((o) => AMOUNT.test(o)), 'no amount');
       const byLabel = Object.fromEntries(art.sizes.map((s, i) => [s.size_label, { s, i }]));
-      // Small: In Stock -> "Add to Request"; Large: unavailable -> "Request Availability"
       await page.selectOption('#request-size-select', String(byLabel.Small.i));
       assert.match(await page.textContent('[data-testid=artwork-availability]'), /In Stock — Small/);
       assert.match(await page.textContent('[data-testid=request-button]'), /Add to/i);
       await page.selectOption('#request-size-select', String(byLabel.Large.i));
       assert.match(await page.textContent('[data-testid=artwork-availability]'), /Unavailable — Large/i);
       assert.match(await page.textContent('[data-testid=request-button]'), /Request Availability/i);
+      assert.deepEqual(await data.withAmounts(), [], 'no amount in any response');
       await shot(page, 'F-customer', 'art-sized-G3R-01-large-unavailable');
     });
   });
@@ -105,36 +104,34 @@ describe('Group F — customer-facing pages', () => {
     });
   });
 
-  it('F5 request flow: add to request, cart shows the quote, submit, confirmation, and the stored quote matches what the customer saw', async () => {
+  it('RECOVERY F5 request flow: add to request, no price in the list, submit, confirmation, and nothing is quoted', async () => {
     await withPage({ width: 1440, country: 'GB' }, async ({ page }) => {
+      const data = watchData(page);
       await goto(page, '/art/G3R-04');
-      const art = (await publicApi('/api/artworks/G3R-04')).body;
-      const expected = `$${(Math.round(Number(art.price_usd) * 100 * 115 / 100) / 100).toFixed(2)}`;
+      await page.waitForSelector('[data-testid=pricing-prompt]');
       await page.click('[data-testid=request-button]');
       await openRequestList(page);
-      const total = await page.textContent('[data-testid=request-total]');
-      assert.ok(total.includes(expected), `cart total ${total} should include ${expected}`);
-      // invalid e-mail / empty name are stopped before anything is created
+      const list = await page.innerText('.request-cart-modal');
+      assert.ok(list.includes('Contact us for pricing') && !AMOUNT.test(list), `request list: ${list}`);
+      assert.equal(await page.locator('[data-testid=request-total]').count(), 0, 'no total');
       const before = (await api('GET', '/api/admin/order-requests', undefined, token)).body.length;
       await page.fill('.request-details-form input[type=text]', '');
       await page.fill('.request-details-form input[type=email]', 'not-an-email');
       await page.click('.request-details-form button[type=submit]');
       assert.equal((await api('GET', '/api/admin/order-requests', undefined, token)).body.length, before, 'no order from invalid input');
-      // valid submission
       await page.fill('.request-details-form input[type=text]', 'E2E Customer');
       await page.fill('.request-details-form input[type=email]', 'e2e-customer@example.invalid');
       await page.click('.request-details-form button[type=submit]');
       await waitForConfirmation(page);
       await shot(page, 'F-customer', 'request-confirmation');
-      assert.ok((await page.innerText('body')).includes(expected));
+      assert.ok(!AMOUNT.test(await page.innerText('main')));
       const orders = (await api('GET', '/api/admin/order-requests', undefined, token)).body;
       assert.equal(orders.length, before + 1);
       const detail = (await api('GET', `/api/admin/order-requests/${orders[0].id}`, undefined, token)).body;
-      assert.equal(detail.items[0].quoted_currency, 'USD');
-      assert.equal(`$${Number(detail.items[0].quoted_unit_price).toFixed(2)}`, expected);
-      assert.equal(detail.items[0].quote_country_code, 'GB');
+      assert.deepEqual([detail.items[0].quoted_currency, detail.items[0].quoted_unit_price, detail.items[0].quote_country_code], [null, null, 'GB']);
       assert.equal(detail.status, 'NEW');
       assert.equal(detail.items[0].physical_inventory_id, null, 'a request never reserves inventory');
+      assert.deepEqual(await data.withAmounts(), [], 'no amount in any response');
     });
   });
 
@@ -189,52 +186,38 @@ describe('Group F — customer-facing pages', () => {
     }
   });
 
-  it('F5c the connection changes while the site is open: prices follow it, the list is kept, and nothing stale is sent (phone and desktop)', async () => {
-    const art = (await publicApi('/api/artworks/G3R-04')).body;
-    const usd = `$${Number(art.price_usd).toFixed(2)}`;
+  it('RECOVERY F5c a tab opened before recovery still holds a price: it is refused, the list and draft are kept, and nothing stale is saved (phone and desktop)', async () => {
     for (const width of [390, 1440]) {
       await withPage({ width }, async ({ page, context }) => {
-        const prompt = () => page.waitForSelector('[data-testid=pricing-prompt]');
-        const priced = () => page.waitForFunction((want) => document.querySelector('.art-details')?.innerText.includes(want), usd);
         const orderCount = async () => (await api('GET', '/api/admin/order-requests', undefined, token)).body.length;
+        // what the tab had received from the release, before the server was replaced
+        const priced = (v) => {
+          if (Array.isArray(v)) return v.map(priced);
+          if (!v || typeof v !== 'object') return v;
+          const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, priced(x)]));
+          if ('public_pricing' in out) Object.assign(out, { public_pricing: 'shown', pricing_for: 'US', price_usd: '99.00' });
+          return out;
+        };
+        await context.route('**/api/store/access**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ mode: 'shown', country: 'US', inquiry_only: false }) }));
+        await context.route('**/api/store/artworks**', async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: priced(await r.json()) }); });
         await goto(page, '/art/G3R-04');
-        await priced();
-        assert.match(await page.innerText('.art-details'), /Price excludes shipping and applicable taxes\./);
-        assert.match(await page.innerText('[data-testid=pricing-note]'), /Prices are in US dollars \(\$\)\. Shipping and taxes are not included\./);
+        await page.waitForFunction(() => document.querySelector('.art-details')?.innerText.includes('$99.00'));
         await page.click('[data-testid=request-button]');
-
-        // history navigation after the network changed: the earlier page does not bring its price back
-        await goto(page, '/about');
-        await setNetwork(context, 'IN');
-        await page.goBack({ waitUntil: 'networkidle' });
-        await prompt();
-        assert.ok(!AMOUNT.test(await page.innerText('.art-details')), 'no price after going back');
-        await setNetwork(context, 'US');
-        await page.reload({ waitUntil: 'networkidle' });
-        await priced();
-
-        // an old tab: the list is open and priced, the network becomes India, and the visitor presses Send
         await openRequestList(page);
-        await page.waitForFunction((want) => document.querySelector('[data-testid=request-total]')?.textContent.includes(want), usd);
+        await page.waitForFunction(() => document.querySelector('[data-testid=request-total]')?.textContent.includes('$99.00'));
         await page.fill('.request-details-form input[type=text]', 'E2E Traveller');
         await page.fill('.request-details-form input[type=email]', `e2e-travel-${width}@example.invalid`);
-        await setNetwork(context, 'IN');
+        // the recovery server is now in place
+        await context.unroute('**/api/store/access**');
+        await context.unroute('**/api/store/artworks**');
         const before = await orderCount();
         await page.click('.request-details-form button[type=submit]');
         await page.getByText('Prices are not shown for your current connection.', { exact: false }).waitFor();
-        assert.equal(await orderCount(), before, 'nothing was saved with the stale price');
+        assert.equal(await orderCount(), before, 'nothing was saved with the old price');
         await page.waitForFunction(() => document.querySelector('.request-cart-item-price')?.textContent === 'Contact us for pricing');
-        assert.ok(!AMOUNT.test(await page.innerText('.request-cart-modal')), 'the stale amounts are gone');
+        assert.ok(!AMOUNT.test(await page.innerText('.request-cart-modal')), 'the old amounts are gone');
         assert.equal(await page.inputValue('.request-details-form input[type=email]'), `e2e-travel-${width}@example.invalid`, 'the draft is kept');
         await shot(page, 'F-customer', `request-list-network-changed-${width}`);
-
-        // back on the earlier network: a focus check restores the current price before anything is sent
-        await setNetwork(context, 'US');
-        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-        await page.waitForFunction((want) => document.querySelector('[data-testid=request-total]')?.textContent.includes(want), usd);
-        await setNetwork(context, 'IN');
-        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-        await page.waitForFunction(() => document.querySelector('.request-cart-item-price')?.textContent === 'Contact us for pricing');
         await page.click('.request-details-form button[type=submit]');
         await waitForConfirmation(page);
         assert.equal(await orderCount(), before + 1);

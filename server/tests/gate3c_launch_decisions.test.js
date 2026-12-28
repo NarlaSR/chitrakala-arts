@@ -89,8 +89,15 @@ const mkUnit = async (artworkId, status, sizeId = null) => (await q(
    VALUES ($1,$2,$3,'g3c-test',now(),now()) RETURNING id`, [artworkId, sizeId, status]))[0].id;
 const sizeRows = async (artworkId) => q(`SELECT id, size_label, price${(await hasCol('artwork_sizes', 'price_usd')) ? ', price_usd' : ''} FROM artwork_sizes WHERE artwork_id=$1 ORDER BY price`, [artworkId]);
 // Public amounts are sent only to a stated priced country (owner decision 2026-12-27), so these read as a US visitor.
-const pub = async (id) => (await api('GET', `/api/artworks/${id}?country=US`, undefined, false)).body;
+const pub = async (id) => {
+  const r = await api('GET', `/api/artworks/${id}?country=US`, undefined, false);
+  assert.deepEqual([r.status, r.body && r.body.id], [200, id], `public artwork: ${JSON.stringify(r.body)}`);
+  return r.body;
+};
 const adminArt = async (id) => (await api('GET', '/api/admin/artworks')).body.find(a => a.id === id);
+// RECOVERY BUILD: public responses carry no amount, so stored prices are read from the signed-in staff list.
+const noAmount = (v) => assert.ok(!/"(price|price_inr|price_usd|quoted_unit_price|quoted_line_total|quote_total)":\s*"?\d|₹|\$\s?\d|\bRs\.?\s?\d|\b(?:INR|USD)\s?\d/.test(JSON.stringify(v)), `carries an amount: ${JSON.stringify(v)}`);
+const claimRefused = (items, country) => rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: country, items }, 'QUOTE_MISMATCH', false);
 const setSetting = (key, value) => q(`INSERT INTO pricing_settings (key, value, updated_at) VALUES ($1,$2,now())
                                       ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=now()`, [key, value]);
 const movs = (id) => q('SELECT * FROM inventory_movements WHERE physical_inventory_id=$1 ORDER BY id', [id]);
@@ -149,7 +156,8 @@ describe('Launch decisions — migration and compatibility', { skip: SKIP || fal
     const [small] = await sizeRows(A.id);
     await mkUnit(A.id, 'AVAILABLE', small.id);
     await publish(A.id);
-    const body = await pub(A.id);
+    noAmount(await pub(A.id));
+    const body = await adminArt(A.id);
     assert.deepEqual(body.sizes.map(s => s.price_usd), [calculateLegacyUsdPrice(2000, 92.4, 2.25), calculateLegacyUsdPrice(8000, 92.4, 2.25)], 'legacy derivation without the column');
     const order = await placeOrder([{ artwork_id: A.id, artwork_size_id: small.id, quantity: 1 }], { country_code: 'GB' });
     assert.equal(order.status, 201, JSON.stringify(order.body));
@@ -194,7 +202,8 @@ describe('Launch decisions — migration and compatibility', { skip: SKIP || fal
     assert.equal(Number(r.body.items[0].snapshot_price_inr), 2000);
     const list = (await api('GET', '/api/admin/order-requests')).body.find(o => o.id === H.orderId);
     assert.equal(list.has_availability_request, false, 'NULL inquiry_type is treated as an ordinary request');
-    const pubBody = await pub(H.artwork);
+    noAmount(await pub(H.artwork));
+    const pubBody = await adminArt(H.artwork);
     assert.deepEqual(pubBody.sizes.map(s => s.price_usd), [calculateLegacyUsdPrice(2000, 92.4, 2.25), calculateLegacyUsdPrice(8000, 92.4, 2.25)],
       'legacy sizes keep their published USD after the migration');
     stopServer();
@@ -237,14 +246,17 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
       await mkUnit(A.id, 'AVAILABLE', small.id);
       await publish(A.id);
       const publicSizes = (await pub(A.id)).sizes;
-      assert.deepEqual(publicSizes.map(s => s.price_usd), [48.99, 199]);
+      noAmount(publicSizes);
+      assert.ok(publicSizes.every(s => !('price_usd' in s)), 'RECOVERY: no public price');
       const adminSizes = (await adminArt(A.id)).sizes;
       assert.deepEqual(adminSizes.map(s => s.price_usd), [48.99, 199]);
       assert.ok(adminSizes.every(s => s.price_usd_stored === true));
       assert.ok(publicSizes.every(s => !('price_usd_stored' in s)), 'internal flag is not public');
-      const order = await placeOrder([{ artwork_id: A.id, artwork_size_id: small.id, quantity: 1, ...saw(48.99) }], { country_code: 'US' });
+      await claimRefused([{ artwork_id: A.id, artwork_size_id: small.id, quantity: 1, ...saw(48.99) }], 'US');
+      const order = await placeOrder([{ artwork_id: A.id, artwork_size_id: small.id, quantity: 1 }], { country_code: 'US' });
+      assert.equal(order.status, 201, JSON.stringify(order.body));
       assert.equal(Number(order.body.orderRequest.items[0].snapshot_price_usd), 48.99);
-      assert.equal(Number(order.body.orderRequest.items[0].quoted_unit_price), 48.99);
+      assert.equal(order.body.orderRequest.items[0].quoted_unit_price, null);
     });
 
     it('every price band and the $100 / $500 boundaries (fx 100, multiplier 1: USD = INR / 100)', async () => {
@@ -286,19 +298,20 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
       await q(`UPDATE artworks SET fx_rate_used = 92.4, multiplier_used = 2.25 WHERE id=$1`, [A.id]);
       await publish(A.id);
       const legacy = [calculateLegacyUsdPrice(2000, 92.4, 2.25), calculateLegacyUsdPrice(8000, 92.4, 2.25)];
-      assert.deepEqual((await pub(A.id)).sizes.map(s => s.price_usd), legacy);
+      noAmount(await pub(A.id));
+      assert.deepEqual((await adminArt(A.id)).sizes.map(s => s.price_usd), legacy);
       assert.ok((await adminArt(A.id)).sizes.every(s => s.price_usd_stored === false));
       const [s, l] = await sizeRows(A.id);
       // an artwork save that re-sends the same sizes (what the admin form always does) changes nothing
       assert.equal((await api('PUT', `/api/artworks/${A.id}`, { price: '2000', sizes: JSON.stringify([{ id: s.id, size: 'Small', price: '2000' }, { id: l.id, size: 'Large', price: '8000' }]) })).status, 200);
       assert.ok((await sizeRows(A.id)).every(r => r.price_usd === null), 'still NULL');
-      assert.deepEqual((await pub(A.id)).sizes.map(x => x.price_usd), legacy, 'published prices unchanged');
+      assert.deepEqual((await adminArt(A.id)).sizes.map(x => x.price_usd), legacy, 'stored prices unchanged');
       // explicit INR edit of ONE size adopts the tiers for that size only
       assert.equal((await api('PUT', `/api/artworks/${A.id}`, { sizes: JSON.stringify([{ id: s.id, size: 'Small', price: '2100' }, { id: l.id, size: 'Large', price: '8000' }]) })).status, 200);
       const after = await sizeRows(A.id);
       assert.equal(Number(after[0].price_usd), calculateUsdPrice(2100, 92.4, 2.25));
       assert.equal(after[1].price_usd, null);
-      assert.equal((await pub(A.id)).sizes[1].price_usd, legacy[1]);
+      assert.equal((await adminArt(A.id)).sizes[1].price_usd, legacy[1]);
     });
 
     it('the explicit bulk "recalculate" never touches persisted size prices; historical order snapshots never change', async () => {
@@ -332,55 +345,37 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
     });
     const line = (size, quantity = 1, extra = {}) => ({ artwork_id: A.id, artwork_size_id: size.id, quantity, ...extra });
 
-    it('India: no quote; USA: USD; other countries: USD + 15% rounded to the nearest cent exactly once', async () => {
-      const india = (await placeOrder([line(small, 2)], { country_code: 'IN' })).body.orderRequest;
-      assert.deepEqual([india.items[0].quoted_currency, india.items[0].quoted_unit_price, india.items[0].quoted_line_total, india.items[0].quote_basis, india.items[0].quote_country_code],
-        [null, null, null, null, 'IN']);
-      assert.deepEqual([india.quote_currency, india.quote_total, india.quote_country_code], [null, null, 'IN']);
-      assert.equal(Number(india.items[0].snapshot_price_inr), 4000, 'staff still see the catalogue price');
-
-      const us = (await placeOrder([line(small, 3, saw(40.99))], { country_code: 'us' })).body.orderRequest;     // lower case is normalised
-      assert.deepEqual([us.items[0].quoted_currency, Number(us.items[0].quoted_unit_price), Number(us.items[0].quoted_line_total), us.items[0].quote_basis],
-        ['USD', 40.99, 122.97, 'USD_BASE']);
-
-      const gb = (await placeOrder([line(small, 1, saw(47.14))], { country_code: 'GB' })).body.orderRequest;
-      const want = internationalUsd(40.99);                                                           // 47.14 (40.99 x 1.15 = 47.1385)
-      assert.equal(want, 47.14);
-      assert.deepEqual([gb.items[0].quoted_currency, Number(gb.items[0].quoted_unit_price), gb.items[0].quote_basis, gb.items[0].quote_country_code], ['USD', 47.14, 'USD_INTL_15', 'GB']);
-      assert.notEqual(Number(gb.items[0].quoted_unit_price), internationalUsd(want), 'the markup is applied once');
-      assert.equal(Number(gb.items[0].snapshot_price_usd), 40.99, 'the base USD snapshot stays unmarked');
-      assert.equal(Number(gb.items[0].snapshot_price_inr), 4000);
+    it('RECOVERY: no country is quoted; base prices are still recorded for staff and a claimed amount is refused', async () => {
+      for (const country of ['IN', 'us', 'GB']) {
+        const o = (await placeOrder([line(small, 2)], { country_code: country })).body.orderRequest;
+        assert.deepEqual([o.items[0].quoted_currency, o.items[0].quoted_unit_price, o.items[0].quoted_line_total, o.items[0].quote_basis, o.items[0].quote_country_code],
+          [null, null, null, null, country.toUpperCase()]);
+        assert.deepEqual([o.quote_currency, o.quote_total, o.quote_country_code], [null, null, country.toUpperCase()]);
+        assert.deepEqual([Number(o.items[0].snapshot_price_inr), Number(o.items[0].snapshot_price_usd)], [4000, 40.99]);
+      }
+      await claimRefused([line(small, 3, saw(40.99))], 'US');
+      await claimRefused([line(small, 1, saw(internationalUsd(40.99)))], 'GB');
     });
 
-    it('the request total sums the lines; quantities multiply in whole cents; a mixed or unpriced request has no total', async () => {
-      const unit = (x) => internationalUsd(x);
-      const r = (await placeOrder([line(small, 2, saw(unit(40.99))), line(large, 3, saw(unit(80.99)))], { country_code: 'AU' })).body.orderRequest;
-      assert.deepEqual(r.items.map(i => Number(i.quoted_line_total)), [Math.round(unit(40.99) * 200) / 100, Math.round(unit(80.99) * 300) / 100]);
-      assert.equal(Number(r.quote_total), Math.round((Math.round(unit(40.99) * 200) + Math.round(unit(80.99) * 300))) / 100);
+    it('RECOVERY: a request of several lines has no line totals and no total', async () => {
+      const r = (await placeOrder([line(small, 2), line(large, 3)], { country_code: 'AU' })).body.orderRequest;
+      assert.deepEqual([r.items.map(i => i.quoted_line_total), r.quote_total], [[null, null], null]);
       const nopriceArt = await mkArtwork('D1Q no price', {});
       await mkUnit(nopriceArt.id, 'AVAILABLE'); await publish(nopriceArt.id);
-      const mixed = (await placeOrder([line(small, 1, saw(40.99)), { artwork_id: nopriceArt.id, quantity: 1, displayed_unit_price: null }], { country_code: 'US' })).body.orderRequest;
-      assert.equal(mixed.items[1].quoted_unit_price, null, 'Price on request has no quote');
-      assert.equal(mixed.quote_total, null, 'a partly unpriced request has no total');
+      const mixed = (await placeOrder([line(small, 1), { artwork_id: nopriceArt.id, quantity: 1, displayed_unit_price: null }], { country_code: 'US' })).body.orderRequest;
+      assert.deepEqual([mixed.items.map(i => i.quoted_unit_price), mixed.quote_total], [[null, null], null]);
+      await claimRefused([line(small, 2, saw(internationalUsd(40.99))), line(large, 3, saw(internationalUsd(80.99)))], 'AU');
     });
 
-    it('the server is authoritative: a stale or tampered displayed price is refused (409) and nothing is saved', async () => {
-      await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'GB',
-        items: [line(small, 1, { displayed_unit_price: 40.99, displayed_currency: 'USD' })] }, 'QUOTE_MISMATCH', false);   // forgot the markup
-      await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'US',
-        items: [line(small, 1, { displayed_unit_price: 1, displayed_currency: 'USD' })] }, 'QUOTE_MISMATCH', false);
-      // India is inquiry-only: an amount still on the visitor's screen is one that disappeared, so it is refused for review;
-      // without it the inquiry is saved and nothing is quoted.
-      await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'IN',
-        items: [line(small, 1, { displayed_unit_price: 4000, displayed_currency: 'INR' })] }, 'QUOTE_MISMATCH', false);
-      const india = await placeOrder([line(small, 1)], { country_code: 'IN' });
-      assert.equal(india.status, 201, JSON.stringify(india.body));
-      assert.deepEqual([india.body.orderRequest.items[0].quoted_unit_price, india.body.orderRequest.quote_total], [null, null]);
-      // Shown “Price on request”, and priced since: not quoted unseen.
-      await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'US',
-        items: [line(small, 1, { displayed_unit_price: null })] }, 'QUOTE_MISMATCH', false);
-      const ok = await placeOrder([line(small, 1, { displayed_unit_price: 47.14, displayed_currency: 'USD' })], { country_code: 'GB' });
-      assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    it('RECOVERY: every claimed amount is refused and nothing is saved; a request without one is accepted', async () => {
+      for (const [country, shown, currency] of [['GB', 40.99, 'USD'], ['GB', 47.14, 'USD'], ['US', 40.99, 'USD'], ['US', 1, 'USD'], ['IN', 4000, 'INR']]) {
+        await claimRefused([line(small, 1, { displayed_unit_price: shown, displayed_currency: currency })], country);
+      }
+      for (const [country, item] of [['IN', {}], ['US', {}], ['US', { displayed_unit_price: null }], ['GB', {}]]) {
+        const r = await placeOrder([line(small, 1, item)], { country_code: country });
+        assert.equal(r.status, 201, JSON.stringify(r.body));
+        assert.deepEqual([r.body.orderRequest.items[0].quoted_unit_price, r.body.orderRequest.quote_total], [null, null]);
+      }
     });
 
     // ARCH-POS-14 F-12: an older unsized artwork may hold its rupee price only in `price`. That amount is no longer public.
@@ -416,7 +411,8 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
       for (const item of [{ displayed_unit_price: null }, {}]) {
         const r = await ask('US', item);
         assert.equal(r.status, 201, JSON.stringify(r.body));
-        assert.deepEqual([r.body.orderRequest.items[0].quoted_unit_price, r.body.orderRequest.quote_total], [null, null]);
+        noAmount(r.body);
+        assert.deepEqual([r.body.orderRequest.items[0].quoted_unit_price ?? null, r.body.orderRequest.quote_total ?? null], [null, null]);
       }
       assert.equal(await saved(), 2);
       // One line of several is out of date: the whole request is refused.
@@ -427,11 +423,11 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
     });
 
     it('client-supplied amounts, totals and currencies are ignored', async () => {
-      const r = await placeOrder([line(small, 1, { ...saw(40.99), quoted_unit_price: 1, quoted_line_total: 1, quoted_currency: 'INR' })],
+      const r = await placeOrder([line(small, 1, { quoted_unit_price: 1, quoted_line_total: 1, quoted_currency: 'INR' })],
         { country_code: 'US', quote_total: 1, quote_currency: 'INR' });
       assert.equal(r.status, 201);
       const o = r.body.orderRequest;
-      assert.deepEqual([Number(o.items[0].quoted_unit_price), o.items[0].quoted_currency, Number(o.quote_total), o.quote_currency], [40.99, 'USD', 40.99, 'USD']);
+      assert.deepEqual([o.items[0].quoted_unit_price, o.items[0].quoted_currency, o.quote_total, o.quote_currency], [null, null, null, null]);
     });
 
     it('without a valid country (older client) no quote is recorded and the request is still accepted', async () => {
@@ -445,7 +441,11 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
     });
 
     it('the quote is a snapshot: later price changes never alter it; administrators see it (detail and list)', async () => {
-      const r = (await placeOrder([line(large, 2, saw(internationalUsd(80.99)))], { country_code: 'GB' })).body.orderRequest;
+      const r = (await placeOrder([line(large, 2)], { country_code: 'GB' })).body.orderRequest;
+      // RECOVERY records no quote, so one saved before recovery is written here directly: it must survive later changes.
+      await q(`UPDATE order_request_items SET quoted_currency='USD', quoted_unit_price=$2, quoted_line_total=$3, quote_basis='USD_INTL_15', quote_country_code='GB' WHERE order_request_id=$1`,
+        [r.id, internationalUsd(80.99), Math.round(internationalUsd(80.99) * 200) / 100]);
+      await q(`UPDATE order_requests SET quote_currency='USD', quote_total=$2 WHERE id=$1`, [r.id, Math.round(internationalUsd(80.99) * 200) / 100]);
       const before = (await q('SELECT quoted_currency, quoted_unit_price, quoted_line_total, quote_basis, quote_country_code FROM order_request_items WHERE order_request_id=$1', [r.id]))[0];
       await setSetting('fx_rate', '50');
       assert.equal((await api('PUT', `/api/artworks/${A.id}`, { sizes: JSON.stringify([{ id: small.id, size: 'Small', price: '4000' }, { id: large.id, size: 'Large', price: '12000' }]) })).status, 200);
@@ -489,14 +489,14 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
 
       const r = await placeOrder([
         { artwork_id: A.id, artwork_size_id: small.id, quantity: 1 },
-        { artwork_id: A.id, artwork_size_id: large.id, quantity: 1, ...saw(Number((await pub(A.id)).sizes[1].price_usd)) },
+        { artwork_id: A.id, artwork_size_id: large.id, quantity: 1 },
         { artwork_id: M.id, quantity: 1 },
         { artwork_id: S.id, quantity: 1 },
       ], { country_code: 'US' });
       assert.equal(r.status, 201, JSON.stringify(r.body));
       assert.deepEqual(r.body.orderRequest.items.map(i => i.inquiry_type), ['ORDER', 'AVAILABILITY', 'ORDER', 'AVAILABILITY']);
       assert.ok(r.body.orderRequest.items.every(i => i.snapshot_availability === 'IN_STOCK' || i.snapshot_availability === 'MADE_TO_ORDER'), 'snapshot semantics unchanged');
-      assert.ok(r.body.orderRequest.items[1].quoted_unit_price !== null, 'the shown price is quoted for availability inquiries too');
+      assert.ok(r.body.orderRequest.items.every(i => i.quoted_unit_price === null), 'RECOVERY: nothing is quoted, availability inquiries included');
     });
 
     it('an availability inquiry reserves nothing and changes no inventory, artwork or availability', async () => {

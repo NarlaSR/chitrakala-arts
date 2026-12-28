@@ -10,15 +10,13 @@ const { connect, requireDisposable } = require('../lib/db');
 describe('Currency journeys (US / IN / GB)', () => {
   let browser; let token; let pool; let art;
   before(async () => { requireDisposable(); browser = await launch(); token = (await adminLogin()).token; pool = connect(); art = (await publicApi('/api/artworks/G3R-02')).body;
-    art.price_inr = (await api('GET', '/api/admin/artworks', undefined, token)).body.find((a) => a.id === 'G3R-02').price_inr; });
+    // RECOVERY BUILD: public responses carry no amount, so both stored prices are read from the signed-in staff list.
+    const stored = (await api('GET', '/api/admin/artworks', undefined, token)).body.find((a) => a.id === 'G3R-02');
+    art.price_inr = stored.price_inr; art.price_usd = stored.price_usd;
+    assert.ok(Number(art.price_usd) > 0 && Number(art.price_inr) > 0, 'the stored prices are there to compare with'); });
   after(async () => { if (browser) await browser.close(); if (pool) await pool.end(); });
 
-  const gb = (usd) => (Math.round(Math.round(Number(usd) * 100) * 115 / 100) / 100).toFixed(2);
-  const cases = [
-    { from: 'US', want: () => `$${Number(art.price_usd).toFixed(2)}`, forbid: /₹/, currency: 'USD' },
-    { from: 'IN', want: () => 'Contact us for pricing', forbid: /[$₹]\s?\d/, currency: null }, // inquiry-only since 2026-12-27
-    { from: 'GB', want: () => `$${gb(art.price_usd)}`, forbid: /₹/, currency: 'USD' },
-  ];
+  const cases = ['US', 'IN', 'GB'].map((from) => ({ from, want: () => 'Contact us for pricing', forbid: /[$₹]\s?\d/, currency: null }));
   for (const c of cases) {
     it(`${c.from}: page, cart, confirmation and stored quote agree`, async () => {
       const ctx = await newPage(browser, { width: 1280, country: c.from });
@@ -49,26 +47,27 @@ describe('Currency journeys (US / IN / GB)', () => {
         assert.equal(Number(d.items[0].snapshot_price_inr), Number(art.price_inr), 'the INR snapshot is unchanged');
         assert.equal(Number(d.items[0].snapshot_price_usd), Number(art.price_usd), 'the base USD snapshot is unmarked');
         if (c.currency) assert.equal(`$${Number(d.items[0].quoted_unit_price).toFixed(2)}`, want, 'the stored quote is exactly what the customer saw');
-        else assert.equal(d.items[0].quoted_unit_price, null, 'nothing is quoted to an India inquiry');
+        else assert.equal(d.items[0].quoted_unit_price, null, `RECOVERY: nothing is quoted to ${c.from}`);
         // admin screen shows the same quote
         const adminCtx = await newPage(browser, { width: 1280, admin: true });
         try {
           await goto(adminCtx.page, '/ckk-secure-admin/order-requests');
           await adminCtx.page.locator('tr', { hasText: `#${order.id}` }).first().locator('.or-btn-view').click();
           await adminCtx.page.waitForSelector('[data-testid=line-quote]');
-          assert.ok((await adminCtx.page.innerText('[data-testid=line-quote]')).includes(c.currency ? want : 'India inquiry: no price was quoted to the customer.'), 'admin order line shows the stored quote, or that none was given');
+          assert.ok((await adminCtx.page.innerText('[data-testid=line-quote]')).includes(c.from === 'IN' ? 'India inquiry: no price was quoted to the customer.' : 'No price was quoted to the customer.'), 'admin order line says that no price was given');
         } finally { await adminCtx.context.close(); }
       } finally { await ctx.context.close(); }
     });
   }
 
-  it('W10.2 a legacy single-price artwork opens with its single price and free-text dimensions (US)', async () => {
+  it('RECOVERY W10.2 a legacy single-price artwork opens with no price and its free-text dimensions (US)', async () => {
     const g14 = (await publicApi('/api/artworks/G3R-14')).body;
     const ctx = await newPage(browser, { width: 1280 });
     try {
       await goto(ctx.page, '/art/G3R-14');
-      const text = await ctx.page.innerText('.art-specifications');
-      assert.ok(text.includes(`$${Number(g14.price_usd).toFixed(2)}`) && text.includes(g14.dimensions));
+      await ctx.page.waitForSelector('[data-testid=pricing-prompt]');
+      assert.ok((await ctx.page.innerText('.art-specifications')).includes(g14.dimensions));
+      assert.ok(!/[$₹]\s?\d/.test(await ctx.page.innerText('.art-details')), 'no amount');
       assert.equal(await ctx.page.locator('#request-size-select').count(), 0, 'no size selector for an unsized artwork');
     } finally { await ctx.context.close(); }
   });

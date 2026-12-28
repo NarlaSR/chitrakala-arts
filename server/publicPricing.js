@@ -9,7 +9,8 @@
 // The country is the one of the request's network, as reported through our relay (accessLocation.js). Nothing a browser
 // states about a country is used. It is not proof of where a person is: a VPN changes it.
 // PUBLIC_PRICING_INQUIRY_ONLY=true is the emergency setting: no public amount for anyone.
-const inquiryOnlyEverywhere = (env = process.env) => env.PUBLIC_PRICING_INQUIRY_ONLY === 'true';
+// RECOVERY BUILD: inquiry only for every visitor, whatever the settings say.
+const inquiryOnlyEverywhere = () => true;
 
 // Stored on a request from a location that is not known, so that staff still see that no price was quoted. "ZZ" is the
 // code reserved for an unknown region.
@@ -17,7 +18,7 @@ const UNKNOWN_COUNTRY = 'ZZ';
 
 /** One line for the server log at start-up, so that a mistyped setting cannot silently leave prices public. */
 function pricingModeNote(env = process.env) {
-  if (inquiryOnlyEverywhere(env)) return 'Public pricing: inquiry only for every visitor (PUBLIC_PRICING_INQUIRY_ONLY=true).';
+  if (inquiryOnlyEverywhere(env)) return 'Public pricing: inquiry only for every visitor (recovery build or PUBLIC_PRICING_INQUIRY_ONLY=true).';
   const other = env.PUBLIC_PRICING_INQUIRY_ONLY;
   if (other !== undefined && !['', 'false'].includes(other)) {
     return 'WARNING: PUBLIC_PRICING_INQUIRY_ONLY is set but is not exactly "true", so prices are SHOWN to confirmed locations outside India.';

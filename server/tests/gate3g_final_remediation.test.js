@@ -222,7 +222,16 @@ describe('Final Gate 3A remediation — HTTP', { skip: SKIP || false }, () => {
   // ── FIX-06 ────────────────────────────────────────────────────────────────────────────────────────────────────
   describe('FIX-06 legacy USD pricing safeguards', () => {
     const sizeUsd = async (artworkId) => q('SELECT id, size_label, price::float8 AS price, price_usd::float8 AS usd FROM artwork_sizes WHERE artwork_id = $1 ORDER BY price', [artworkId]);
-    const pubSizes = async (id) => (await api('GET', `/api/artworks/${id}?country=US`, undefined, false)).body.sizes.map(s => [s.size_label, Number(s.price_usd)]);
+    // RECOVERY BUILD: public responses carry no amount, so stored prices are read from the signed-in staff list. The finite
+    // check stops two missing prices from comparing as equal.
+    const pubSizes = async (id) => {
+      const open = (await api('GET', `/api/artworks/${id}?country=US`, undefined, false)).body;
+      assert.ok(open.sizes.every(s => !('price_usd' in s)), 'no public price');
+      const rows = (await api('GET', '/api/admin/artworks')).body.find(a => a.id === id).sizes.map(s => [s.size_label, Number(s.price_usd)]);
+      assert.ok(rows.length && rows.every(([, usd]) => Number.isFinite(usd)), JSON.stringify(rows));
+      assert.equal(open.sizes.length, rows.length, 'the public artwork lists every stored size');
+      return rows;
+    };
     let legacy; let stored; let plain; const sizeIds = {};
 
     before(async () => {
@@ -295,8 +304,10 @@ describe('Final Gate 3A remediation — HTTP', { skip: SKIP || false }, () => {
       const art = await mkPublic('fix06-quote', { price: '2000' });
       await q('UPDATE artworks SET fx_rate_used = 92.4, multiplier_used = 2.25, price_usd = 49.99 WHERE id = $1', [art.id]);
       await mkUnit(art.id, 'AVAILABLE');
-      const order = await api('POST', '/api/order-requests', { name: 'G3G Customer', email: 'g3g@example.invalid', country_code: 'US', items: [{ artwork_id: art.id, quantity: 1, displayed_unit_price: 49.99, displayed_currency: 'USD' }] }, false);
+      const order = await api('POST', '/api/order-requests', { name: 'G3G Customer', email: 'g3g@example.invalid', country_code: 'US', items: [{ artwork_id: art.id, quantity: 1 }] }, false);
       assert.equal(order.status, 201, JSON.stringify(order.body));
+      // RECOVERY records no quote, so one saved before recovery is written here directly.
+      await q(`UPDATE order_request_items SET quoted_currency='USD', quoted_unit_price=49.99, quoted_line_total=49.99, quote_basis='USD_BASE', quote_country_code='US' WHERE order_request_id=$1`, [order.body.orderRequest.id]);
       const before = await q('SELECT quoted_unit_price::float8 AS p, quoted_line_total::float8 AS t FROM order_request_items WHERE order_request_id = $1', [order.body.orderRequest.id]);
       await q('UPDATE artworks SET price_usd = 99.99 WHERE id = $1', [art.id]);
       await api('POST', '/api/artworks/recalculate-prices', { acknowledge_material_change: true });
@@ -374,10 +385,12 @@ describe('Final Gate 3A remediation — HTTP', { skip: SKIP || false }, () => {
       await q('UPDATE artworks SET fx_rate_used = 92.4, multiplier_used = 2.25, price_usd = 40 WHERE id = $1', [art.id]);
       await mkUnit(art.id, 'AVAILABLE');
       const spoof = { 'X-Forwarded-For': '103.21.244.5', 'CF-IPCountry': 'IN', 'X-Country-Code': 'IN', 'X-Vercel-IP-Country': 'IN', 'X-Appengine-Country': 'IN' };
-      const r = await api('POST', '/api/order-requests', { name: 'G3G Customer', email: 'g3g@example.invalid', country_code: 'GB', items: [{ artwork_id: art.id, quantity: 1, displayed_unit_price: 46, displayed_currency: 'USD' }] }, false, spoof);
+      const claim = await api('POST', '/api/order-requests', { name: 'G3G Customer', email: 'g3g@example.invalid', country_code: 'GB', items: [{ artwork_id: art.id, quantity: 1, displayed_unit_price: 46, displayed_currency: 'USD' }] }, false, spoof);
+      assert.equal(claim.status, 409, JSON.stringify(claim.body));
+      const r = await api('POST', '/api/order-requests', { name: 'G3G Customer', email: 'g3g@example.invalid', country_code: 'GB', items: [{ artwork_id: art.id, quantity: 1 }] }, false, spoof);
       assert.equal(r.status, 201, JSON.stringify(r.body));
       const row = (await q('SELECT quote_country_code, quote_currency, quote_total::float8 AS total FROM order_requests WHERE id = $1', [r.body.orderRequest.id]))[0];
-      assert.equal(row.quote_country_code, 'GB'); assert.equal(row.quote_currency, 'USD'); assert.equal(row.total, 46, '40 + 15%, no header changed the currency');
+      assert.deepEqual([row.quote_country_code, row.quote_currency, row.total], ['GB', null, null], 'RECOVERY: the country is kept, nothing is quoted');
     });
 
     it('a quote that disagrees with the server price is rejected (QUOTE_MISMATCH) and creates nothing', async () => {

@@ -213,7 +213,7 @@ describe('P0 shipment creation through completed sale', () => {
     assert.equal((await api('GET', `/api/artworks/${S.single.id}`)).body.availability, 'IN_STOCK');
   });
 
-  it('7. customer request through the public site: stored quote, no reservation, no change to any unit', async () => {
+  it('7. RECOVERY: customer request through the public site: nothing quoted, no reservation, no change to any unit', async () => {
     const unitsBefore = await units();
     await withPage({ width: 1280, country: 'GB' }, async ({ page }) => {
       await goto(page, `/art/${S.sized.id}`);
@@ -231,7 +231,7 @@ describe('P0 shipment creation through completed sale', () => {
     S.orderId = order.id;
     assert.equal(order.status, 'NEW');
     const [line] = await q('SELECT * FROM order_request_items WHERE order_request_id = $1', [S.orderId]);
-    assert.equal(line.artwork_size_id, S.small.id); assert.equal(line.inquiry_type, 'ORDER'); assert.equal(line.quoted_currency, 'USD');
+    assert.equal(line.artwork_size_id, S.small.id); assert.equal(line.inquiry_type, 'ORDER'); assert.deepEqual([line.quoted_currency, line.quoted_unit_price], [null, null]);
     assert.equal(line.physical_inventory_id, null, 'a request is not a reservation');
     S.itemId = line.id;
     assert.deepEqual(await units(), unitsBefore, 'no unit changed');

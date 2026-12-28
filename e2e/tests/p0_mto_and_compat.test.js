@@ -15,7 +15,6 @@ describe('P0 made-to-order inquiry and legacy compatibility', () => {
   const q = async (sql, p = []) => (await pool.query(sql, p)).rows;
   const withPage = async (opts, fn) => { const c = await newPage(browser, opts); try { return await fn(c); } finally { await c.context.close(); } };
   const unitsHash = async () => (await q(`SELECT count(*)::int n, md5(string_agg(id::text || status || coalesce(artwork_size_id::text,''), ',' ORDER BY id)) h FROM physical_inventory`))[0];
-  const gb = (usd) => `$${(Math.round(Math.round(Number(usd) * 100) * 115 / 100) / 100).toFixed(2)}`;
 
   // ── B: made-to-order inquiry ──────────────────────────────────────────────────────────────────────────────────
   for (const c of [
@@ -26,8 +25,8 @@ describe('P0 made-to-order inquiry and legacy compatibility', () => {
     it(`B: ${c.id} ${c.label}: price, currency, request, stored quote, administrator view, no inventory touched`, async () => {
       const art = (await publicApi(`/api/artworks/${c.id}`, 'GB')).body;
       const sizeObj = c.size ? art.sizes.find((s) => s.size_label === c.size) : null;
-      const baseUsd = sizeObj ? sizeObj.price_usd : art.price_usd;
-      const want = gb(baseUsd);
+      const want = 'Contact us for pricing'; // RECOVERY BUILD: no price for anyone
+      assert.ok(!art.price_usd && (!sizeObj || !sizeObj.price_usd), 'no public price');
       const email = `mto-${c.id}-${c.size || 'none'}@example.invalid`.toLowerCase();
       const before = await unitsHash();
       await withPage({ width: 1280, country: 'GB' }, async ({ page }) => {
@@ -38,29 +37,28 @@ describe('P0 made-to-order inquiry and legacy compatibility', () => {
           await page.selectOption('#request-size-select', String(idx));
           assert.match(await page.textContent('[data-testid=artwork-availability]'), new RegExp(`Made to Order — ${c.size}`, 'i'), 'made to order whatever the stock of that size');
           const option = await page.$eval('#request-size-select option:checked', (o) => o.textContent);
-          assert.ok(option.includes(want), `selector shows ${want}: ${option}`);
+          assert.ok(!/[$₹]\s?\d/.test(option), `selector shows no amount: ${option}`);
         }
-        assert.ok((await page.innerText('.art-specifications')).includes(want), `page shows ${want} (USD + 15%)`);
+        assert.ok((await page.innerText('.art-details')).includes(want) && !/[$₹]\s?\d/.test(await page.innerText('.art-details')), `page shows ${want} and no amount`);
         assert.ok(!/15%|markup/i.test(await page.innerText('.art-specifications')), 'D-4: the percentage is not stated to customers');
         assert.match(await page.textContent('[data-testid=request-button]'), /Add to/i, 'orderable, not "Request Availability"');
         await page.click('[data-testid=request-button]');
         await openRequestList(page);
         const cart = await page.innerText('.request-cart-modal');
-        assert.ok(cart.includes(want) && /Made to Order/i.test(cart), 'cart shows the price and the made-to-order label');
+        assert.ok(cart.includes(want) && !/[$₹]\s?\d/.test(cart) && /Made to Order/i.test(cart), 'cart shows no price, and the made-to-order label');
         assert.equal(await page.locator('[data-testid=availability-request-notice]').count(), 0, 'it is an order inquiry, not an availability request');
         await page.fill('.request-details-form input[type=text]', 'E2E MTO Customer');
         await page.fill('.request-details-form input[type=email]', email);
         await page.click('.request-details-form button[type=submit]');
         await waitForConfirmation(page);
-        assert.ok((await page.innerText('body')).includes(want), 'confirmation shows the same price');
+        assert.ok((await page.innerText('body')).includes(want) && !/[$₹]\s?\d/.test(await page.innerText('main')), 'confirmation shows no price');
         await shot(page, 'P0-made-to-order', `confirmation-${c.id}-${c.size || 'unsized'}`);
       });
       const [order] = await q('SELECT id, status, quote_currency, quote_total::float8 AS total, quote_country_code FROM order_requests WHERE customer_email = $1 ORDER BY id DESC LIMIT 1', [email]);
-      assert.equal(order.status, 'NEW'); assert.equal(order.quote_country_code, 'GB'); assert.equal(order.quote_currency, 'USD');
+      assert.equal(order.status, 'NEW'); assert.equal(order.quote_country_code, 'GB'); assert.equal(order.quote_currency, null);
       const [line] = await q('SELECT * FROM order_request_items WHERE order_request_id = $1', [order.id]);
       assert.equal(line.snapshot_availability, 'MADE_TO_ORDER'); assert.equal(line.inquiry_type, 'ORDER');
-      assert.equal(`$${Number(line.quoted_unit_price).toFixed(2)}`, want, 'stored quote = what the customer saw');
-      assert.equal(line.quote_basis, 'USD_INTL_15');
+      assert.deepEqual([line.quoted_unit_price, line.quote_basis], [null, null], 'nothing is quoted');
       assert.equal(line.physical_inventory_id, null, 'no unit is reserved by an inquiry');
       assert.deepEqual(await unitsHash(), before, 'no physical unit was created, reserved or changed');
       // the administrator sees it, labelled made to order (not as stock), with the stored quote
@@ -69,7 +67,7 @@ describe('P0 made-to-order inquiry and legacy compatibility', () => {
         await page.locator('tr', { hasText: `#${order.id}` }).first().locator('.or-btn-view').click();
         await page.waitForSelector('[data-testid=line-availability]');
         assert.equal(await page.getAttribute('[data-testid=line-availability]', 'data-availability'), 'MADE_TO_ORDER');
-        assert.ok((await page.innerText('[data-testid=line-quote]')).includes(want));
+        assert.ok((await page.innerText('[data-testid=line-quote]')).includes('No price was quoted to the customer.'));
         assert.equal(await page.locator('button:has-text("Reserve Inventory")').count(), 0, 'not confirmed yet: nothing to reserve');
         await shot(page, 'P0-made-to-order', `admin-${c.id}-${c.size || 'unsized'}`);
       });

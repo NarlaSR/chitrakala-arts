@@ -26,6 +26,9 @@ const TAG = 'POS14IN';
 // Amounts that occur nowhere else, so that finding one in a response is unambiguous.
 const INR = 73531; const INR_SMALL = 61417; const USD = 877; const USD_SMALL = 733;
 const INTERNATIONAL = (usd) => Math.round(usd * 115) / 100;
+// RECOVERY BUILD: no location is shown a price. The text and field filters are still checked for a priced audience,
+// stated here directly, so that the code the release uses stays under test on this branch.
+const PRICED = { country: 'US', mode: 'shown' };
 const AMOUNT_KEYS = ['price', 'price_inr', 'price_usd', 'snapshot_price_inr', 'snapshot_price_usd', 'quoted_unit_price', 'quoted_line_total', 'quoted_currency', 'quote_total', 'quote_currency', 'quote_basis'];
 
 let db; let mail; let child; let base; let log = '';
@@ -140,13 +143,13 @@ const mine = (r) => (Array.isArray(r.body) ? r.body.find((a) => a.id === artwork
 const quoteColumns = async () => (await q(`SELECT 1 FROM information_schema.columns WHERE table_name = 'order_request_items' AND column_name = 'quoted_unit_price'`)).length === 1;
 
 describe('who is shown a price', () => {
-  it('India and unknown locations are shown none; the emergency setting shows nobody', () => {
+  it('RECOVERY: nobody is shown a price, whatever the settings say', () => {
     assert.deepEqual(pricingAudience('IN', {}), { country: 'IN', mode: 'inquiry' });
-    assert.deepEqual(pricingAudience('US', {}), { country: 'US', mode: 'shown' });
-    assert.deepEqual(pricingAudience('GB', {}), { country: 'GB', mode: 'shown' });
+    for (const env of [{}, { PUBLIC_PRICING_INQUIRY_ONLY: '' }, { PUBLIC_PRICING_INQUIRY_ONLY: 'false' }, { PUBLIC_PRICING_INQUIRY_ONLY: 'TRUE ' }]) {
+      for (const country of ['US', 'GB', 'AE', 'AU']) assert.deepEqual(pricingAudience(country, env), { country, mode: 'inquiry' });
+    }
     for (const v of [undefined, null, '', 'ZZ']) assert.deepEqual(pricingAudience(v, {}), { country: null, mode: 'inquiry' });
     assert.deepEqual(pricingAudience('US', { PUBLIC_PRICING_INQUIRY_ONLY: 'true' }), { country: 'US', mode: 'inquiry' });
-    assert.equal(pricingAudience('US', { PUBLIC_PRICING_INQUIRY_ONLY: 'TRUE ' }).mode, 'shown', 'only the exact value switches it on');
   });
 
   it('only a proven relay is believed about the country, and only one real country', () => {
@@ -175,7 +178,7 @@ describe('who is shown a price', () => {
     assert.deepEqual([pairs.length, accepted.length], [676, 250], '249 assigned codes and XK');
     assert.ok(accepted.every((code) => accessCountry(code) === code && names.of(code)), 'each accepted code names a region');
     for (const code of accepted) {
-      assert.deepEqual(pricingAudience(code, {}), { country: code, mode: code === 'IN' ? 'inquiry' : 'shown' });
+      assert.deepEqual(pricingAudience(code, {}), { country: code, mode: 'inquiry' });
     }
     for (const code of pairs.filter((c) => !accepted.includes(c))) {
       assert.deepEqual(pricingAudience(accessCountry(code), {}), { country: null, mode: 'inquiry' }, code);
@@ -189,7 +192,7 @@ describe('who is shown a price', () => {
   });
 
   it('amounts typed into catalogue text are not published: rupees to nobody, dollars not to an inquiry-only visitor', () => {
-    const shown = pricingAudience('US', {});
+    const shown = PRICED;
     const inquiry = pricingAudience('IN', {});
     const list = 'Special occasions.\r\n18" - Rs 6200\r\n24"  Rs.8,000/-\r\n36" 16000 INR, ₹ 500 or 900 rupees';
     for (const audience of [shown, inquiry, pricingAudience(null, {})]) {
@@ -230,11 +233,10 @@ describe('who is shown a price', () => {
     assert.ok(Number(process.hrtime.bigint() - started) / 1e6 < 1000, 'long text is handled quickly');
   });
 
-  it('a setting that does not switch strict mode on is reported at start-up', () => {
-    assert.match(pricingModeNote({ PUBLIC_PRICING_INQUIRY_ONLY: 'TRUE' }), /WARNING.*prices are SHOWN/);
-    assert.match(pricingModeNote({ PUBLIC_PRICING_INQUIRY_ONLY: '1' }), /WARNING/);
-    assert.match(pricingModeNote({ PUBLIC_PRICING_INQUIRY_ONLY: 'true' }), /inquiry only for every visitor/);
-    for (const env of [{}, { PUBLIC_PRICING_INQUIRY_ONLY: '' }, { PUBLIC_PRICING_INQUIRY_ONLY: 'false' }]) assert.doesNotMatch(pricingModeNote(env), /WARNING/);
+  it('RECOVERY: the start-up log says inquiry only, whatever the setting holds', () => {
+    for (const value of [undefined, '', 'false', 'TRUE', '1', 'true']) {
+      assert.match(pricingModeNote({ PUBLIC_PRICING_INQUIRY_ONLY: value }), /^Public pricing: inquiry only for every visitor \(recovery build/);
+    }
   });
 
   it('further ways of typing a price are withheld, and ordinary text stays', () => {
@@ -244,7 +246,7 @@ describe('who is shown a price', () => {
       'Rs 6200, 8500, 9900', 'Rs 6200 or 8500', 'Rs 6200 and 9900', 'Rs 6200 & 9900', '6 200 INR', '5 INR'];
     const others = ['40 USD', '5 USD', '$1.2k', '\u20ac40', '\u00a340', 'AUD 40', 'CAD 40', 'A$40', '40 euros', 'USD (45)'];
     for (const typed of [...rupees, ...others]) {
-      for (const audience of [nobody, pricingAudience('US', {})]) {
+      for (const audience of [nobody, PRICED]) {
         const out = publicText(`Also ${typed} today`, audience);
         if (audience.mode === 'shown' && others.includes(typed)) assert.equal(out, `Also ${typed} today`, `${typed} for a priced visitor`);
         else assert.ok(!/\d/.test(out), `${typed} for ${audience.mode}: ${JSON.stringify(out)}`);
@@ -306,7 +308,7 @@ describe('who is shown a price', () => {
     const stored = { id: 1, admin_note: 'x', quote_total: 5, quote_currency: 'USD',
       items: [{ id: 2, snapshot_price_inr: 1, snapshot_price_usd: 2, quote_basis: 'USD_INTL_15', physical_inventory_id: 9, quoted_unit_price: 5 }] };
     assert.deepEqual(publicOrderRequest(stored), { id: 1, items: [{ id: 2 }] }, 'without an audience nothing about money is included');
-    assert.deepEqual(publicOrderRequest(stored, pricingAudience('US', {})), { id: 1, quote_total: 5, quote_currency: 'USD', items: [{ id: 2, quoted_unit_price: 5 }] });
+    assert.deepEqual(publicOrderRequest(stored, PRICED), { id: 1, quote_total: 5, quote_currency: 'USD', items: [{ id: 2, quoted_unit_price: 5 }] });
   });
 
   it('typed amounts in other public content are withheld, and addresses are left alone', () => {
@@ -342,20 +344,19 @@ describe('public catalogue by access location', () => {
       }
       const a = mine((await catalogue(CLAIMS, network))[0][1]);
       assert.deepEqual([a.public_pricing, a.pricing_for, a.title, a.sizes.map((s) => s.size_label), Boolean(a.availability)], ['inquiry', country, artwork, ['Small'], true]);
-      assert.deepEqual((await get('/api/config/public-pricing', network)).body, { mode: 'inquiry', country, inquiry_only: false });
+      assert.deepEqual((await get('/api/config/public-pricing', network)).body, { mode: 'inquiry', country, inquiry_only: true });
     });
   }
 
-  for (const country of ['US', 'GB']) {
-    it(`${country}: the stored USD base price (the markup is not yet in it), and never a rupee amount`, async () => {
-      for (const [where, r] of await catalogue('?country=IN', fromNetwork(country))) {
-        assert.ok(!/"price"|price_inr|₹/.test(r.text), `${where} carries a rupee field`);
-        assert.ok(!new RegExp(`\\D(${INR}|${INR_SMALL})\\D`).test(r.text), `${where} carries a rupee amount`);
+  for (const country of ['US', 'GB', 'AE']) {
+    it(`RECOVERY, ${country}: the artwork, sizes and availability, and no amount of any kind`, async () => {
+      for (const [where, r] of await catalogue('?country=US', fromNetwork(country))) {
+        assert.equal(r.status, 200);
+        assertNoAmounts(r.text, `${country}, ${where}`);
       }
       const a = mine((await catalogue('', fromNetwork(country)))[0][1]);
-      assert.deepEqual([a.public_pricing, a.pricing_for, Number(a.price_usd)], ['shown', country, USD]);
-      assert.ok(Number(a.sizes[0].price_usd) > 0);
-      assert.deepEqual((await get('/api/config/public-pricing', fromNetwork(country))).body, { mode: 'shown', country, inquiry_only: false });
+      assert.deepEqual([a.public_pricing, a.pricing_for, a.title, a.sizes.map((s) => s.size_label), Boolean(a.availability)], ['inquiry', country, artwork, ['Small'], true]);
+      assert.deepEqual((await get('/api/config/public-pricing', fromNetwork(country))).body, { mode: 'inquiry', country, inquiry_only: true });
     });
   }
 
@@ -427,36 +428,24 @@ describe('requests', () => {
   });
 
   for (const [country, unit] of [['US', USD_SMALL], ['GB', INTERNATIONAL(USD_SMALL)]]) {
-    it(`${country}: quoted at what was shown, whatever destination is claimed; no base price or pricing basis returned`, async () => {
-      const hasSizeUsd = (await q(`SELECT 1 FROM information_schema.columns WHERE table_name = 'artwork_sizes' AND column_name = 'price_usd'`)).length === 1;
-      const published = (await get(`/api/artworks/${artwork}`, fromNetwork(country))).body.sizes[0].price_usd;
-      const shown = hasSizeUsd ? unit : (country === 'US' ? published : INTERNATIONAL(published));
-      const r = await ask(`priced-${country}`, fromNetwork(country), { country_code: 'IN' }, { displayed_unit_price: shown, displayed_currency: 'USD' });
+    it(`RECOVERY, ${country}: a claimed amount is refused; without one the request is saved and nothing is quoted`, async () => {
+      mail.sent.length = 0;
+      const before = await count();
+      const claim = await ask(`claim-${country}`, fromNetwork(country), { country_code: 'IN' }, { displayed_unit_price: unit, displayed_currency: 'USD' });
+      assert.deepEqual([claim.status, claim.body.code, claim.body.reason], [409, 'QUOTE_MISMATCH', 'PRICE_NOT_SHOWN'], claim.text);
+      assertNoAmounts(claim.text, 'refusal');
+      assert.deepEqual([await count(), mail.sent.length], [before, 0]);
+      const r = await ask(`plain-${country}`, fromNetwork(country));
       assert.equal(r.status, 201, r.text);
-      assert.ok(!/snapshot_price|quote_basis|USD_INTL|₹|"INR"/.test(r.text), r.text);
-      if (await quoteColumns()) {
-        assert.deepEqual([Number(r.body.orderRequest.items[0].quoted_unit_price), r.body.orderRequest.quote_currency, r.body.orderRequest.quote_country_code], [shown, 'USD', country]);
-      }
-      assert.ok(!/India inquiry|no price was quoted/.test(mail.sent.at(-1).html));
+      assertNoAmounts(r.text, country);
+      const row = await saved(r);
+      assert.deepEqual([row.items[0].quoted_unit_price ?? null, row.quote_total ?? null], [null, null]);
+      assert.equal(Number(row.items[0].snapshot_price_inr), INR_SMALL);
+      if (await quoteColumns()) assert.equal(row.quote_country_code, country);
+      assert.equal(mail.sent.length, 1);
+      assert.match(mail.sent[0].html, /no price was quoted to the customer/i);
     });
   }
-
-  it('a priced location still refuses a changed, withdrawn or newly added amount, and records nothing unseen', async () => {
-    const before = await count();
-    for (const item of [{ displayed_unit_price: 1, displayed_currency: 'USD' }, { displayed_unit_price: null }]) {
-      const stale = await ask('stale', fromNetwork('US'), {}, item);
-      assert.deepEqual([stale.status, stale.body.code, stale.body.reason], [409, 'QUOTE_MISMATCH', undefined]);
-    }
-    mail.sent.length = 0;
-    const unseen = await ask('silent', fromNetwork('US'));
-    assert.equal(unseen.status, 201, unseen.text);
-    assert.deepEqual([unseen.body.orderRequest.items[0].quoted_unit_price ?? null, unseen.body.orderRequest.quote_total ?? null], [null, null]);
-    assert.equal(await count(), before + 1);
-    if (await quoteColumns()) {
-      assert.match(mail.sent[0].html, /No price was quoted to the customer for this item\./);
-      assert.equal((await saved(unseen)).quote_country_code, 'US');
-    }
-  });
 
   it('a request that claims the relay with a wrong secret is refused before anything is saved', async () => {
     const before = await count();
@@ -475,7 +464,7 @@ describe('requests', () => {
         assert.ok(!r.text.includes('4321') && r.body.description.includes('contact us for pricing'), `${code}: ${r.body.description}`);
       }
       const us = await get(`/api/artworks/${artwork}`, fromNetwork('US'));
-      assert.equal(us.body.description, 'Framed: $4321');
+      assert.ok(!us.text.includes('4321') && us.body.description.includes('contact us for pricing'), us.body.description);
     } finally {
       await q('UPDATE artworks SET description = $2 WHERE id = $1', [artwork, keep]);
     }
@@ -575,25 +564,25 @@ describe('through the website relay', () => {
       assertNoAmounts(india.text, route);
       for (const name of ['cache-control', 'cdn-cache-control', 'vercel-cdn-cache-control']) assert.match(india.headers.get(name), /no-store/);
       const us = await host(route, { network: 'US' });
-      assert.match(us.text, /"price_usd":/);
-      assert.ok(!us.text.includes('₹') && !us.text.includes('price_inr'));
+      assert.equal(us.status, 200, us.text);
+      assertNoAmounts(us.text, `${route} from the United States`);
     }
-    assert.deepEqual((await host('/api/store/access', { network: 'IN' })).body, { mode: 'inquiry', country: 'IN', inquiry_only: false });
-    assert.deepEqual((await host('/api/store/access', { network: 'US', extra: spoof })).body, { mode: 'shown', country: 'US', inquiry_only: false });
-    assert.deepEqual((await host('/api/store/access')).body, { mode: 'inquiry', country: null, inquiry_only: false });
+    assert.deepEqual((await host('/api/store/access', { network: 'IN' })).body, { mode: 'inquiry', country: 'IN', inquiry_only: true });
+    assert.deepEqual((await host('/api/store/access', { network: 'US', extra: spoof })).body, { mode: 'inquiry', country: 'US', inquiry_only: true });
+    assert.deepEqual((await host('/api/store/access')).body, { mode: 'inquiry', country: null, inquiry_only: true });
   });
 
   it('a network code no country has is unknown through the relay: no amount, and the inquiry is saved without a quote', async () => {
     const host = await startHost(settings());
     for (const network of ['AB', 'OO', 'ab']) {
-      assert.deepEqual((await host('/api/store/access', { network })).body, { mode: 'inquiry', country: null, inquiry_only: false }, network);
+      assert.deepEqual((await host('/api/store/access', { network })).body, { mode: 'inquiry', country: null, inquiry_only: true }, network);
       const r = await host(`/api/store/artworks?id=${artwork}`, { network });
       assert.equal(r.status, 200, r.text);
       assert.equal(r.body.id, artwork);
       assertNoAmounts(r.text, `relayed ${network}`);
     }
     for (const [network, country] of [['us', 'US'], ['gb', 'GB'], ['xk', 'XK']]) {
-      assert.deepEqual((await host('/api/store/access', { network })).body, { mode: 'shown', country, inquiry_only: false }, network);
+      assert.deepEqual((await host('/api/store/access', { network })).body, { mode: 'inquiry', country, inquiry_only: true }, network);
     }
     mail.sent.length = 0;
     const r = await host('/api/store/order-requests', { network: 'OO', body: { name: 'Synthetic relay', email: `${TAG.toLowerCase()}-relayoo@example.invalid`,
@@ -609,8 +598,13 @@ describe('through the website relay', () => {
   it('the same address asked from two networks in turn gets each network\'s own answer', async () => {
     const host = await startHost(settings());
     const seen = [];
-    for (const network of ['US', 'IN', 'US', 'IN']) seen.push(/"price_usd"/.test((await host(`/api/store/artworks?id=${artwork}`, { network })).text));
-    assert.deepEqual(seen, [true, false, true, false]);
+    for (const network of ['US', 'IN', 'US', 'IN']) {
+      const r = await host(`/api/store/artworks?id=${artwork}`, { network });
+      assert.equal(r.status, 200, r.text);
+      assert.equal(JSON.parse(r.text).id, artwork);
+      seen.push(/"price_usd"/.test(r.text));
+    }
+    assert.deepEqual(seen, [false, false, false, false]);
   });
 
   it('a request passed on from India is saved as an India inquiry with no amount', async () => {

@@ -89,7 +89,14 @@ const mkUnit = async (artworkId, status, sizeId = null) => (await q(
    VALUES ($1,$2,$3,'g3b-test',now(),now()) RETURNING id`, [artworkId, sizeId, status]))[0].id;
 const sizeIds = async (artworkId) => (await q('SELECT id,size_label FROM artwork_sizes WHERE artwork_id=$1 ORDER BY price', [artworkId]));
 // Public amounts are sent only to a stated priced country (owner decision 2026-12-27), so these read as a US visitor.
-const pub = async (id) => (await api('GET', `/api/artworks/${id}?country=US`, undefined, false)).body;
+const pub = async (id) => {
+  const r = await api('GET', `/api/artworks/${id}?country=US`, undefined, false);
+  assert.deepEqual([r.status, r.body && r.body.id], [200, id], `public artwork: ${JSON.stringify(r.body)}`);
+  return r.body;
+};
+// RECOVERY BUILD: public responses carry no amount, so stored prices are read from the signed-in staff list.
+const stored = async (id) => (await api('GET', '/api/admin/artworks')).body.find((a) => a.id === id);
+const noAmount = (v) => assert.ok(!/"(price|price_inr|price_usd|quoted_unit_price|quoted_line_total|quote_total)":\s*"?\d|₹|\$\s?\d|\bRs\.?\s?\d|\b(?:INR|USD)\s?\d/.test(JSON.stringify(v)), `carries an amount: ${JSON.stringify(v)}`);
 const movs = (id) => q('SELECT * FROM inventory_movements WHERE physical_inventory_id=$1 ORDER BY id', [id]);
 
 describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SKIP || false }, () => {
@@ -385,7 +392,8 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
       for (const body of [detail, list]) {
         const text = JSON.stringify(body);
         assert.ok(!/physical|shipment|unit|quantity|sku|snapshot/i.test(text.replace(new RegExp(TAG, 'g'), '')), `leaks stock detail: ${text}`);
-        assert.deepEqual(Object.keys(body.sizes[0]).sort(), ['availability', 'id', 'price_usd', 'size_label']); // no rupee price
+        assert.deepEqual(Object.keys(body.sizes[0]).sort(), ['availability', 'id', 'size_label']); // RECOVERY: no price at all
+        noAmount(body);
         assert.ok(['IN_STOCK', 'MADE_TO_ORDER', 'UNAVAILABLE'].includes(body.availability));
       }
       assert.equal(list.availability, detail.availability, 'listing and detail agree');
@@ -438,8 +446,9 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
       assert.equal(await usdOf(a.id), 49, 'stored USD preserved (not recomputed to 48.99)');
       await publish(a.id);
       assert.equal(await usdOf(a.id), 49, 'publishing does not reprice either');
-      const body = await pub(a.id);
-      assert.equal(body.price_usd, '49.00');
+      noAmount(await pub(a.id));
+      const body = await stored(a.id);
+      assert.equal(Number(body.price_usd), 49);
       assert.equal(body.sizes[0].price_usd, calculateLegacyUsdPrice(2000, 92.4, 2.25), 'size USD is derived at read time with the legacy rule (documented D2 limitation)');
       assert.equal(body.sizes[0].price_usd, 49);
     });
@@ -466,8 +475,10 @@ describe('Customer-readiness decisions D1-D6 — backend regression', { skip: SK
       // The base prices are no longer sent back to the visitor: what was saved is read from the staff record.
       const item = (await api('GET', `/api/admin/order-requests/${created.body.orderRequest.id}`)).body.items[0];
       assert.equal(Number(item.snapshot_price_inr), 10000);
-      const published = (await pub(A.id)).sizes[0].price_usd;
-      assert.equal(Number(item.snapshot_price_usd), Number(published), 'the base USD of the exact size as published, not x1.15');
+      noAmount(await pub(A.id));
+      const published = (await stored(A.id)).sizes[0].price_usd;
+      assert.ok(Number(published) > 0);
+      assert.equal(Number(item.snapshot_price_usd), Number(published), 'the base USD of the exact size as stored, not x1.15');
       // No stored value may be the client's quoted_price (999, '999', '999.00' ...). The check looks at every value of the
       // item exactly: a substring match on the whole JSON also matched "999" inside timestamps and failed at random.
       const values = []; (function walk(v) { if (v && typeof v === 'object') Object.values(v).forEach(walk); else values.push(v); })(item);
