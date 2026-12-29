@@ -5,7 +5,7 @@
 #   for that job. Its schema is built from repository files (.github/ci/db/schema-build.json), never copied from any real
 #   database. A guard refuses every database that is not a loopback chitrakala_scratch_* database and every non-loopback
 #   connection. No hosted database, URL or credential is used; the per-run password is random, masked and discarded.
-# - Node 22 is pinned here only. package.json, engines, .nvmrc and the Railway/Vercel runtime are not changed.
+# - Node 24, the server's version (server/package.json engines). The website host's version is set on that host.
 # - Every test file is classified in .github/ci/test-manifest.json; a skipped, todo or missing test fails the run.
 # - Frontend tests run in three processes started in UTC, America/New_York and Asia/Kolkata.
 # - Phase 3: the browser job runs the browser acceptance suites against a disposable environment on the runner (synthetic
@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: '22'
+  NODE_VERSION: '24'
 
 defaults:
   run:
