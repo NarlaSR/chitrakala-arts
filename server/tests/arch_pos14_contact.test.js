@@ -207,11 +207,17 @@ describe('website contact form delivery', () => {
     clean(log);
   });
 
-  it('a mail service that never answers holds an artwork request for the time limit only', async () => {
+  it('a mail service that never answers does not hold an artwork request, and the unconfirmed notice is still logged', async () => {
     await removeRequests(); mail.reset(); mail.mode = 'hang';
-    const started = Date.now();
-    const log = await withServer({ INQUIRY_EMAIL: CONFIGURED }, async (s) => { await sendRequest(s); });
-    assert.ok(Date.now() - started < 30000, 'answered after the send time limit');
+    let answeredIn;
+    const log = await withServer({ INQUIRY_EMAIL: CONFIGURED }, async (s) => {
+      const started = Date.now();
+      await sendRequest(s);
+      answeredIn = Date.now() - started;
+      // the send keeps its own time limit and reports afterwards
+      while (!s.log.includes('did not answer in time') && Date.now() - started < 30000) await new Promise((r) => setTimeout(r, 250));
+    });
+    assert.ok(answeredIn < 9000, `answered before the website relay gives up (took ${answeredIn} ms)`);
     assert.equal(mail.sent.length, 1);
     assert.match(log, /admin notification not confirmed by the email service .*did not answer in time/);
   });

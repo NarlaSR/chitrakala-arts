@@ -15,6 +15,7 @@ const { spawn, spawnSync } = require('node:child_process');
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const BASE_DB = require('./helpers/dbTargetSafety').assertScratchDatabase();
+const { RELAY_SECRET, networkStatedBy } = require('./helpers/relayNetwork');
 const { Pool } = require('pg');
 const bcrypt = require('bcryptjs');
 
@@ -43,7 +44,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 async function startServer() {
   const port = await freePort();
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', PRICING_EDGE_SECRET: RELAY_SECRET, ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   let log = '';
   await new Promise((res, rej) => {
@@ -63,7 +64,8 @@ async function api(method, url, body, token = staffToken) {
     const seen = row ? await api('GET', `/api/sales/${row.sale_id}`, undefined, ownerToken) : null;
     body = { reason: 'Synthetic: money returned', ...(seen && seen.body && !('entries_seen' in body) ? { entries_seen: seen.body.entry_count } : {}), ...body };
   }
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  // A country stated by the website is given as the relay would give it (ARCH-POS-14: only that is believed).
+  const headers = { ...networkStatedBy(url, body), ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const r = await fetch(server.base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
@@ -228,7 +230,7 @@ describe('POS-8: a website request becomes a sale', () => {
     const art = await mkArtwork('120.00');
     const units = [await mkUnit(art), await mkUnit(art)];
     const sent = is(await api('POST', '/api/order-requests', {
-      name: 'Synthetic Visitor', email: 'visitor@example.invalid', phone: '555 0111', country_code: 'US', items: [{ artwork_id: art, quantity: 2 }],
+      name: 'Synthetic Visitor', email: 'visitor@example.invalid', phone: '555 0111', country_code: 'US', items: [{ artwork_id: art, quantity: 2, displayed_unit_price: 120, displayed_currency: 'USD' }],
     }, null), 201).orderRequest;
     is(await seller('POST', `/api/sales/requests/${sent.id}`, body([give(sent.items[0].id, { units })])), 409, 'REQUEST_NOT_CONFIRMED', 'a new request is not sold');
     is(await owner('PATCH', `/api/admin/order-requests/${sent.id}/status`, { status: 'CONFIRMED' }), 200);

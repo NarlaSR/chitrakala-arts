@@ -14,7 +14,7 @@ const Home = () => {
   const [loading, setLoading] = useState(true);
   const location = useLocation();
   const { showAllGrouped, setShowAllGrouped } = useHomeView();
-  const { countryCode } = useCurrency();
+  const { countryCode, status, epoch, observe } = useCurrency();
 
   const isIndia = countryCode === 'IN';
 
@@ -33,23 +33,28 @@ const Home = () => {
   }, [location.pathname, setShowAllGrouped]);
 
   useEffect(() => {
+    let superseded = false; // a later change of access location has its own load
     const loadData = async () => {
       try {
         const [artworksData, categoriesData] = await Promise.all([
           artworksAPI.getAll(),
           categoriesAPI.getPublic()
         ]);
+        if (superseded) return;
         setAllArtworks(artworksData);
         setFeaturedArtworks(artworksData.filter(art => art.featured));
         setCategories(categoriesData);
       } catch (error) {
         console.error('Failed to load data:', error);
       } finally {
-        setLoading(false);
+        if (!superseded) setLoading(false);
       }
     };
     loadData();
-  }, []);
+    return () => { superseded = true; };
+  }, [epoch]);
+
+  useEffect(() => { observe(allArtworks[0]); }, [allArtworks, status, observe]);
 
   return (
     <div className="home">

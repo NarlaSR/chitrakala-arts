@@ -19,11 +19,20 @@ async function launch() {
 }
 
 /**
- * A fresh browser context at a viewport; optionally signed in as the throwaway admin (token injected, no UI login).
- * The site asks a new visitor for their country (D-11), so the context has already chosen one (the United States, or
- * "geo"); pricingCountry: null is a visitor who has not chosen yet.
+ * Public prices follow the country the site is accessed from. Locally there is no website host to report it, so the
+ * development server (src/setupProxy.js) takes it from this cookie. country: null is a visitor whose country cannot be
+ * established.
  */
-async function newPage(browser, { width = 1440, height = 900, admin = false, geo = null, pricingCountry = 'US', timezoneId = undefined } = {}) {
+async function setNetwork(context, country) {
+  await context.clearCookies({ name: 'ck_sim_country' });
+  if (country) await context.addCookies([{ name: 'ck_sim_country', value: country, url: FRONT }]);
+}
+
+/**
+ * A fresh browser context at a viewport; optionally signed in as the throwaway admin (token injected, no UI login),
+ * connecting from "country" (the United States unless the test says otherwise).
+ */
+async function newPage(browser, { width = 1440, height = 900, admin = false, country = 'US', timezoneId = undefined } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, ignoreHTTPSErrors: true, ...(timezoneId ? { timezoneId } : {}) });
   const consoleErrors = []; const failedRequests = []; const blockedRequests = [];
   // Network allowlist (ARCH-CICD-01 Phase 3): anything that is not loopback is aborted before it leaves the machine and
@@ -40,8 +49,7 @@ async function newPage(browser, { width = 1440, height = 900, admin = false, geo
     const { token, user } = await adminLogin();
     await context.addInitScript(([t, u]) => { localStorage.setItem('authToken', t); localStorage.setItem('user', u); }, [token, JSON.stringify(user)]);
   }
-  const country = geo || pricingCountry;
-  if (country) await context.addInitScript((g) => { try { if (!localStorage.getItem('pricingCountry')) localStorage.setItem('pricingCountry', g); } catch { /* ignore */ } }, country);
+  await setNetwork(context, country);
   const page = await context.newPage();
   // A failed resource load names its path, so a report says which request failed. The text the tests filter on is
   // otherwise unchanged; a path containing "favicon" is not appended, so no existing filter matches more than before.
@@ -63,6 +71,22 @@ const goto = async (page, route) => {
   await page.goto(FRONT + route, { waitUntil: 'networkidle', timeout: 60000 });
   await page.waitForTimeout(400);
 };
+
+/** Opens the request list and waits until its prices have been checked for this connection. */
+async function openRequestList(page) {
+  await page.locator('.request-cart-btn:visible').first().click();
+  await page.waitForSelector('.request-cart-modal');
+  await page.waitForFunction(() => !document.querySelector('.request-cart-modal')?.textContent.includes('Checking price'));
+}
+
+/** Waits for the request confirmation and until it has checked the prices for this connection. */
+async function waitForConfirmation(page) {
+  await page.waitForURL(/request-confirmation/, { timeout: 15000 });
+  await page.waitForFunction(() => {
+    const main = document.querySelector('.request-confirmation-page');
+    return main && !main.textContent.includes('Checking price');
+  });
+}
 
 async function shot(page, group, name) {
   const dir = path.join(EVIDENCE, group);
@@ -101,4 +125,4 @@ async function layoutHealth(page) {
   });
 }
 
-module.exports = { launch, newPage, goto, shot, layoutHealth };
+module.exports = { launch, newPage, setNetwork, goto, openRequestList, waitForConfirmation, shot, layoutHealth };

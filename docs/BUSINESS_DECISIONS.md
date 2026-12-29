@@ -173,6 +173,13 @@ Maintained by the owner (Sanjay Narla). Decisions recorded 2026-11-27 and 2026-1
   6. **Not changed:** stored prices, historical quotes, internal pricing, inventory and POS. `PUBLIC_PRICING_INQUIRY_ONLY=true` remains the emergency setting. The first India candidate (tree 26943b39) is superseded and is not to be released.
   7. **Open, for the owner:** whether to keep rupee figures in the staff e-mail notice of a priced (non-India) request; the trading name shown in places outside the header and footer; and the later review of cost differences between markets (no price or multiplier change in this release).
 
+- **2026-12-27 — D1-ACCESS, public prices follow the access location (owner, in writing; supersedes D1 for what the public website shows, sends and quotes, and the pricing-country statement under "D1 / D1-Q").**
+  1. India, and any location that cannot be established: artworks, sizes, availability and inquiry actions, with “Contact us for pricing”; no public amount. United States: base USD. Any other established country: USD with the existing 15% applied once, existing rounding. Rupee amounts appear in no public response. Stored prices and historical quotes are unchanged.
+  2. Nothing the visitor selects, saves or sends unlocks a price; the website offers no country choice. An amount the visitor was shown that can no longer be shown, has changed or was withdrawn is refused for review; an inquiry with no shown amount is saved without a quote.
+  3. The country is the one the website host’s network reports, passed to the server by the website’s own relay (`api/store/*`, `edge/relay.js`). No new outside lookup; no visitor address is logged or stored. Network country is not proof of where a person is (VPNs, travel).
+  4. **Settings.** `PRICING_EDGE_SECRET`: the same random value of at least 32 characters on the website host (server side only, never a `REACT_APP_` name) and on the backend. `API_ORIGIN` (website host, optional): the backend address when it differs from `REACT_APP_API_URL`; it must be https. The website host must expose its system environment variables (`VERCEL=1`). With any of these missing, no price is shown and requests still work. `PUBLIC_PRICING_INQUIRY_ONLY=true` (backend) is the emergency setting: no amount for anyone.
+  5. **Before release:** check on the hosted site that the host replaces a country header sent by a browser. Until then this is proven only on a development machine.
+
 ## 3. Details and conventions
 
 ### POS5

@@ -3,14 +3,17 @@
 // says, and every page gets a full-page screenshot. Runs against the automated environment (E2E_PROFILE=e2e).
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { launch, newPage, goto, shot, layoutHealth } = require('../lib/browser');
-const { adminLogin, api, FRONT } = require('../lib/env');
+const { launch, newPage, setNetwork, goto, shot, layoutHealth, openRequestList, waitForConfirmation } = require('../lib/browser');
+const { adminLogin, api, publicApi, FRONT } = require('../lib/env');
 
-// The country buttons as they look: name, pressed state and background.
-const SELECTED = 'rgb(139, 90, 43)';
-const PLAIN = 'rgb(255, 255, 255)';
-const choiceLooks = (page, within) => page.$$eval(`${within} .pricing-choice`, (all) => all.map((b) => [b.textContent, b.getAttribute('aria-pressed'), getComputedStyle(b).backgroundColor]));
-const settled = (page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
+const AMOUNT = /[$₹]\s?\d/;
+// Amounts in the raw data a visitor's browser received, whatever the page then shows.
+const AMOUNT_IN_DATA = /"(price|price_inr|price_usd|quoted_unit_price|quoted_line_total|quote_total)"\s*:\s*"?\d|₹|\$\s?\d/;
+const watchData = (page) => {
+  const bodies = [];
+  page.on('response', (r) => { if (/\/api\/(store|artworks|categories|settings|about|contact|order-requests)/.test(r.url())) bodies.push(r.text().then((t) => [r.url(), t], () => [r.url(), ''])); });
+  return { withAmounts: async () => (await Promise.all(bodies)).filter(([, t]) => AMOUNT_IN_DATA.test(t)).map(([u]) => u), count: () => bodies.length };
+};
 
 describe('Group F — customer-facing pages', () => {
   let browser; let token; let publicArts; let aboutApi; let contactApi;
@@ -34,7 +37,7 @@ describe('Group F — customer-facing pages', () => {
     assert.ok(hiddenIds.length >= 7, 'fixtures include hidden and review-pending artworks');
     for (const cat of ['dot-mandala', 'lippan-art', 'textile-design']) {
       await withPage({ width: 1440 }, async ({ page }) => {
-        await goto(page, `/category/${cat}?geo=US`);
+        await goto(page, `/category/${cat}`);
         await shot(page, 'F-customer', `category-${cat}`);
         const shown = await page.$$eval('.art-card-link', (as) => as.map((a) => a.getAttribute('href').replace('/art/', '')));
         const expected = publicArts.filter((a) => a.category === cat).map((a) => a.id).sort();
@@ -46,7 +49,7 @@ describe('Group F — customer-facing pages', () => {
 
   it('F2 real image, portrait, landscape and missing-image cards: whole picture or the placeholder, never a broken image', async () => {
     await withPage({ width: 1440 }, async ({ page }) => {
-      await goto(page, '/category/dot-mandala?geo=US');
+      await goto(page, '/category/dot-mandala');
       const h = await layoutHealth(page);
       assert.deepEqual(h.brokenImages, [], 'no broken image');
       const imgs = await page.$$eval('.art-card-image img', (is) => is.map((i) => ({ w: i.naturalWidth, h: i.naturalHeight, fit: getComputedStyle(i).objectFit, src: i.currentSrc.slice(-40) })));
@@ -54,9 +57,9 @@ describe('Group F — customer-facing pages', () => {
       assert.ok(imgs.every((i) => i.fit !== 'fill'), 'images are not stretched');
     });
     await withPage({ width: 1440 }, async ({ page }) => {
-      await goto(page, '/art/G3R-02?geo=US');          // landscape synthetic image
+      await goto(page, '/art/G3R-02');          // landscape synthetic image
       await shot(page, 'F-customer', 'art-landscape-G3R-02');
-      await goto(page, '/art/G3R-10?geo=US');          // no image -> placeholder
+      await goto(page, '/art/G3R-10');          // no image -> placeholder
       const src = await page.$eval('.art-details-image img', (i) => ({ w: i.naturalWidth, src: i.currentSrc }));
       assert.ok(src.w > 0, 'the placeholder graphic loaded');
       await shot(page, 'F-customer', 'art-placeholder-G3R-10');
@@ -64,9 +67,9 @@ describe('Group F — customer-facing pages', () => {
   });
 
   it('F3 sized artwork: size selection updates the label, price and button per size (GB pricing)', async () => {
-    await withPage({ width: 1440 }, async ({ page }) => {
-      await goto(page, '/art/G3R-01?geo=GB');
-      const art = (await api('GET', '/api/artworks/G3R-01')).body;
+    await withPage({ width: 1440, country: 'GB' }, async ({ page }) => {
+      await goto(page, '/art/G3R-01');
+      const art = (await publicApi('/api/artworks/G3R-01')).body;
       const expectGb = (usd) => `$${(Math.round(usd * 100 * 115 / 100) / 100).toFixed(2)}`;
       const list = (await page.$$eval('.art-specifications li', (ls) => ls.map((l) => l.innerText))).join('\n');
       for (const s of art.sizes) assert.ok(list.includes(expectGb(Number(s.price_usd))), `${s.size_label} shows ${expectGb(Number(s.price_usd))}`);
@@ -87,13 +90,13 @@ describe('Group F — customer-facing pages', () => {
 
   it('F4 sold-out, made-to-order, not-found and hidden pages', async () => {
     await withPage({ width: 1440 }, async ({ page }) => {
-      await goto(page, '/art/G3R-03?geo=US');
+      await goto(page, '/art/G3R-03');
       assert.match(await page.textContent('[data-testid=artwork-availability]'), /Unavailable/i);
       assert.ok(await page.isVisible('[data-testid=artwork-unavailable-note]'));
-      await goto(page, '/art/G3R-10?geo=US');
+      await goto(page, '/art/G3R-10');
       assert.match(await page.textContent('[data-testid=artwork-availability]'), /Made to Order/i);
       for (const id of ['DOES-NOT-EXIST', 'G3R-06', 'G3R-08']) {
-        await goto(page, `/art/${id}?geo=US`);
+        await goto(page, `/art/${id}`);
         const text = await page.innerText('body');
         assert.match(text, /not found/i, id);
         assert.ok(!/Hidden Piece|Review Piece|synthetic fixture/i.test(text), `${id}: no data about the artwork is shown`);
@@ -103,12 +106,12 @@ describe('Group F — customer-facing pages', () => {
   });
 
   it('F5 request flow: add to request, cart shows the quote, submit, confirmation, and the stored quote matches what the customer saw', async () => {
-    await withPage({ width: 1440 }, async ({ page }) => {
-      await goto(page, '/art/G3R-04?geo=GB');
-      const art = (await api('GET', '/api/artworks/G3R-04')).body;
+    await withPage({ width: 1440, country: 'GB' }, async ({ page }) => {
+      await goto(page, '/art/G3R-04');
+      const art = (await publicApi('/api/artworks/G3R-04')).body;
       const expected = `$${(Math.round(Number(art.price_usd) * 100 * 115 / 100) / 100).toFixed(2)}`;
       await page.click('[data-testid=request-button]');
-      await page.locator('.request-cart-btn:visible').first().click();
+      await openRequestList(page);
       const total = await page.textContent('[data-testid=request-total]');
       assert.ok(total.includes(expected), `cart total ${total} should include ${expected}`);
       // invalid email / empty name are stopped before anything is created
@@ -121,7 +124,7 @@ describe('Group F — customer-facing pages', () => {
       await page.fill('.request-details-form input[type=text]', 'E2E Customer');
       await page.fill('.request-details-form input[type=email]', 'e2e-customer@example.invalid');
       await page.click('.request-details-form button[type=submit]');
-      await page.waitForURL(/request-confirmation/, { timeout: 15000 });
+      await waitForConfirmation(page);
       await shot(page, 'F-customer', 'request-confirmation');
       assert.ok((await page.innerText('body')).includes(expected));
       const orders = (await api('GET', '/api/admin/order-requests', undefined, token)).body;
@@ -135,148 +138,134 @@ describe('Group F — customer-facing pages', () => {
     });
   });
 
-  it('F5b a first-time visitor chooses a country before any price is shown or a request is sent (D-11, phone and desktop)', async () => {
-    const art = (await api('GET', '/api/artworks/G3R-04')).body;
-    const usd = `$${Number(art.price_usd).toFixed(2)}`;
+  it('F5b from India: no amount on the page or in the data, whatever the visitor saved or added to the address (phone and desktop)', async () => {
     for (const width of [390, 1440]) {
-      await withPage({ width, pricingCountry: null }, async ({ page, failedRequests }) => {
+      await withPage({ width, country: 'IN' }, async ({ page, context, failedRequests }) => {
+        const data = watchData(page);
         const lookups = [];
         page.on('request', (r) => { if (/api\/user\/location|country\.is|ip-api|ipapi|ipinfo/.test(r.url())) lookups.push(r.url()); });
-        await goto(page, '/art/G3R-04');
-        assert.match(await page.innerText('main'), /Where are you buying from\? Choose your country to see prices\./);
-        assert.ok(!/[$₹]\s?\d/.test(await page.innerText('.art-details')), 'no price before a country is chosen');
-        // The request list can be filled, but nothing can be sent until the country is chosen.
-        await page.click('[data-testid=request-button]');
-        await page.getByRole('button', { name: /^Request list, 1 artwork/ }).click();
-        assert.equal(await page.textContent('.request-cart-item-price'), 'Choose your country to see the price');
-        assert.equal(await page.locator('[data-testid=request-total]').count(), 0);
-        const before = (await api('GET', '/api/admin/order-requests', undefined, token)).body.length;
+        // what an earlier version of the site, or a curious visitor, may have left in the browser
+        await context.addInitScript(() => {
+          localStorage.setItem('pricingCountry', 'US');
+          if (!sessionStorage.getItem('ck_seeded')) {
+            sessionStorage.setItem('ck_seeded', '1');
+            sessionStorage.setItem('orderRequestCart', JSON.stringify([{ artwork_id: 'G3R-04', artwork_size_id: null, title: 'Saved earlier', price_usd: 99, price_inr: 4000, priced: true }]));
+          }
+          // any amount that ever appears, even for one frame
+          window.__amountSeen = false;
+          new MutationObserver(() => { if (/[$₹]\s?\d/.test(document.body ? document.body.textContent : '')) window.__amountSeen = true; })
+            .observe(document, { subtree: true, childList: true, characterData: true });
+        });
+        await goto(page, '/art/G3R-04?geo=US&country=US');
+        await page.waitForSelector('[data-testid=pricing-prompt]');
+        const details = await page.innerText('.art-details');
+        assert.ok(!AMOUNT.test(details) && !/Shipping and taxes|Change country/i.test(await page.innerText('main')), `no amount, chooser or price notice: ${details}`);
+        assert.equal((details.match(/Contact us for pricing/g) || []).length, 1, 'the pricing prompt appears once');
+        assert.equal(await page.locator('[data-testid=pricing-note]').count(), 0);
+        await shot(page, 'F-customer', `art-from-india-${width}`);
+        assert.ok(await page.isDisabled('[data-testid=request-button]'), 'the piece saved earlier is already in the list');
+        await openRequestList(page);
+        const list = await page.innerText('.request-cart-modal');
+        assert.ok(list.includes('Contact us for pricing') && !AMOUNT.test(list), `request list: ${list}`);
+        assert.equal(await page.locator('[data-testid=request-total]').count(), 0, 'no total');
+        await shot(page, 'F-customer', `request-list-from-india-${width}`);
         await page.fill('.request-details-form input[type=text]', 'E2E Visitor');
-        await page.fill('.request-details-form input[type=email]', 'e2e-visitor@example.invalid');
+        await page.fill('.request-details-form input[type=email]', `e2e-in-${width}@example.invalid`);
         await page.click('.request-details-form button[type=submit]');
-        await page.getByText('Please choose your country above, so that your request is priced for it.').waitFor();
-        assert.equal((await api('GET', '/api/admin/order-requests', undefined, token)).body.length, before);
-        await shot(page, 'F-customer', `request-list-country-not-chosen-${width}`);
-        await page.locator('.request-cart-country').getByRole('button', { name: 'United States' }).click();
-        assert.ok((await page.textContent('[data-testid=request-total]')).includes(usd), `the chosen country prices the list: ${usd}`);
-        await page.click('.request-details-form button[type=submit]');
-        await page.waitForURL(/request-confirmation/, { timeout: 15000 });
+        await waitForConfirmation(page);
+        await page.waitForFunction(() => document.querySelector('main').innerText.includes('Contact us for pricing'));
+        assert.ok(!AMOUNT.test(await page.innerText('main')));
+        await shot(page, 'F-customer', `request-confirmation-from-india-${width}`);
         const orders = (await api('GET', '/api/admin/order-requests', undefined, token)).body;
-        const detail = (await api('GET', `/api/admin/order-requests/${orders[0].id}`, undefined, token)).body;
-        assert.deepEqual([detail.items[0].quote_country_code, detail.items[0].quoted_currency, `$${Number(detail.items[0].quoted_unit_price).toFixed(2)}`], ['US', 'USD', usd]);
-        // Remembered on the next page; changing it re-prices and nothing is looked up anywhere.
-        await goto(page, '/art/G3R-04');
-        assert.match(await page.innerText('main'), /Prices are for United States, in US dollars \(\$\)\. Shipping and taxes are not included\./);
-        await page.getByRole('button', { name: 'Change country' }).click();
-        await page.getByRole('button', { name: 'India', exact: true }).click();
-        await page.getByText('Prices are for India, in Indian rupees (₹).', { exact: false }).waitFor();
-        assert.match(await page.innerText('.art-details'), /₹\s?[\d,]+/);
-        // The buttons fade between selected and not selected: wait for that before looking, or capturing, the screen.
-        await settled(page);
-        assert.deepEqual(await choiceLooks(page, '.pricing-bar'), [['India', 'true', SELECTED], ['United States', 'false', PLAIN]]);
-        await shot(page, 'F-customer', `art-country-india-${width}`);
-        assert.deepEqual((await layoutHealth(page)).brokenImages, []);
+        const item = (await api('GET', `/api/admin/order-requests/${orders.find((o) => o.customer_email === `e2e-in-${width}@example.invalid`).id}`, undefined, token)).body.items[0];
+        assert.deepEqual([item.quote_country_code, item.quoted_currency, item.quoted_unit_price], ['IN', null, null], 'saved without a quote');
+        assert.equal(await page.evaluate(() => window.__amountSeen), false, 'no amount was drawn at any moment');
+        assert.ok(data.count() > 0, 'the responses were inspected');
+        assert.deepEqual(await data.withAmounts(), [], 'no amount in any response');
         assert.deepEqual(lookups, []);
-        assert.deepEqual(failedRequests.filter((f) => !/ERR_ABORTED/.test(f)), []);
+        assert.deepEqual((await layoutHealth(page)).brokenImages, []);
+        assert.deepEqual(failedRequests.filter((x) => !/ERR_ABORTED/.test(x)), []);
       });
     }
   });
 
-  it('F5c changing country moves the visible selection, currency, remembered choice, request list and saved quote together (phone and desktop)', async () => {
-    const art = (await api('GET', '/api/artworks/G3R-04')).body;
-    const money = { US: `$${Number(art.price_usd).toFixed(2)}`, GB: `$${(Math.round(Number(art.price_usd) * 100 * 115 / 100) / 100).toFixed(2)}` };
+  it('F5c the connection changes while the site is open: prices follow it, the list is kept, and nothing stale is sent (phone and desktop)', async () => {
+    const art = (await publicApi('/api/artworks/G3R-04')).body;
+    const usd = `$${Number(art.price_usd).toFixed(2)}`;
     for (const width of [390, 1440]) {
-      // A normal visitor: no country chosen and no ?geo= test override anywhere.
-      await withPage({ width, pricingCountry: null }, async ({ page }) => {
-        const remembered = () => page.evaluate(() => window.localStorage.getItem('pricingCountry'));
-        const openChoices = async () => {
-          const change = page.getByRole('button', { name: 'Change country' });
-          if (await change.getAttribute('aria-expanded') !== 'true') await change.click();
-        };
-        const look = async (code, india, us, other) => {
-          await settled(page);
-          assert.deepEqual(await choiceLooks(page, '.pricing-bar'), [['India', String(india), india ? SELECTED : PLAIN], ['United States', String(us), us ? SELECTED : PLAIN]], `${code} at ${width}`);
-          assert.equal(await page.inputValue('#bar-country'), other, `the list of other countries for ${code}`);
-          assert.equal(await remembered(), code);
-          const bar = await page.innerText('.pricing-bar');
-          assert.ok(bar.includes(code === 'IN' ? 'in Indian rupees (₹)' : 'in US dollars ($)'), bar);
-          const details = await page.innerText('.art-details');
-          if (code === 'IN') assert.ok(/₹\s?[\d,]+/.test(details) && !/\$\s?\d/.test(details), 'rupees only');
-          else assert.ok(details.includes(money[code]) && !/₹/.test(details), `${money[code]} only`);
-        };
-
+      await withPage({ width }, async ({ page, context }) => {
+        const prompt = () => page.waitForSelector('[data-testid=pricing-prompt]');
+        const priced = () => page.waitForFunction((want) => document.querySelector('.art-details')?.innerText.includes(want), usd);
+        const orderCount = async () => (await api('GET', '/api/admin/order-requests', undefined, token)).body.length;
         await goto(page, '/art/G3R-04');
-        await page.locator('.pricing-bar').getByRole('button', { name: 'United States' }).click();
-        await openChoices();
-        await look('US', false, true, '');
-        for (const [name, code] of [['India', 'IN'], ['United States', 'US'], ['India', 'IN']]) {
-          await page.locator('.pricing-bar').getByRole('button', { name, exact: true }).click();
-          await look(code, code === 'IN', code === 'US', ''); // the pointer is still on the button just pressed
-        }
-        await page.locator('.pricing-bar').getByRole('button', { name: 'United States' }).hover();
-        await look('IN', true, false, ''); // pointing at the other button does not make it look chosen
-        await shot(page, 'F-customer', `country-switched-india-${width}`);
-        await page.selectOption('#bar-country', 'GB');
-        await look('GB', false, false, 'GB');
-        await shot(page, 'F-customer', `country-third-${width}`);
-
-        // The keyboard: Tab from "Change country" to India and press it; the focused button shows an outline.
-        await page.mouse.move(0, 0);
-        await page.getByRole('button', { name: 'Change country' }).focus();
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Enter');
-        await look('IN', true, false, '');
-        const focused = await page.evaluate(() => { const e = document.activeElement; const c = getComputedStyle(e); return [e.textContent, c.outlineStyle, c.outlineWidth]; });
-        assert.deepEqual(focused, ['India', 'solid', '3px']);
-        await shot(page, 'F-customer', `country-keyboard-${width}`);
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Space');
-        await look('US', false, true, '');
-
-        // Remembered after a reload, then carried into the request list and the saved quote.
-        await goto(page, '/art/G3R-04');
-        assert.equal(await remembered(), 'US');
+        await priced();
+        assert.match(await page.innerText('.art-details'), /Price excludes shipping and applicable taxes\./);
+        assert.match(await page.innerText('[data-testid=pricing-note]'), /Prices are in US dollars \(\$\)\. Shipping and taxes are not included\./);
         await page.click('[data-testid=request-button]');
-        await page.locator('.request-cart-btn:visible').first().click();
-        const list = page.locator('.request-cart-country');
-        const listShows = async (code, amount) => {
-          await settled(page);
-          assert.deepEqual(await choiceLooks(page, '.request-cart-country'),
-            [['India', String(code === 'IN'), code === 'IN' ? SELECTED : PLAIN], ['United States', String(code === 'US'), code === 'US' ? SELECTED : PLAIN]], `request list ${code}`);
-          assert.equal(await page.inputValue('#request-country'), ['IN', 'US'].includes(code) ? '' : code);
-          assert.equal(await remembered(), code);
-          // The line and the total show the same amount, and it is this country's.
-          const line = await page.textContent('.request-cart-item-price');
-          assert.ok(code === 'IN' ? /^₹[\d,.]+$/.test(line) : line === amount, `${code} line: ${line}`);
-          assert.ok((await page.textContent('[data-testid=request-total]')).includes(line), `${code} total`);
-        };
-        await listShows('US', money.US);
-        await page.selectOption('#request-country', 'GB');
-        await listShows('GB', money.GB);
-        await list.getByRole('button', { name: 'United States' }).click();
-        await listShows('US', money.US);
-        await list.getByRole('button', { name: 'India', exact: true }).click();
-        await listShows('IN');
-        const total = /₹[\d,.]+/.exec(await page.textContent('[data-testid=request-total]'))[0];
-        await shot(page, 'F-customer', `request-list-india-${width}`);
-        await page.fill('.request-details-form input[type=text]', 'E2E Visitor');
-        await page.fill('.request-details-form input[type=email]', 'e2e-visitor@example.invalid');
+
+        // history navigation after the network changed: the earlier page does not bring its price back
+        await goto(page, '/about');
+        await setNetwork(context, 'IN');
+        await page.goBack({ waitUntil: 'networkidle' });
+        await prompt();
+        assert.ok(!AMOUNT.test(await page.innerText('.art-details')), 'no price after going back');
+        await setNetwork(context, 'US');
+        await page.reload({ waitUntil: 'networkidle' });
+        await priced();
+
+        // an old tab: the list is open and priced, the network becomes India, and the visitor presses Send
+        await openRequestList(page);
+        await page.waitForFunction((want) => document.querySelector('[data-testid=request-total]')?.textContent.includes(want), usd);
+        await page.fill('.request-details-form input[type=text]', 'E2E Traveller');
+        await page.fill('.request-details-form input[type=email]', `e2e-travel-${width}@example.invalid`);
+        await setNetwork(context, 'IN');
+        const before = await orderCount();
         await page.click('.request-details-form button[type=submit]');
-        await page.waitForURL(/request-confirmation/, { timeout: 15000 });
-        await settled(page);
-        const confirmation = await page.innerText('body');
-        assert.ok(confirmation.includes(total) && !/Test mode/i.test(confirmation), 'the normal visitor sees the rupee total and no test banner');
-        await shot(page, 'F-customer', `request-confirmation-visitor-${width}`);
+        await page.getByText('Prices are not shown for your current connection.', { exact: false }).waitFor();
+        assert.equal(await orderCount(), before, 'nothing was saved with the stale price');
+        await page.waitForFunction(() => document.querySelector('.request-cart-item-price')?.textContent === 'Contact us for pricing');
+        assert.ok(!AMOUNT.test(await page.innerText('.request-cart-modal')), 'the stale amounts are gone');
+        assert.equal(await page.inputValue('.request-details-form input[type=email]'), `e2e-travel-${width}@example.invalid`, 'the draft is kept');
+        await shot(page, 'F-customer', `request-list-network-changed-${width}`);
+
+        // back on the earlier network: a focus check restores the current price before anything is sent
+        await setNetwork(context, 'US');
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await page.waitForFunction((want) => document.querySelector('[data-testid=request-total]')?.textContent.includes(want), usd);
+        await setNetwork(context, 'IN');
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await page.waitForFunction(() => document.querySelector('.request-cart-item-price')?.textContent === 'Contact us for pricing');
+        await page.click('.request-details-form button[type=submit]');
+        await waitForConfirmation(page);
+        assert.equal(await orderCount(), before + 1);
+      });
+    }
+  });
+
+  it('F5d the website relay is missing or the location is unknown: no prices, and an inquiry still goes through', async () => {
+    for (const relay of ['missing', 'unknown location']) {
+      await withPage({ width: 390, country: relay === 'missing' ? 'US' : null }, async ({ page, context }) => {
+        if (relay === 'missing') await context.route('**/api/store/**', (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '<!doctype html><div id="root"></div>' }));
+        await goto(page, '/art/G3R-04');
+        await page.waitForSelector('[data-testid=pricing-prompt]');
+        assert.ok(!AMOUNT.test(await page.innerText('.art-details')), relay);
+        await page.click('[data-testid=request-button]');
+        await openRequestList(page);
+        const email = `e2e-${relay.replace(' ', '-')}@example.invalid`;
+        await page.fill('.request-details-form input[type=text]', 'E2E Visitor');
+        await page.fill('.request-details-form input[type=email]', email);
+        await page.click('.request-details-form button[type=submit]');
+        await waitForConfirmation(page);
         const orders = (await api('GET', '/api/admin/order-requests', undefined, token)).body;
-        const item = (await api('GET', `/api/admin/order-requests/${orders[0].id}`, undefined, token)).body.items[0];
-        assert.deepEqual([item.quote_country_code, item.quoted_currency, Number(item.quoted_unit_price)], ['IN', 'INR', Number(total.replace(/[₹,]/g, ''))]);
+        const item = (await api('GET', `/api/admin/order-requests/${orders.find((o) => o.customer_email === email).id}`, undefined, token)).body.items[0];
+        assert.deepEqual([item.quote_country_code, item.quoted_unit_price], ['ZZ', null], relay);
       });
     }
   });
 
   it('F6 About page shows the saved content (synthetic or real) completely, below the header', async () => {
     await withPage({ width: 1440 }, async ({ page }) => {
-      await goto(page, '/about?geo=US');
+      await goto(page, '/about');
       await shot(page, 'F-customer', 'about');
       const text = await page.innerText('.about-page');
       for (const p of aboutApi.story.paragraphs) assert.ok(text.includes(p.slice(0, 60)), `paragraph shown: ${p.slice(0, 30)}`);
@@ -293,7 +282,7 @@ describe('Group F — customer-facing pages', () => {
   it('F7 About page with NO content: a friendly message below the header, a Contact link, no raw error', async () => {
     await withPage({ width: 390 }, async ({ page, context }) => {
       await context.route('**/api/about', (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"About page content not found"}' }));
-      await goto(page, '/about?geo=US');
+      await goto(page, '/about');
       const text = await page.innerText('.about-page');
       assert.match(text, /story page is being prepared/i);
       assert.ok(await page.isVisible('.about-page a[href="/contact"]'));
@@ -304,14 +293,14 @@ describe('Group F — customer-facing pages', () => {
     });
     await withPage({ width: 390 }, async ({ page, context }) => {
       await context.route('**/api/about', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ story: { title: 'Only a title', paragraphs: null }, artForms: null, process: null, commitment: {} }) }));
-      await goto(page, '/about?geo=US');
+      await goto(page, '/about');
       assert.match(await page.innerText('.about-page'), /Only a title/, 'partial content renders instead of a blank page');
     });
   });
 
   it('F8 Contact page and footer show the configured details; empty optional fields leave no empty headings', async () => {
     await withPage({ width: 1440 }, async ({ page }) => {
-      await goto(page, '/contact?geo=US');
+      await goto(page, '/contact');
       await shot(page, 'F-customer', 'contact');
       const info = await page.innerText('.contact-info');
       for (const e of contactApi.emails) assert.ok(info.includes(e));
@@ -327,7 +316,7 @@ describe('Group F — customer-facing pages', () => {
       await context.route('**/api/contact', (r) => r.fulfill({ status: 200, contentType: 'application/json',
         body: JSON.stringify({ emails: [], phone: '', address: { street: '', city: '', state: '', zip: '' }, hours: { weekdays: '', weekend: '' }, social: { instagram: '', facebook: '' }, showHours: true, showAddress: true, showSocial: true }) }));
       await context.route('**/api/settings', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ siteName: 'X', tagline: 'T', social: {}, developer: { showCredit: false }, showSocial: true }) }));
-      await goto(page, '/contact?geo=US');
+      await goto(page, '/contact');
       assert.ok(await page.isVisible('[data-testid=contact-details-empty]'));
       assert.equal(await page.locator('[data-testid=contact-social], [data-testid=contact-address]').count(), 0);
       assert.equal(await page.locator('footer [data-testid=footer-connect]').count(), 0, 'no empty Connect column');
@@ -336,7 +325,7 @@ describe('Group F — customer-facing pages', () => {
 
   it('F9 contact form: required fields and the 20-character minimum are enforced; a valid message is accepted in dry-run mode', async () => {
     await withPage({ width: 768 }, async ({ page }) => {
-      await goto(page, '/contact?geo=US');
+      await goto(page, '/contact');
       const submit = page.locator('.contact-form .submit-btn');
       assert.ok(await submit.isDisabled(), 'cannot submit an empty form');
       await page.fill('#name', 'E2E Tester'); await page.fill('#email', 'e2e@example.invalid'); await page.fill('#subject', 'Synthetic subject');
@@ -357,7 +346,7 @@ describe('Group F — customer-facing pages', () => {
     // a server-side failure shows an understandable message
     await withPage({ width: 768 }, async ({ page, context }) => {
       await context.route('**/api/contact/send-message', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"Message must be between 20 and 5000 characters"}' }));
-      await goto(page, '/contact?geo=US');
+      await goto(page, '/contact');
       await page.fill('#name', 'E2E Tester'); await page.fill('#email', 'e2e@example.invalid'); await page.fill('#subject', 'Synthetic subject');
       await page.fill('#message', 'A synthetic message that is long enough to submit.');
       await page.click('.contact-form .submit-btn');
@@ -368,12 +357,11 @@ describe('Group F — customer-facing pages', () => {
 
   it('F10 in-app footer links keep the single-page app (no full reload) and start the new page at the top', async () => {
     await withPage({ width: 1440 }, async ({ page }) => {
-      await goto(page, '/?geo=GB');
+      await goto(page, '/');
       await page.evaluate(() => { window.__marker = 'same-document'; window.scrollTo(0, document.body.scrollHeight); });
       await page.click('footer a[href="/about"]');
       await page.waitForURL(/\/about/);
       assert.equal(await page.evaluate(() => window.__marker), 'same-document', 'no full page reload');
-      assert.ok(await page.isVisible('[data-testid=geo-test-pill]'), 'the ?geo test mode survives in-app navigation');
       assert.ok((await page.evaluate(() => window.scrollY)) < 50, 'new page starts at the top');
     });
   });

@@ -4,16 +4,16 @@
 // page scroll, no content hidden under the fixed header, no broken images, no console errors, the page's own heading present.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { launch, newPage, goto, shot, layoutHealth } = require('../lib/browser');
+const { launch, newPage, goto, shot, layoutHealth, openRequestList } = require('../lib/browser');
 const { adminLogin, api } = require('../lib/env');
 
 const WIDTHS = [390, 768, 900, 1440];
 const NARROW_DESKTOP = [820, 1024, 1100]; // the header is checked at these widths too (FIX-09)
 const PUBLIC = [
-  ['home', '/?geo=US'], ['category-dot-mandala', '/category/dot-mandala?geo=US'], ['category-lippan', '/category/lippan-art?geo=US'],
-  ['category-textile', '/category/textile-design?geo=US'], ['art-sized-G3R-01', '/art/G3R-01?geo=GB'], ['art-sold-out-G3R-03', '/art/G3R-03?geo=US'],
-  ['art-mto-G3R-10', '/art/G3R-10?geo=US'], ['art-no-image-G3R-18', '/art/G3R-18?geo=US'], ['art-not-found', '/art/DOES-NOT-EXIST?geo=US'],
-  ['art-hidden-G3R-06', '/art/G3R-06?geo=US'], ['about', '/about?geo=US'], ['contact', '/contact?geo=US'],
+  ['home', '/'], ['category-dot-mandala', '/category/dot-mandala'], ['category-lippan', '/category/lippan-art'],
+  ['category-textile', '/category/textile-design'], ['art-sized-G3R-01', '/art/G3R-01'], ['art-sold-out-G3R-03', '/art/G3R-03'],
+  ['art-mto-G3R-10', '/art/G3R-10'], ['art-no-image-G3R-18', '/art/G3R-18'], ['art-not-found', '/art/DOES-NOT-EXIST'],
+  ['art-hidden-G3R-06', '/art/G3R-06'], ['about', '/about'], ['contact', '/contact'],
 ];
 const ADMIN = [
   ['admin-dashboard', '/ckk-secure-admin/dashboard'], ['admin-physical-inventory', '/ckk-secure-admin/physical-inventory'],
@@ -60,7 +60,7 @@ describe('Group H — responsive acceptance', () => {
     it(`public header stays on one row and clears the content @${width}px (FIX-09)`, async () => {
       const { page, context } = await newPage(browser, { width, height: 900 });
       try {
-        await goto(page, '/about?geo=US');
+        await goto(page, '/about');
         const m = await page.evaluate(() => {
           const items = [...document.querySelectorAll('.nav > a, .nav > .request-cart-btn')].map((e) => e.getBoundingClientRect());
           const header = document.querySelector('header').getBoundingClientRect();
@@ -79,9 +79,9 @@ describe('Group H — responsive acceptance', () => {
     it(`request cart modal scrolls and its Submit button is reachable @${width}px (FIX-09)`, async () => {
       const { page, context } = await newPage(browser, { width, height: 640 });
       try {
-        await goto(page, '/art/G3R-04?geo=US');
+        await goto(page, '/art/G3R-04');
         await page.click('[data-testid=request-button]');
-        await page.locator('.request-cart-btn:visible').first().click();
+        await openRequestList(page);
         await page.waitForSelector('.request-cart-modal');
         const m = await page.evaluate(() => {
           const modal = document.querySelector('.request-cart-modal');

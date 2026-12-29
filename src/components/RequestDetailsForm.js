@@ -4,7 +4,7 @@ import '../styles/RequestDetailsForm.css';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_MESSAGE_LENGTH = 2000;
 
-const RequestDetailsForm = ({ onSubmit, submitting, blocked = false }) => {
+const RequestDetailsForm = ({ onSubmit, submitting, waiting = false }) => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -13,10 +13,7 @@ const RequestDetailsForm = ({ onSubmit, submitting, blocked = false }) => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (blocked) {
-      setError('Please choose your country above, so that your request is priced for it.');
-      return;
-    }
+    if (waiting) return;
     if (!name.trim()) {
       setError('Please enter your name.');
       return;
@@ -81,8 +78,8 @@ const RequestDetailsForm = ({ onSubmit, submitting, blocked = false }) => {
         />
       </label>
       {error && <div className="request-form-error">{error}</div>}
-      <button type="submit" disabled={submitting}>
-        {submitting ? 'Submitting…' : 'Submit Request'}
+      <button type="submit" disabled={submitting || waiting}>
+        {submitting ? 'Submitting…' : waiting ? 'Checking prices…' : 'Submit Request'}
       </button>
     </form>
   );

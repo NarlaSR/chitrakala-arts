@@ -1,6 +1,7 @@
 'use strict';
-// ARCH-POS-14 F-15 and decision D-11: no visitor address is read, logged or sent anywhere to work out a country. The
-// visitor chooses the pricing country on the site.
+// ARCH-POS-14 F-15 and decision D-11: no visitor address is read, logged or sent to any outside service to work out a
+// country. Since 2026-12-27 public prices follow the access location, which the website host's own network reports to our
+// relay (edge/relay.js); the server does not read any hosting header itself.
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -41,9 +42,11 @@ describe('F-15 / D-11: visitor location', () => {
   });
 
   it('neither the server nor the website names a location service, and the website does not ask for the country', () => {
-    const services = /\bcountry\.is\b|\bip-api\b|\bipapi\b|\bipinfo\b|\bgeojs\b|\bipdata\b|GEO_LOOKUP|cf-ipcountry|x-vercel-ip/i;
-    const named = [...sourceFiles('server'), ...sourceFiles('src')].filter((f) => services.test(read(f)));
-    assert.deepStrictEqual(named, []);
+    const services = /\bcountry\.is\b|\bip-api\b|\bipapi\b|\bipinfo\b|\bgeojs\b|\bipdata\b|GEO_LOOKUP|cf-ipcountry/i;
+    const all = [...sourceFiles('server'), ...sourceFiles('src'), ...sourceFiles('edge'), ...sourceFiles('api')];
+    assert.deepStrictEqual(all.filter((f) => services.test(read(f))), []);
+    // The host's country header is read by the relay alone (setupProxy.js simulates it on the development server).
+    assert.deepStrictEqual(all.filter((f) => /x-vercel-ip/i.test(read(f))).sort(), ['edge/relay.js', 'src/setupProxy.js']);
     assert.deepStrictEqual(sourceFiles('src').filter((f) => read(f).includes('api/user/location')), []);
   });
 });

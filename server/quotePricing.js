@@ -2,11 +2,12 @@
 // Approved decisions D1 / D1-Q: the customer's displayed price (the "quote"), computed authoritatively on the server.
 // Pure — no database access. The frontend mirrors internationalUsd / the unit-quote rule (parity-tested).
 //
-//   India (IN)            -> INR price
+//   India (IN)            -> no quote: India is inquiry-only (owner decision 2026-12-27). Earlier requests keep their
+//                            stored rupee quotes (basis INR_BASE).
 //   United States (US)    -> USD price
 //   every other country   -> USD price x 1.15, rounded to the nearest cent ONCE (no further psychological rounding)
 //
-// The quote is derived from the stored base prices (INR, and the persisted-or-legacy USD price of the exact size);
+// The quote is derived from the stored base price (the persisted-or-legacy USD price of the exact size);
 // a price the client claims is never trusted — a client-displayed amount is only compared with the server's.
 // This is an inquiry website: a quote is not a charge and no payment is taken.
 
@@ -39,17 +40,13 @@ const hasPrice = (v) => v !== null && v !== undefined && v !== '' && Number.isFi
 
 /**
  * Unit quote for one priced line.
- * @returns {{ currency: 'INR'|'USD', unit_price: number, basis: string, country_code: string } | null}
- *          null when the price needed for that country is missing ("Price on request").
+ * @returns {{ currency: 'USD', unit_price: number, basis: string, country_code: string } | null}
+ *          null without a country, for India, or when there is no price ("Price on request").
  */
-function computeUnitQuote(countryCode, { priceInr, priceUsd }) {
+function computeUnitQuote(countryCode, { priceUsd }) {
   const cc = normalizeCountryCode(countryCode);
-  if (!cc) return null;
+  if (!cc || cc === 'IN' || !hasPrice(priceUsd)) return null;
   const basis = quoteBasisFor(cc);
-  if (basis === QUOTE_BASIS.INR_BASE) {
-    return hasPrice(priceInr) ? { currency: 'INR', unit_price: fromCents(toCents(priceInr)), basis, country_code: cc } : null;
-  }
-  if (!hasPrice(priceUsd)) return null;
   const unit = basis === QUOTE_BASIS.USD_BASE ? fromCents(toCents(priceUsd)) : internationalUsd(priceUsd);
   return { currency: 'USD', unit_price: unit, basis, country_code: cc };
 }

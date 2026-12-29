@@ -1,3 +1,5 @@
+import { withholdAmounts } from './typedAmounts';
+
 /**
  * Frontend price utility functions for displaying currency prices
  * Matches backend pricing logic for consistency
@@ -42,16 +44,15 @@ export const getPriceForCountry = (artwork, countryCode) => {
   if (!artwork) {
     return { price: 0, currency: 'INR' };
   }
-  // No country chosen yet (D-11): no market is assumed, so there is no price to show.
-  if (!countryCode) return { price: null, currency: null };
+  // No country chosen yet (D-11): no market is assumed. India is inquiry-only (2026-12-27): no public amount, and never a
+  // rupee amount. In both cases there is no price to show.
+  if (!countryCode || countryCode === 'IN') return { price: null, currency: null };
 
-  // Policy D1 (approved): India INR, United States USD, every other country USD + 15% (rounded to the cent once).
-  // A price that does not exist in the needed currency is "Price on request" (null) — never another currency.
-  const priceInr = artwork.price_inr || artwork.price;
+  // United States USD, every other country USD + 15% (rounded to the cent once).
+  // A price that does not exist is "Price on request" (null) — never another currency.
   const priceUsd = artwork.price_usd;
   const hasUsd = priceUsd !== null && priceUsd !== undefined && Number(priceUsd) > 0;
 
-  if (countryCode === 'IN') return { price: priceInr, currency: 'INR' };
   if (countryCode === 'US') return { price: hasUsd ? Number(priceUsd) : null, currency: 'USD' };
   return { price: hasUsd ? internationalUsd(priceUsd) : null, currency: 'USD' };
 };
@@ -76,13 +77,7 @@ export const getFormattedPriceForCountry = (artwork, countryCode) => {
  */
 export const getStartingPriceForCountry = (artwork, countryCode) => {
   const sizes = artwork.sizes;
-  if (!countryCode || !sizes || !Array.isArray(sizes) || sizes.length <= 1) return null;
-
-  if (countryCode === 'IN') {
-    const prices = sizes.map(s => Number(s.price)).filter(p => !isNaN(p) && p > 0);
-    if (!prices.length) return null;
-    return { price: Math.min(...prices), currency: 'INR' };
-  }
+  if (!countryCode || countryCode === 'IN' || !sizes || !Array.isArray(sizes) || sizes.length <= 1) return null;
 
   // USD (US) or other countries (+15%, rounded to the cent once) — no INR fallback for a USD customer
   const usdPrices = sizes.map(s => Number(s.price_usd)).filter(p => !isNaN(p) && p > 0);
@@ -163,9 +158,31 @@ export const getLinePrice = ({ inr, usd }, countryCode) => {
  * (The `sized` flag is accepted for backwards compatibility; the rule is the same for every line.)
  * Display only: it never changes any stored/snapshotted price.
  */
-export const CHOOSE_COUNTRY_LABEL = 'Choose your country to see the price';
+export const CONTACT_FOR_PRICING_LABEL = 'Contact us for pricing';
+export const CHECKING_PRICE_LABEL = 'Checking price…';
+
+/**
+ * The words that replace an amount, or null when the record's amounts can be shown to this visitor.
+ * The server decides what it sends (server/publicPricing.js); this only words it, and shows an amount only when the record
+ * was answered for the location the visitor has now.
+ * @param {{ status: string, showsAmounts: boolean, countryCode: string|null }} access from useCurrency()
+ */
+export const priceNotice = (access, record) => {
+  if (access.status !== 'ready') return CHECKING_PRICE_LABEL;
+  if (!access.showsAmounts) return CONTACT_FOR_PRICING_LABEL;
+  if (record?.public_pricing === 'shown' && record.pricing_for === access.countryCode) return null;
+  return record?.public_pricing === 'inquiry' ? CONTACT_FOR_PRICING_LABEL : CHECKING_PRICE_LABEL;
+};
+
+// Text that was loaded or saved before the location changed gets the same treatment the server gives what it sends now.
+export const maskAmounts = (text) => (typeof text === 'string' ? withholdAmounts(text, true) : text);
+
+/** A record's text as it may be read now: as sent when the record is current for a priced location, otherwise masked. */
+export const readableText = (access, record, text) =>
+  (access.status === 'ready' && access.showsAmounts && record?.pricing_for === access.countryCode ? text : maskAmounts(text));
+
 export const getLinePriceLabel = (line, countryCode) => {
-  if (!countryCode) return CHOOSE_COUNTRY_LABEL;
+  if (!countryCode || countryCode === 'IN') return CONTACT_FOR_PRICING_LABEL;
   const p = getLinePrice(line, countryCode);
   return p ? formatPrice(p.amount, p.currency) : 'Price on request';
 };
@@ -282,8 +299,8 @@ export const getStoredQuoteLabel = (item) => {
 export const getDisplayedPricePayload = (item, countryCode) => {
   const p = getLinePrice({ inr: item.price_inr, usd: item.price_usd }, countryCode);
   if (p) return { displayed_unit_price: p.amount, displayed_currency: p.currency };
-  // With a country chosen and no price to show, say so: a price added since is then not quoted unseen.
-  return countryCode ? { displayed_unit_price: null } : {};
+  // With a priced country chosen and no price to show, say so: a price added since is then not quoted unseen.
+  return countryCode && countryCode !== 'IN' ? { displayed_unit_price: null } : {};
 };
 
 /** A repricing larger than this (percent, up or down) is called out to the administrator. Same value as the server's bulk check. */

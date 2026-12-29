@@ -18,13 +18,15 @@ const unsized = { id: 'a3', title: 'No sizes', price_inr: 3500, price_usd: 75, s
 const unpricedSize = { id: 'a4', title: 'Size without a price', price_inr: 3500, price_usd: 75,
   sizes: [{ id: 4, size_label: 'Small', price: null, price_usd: null }] };
 
-const COUNTRIES = ['IN', 'US', 'GB'];
+const COUNTRIES = ['US', 'GB']; // priced markets; India is inquiry-only (below)
 const frozen = JSON.stringify([single, several, unsized, unpricedSize]);
 
 const card = (artwork, country) => {
-  useCurrency.mockReturnValue({ countryCode: country });
+  const shows = country !== 'IN';
+  useCurrency.mockReturnValue({ status: 'ready', showsAmounts: shows, countryCode: country });
+  const answered = { ...artwork, public_pricing: shows ? 'shown' : 'inquiry', pricing_for: country };
   const page = document.createElement('div');
-  page.innerHTML = renderToStaticMarkup(<MemoryRouter><ArtCard artwork={artwork} /></MemoryRouter>);
+  page.innerHTML = renderToStaticMarkup(<MemoryRouter><ArtCard artwork={answered} /></MemoryRouter>);
   return page.querySelector('.art-card-price').textContent;
 };
 // What the server saves for one size (or for the artwork itself when it has none).
@@ -57,12 +59,22 @@ describe.each(COUNTRIES)('one price for a visitor in %s', (country) => {
   });
 });
 
+// Owner decision 2026-12-27: the website and the server agree that India has no price and no quote.
+describe('a visitor in India', () => {
+  test.each([['one size', single, single.sizes[0]], ['no sizes', unsized, null], ['several sizes', several, several.sizes[0]], ['a size with no price', unpricedSize, unpricedSize.sizes[0]]])(
+    '%s: "Contact us for pricing", nothing sent as shown, and no quote on the server', (_name, artwork, size) => {
+      expect(card(artwork, 'IN')).toBe('Contact us for pricing');
+      expect(sent(artwork, size, 'IN')).toEqual({});
+      expect(quoted(artwork, size, 'IN')).toBeNull();
+    });
+});
+
 test('the staging example reads $76 on the card for a US visitor', () => {
   expect(card(single, 'US')).toBe('$76.00');
   expect(card(single, 'GB')).toBe('$87.40');
 });
 
 test('working out a listing price changes nothing stored', () => {
-  [single, several, unsized, unpricedSize].forEach((a) => COUNTRIES.forEach((c) => getListingPrice(a, c)));
+  [single, several, unsized, unpricedSize].forEach((a) => ['IN', ...COUNTRIES].forEach((c) => getListingPrice(a, c)));
   expect(JSON.stringify([single, several, unsized, unpricedSize])).toBe(frozen);
 });

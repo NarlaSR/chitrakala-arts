@@ -265,7 +265,7 @@ describe('CP2.6 — Dashboard publication-state safety', () => {
     const read = (...p) => fs.readFileSync(path.join(__dirname, '..', '..', ...p), 'utf8');
     const server = read('server', 'server.js');
     const put = server.match(/app\.put\('\/api\/artworks\/:id'[\s\S]*?\n\}\);/)[0];
-    const shape = server.match(/function shapePublicArtwork\(artwork, classification\) \{[\s\S]*?\r?\n\}/)[0];
+    const shape = server.match(/function shapePublicArtwork\(artwork, classification, audience\) \{[\s\S]*?\r?\n\}/)[0];
 
     it('E1: the Dashboard loads authenticated admin records, never the public list, for editing', () => {
       const dash = read('src', 'pages', 'AdminDashboard.js');
@@ -285,8 +285,8 @@ describe('CP2.6 — Dashboard publication-state safety', () => {
         assert.ok(!new RegExp(`\\b${field}\\b`).test(shape), `${field} must not appear in shapePublicArtwork`);
       }
       // D6: the public routes keep the whitelist shaper, now with inventory-aware availability
-      assert.match(server, /res\.json\(await shapePublicArtworksWithAvailability\(artworks\)\)/);
-      assert.match(server, /res\.json\(\(await shapePublicArtworksWithAvailability\(\[artwork\]\)\)\[0\]\)/);
+      assert.match(server, /res\.json\(await shapePublicArtworksWithAvailability\(artworks, pricingAudience\(accessOf\(req\)\.country\)\)\)/);
+      assert.match(server, /res\.json\(\(await shapePublicArtworksWithAvailability\(\[artwork\], pricingAudience\(accessOf\(req\)\.country\)\)\)\[0\]\)/);
     });
 
     it('E4: the update route reads the flag strictly and before the ARCH-INV-07 inventory check, which is unchanged', () => {

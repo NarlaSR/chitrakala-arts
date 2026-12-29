@@ -24,11 +24,17 @@ const serverQuote = require('../../server/quotePricing');
 const serverPrice = require('../../server/priceUtils');
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
+
+// The simulated NETWORK country of the visitor; the server's answer depends only on it.
+let mockNetwork = 'US';
+const mockAnswer = () => (mockNetwork && mockNetwork !== 'IN' ? { mode: 'shown', country: mockNetwork } : { mode: 'inquiry', country: mockNetwork });
+jest.mock('../services/storefront', () => ({ fetchAccess: () => Promise.resolve(mockAnswer()) }));
+const answered = (record) => ({ ...record, public_pricing: mockAnswer().mode, pricing_for: mockNetwork });
 beforeEach(() => { window.scrollTo = () => {}; jest.clearAllMocks(); });
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
 async function mount(ui, { geo = 'US', entries = ['/'] } = {}) {
-  window.history.pushState({}, '', `/?geo=${geo}`);
+  mockNetwork = geo;
   window.sessionStorage.clear();
   const container = document.createElement('div'); document.body.appendChild(container);
   const root = createRoot(container);
@@ -50,9 +56,10 @@ describe('D1 / D1-Q — one price rule, identical to the server', () => {
     expect(internationalUsd(internationalUsd(84))).not.toBe(internationalUsd(84)); // a second application would change it
   });
 
-  test('getLinePrice gives INR / USD / USD+15% and no cross-currency fallback', () => {
+  test('getLinePrice gives no India amount / USD / USD+15% and no cross-currency fallback', () => {
     const line = { inr: 4000, usd: 84 };
-    expect(getLinePrice(line, 'IN')).toEqual({ amount: 4000, currency: 'INR' });
+    expect(getLinePrice(line, 'IN')).toBeNull(); // inquiry-only since 2026-12-27
+    expect(getLinePriceLabel(line, 'IN')).toBe('Contact us for pricing');
     expect(getLinePrice(line, 'US')).toEqual({ amount: 84, currency: 'USD' });
     expect(getLinePrice(line, 'GB')).toEqual({ amount: 96.6, currency: 'USD' });
     expect(getLinePrice({ inr: 4000, usd: null }, 'US')).toBeNull();
@@ -63,7 +70,9 @@ describe('D1 / D1-Q — one price rule, identical to the server', () => {
 
   test('every price surface uses the same function (page price, cards "Prices from", line label)', () => {
     const art = { price_inr: 4000, price_usd: 84, sizes: [{ price: 4000, price_usd: 84 }, { price: 8000, price_usd: 169 }] };
-    for (const cc of ['IN', 'US', 'GB']) {
+    expect(getPriceForCountry(art, 'IN').price).toBeNull();
+    expect(getStartingPriceForCountry(art, 'IN')).toBeNull();
+    for (const cc of ['US', 'GB']) {
       expect(getPriceForCountry(art, cc).price).toBe(getLinePrice({ inr: 4000, usd: 84 }, cc).amount);
       expect(getStartingPriceForCountry(art, cc).price).toBe(getLinePrice({ inr: 4000, usd: 84 }, cc).amount);
     }
@@ -74,7 +83,7 @@ describe('D1 / D1-Q — one price rule, identical to the server', () => {
     const items = [{ price_inr: 4000, price_usd: 40.99 }, { price_inr: 8000, price_usd: 80.99 }, { price_inr: 100, price_usd: 0.1 }];
     expect(getCartTotal(items, 'US')).toEqual({ amount: 122.08, currency: 'USD' });   // 40.99 + 80.99 + 0.10, no float drift
     expect(getCartTotal(items, 'GB').amount).toBe((47.14 * 100 + 93.14 * 100 + 0.12 * 100) / 100);
-    expect(getCartTotal(items, 'IN')).toEqual({ amount: 12100, currency: 'INR' });
+    expect(getCartTotal(items, 'IN')).toBeNull();
     expect(getCartTotal([...items, { price_inr: 5, price_usd: null }], 'US')).toBeNull();
     expect(getCartTotal([], 'US')).toBeNull();
   });
@@ -119,9 +128,10 @@ describe('D1-Q / D6-R — the request modal', () => {
   const unavailable = { artwork_id: 'A2', artwork_size_id: 22, title: 'Peacock', image: null, category: 'lippan-art', size_label: 'XL', availability: 'UNAVAILABLE', price_inr: 4000, price_usd: 84 };
 
   async function openModal(items, geo) {
-    window.history.pushState({}, '', `/?geo=${geo}`);
+    mockNetwork = geo;
     window.sessionStorage.clear();
-    window.sessionStorage.setItem('orderRequestCart', JSON.stringify(items));
+    // lines added by this website record the country their amounts were answered for
+    window.sessionStorage.setItem('orderRequestCart', JSON.stringify(items.map((item) => ({ ...item, priced_for: geo }))));
     const container = document.createElement('div'); document.body.appendChild(container);
     const root = createRoot(container);
     await act(async () => {
@@ -145,11 +155,13 @@ describe('D1-Q / D6-R — the request modal', () => {
     await mixed.unmount();
 
     const india = await openModal(cart([unavailable]), 'IN');
-    expect(india.container.querySelector('[data-testid=request-total]').textContent).toMatch(/₹5,000\.00|₹5,000/);
+    expect(india.container.querySelector('[data-testid=request-total]')).toBeNull();
+    expect([...india.container.querySelectorAll('.request-cart-item-price')].map((n) => n.textContent)).toEqual(['Contact us for pricing', 'Contact us for pricing']);
+    expect(india.container.textContent).not.toMatch(/₹|\$\d/);
     await india.unmount();
   });
 
-  test('submitting sends the pricing country and the displayed price per line (for the server to verify)', async () => {
+  test('submitting sends the displayed price per line (for the server to verify) and no country', async () => {
     orderRequestsAPI.create.mockResolvedValue({ orderRequest: { id: 1, items: [] } });
     const { container, unmount } = await openModal(cart([unavailable]), 'GB');
     const set = (selector, value) => {
@@ -162,7 +174,9 @@ describe('D1-Q / D6-R — the request modal', () => {
     await settle();
     expect(orderRequestsAPI.create).toHaveBeenCalledTimes(1);
     const payload = orderRequestsAPI.create.mock.calls[0][0];
-    expect(payload.country_code).toBe('GB');
+    expect(payload).not.toHaveProperty('country_code'); // the server uses the access location
+    expect(payload).not.toHaveProperty('pricing_country');
+    expect(orderRequestsAPI.create.mock.calls[0][1]).toEqual({ showsAmounts: true });
     expect(payload.items).toEqual([
       { artwork_id: 'A1', artwork_size_id: 11, quantity: 1, displayed_unit_price: 24.15, displayed_currency: 'USD' },
       { artwork_id: 'A2', artwork_size_id: 22, quantity: 1, displayed_unit_price: 96.6, displayed_currency: 'USD' },
@@ -181,7 +195,7 @@ describe('D1-Q / D6-R — the request modal', () => {
     await act(async () => { set('input[type=text]', 'G3C Tester'); set('input[type=email]', 'g3c@example.invalid'); });
     await act(async () => { container.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     await settle();
-    expect(container.querySelector('.request-cart-submit-error').textContent).toMatch(/price shown .* has changed/i);
+    expect(container.querySelector('.request-cart-submit-error').textContent).toBe('The prices in your list have been updated. Please check them and send your request again.');
     expect(JSON.parse(window.sessionStorage.getItem('orderRequestCart'))).toHaveLength(1);
     await unmount();
   });
@@ -199,13 +213,20 @@ describe('D1-Q / D6-R — the confirmation page', () => {
   };
   const render = (confirmation, geo) => mount(<RequestConfirmation />, { geo, entries: [{ pathname: '/request-confirmation', state: { confirmation } }] });
 
-  test('shows the exact quoted amounts and total, whatever country the page is viewed from later', async () => {
-    for (const geo of ['GB', 'IN', 'US']) {
+  test('shows the exact quoted amounts and total, whatever priced country the page is viewed from later', async () => {
+    for (const geo of ['GB', 'US']) {
       const { container, unmount } = await render(quoted, geo);
       expect([...container.querySelectorAll('.request-confirmation-item-price')].map((n) => n.textContent)).toEqual(['$24.15', '$96.60']);
       expect(container.querySelector('[data-testid=confirmation-total]').textContent).toMatch(/\$120\.75/);
       await unmount();
     }
+  });
+
+  test('no amount is shown to a visitor who has since chosen India', async () => {
+    const { container, unmount } = await render(quoted, 'IN');
+    expect([...container.querySelectorAll('.request-confirmation-item-price')].map((n) => n.textContent)).toEqual(['Contact us for pricing', 'Contact us for pricing']);
+    expect(container.querySelector('[data-testid=confirmation-total]')).toBeNull();
+    await unmount();
   });
 
   test('an availability request is labelled and explained; it is not presented as stock', async () => {
@@ -216,11 +237,11 @@ describe('D1-Q / D6-R — the confirmation page', () => {
     await unmount();
   });
 
-  test('a historical request without stored quotes still renders from its snapshot (backward compatible)', async () => {
+  test('a request without stored quotes still renders, and no amount is worked out from the catalogue prices', async () => {
     const old = { id: 3, customer_name: 'Old', customer_email: 'old@example.invalid', items: [
       { id: 9, artwork_size_id: 11, quantity: 1, snapshot_title: 'Lotus', snapshot_price_inr: '1000.00', snapshot_price_usd: '21.00', snapshot_availability: 'IN_STOCK' }] };
     const { container, unmount } = await render(old, 'US');
-    expect(container.querySelector('.request-confirmation-item-price').textContent).toBe('$21.00');
+    expect(container.querySelector('.request-confirmation-item-price').textContent).toBe('Price on request');
     expect(container.querySelector('[data-testid=confirmation-total]')).toBeNull();
     expect(container.querySelector('[data-testid=availability-request-tag]')).toBeNull();
     await unmount();

@@ -7,13 +7,15 @@ const fs = require('fs');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { Resend } = require('resend');
-const { rateLimit } = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const sharp = require('sharp');
 const { initializeDatabase, isDatabaseConfigured, pool } = require('./db');
 const { evaluateSkipDbInit } = require('./startupOptions');
 const { releaseInfo, createReadinessCheck, readinessResponse } = require('./deploymentInfo');
 const db = require('./dbQueries');
 const { statusWords, statusLabel } = require('./statusWords');
+const { deliverContactMessage, resolveRecipient, mailSetupNotes, sendOnce, describeError } = require('./contactDelivery');
+const { locationRoute } = require('./geoCountry');
 const { parseShipmentItemInput } = require('./shipmentItemInput');
 const { SHIPMENT_TRANSITION_MAP, TERMINAL_SHIPMENT_STATUSES, allowedNextShipmentStatuses } = require('./shipmentTransitions');
 const { validateShipmentDates, validateDepartureUnknown } = require('./shipmentDates');
@@ -24,14 +26,14 @@ const { parsePublicationFlag, resolveShowOnWebsite } = require('./publicationFla
 const { calculateUsdPrice, getPriceForCountry, isInrPriceUnchanged } = require('./priceUtils');
 const { maybeGenerateSku } = require('./skuUtils');
 const { classifyPublicAvailability } = require('./publicAvailability');
-const { normalizeCountryCode, computeUnitQuote, lineTotal, requestQuote } = require('./quotePricing');
+const { computeUnitQuote, lineTotal, requestQuote } = require('./quotePricing');
+const { pricingAudience, publicPriceFields, publicOrderRequest, inquiryOnlyEverywhere, pricingModeNote, publicText, withoutAmounts, UNKNOWN_COUNTRY } = require('./publicPricing');
+const { accessOf, accessNote } = require('./accessLocation');
 const { registerInvoicingRoutes } = require('./invoicing/routes');
 const { registerSalesRoutes } = require('./sales/routes');
 const { registerFinanceRoutes } = require('./finance/routes');
-const { createAccessControl, isActiveRole } = require('./accessControl');
+const { createAccessControl, isActiveRole, OWNER_ROLE } = require('./accessControl');
 const { isAllowedOrigin } = require('./corsPolicy');
-const { deliverContactMessage, resolveRecipient, mailSetupNotes, sendOnce, describeError } = require('./contactDelivery');
-const { locationRoute } = require('./geoCountry');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -126,6 +128,31 @@ app.get('/api/health/ready', async (req, res) => {
 
 // Read-only maintenance mode status for the public frontend to poll.
 // Reads the admin-controlled DB setting (falls back to env/default).
+// What this request's access location may be shown. The website asks through its relay; asked directly, it answers
+// "inquiry" because no location is known.
+app.get('/api/config/public-pricing', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const audience = pricingAudience(accessOf(req).country);
+  res.json({ mode: audience.mode, country: audience.country, inquiry_only: inquiryOnlyEverywhere() });
+});
+
+// Public text that should hold no price: the owner gets it as stored (the edit screens save what they load), everyone else
+// without any typed amount. As on the owner routes, the account as it is now decides, not what an older token claims: a
+// staff account, a demoted owner or a removed account reads what the public reads.
+async function isSignedInOwner(req) {
+  const token = (req.headers['authorization'] || '').split(' ')[1];
+  if (!token) return false;
+  try {
+    const user = jwt.verify(token, JWT_SECRET);
+    if (user.role !== OWNER_ROLE) return false;
+    const row = await db.getUserByUsername(user.username);
+    return Boolean(row && String(row.id) === String(user.id) && row.role === OWNER_ROLE);
+  } catch {
+    return false;
+  }
+}
+const forReader = async (req, data) => ((await isSignedInOwner(req)) ? data : withoutAmounts(data));
+
 app.get('/api/config/maintenance-mode', async (req, res) => {
   const maintenanceMode = await getMaintenanceMode();
   res.json({ maintenanceMode });
@@ -293,6 +320,9 @@ const orderRequestLimiter =
         message: { error: 'Too many order requests submitted. Please try again later.' },
         standardHeaders: true,
         legacyHeaders: false,
+        // A relayed request arrives from the website host's address: count it against the visitor it came from, or all
+        // visitors would share one allowance. Only an authenticated relay is believed about that address.
+        keyGenerator: (req) => ipKeyGenerator(accessOf(req).clientIp || req.ip),
       })
     : (req, res, next) => next(); // Disable rate limit in development
 
@@ -556,12 +586,11 @@ app.get('/api/images/logo', async (req, res) => {
 // Public-safe artwork size shape (WEB-PUB-01) — only fields the public UI
 // needs/displays. No admin-only fields (artwork_id, created_at) exist on
 // this nested object today, but shaping it explicitly keeps that true.
-function shapePublicArtworkSize(size, availability) {
+function shapePublicArtworkSize(size, availability, audience) {
   return {
     id: size.id,
-    size_label: size.size_label,
-    price: size.price,
-    price_usd: size.price_usd,
+    size_label: publicText(size.size_label, audience),
+    ...publicPriceFields(size, audience),
     // D6: IN_STOCK | MADE_TO_ORDER | UNAVAILABLE — classification only, never counts or unit ids.
     availability: availability || undefined,
   };
@@ -579,38 +608,39 @@ function shapePublicArtworkSize(size, availability) {
 // (unshaped) object (e.g. artwork.sku) to build its order_request_items
 // snapshot. Shaping the shared DB functions instead of the HTTP response
 // here would have silently broken that snapshot capture.
-function shapePublicArtwork(artwork, classification) {
+function shapePublicArtwork(artwork, classification, audience) {
   const sizeStates = new Map(((classification && classification.sizes) || []).map((s) => [s.id, s.availability]));
   return {
     id: artwork.id,
-    title: artwork.title,
+    title: publicText(artwork.title, audience),
     category: artwork.category,
-    price: artwork.price,
-    description: artwork.description,
-    dimensions: artwork.dimensions,
-    materials: artwork.materials,
+    description: publicText(artwork.description, audience),
+    dimensions: publicText(artwork.dimensions, audience),
+    materials: publicText(artwork.materials, audience),
     image: artwork.image,
     featured: artwork.featured,
-    price_inr: artwork.price_inr,
-    price_usd: artwork.price_usd,
+    ...publicPriceFields(artwork, audience),
+    // What was decided about amounts in this response, and for which access country (see publicPricing.js).
+    public_pricing: audience.mode,
+    pricing_for: audience.country,
     status: artwork.status,
     // D6: inventory-aware public availability (see publicAvailability.js); `status` above stays the catalog status.
     availability: classification ? classification.availability : undefined,
-    sizes: Array.isArray(artwork.sizes) ? artwork.sizes.map((s) => shapePublicArtworkSize(s, sizeStates.get(s.id))) : [],
+    sizes: Array.isArray(artwork.sizes) ? artwork.sizes.map((s) => shapePublicArtworkSize(s, sizeStates.get(s.id), audience)) : [],
     updatedAt: artwork.updated_at || artwork.updatedAt || null,
   };
 }
 
 // Shapes public artworks WITH inventory-aware availability: one grouped query for all of them, then a pure
 // classification per artwork. Read-only — it never changes a status or an inventory record.
-async function shapePublicArtworksWithAvailability(artworks) {
+async function shapePublicArtworksWithAvailability(artworks, audience) {
   const units = await db.getPublicAvailableUnitCounts(artworks.map((a) => a.id));
   const byArtwork = new Map();
   for (const u of units) {
     if (!byArtwork.has(u.artwork_id)) byArtwork.set(u.artwork_id, []);
     byArtwork.get(u.artwork_id).push(u);
   }
-  return artworks.map((a) => shapePublicArtwork(a, classifyPublicAvailability(a, byArtwork.get(a.id) || [])));
+  return artworks.map((a) => shapePublicArtwork(a, classifyPublicAvailability(a, byArtwork.get(a.id) || []), audience));
 }
 
 // Get all artworks (public). Optional ?category=<slug> filters server-side
@@ -622,7 +652,8 @@ app.get('/api/artworks', async (req, res) => {
       ? req.query.category.trim()
       : null;
     const artworks = await db.getArtworks(categorySlug);
-    res.json(await shapePublicArtworksWithAvailability(artworks));
+    res.set('Cache-Control', 'no-store'); // the amounts depend on the access location and must not be replayed
+    res.json(await shapePublicArtworksWithAvailability(artworks, pricingAudience(accessOf(req).country)));
   } catch (error) {
     console.error('Error reading artworks:', error);
     res.status(500).json({ error: 'Failed to fetch artworks' });
@@ -636,7 +667,8 @@ app.get('/api/artworks/:id', async (req, res) => {
     if (!artwork) {
       return res.status(404).json({ error: 'Artwork not found' });
     }
-    res.json((await shapePublicArtworksWithAvailability([artwork]))[0]);
+    res.set('Cache-Control', 'no-store');
+    res.json((await shapePublicArtworksWithAvailability([artwork], pricingAudience(accessOf(req).country)))[0]);
   } catch (error) {
     console.error('Error reading artwork:', error);
     res.status(500).json({ error: 'Failed to fetch artwork' });
@@ -1065,7 +1097,7 @@ app.get('/api/categories', async (req, res) => {
     const categories = req.query.publicOnly === 'true'
       ? await db.getPublicCategories()
       : await db.getCategories();
-    res.json(categories);
+    res.json(await forReader(req, categories));
   } catch (error) {
     console.error('Error fetching categories:', error);
     res.status(500).json({ error: 'Failed to fetch categories' });
@@ -1077,7 +1109,7 @@ app.get('/api/categories/:id', async (req, res) => {
   try {
     const category = await db.getCategoryById(req.params.id);
     if (!category) return res.status(404).json({ error: 'Category not found' });
-    res.json(category);
+    res.json(await forReader(req, category));
   } catch (error) {
     console.error('Error fetching category:', error);
     res.status(500).json({ error: 'Failed to fetch category' });
@@ -1141,7 +1173,7 @@ app.get('/api/contact', async (req, res) => {
     if (!contact) {
       return res.status(404).json({ error: 'Contact information not found' });
     }
-    res.json(contact);
+    res.json(await forReader(req, contact));
   } catch (error) {
     console.error('Error reading contact info:', error);
     res.status(500).json({ error: 'Failed to fetch contact information' });
@@ -1155,7 +1187,7 @@ app.get('/settings', async (req, res) => {
     if (!settings) {
       return res.status(404).json({ error: 'Settings not found' });
     }
-    res.json(settings);
+    res.json(await forReader(req, settings));
   } catch (error) {
     console.error('Error fetching settings:', error);
     res.status(500).json({ error: 'Failed to fetch settings' });
@@ -1267,7 +1299,7 @@ app.get('/api/settings', async (req, res) => {
     if (!settings) {
       return res.status(404).json({ error: 'Site settings not found' });
     }
-    res.json(settings);
+    res.json(await forReader(req, settings));
   } catch (error) {
     console.error('Error reading settings:', error);
     res.status(500).json({ error: 'Failed to fetch site settings' });
@@ -1436,7 +1468,7 @@ app.get('/api/about', async (req, res) => {
     if (!about) {
       return res.status(404).json({ error: 'About page content not found' });
     }
-    res.json(about);
+    res.json(await forReader(req, about));
   } catch (error) {
     console.error('Error reading about page:', error);
     res.status(500).json({ error: 'Failed to fetch about page' });
@@ -1933,7 +1965,7 @@ app.post(
 // the reason, and sends nothing. One send at most, with a time limit so a
 // silent mail service cannot hold the visitor's request open. The customer-facing request
 // creation flow is unaffected either way.
-async function sendOrderRequestNotificationEmail(orderRequest) {
+async function sendOrderRequestNotificationEmail(orderRequest, inquiryCountry) {
   try {
     if (!process.env.RESEND_API_KEY) {
       console.warn(`Order request #${orderRequest.id}: admin notification not sent — RESEND_API_KEY is not configured.`);
@@ -1946,16 +1978,23 @@ async function sendOrderRequestNotificationEmail(orderRequest) {
       return;
     }
 
+    // An inquiry-only request was given no price, and its notice carries no amount either.
+    const inquiryFrom = inquiryCountry === 'IN' ? 'India inquiry'
+      : inquiryCountry === UNKNOWN_COUNTRY ? 'Inquiry (visitor location not confirmed)' : `Inquiry from ${sanitizeHTML(inquiryCountry || '')}`;
+    const inquiryHtml = inquiryCountry
+      ? `<p><strong style="color:#8a2a1f;">${inquiryFrom}: no price was quoted to the customer. Send pricing.</strong></p>`
+      : '';
+
     const itemsHtml = orderRequest.items.map(item => `
       <li>
         ${item.quantity} × ${sanitizeHTML(item.snapshot_title)}
         ${item.snapshot_size_label ? ` (${sanitizeHTML(item.snapshot_size_label)})` : ''}
         — ${item.snapshot_sku ? sanitizeHTML(item.snapshot_sku) : 'no SKU yet'} —
-        ${item.snapshot_price_inr != null ? `₹${item.snapshot_price_inr}` : 'Price on request'}
+        ${inquiryCountry ? 'no quote' : item.snapshot_price_inr != null ? `₹${item.snapshot_price_inr}` : 'Price on request'}
         [${sanitizeHTML(item.snapshot_availability || '')}]
         ${item.quoted_unit_price != null
           ? `<br/><strong>Quoted to customer:</strong> ${sanitizeHTML(item.quoted_currency)} ${sanitizeHTML(item.quoted_unit_price)} × ${item.quantity} = ${sanitizeHTML(item.quoted_line_total)} (${sanitizeHTML(item.quote_country_code || '')}, ${sanitizeHTML(item.quote_basis || '')})`
-          : ''}
+          : !inquiryCountry && item.quoted_unit_price === null ? '<br/><strong>No price was quoted to the customer for this item.</strong>' : ''}
         ${item.inquiry_type === 'AVAILABILITY'
           ? '<br/><strong style="color:#8a2a1f;">AVAILABILITY REQUEST — currently unavailable; not a reservation.</strong>'
           : ''}
@@ -1974,6 +2013,7 @@ async function sendOrderRequestNotificationEmail(orderRequest) {
           <p><strong>Phone:</strong> ${orderRequest.customer_phone ? sanitizeHTML(orderRequest.customer_phone) : '—'}</p>
           ${orderRequest.customer_message ? `<p><strong>Message:</strong> ${sanitizeHTML(orderRequest.customer_message)}</p>` : ''}
         </div>
+        ${inquiryHtml}
         <div style="background-color: #fff; padding: 20px; border: 1px solid #ddd; border-radius: 5px;">
           <p><strong>Requested items:</strong></p>
           <ul>${itemsHtml}</ul>
@@ -2005,7 +2045,15 @@ async function sendOrderRequestNotificationEmail(orderRequest) {
 // POST /api/order-requests — public. Customers submit an inquiry for one or
 // more artworks/sizes. Every item is validated against the CURRENT public/
 // orderable artwork state; nothing here mutates artworks.
-app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
+// A request that claims to come through the relay but cannot prove it is refused before anything is counted or saved;
+// the website then sends it directly, without a location.
+const refuseUnprovenRelay = (req, res, next) => (accessOf(req).rejected
+  ? res.status(503).json({ error: 'Your request could not be sent this way. Please try again.', code: 'RELAY_REFUSED' })
+  : next());
+
+const NOTICE_WAIT_MS = 4000; // how long an artwork request's answer waits for its staff notice
+
+app.post('/api/order-requests', refuseUnprovenRelay, orderRequestLimiter, async (req, res) => {
   try {
     // Block new public submissions while the site is in maintenance mode.
     // Checked first, before any validation or database access, using the
@@ -2017,7 +2065,8 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
       });
     }
 
-    const { name, email, phone, message, items, country_code } = req.body;
+    // A country in the body (sent by an earlier copy of the website) is not read: the access location decides.
+    const { name, email, phone, message, items } = req.body;
 
     if (!validateString(name, 2, 255)) {
       return res.status(400).json({ error: 'Name must be between 2 and 255 characters' });
@@ -2043,8 +2092,13 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
     // (enforced by db.getArtworkById(id, publicOnly=true)) is the only
     // definition of "public/orderable" used anywhere in this endpoint.
     const resolvedItems = [];
-    // D1-Q: the customer's pricing country (two letters). Without it (an older client) no quote is recorded.
-    const quoteCountry = normalizeCountryCode(country_code);
+    // D1-Q and the 2026-12-27 decision: the quote country is the country of the access location. No quote for India,
+    // for a location that is not known, or in the emergency setting: the request is saved and priced by the business.
+    const audience = pricingAudience(accessOf(req).country);
+    const quoteCountry = audience.mode === 'shown' ? audience.country : null;
+    // The country kept on the request even without a quote, so that staff can see that nothing was quoted.
+    const statedCountry = audience.country || UNKNOWN_COUNTRY;
+    const inquiryCountry = audience.mode === 'inquiry' ? statedCountry : null;
     const availabilityByArtwork = new Map();
     for (let i = 0; i < items.length; i++) {
       const rawItem = items[i] || {};
@@ -2070,7 +2124,8 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
       // rows — never trusted from the browser.
       const sizeResult = resolveOrderItemSize(artwork, rawItem.artwork_size_id, i + 1);
       if (!sizeResult.ok) {
-        return res.status(sizeResult.status).json({ error: sizeResult.error, code: sizeResult.code });
+        // The message quotes the artwork's title and size labels, so it is filtered like the rest of the public text.
+        return res.status(sizeResult.status).json({ error: publicText(sizeResult.error, audience), code: sizeResult.code });
       }
       // artwork.sizes (enriched) already carries price_usd per size.
       const sizeMatch = sizeResult.size;
@@ -2083,12 +2138,21 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
       const basePriceInr = artwork.price_inr ?? artwork.price ?? null;
       const priceInr = sizeMatch ? sizeMatch.price : basePriceInr;
       const priceUsd = sizeMatch ? (enrichedSize?.price_usd ?? null) : artwork.price_usd;
-      const unitQuote = computeUnitQuote(quoteCountry, { priceInr, priceUsd });
-      // Both directions count as out of date: an amount that changed or is no longer offered, and a price added where
-      // the visitor was shown none (sent as null). A request that does not mention a shown price at all (an older
-      // client) is not compared; nor is one without a country, which records no quote.
-      if (quoteCountry && rawItem.displayed_unit_price !== undefined) {
-        const shown = rawItem.displayed_unit_price;
+      const unitQuote = computeUnitQuote(quoteCountry, { priceUsd });
+      // Both directions count as out of date: an amount that changed or is no longer offered (including to an access
+      // location that is shown no price), and a price added where the visitor was shown none (sent as null). A line that
+      // does not say what was shown is saved without a quote: nothing is recorded that the visitor may never have seen.
+      // No message here carries an amount.
+      const shown = rawItem.displayed_unit_price;
+      const saidWhatWasShown = quoteCountry && shown !== undefined;
+      if (!quoteCountry && shown !== undefined && shown !== null) {
+        return res.status(409).json({
+          error: `Item ${i + 1}: prices are not shown for your current connection. Please remove the item, add it again from its artwork page, and send your request.`,
+          code: 'QUOTE_MISMATCH',
+          reason: 'PRICE_NOT_SHOWN',
+        });
+      }
+      if (saidWhatWasShown) {
         const matches = !unitQuote ? shown === null
           : shown !== null && Math.abs(Number(shown) - unitQuote.unit_price) < 0.005 &&
             (!rawItem.displayed_currency || rawItem.displayed_currency === unitQuote.currency);
@@ -2113,7 +2177,7 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
         : classification.availability;
 
       resolvedItems.push({
-        quote: unitQuote ? { ...unitQuote, line_total: lineTotal(unitQuote.unit_price, quantity) } : null,
+        quote: saidWhatWasShown && unitQuote ? { ...unitQuote, line_total: lineTotal(unitQuote.unit_price, quantity) } : null,
         inquiry_type: lineAvailability === 'UNAVAILABLE' ? 'AVAILABILITY' : 'ORDER',
         artwork_id: artwork.id,
         artwork_size_id: sizeMatch ? sizeMatch.id : null,
@@ -2137,15 +2201,25 @@ app.post('/api/order-requests', orderRequestLimiter, async (req, res) => {
       items: resolvedItems,
       // D1-Q: request total (null when a line has no price or the currencies differ).
       quote: requestQuote(resolvedItems.map((it) => it.quote)),
+      // The country is kept without any amount, so that staff can see that nothing was quoted.
+      stated_country: statedCountry,
     });
 
     // Best-effort only — errors are caught/logged inside this function and
     // never affect the response below. The order request is already saved.
-    await sendOrderRequestNotificationEmail(orderRequest);
+    // The visitor is not kept waiting for a slow e-mail service: after NOTICE_WAIT_MS the answer is sent and the notice
+    // carries on by itself. Without this the website's relay gave up first, the visitor was told the request had failed,
+    // and sending it again saved it twice.
+    let stopWaiting;
+    await Promise.race([
+      sendOrderRequestNotificationEmail(orderRequest, inquiryCountry),
+      new Promise((resolve) => { stopWaiting = setTimeout(resolve, NOTICE_WAIT_MS); }),
+    ]);
+    clearTimeout(stopWaiting);
 
     res.status(201).json({
       message: 'Order request submitted successfully',
-      orderRequest,
+      orderRequest: publicOrderRequest(orderRequest, audience),
     });
   } catch (error) {
     console.error('Error creating order request:', describeError(error), error.code || '');
@@ -2704,6 +2778,8 @@ const startServer = async () => {
 
     app.listen(PORT, () => {
       mailSetupNotes({ env: process.env, isValidEmail: validateEmail }).forEach(({ level, text }) => console[level](text));
+      console.log(pricingModeNote());
+      console.log(accessNote());
       console.log(`✅ Server running on port ${PORT}`);
       console.log(`API available at http://localhost:${PORT}/api`);
       console.log(`Uploads available at http://localhost:${PORT}/uploads`);

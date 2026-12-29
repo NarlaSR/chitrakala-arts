@@ -5,7 +5,7 @@ import OwnerScreens from './components/OwnerScreens';
 import VerifiedAdmin, { AdminNotFound } from './components/AdminAccess';
 import Header from './components/Header';
 import Footer from './components/Footer';
-import PricingCountryBar from './components/PricingCountry';
+import PricingNote from './components/PricingNote';
 import Home from './pages/Home';
 import CategoryPage from './pages/CategoryPage';
 import ArtDetails from './pages/ArtDetails';
@@ -37,7 +37,7 @@ import AdminPhysicalInventory from './pages/AdminPhysicalInventory';
 import AdminInventoryMovements from './pages/AdminInventoryMovements';
 import Maintenance from './pages/Maintenance';
 import useMaintenanceMode from './hooks/useMaintenanceMode';
-import GeoSync from './components/GeoSync';
+import RouteChange from './components/RouteChange';
 import './styles/App.css';
 
 function PublicSite() {
@@ -53,7 +53,7 @@ function PublicSite() {
     <>
       <Header />
       <main className="main-content">
-        <PricingCountryBar />
+        <PricingNote />
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/category/:categoryId" element={<CategoryPage />} />
@@ -72,7 +72,7 @@ function App() {
   return (
     <AuthProvider>
       <Router>
-        <GeoSync />
+        <RouteChange />
         <div className="App">
           <Routes>
             {/* Admin Routes - Hidden paths for security. Never gated by maintenance mode. */}

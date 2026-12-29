@@ -6,7 +6,7 @@ import App from './App';
 import { RequestCartProvider } from './context/RequestCartContext';
 import { HomeViewProvider } from './context/HomeViewContext';
 import { CurrencyProvider } from './context/CurrencyContext';
-import { shouldResetTestState, clearTestState, withoutResetParam } from './utils/geoOverride';
+import { shouldResetTestState, clearTestState, withoutResetParam } from './utils/testState';
 import { markRelease } from './utils/release';
 
 // The commit this bundle was built from, as <html data-release="...">, for deployment checks (ARCH-CICD-01 Phase 3).
@@ -16,7 +16,7 @@ markRelease(document, {
 });
 
 // Local testing only (ignored by production builds): ?resetTestState=1 clears the synthetic browser state
-// (request cart, last confirmation, remembered country, geo override) before the app starts, then continues normally.
+// (request list and last confirmation) before the app starts, then continues normally.
 if (shouldResetTestState(window.location.search)) {
   clearTestState(window.sessionStorage);
   try { window.localStorage.removeItem('pricingCountry'); } catch { /* storage unavailable */ }

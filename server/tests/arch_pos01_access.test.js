@@ -23,7 +23,7 @@ const DATABASE = decodeURIComponent(new URL(process.env.DATABASE_URL).pathname.s
 
 // Every route without a sign-in, listed on purpose. A new one fails the test until it is added here.
 const PUBLIC_ROUTES = [
-  'get /api/health', 'get /api/version', 'get /api/health/ready', 'get /api/config/maintenance-mode', 'get /api/config/maintenance',
+  'get /api/health', 'get /api/version', 'get /api/health/ready', 'get /api/config/maintenance-mode', 'get /api/config/public-pricing', 'get /api/config/maintenance',
   'post /api/auth/login', 'get /api/images/artworks/:id', 'get /api/images/about', 'get /api/images/logo', 'get /api/artworks',
   'get /api/artworks/:id', 'get /api/categories', 'get /api/categories/:id', 'get /api/contact', 'get /settings',
   'post /api/contact/send-message', 'get /api/settings', 'get /api/about', 'get /api/user/location', 'post /api/order-requests',

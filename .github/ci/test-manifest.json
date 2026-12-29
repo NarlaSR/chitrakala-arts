@@ -59,7 +59,8 @@
         "server/tests/arch_pos13_tax.test.js",
         "server/tests/arch_pos14_cancelled.test.js",
         "server/tests/arch_pos14_contact.test.js",
-        "server/tests/arch_pos14_reporting.test.js"
+        "server/tests/arch_pos14_reporting.test.js",
+        "server/tests/arch_pos14_access_pricing.test.js"
       ]
     },
     "dbExcluded": {
@@ -87,10 +88,10 @@
       "src/__tests__/posCellLabels.test.js",
       "src/__tests__/posPendingMoney.test.js",
       "src/__tests__/posProfitCoverage.test.js",
-      "src/__tests__/pricingCountry.test.js",
       "src/__tests__/publicDiagnosticRoute.test.js",
       "src/__tests__/posFinanceWording.test.js",
-      "src/__tests__/listingPrice.test.js"
+      "src/__tests__/listingPrice.test.js",
+      "src/__tests__/accessPricing.test.js"
     ]
   },
   "browser": {
