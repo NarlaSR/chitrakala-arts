@@ -16,7 +16,7 @@ function chaseChannel(method, value, { required = false } = {}) {
     return null;
   }
   if (blank(value)) {
-    if (required) throw invalid('Say how Chase took the payment: Tap to Pay, card reader, payment link or manual entry.', 'chase_channel');
+    if (required) throw invalid('Choose how Chase took the payment: Tap to Pay, card reader, payment link or manual entry.', 'chase_channel');
     return null;
   }
   return V.oneOf(value, 'Chase payment type', CHASE_CHANNELS);

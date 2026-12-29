@@ -41,8 +41,9 @@ describe('POS-9 screens', () => {
   async function sale(lines, { amount, complete = true, method = 'CASH', customer, terms } = {}) {
     const draft = await post('/api/sales', { client_request_id: `pos9e2e-${RUN}-${n++}`, channel: 'EXHIBITION', tax_location_id: placeId, lines, ...(customer ? { customer } : {}) });
     const held = await post(`/api/sales/${draft.id}/hold`, {});
-    if (terms) await post(`/api/sales/${draft.id}/deposit-terms`, terms);
-    const paid = await post(`/api/sales/${draft.id}/payments`, { client_request_id: `pos9e2e-pay-${RUN}-${n++}`, method, amount: amount || held.money.to_collect, entries_seen: 0,
+    // The count the server gives: recording the terms is an entry of its own.
+    const before = terms ? await post(`/api/sales/${draft.id}/deposit-terms`, { entries_seen: held.entry_count, ...terms }) : held;
+    const paid = await post(`/api/sales/${draft.id}/payments`, { client_request_id: `pos9e2e-pay-${RUN}-${n++}`, method, amount: amount || held.money.to_collect, entries_seen: before.entry_count,
       ...(method === 'CASH' ? {} : { reference: `SYNPAY9${n}${RUN.replace(/\D/g, '')}` }) });
     await post(`/api/payments/${paid.payments[paid.payments.length - 1].id}/verify`, {}, staffToken);
     if (complete) await post(`/api/sales/${draft.id}/complete`, {}, staffToken);
@@ -109,24 +110,24 @@ describe('POS-9 screens', () => {
       await page.getByRole('region', { name: 'Returns and refunds' }).waitFor();
       await page.getByText('Sale completed. $214.00 received.').waitFor();
       await picture(page, 'desktop-1-completed-sale-with-returns-form');
-      const see = page.getByRole('button', { name: 'See what this comes to' });
+      const see = page.getByRole('button', { name: 'Preview refund' });
       assert.equal(await see.isDisabled(), true, 'nothing to preview until something is chosen');
       await page.getByLabel(/How many come back/).first().fill('1');
       await page.getByLabel(/^Why \(kept in the record/).fill('Synthetic: the customer changed their mind');
       await see.click();
       await page.getByText('This comes to').waitFor();
-      assert.match(await page.getByLabel('What this return comes to').innerText(), /Price\s+\$120\.00[\s\S]*Sales tax with it\s+\$8\.40[\s\S]*Refund owed to the customer\s+\$128\.40/);
+      assert.match(await page.getByLabel('Refund summary').innerText(), /Price\s+\$120\.00[\s\S]*Sales tax with it\s+\$8\.40[\s\S]*Refund due to customer\s+\$128\.40/);
       await picture(page, 'desktop-2-return-preview');
       assert.equal(await count('SELECT count(*)::int AS n FROM sale_returns WHERE sale_id = $1', [id]), 0, 'a preview records nothing');
       await page.getByRole('button', { name: 'Record the return' }).click();
-      await page.getByText('Still to return').waitFor();
+      await page.locator('dt.due', { hasText: 'Refund due to customer' }).waitFor();
       await page.getByText(/waiting for inspection, not for sale/).first().waitFor();
       assert.equal((await one('SELECT status FROM physical_inventory WHERE id = $1', [a])).status, 'INSPECTION_REQUIRED');
       assert.equal((await one('SELECT status FROM physical_inventory WHERE id = $1', [b])).status, 'SOLD');
       await picture(page, 'desktop-3-return-recorded-money-still-owed');
 
       // The money is sent by hand; the screen records what was sent, and only once the owner says it was sent.
-      const record = page.getByRole('button', { name: /^Record \$128\.40 returned/ });
+      const record = page.getByRole('button', { name: /^Record refund of \$128\.40/ });
       assert.equal(await record.isDisabled(), true, 'not until the owner says the money was sent');
       await page.getByRole('button', { name: 'Zelle (as it came)' }).click();
       await page.getByLabel(/Zelle reference of the money sent/).fill('SYNZELLE9001');
@@ -144,8 +145,9 @@ describe('POS-9 screens', () => {
       await page.getByRole('link', { name: /Refund receipt/ }).first().click();
       await page.getByRole('heading', { name: /^Refund receipt SCV-/ }).waitFor();
       const paper = await page.getByLabel('Receipt preview').innerText();
-      assert.match(paper, /Money returned to you\s*\$128\.40/);
-      assert.match(paper, /Sales tax returned in this refund\s*\$8\.40/);
+      assert.match(paper, /Refund amount\s*\$128\.40/);
+      assert.match(paper, /Sales tax in this refund\s*\$8\.40/);
+      assert.match(paper, /Thank you\./);
       assert.match(paper, /Original receipt SCV-/);
       assert.match(paper, /SYNZELLE9001/);
       assert.ok(!/changed their mind/.test(paper), 'the reason is not printed');
@@ -161,21 +163,21 @@ describe('POS-9 screens', () => {
     const { page, context } = made;
     try {
       await page.getByRole('region', { name: 'Returns and refunds' }).waitFor();
-      await page.getByRole('button', { name: /Price refund only/ }).click();
+      await page.getByRole('button', { name: /Price adjustment/ }).click();
       await page.getByText(/Nothing comes back: the customer keeps the piece/).waitFor();
       await page.getByLabel(/Price to refund, before tax/).fill('10');
       await page.getByLabel(/^Why \(kept in the record/).fill('Synthetic: a small mark was found');
-      await page.getByRole('button', { name: 'See what this comes to' }).click();
+      await page.getByRole('button', { name: 'Preview refund' }).click();
       await page.getByText('This comes to').waitFor();
-      assert.match(await page.getByLabel('What this return comes to').innerText(), /Refund owed to the customer\s+\$10\.70/);
+      assert.match(await page.getByLabel('Refund summary').innerText(), /Refund due to customer\s+\$10\.70/);
       await picture(page, 'phone-1-allowance-preview');
       await page.getByText(/No piece moves and no stock changes/).waitFor();
-      await page.getByRole('button', { name: 'Record the price refund owed' }).click();
-      await page.getByText('Still to return').waitFor();
+      await page.getByRole('button', { name: 'Record price adjustment' }).click();
+      await page.locator('dt.due', { hasText: 'Refund due to customer' }).waitFor();
       assert.equal((await one('SELECT status FROM physical_inventory WHERE id = $1', [unit])).status, 'SOLD', 'the customer keeps the piece');
       await page.getByLabel('I have sent this money to the customer').check();
       await page.getByLabel(/^Note about this refund/).fill('Synthetic: cash handed back');
-      await page.getByRole('button', { name: /^Record \$10\.70 returned/ }).click();
+      await page.getByRole('button', { name: /^Record refund of \$10\.70/ }).click();
       await page.getByRole('link', { name: /Refund receipt/ }).first().waitFor();
       await picture(page, 'phone-2-allowance-refunded');
       clean(made);
@@ -191,22 +193,22 @@ describe('POS-9 screens', () => {
       await page.getByRole('region', { name: 'Deposit' }).waitFor();
       await page.getByText('Non-refundable').first().waitFor();
       await picture(page, 'desktop-6-deposit-terms');
-      await page.getByRole('button', { name: 'Keep the deposit' }).click();
+      await page.getByRole('button', { name: 'Retain the deposit' }).click();
       await page.getByText(/does not change any sales tax by itself/).waitFor();
-      const keep = page.getByRole('button', { name: /^Keep \$50\.00/ });
+      const keep = page.getByRole('button', { name: /^Retain \$50\.00/ });
       assert.equal(await keep.isDisabled(), true, 'needs the confirmation');
-      await page.getByLabel(/^Why it is being kept/).fill('Synthetic: the customer withdrew the order');
-      await page.getByLabel('I am keeping this money').check();
+      await page.getByLabel(/^Reason for retaining the deposit/).fill('Synthetic: the customer withdrew the order');
+      await page.getByLabel('I am retaining this money').check();
       await picture(page, 'desktop-7-keep-the-deposit');
       await keep.click();
-      await page.getByText('$50.00 kept').waitFor();
+      await page.getByText('Deposit retained: $50.00').waitFor();
       await page.getByText(/has not been reviewed/).waitFor();
       assert.equal(await count("SELECT count(*)::int AS n FROM payments WHERE sale_id = $1 AND kind = 'REFUND'", [id]), 0, 'nothing is returned');
       assert.equal(await count('SELECT count(*)::int AS n FROM deposit_forfeitures WHERE sale_id = $1', [id]), 1);
-      await page.getByText(/A deposit was kept, so no more money is taken on this sale/).waitFor();
-      const kept = await page.getByLabel('Deposit kept', { exact: true }).first().innerText();
-      assert.match(kept, /Money kept by you\s+\$50\.00/);
-      assert.match(kept, /Still to return to the customer\s+\$0\.00/);
+      await page.getByText(/A deposit was retained, so no more money is taken on this sale/).waitFor();
+      const kept = await page.getByLabel('Deposit retained', { exact: true }).first().innerText();
+      assert.match(kept, /Deposit retained\s+\$50\.00/);
+      assert.match(kept, /Refund due to customer\s+\$0\.00/);
       assert.equal(await page.getByText('Still to collect').count(), 0, 'nothing is to be collected on a sale whose deposit was kept');
       await page.getByText(/Cancelling the sale releases its pieces/).first().waitFor();
       assert.equal(await page.getByRole('button', { name: 'Complete sale' }).count(), 0, 'a sale with a kept deposit is not completed');
@@ -233,11 +235,11 @@ describe('POS-9 screens', () => {
       const { page: small } = phone;
       await small.getByRole('region', { name: 'Deposit' }).waitFor();
       await picture(small, 'phone-3-refundable-deposit');
-      await small.getByRole('button', { name: 'Return money' }).click();
+      await small.getByRole('button', { name: /^Record refund: / }).click();
       await small.getByLabel(/^Reference \(Zelle or Chase\)/).fill('SYNREFUND9002');
       await small.getByLabel(/^Why is it being returned/).fill('Synthetic: the customer changed their mind');
       await picture(small, 'phone-4-return-the-deposit');
-      await small.getByRole('button', { name: 'Record money returned' }).click();
+      await small.getByRole('button', { name: 'Record this refund' }).click();
       await small.getByText(/Money returned/).first().waitFor();
       const back = await one("SELECT * FROM payments WHERE sale_id = $1 AND kind = 'REFUND'", [other]);
       assert.deepEqual([back.amount, back.refund_tax_amount, back.for_return, back.status], ['30.00', '0.00', false, 'VERIFIED']);
@@ -253,7 +255,7 @@ describe('POS-9 screens', () => {
     try {
       await page.getByRole('region', { name: 'Returns and refunds' }).waitFor();
       await page.getByText(/Only the owner records returns and refunds/).waitFor();
-      assert.equal(await page.getByRole('button', { name: 'See what this comes to' }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Preview refund' }).count(), 0);
       assert.equal(await page.getByRole('form', { name: 'Record a return' }).count(), 0);
       await picture(page, 'phone-6-staff-view');
       clean(made);
@@ -267,7 +269,7 @@ describe('POS-9 screens', () => {
       await page.getByRole('heading', { name: /^Returned pieces/ }).waitFor();
       await page.getByText(/Waiting for inspection/).first().waitFor();
       await page.getByRole('region', { name: 'Refunds report' }).getByRole('button', { name: 'Show' }).click();
-      await page.getByText('Money returned', { exact: true }).first().waitFor();
+      await page.getByText('Refunds paid', { exact: true }).first().waitFor();
       await page.getByText(/SYNZELLE9001/).waitFor();
       await picture(page, 'desktop-10-owner-page-returns-and-report');
       clean(made);
@@ -312,7 +314,7 @@ describe('POS-9 screens', () => {
       await page.getByRole('region', { name: 'Returns and refunds' }).waitFor();
       await page.getByLabel(/How many come back/).first().fill('1');
       await page.getByLabel(/^Why \(kept in the record/).fill('Synthetic: the customer brought it back');
-      await page.getByRole('button', { name: 'See what this comes to' }).click();
+      await page.getByRole('button', { name: 'Preview refund' }).click();
       await page.getByRole('button', { name: 'Record the return' }).click();
       await page.getByText(/waiting for inspection, not for sale/).first().waitFor();
       assert.equal((await one('SELECT status FROM physical_inventory WHERE id = $1', [a])).status, 'INSPECTION_REQUIRED');
@@ -388,6 +390,9 @@ describe('POS-9 screens', () => {
       await save.click();
       assert.equal(await count("SELECT count(*)::int AS n FROM sales_audit WHERE action = 'DEPOSIT_TERMS_SET' AND sale_id = $1", [id]), 1);
       await page.getByLabel(/^What shows the customer agreed\?/).fill('Synthetic: the customer’s text message');
+      // The tick belongs to what was on the form when it was made: after an entry it has to be made again.
+      await page.getByRole('button', { name: 'Save', exact: true, disabled: true }).waitFor(); // the screen redraws a moment after the entry
+      await page.getByLabel('The customer agreed to this').check();
       await save.click();
       await page.getByText(/agreed .* 20\d\d\)/).waitFor();
       const history = await page.getByLabel('What the customer was told, over time').innerText();
@@ -405,7 +410,7 @@ describe('POS-9 screens', () => {
     try {
       const { page } = phone;
       await page.getByRole('region', { name: 'Deposit' }).waitFor();
-      await page.getByRole('button', { name: 'Return money' }).click();
+      await page.getByRole('button', { name: /^Record refund: / }).click();
       await page.getByLabel(/^Returned by/).selectOption('CASH');
       await page.getByLabel(/^Why is it being returned another way/).waitFor();
       await picture(page, 'phone-9-refund-by-another-method-needs-a-reason');
@@ -414,25 +419,25 @@ describe('POS-9 screens', () => {
     const made = await open('owner', DESKTOP, `${POS}/sales/${id}`);
     const { page, context } = made;
     try {
-      await page.getByRole('button', { name: 'Keep the deposit' }).click();
-      await page.getByLabel(/^Why it is being kept/).fill('Synthetic: the customer withdrew the order');
-      await page.getByLabel('I am keeping this money').check();
-      await page.getByRole('button', { name: /^Keep \$25\.00/ }).click();
-      await page.getByText('$25.00 kept').waitFor();
+      await page.getByRole('button', { name: 'Retain the deposit' }).click();
+      await page.getByLabel(/^Reason for retaining the deposit/).fill('Synthetic: the customer withdrew the order');
+      await page.getByLabel('I am retaining this money').check();
+      await page.getByRole('button', { name: /^Retain \$25\.00/ }).click();
+      await page.getByText('Deposit retained: $25.00').waitFor();
       await page.getByRole('button', { name: 'Cancel sale' }).click();
       await page.getByLabel('Reason', { exact: true }).fill('Synthetic: the deposit was kept');
       await page.getByRole('button', { name: 'Cancel this sale' }).click();
       await page.getByText('This sale was cancelled').waitFor();
-      const summary = await page.getByLabel('Deposit kept', { exact: true }).first().innerText();
-      assert.match(summary, /Money kept by you\s+\$25\.00/);
+      const summary = await page.getByLabel('Deposit retained', { exact: true }).first().innerText();
+      assert.match(summary, /Deposit retained\s+\$25\.00/);
       assert.match(summary, /Cancelled; the pieces were released/);
       await picture(page, 'desktop-19-kept-deposit-sale-cancelled');
-      await page.getByRole('button', { name: /This deposit was kept by mistake: reverse it/ }).click();
+      await page.getByRole('button', { name: /This deposit was retained by mistake: reverse it/ }).click();
       await page.getByLabel('Why was it a mistake?').fill('Synthetic: the customer was entitled to it back');
       await page.getByLabel(/^What shows it was a mistake/).fill('Synthetic: see the agreement note');
       await page.getByLabel('I confirm this was entered by mistake').check();
       await page.getByRole('button', { name: 'Reverse it' }).click();
-      await page.getByText(/Reversed: this deposit was kept by mistake/).waitFor();
+      await page.getByText(/Reversed: this deposit was retained by mistake/).waitFor();
       assert.equal(await count("SELECT count(*)::int AS n FROM payments WHERE sale_id = $1 AND kind = 'REFUND'", [id]), 0, 'no money moved');
       await picture(page, 'desktop-20-kept-deposit-reversed');
       clean(made);
@@ -525,7 +530,7 @@ describe('POS-9 screens', () => {
     const made = await open('owner', DESKTOP, `${POS}/sales/${id}`);
     const { page, context } = made;
     try {
-      await page.getByRole('button', { name: /This deposit was kept by mistake: reverse it/ }).click();
+      await page.getByRole('button', { name: /This deposit was retained by mistake: reverse it/ }).click();
       await page.getByLabel('Why was it a mistake?').fill('Synthetic: the customer was entitled to it back');
       await page.getByLabel(/^What shows it was a mistake/).fill('Synthetic: see the agreement note');
       await page.getByLabel('I confirm this was entered by mistake').check();
@@ -560,11 +565,11 @@ describe('POS-9 screens', () => {
       const { page, context } = made;
       try {
         const panel = page.getByRole('region', { name: 'Deposit', exact: true });
-        await panel.getByText('This sale was paid in full before money was returned, so none of it can be kept').waitFor();
-        assert.equal(await panel.getByRole('button', { name: /Keep the deposit/ }).count(), 0);
+        await panel.getByText('This sale was paid in full before money was returned, so none of it can be retained').waitFor();
+        assert.equal(await panel.getByRole('button', { name: /Retain the deposit/ }).count(), 0);
         assert.equal(await panel.getByText('The customer is not going ahead?').count(), 0);
         assert.equal(await panel.getByRole('button', { name: /what the customer was told/ }).count(), 0, 'no way to declare it non-refundable afterwards');
-        assert.equal(await page.getByText('Keep the deposit if it is being kept').count(), 0, 'the hint below does not offer it either');
+        assert.equal(await page.getByText('Retain the deposit if you are keeping it').count(), 0, 'the hint below does not offer it either');
         await picture(page, `${width === PHONE ? 'phone' : 'desktop'}-26-paid-in-full-then-one-cent-back`);
         clean(made);
       } finally { await context.close(); }
@@ -585,7 +590,7 @@ describe('POS-9 screens', () => {
       const panel = made.page.getByRole('region', { name: 'Deposit', exact: true });
       await panel.getByText('The customer is not going ahead?').click();
       await panel.getByText('Because the customer was told the money is non-refundable').waitFor();
-      assert.equal(await panel.getByRole('button', { name: /Keep the deposit/ }).count(), 1);
+      assert.equal(await panel.getByRole('button', { name: /Retain the deposit/ }).count(), 1);
       await picture(made.page, 'desktop-27-told-non-refundable-then-one-cent-back');
       clean(made);
     } finally { await made.context.close(); }

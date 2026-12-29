@@ -352,7 +352,7 @@ export default function PosNewSalePage() {
             <summary>Customer (optional)</summary>
             <label className="pos-field">Name<input value={cart.customer.name} autoComplete="off" onChange={(e) => change({ customer: { ...cart.customer, name: e.target.value } })} /></label>
             <label className="pos-field">Phone<input type="tel" value={cart.customer.phone} autoComplete="off" onChange={(e) => change({ customer: { ...cart.customer, phone: e.target.value } })} /></label>
-            <label className="pos-field">E-mail<input type="email" value={cart.customer.email} autoComplete="off" onChange={(e) => change({ customer: { ...cart.customer, email: e.target.value } })} /></label>
+            <label className="pos-field">Email<input type="email" value={cart.customer.email} autoComplete="off" onChange={(e) => change({ customer: { ...cart.customer, email: e.target.value } })} /></label>
           </details>
 
           <label className="pos-check"><input type="checkbox" checked={cart.delivery} onChange={(e) => change({ delivery: e.target.checked })} /> To be delivered</label>

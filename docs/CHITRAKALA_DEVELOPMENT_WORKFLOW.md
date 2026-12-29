@@ -10,7 +10,7 @@ Use with `CHITRAKALA_ENGINEERING_GUARDRAILS.md` (G1–G8) and `CHITRAKALA_DEFINI
 - Owner creates To Do; provide transition comment for In Progress; owner confirms. Then supply ONE consolidated Claude prompt with model/effort, ticket-specific scenario matrix/acceptance and scope boundaries. Reference the permanent guardrails rather than copying them into every prompt. Include current tracker and any open critical dependencies. Exceptions to Jira sequencing require explicit owner approval and later reconciliation.
 
 ## 2. Claude preflight and design (before edits)
-- Read root `CLAUDE.md`, these three documents, applicable decisions, ticket and relevant source/tests. Confirm correct worktree, branch, HEAD, status and environment; stop on unexpected changes that could be overwritten.
+- Read root `CLAUDE.md` (including its "Standing instructions"), these documents including `CHITRAKALA_PROFESSIONAL_QUALITY_STANDARD.md`, applicable decisions, ticket and relevant source/tests. Confirm correct worktree, branch, HEAD, status and environment; stop on unexpected changes that could be overwritten.
 - Create a short, ticket-local plan with the following matrix (group equivalent cases; use N/A with reason):
 
 | Scenario / invariant | Expected outcome | Enforcement (UI/API/DB) | Test/evidence | Downstream impact |

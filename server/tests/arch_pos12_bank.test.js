@@ -877,7 +877,7 @@ describe('POS-11: bank and card reconciliation', () => {
     let r = await report();
     assert.equal(r.statements.unexplained.lines, before + 2);
     assert.equal(r.status, 'PROVISIONAL');
-    assert.ok(r.reasons.some((t) => new RegExp(`^${before + 2} statement line\\(s\\) are not matched or explained`).test(t)), r.reasons.join(' '));
+    assert.ok(r.reasons.some((t) => new RegExp(`^${before + 2} statement lines are not matched or explained`).test(t)), r.reasons.join(' '));
     const [out, into] = await lines('Synthetic unexplained cost', 'Synthetic unexplained income');
     // Calling money out "no cost" needs a proper reason, by match or by setting the line aside.
     await refuses('NO_RECORD', { lines: [out], classification: 'OTHER', note: 'Synthetic no' }, 'JUSTIFY_DEDUCTION');

@@ -1,0 +1,59 @@
+.pricing-bar {
+  max-width: 1200px;
+  margin: 0 auto 0.5rem;
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  color: #555;
+  text-align: center;
+}
+.pricing-bar p { margin: 0.2rem 0; }
+.pricing-bar.ask {
+  background: #fff8e6;
+  border: 1px solid #e6c97a;
+  border-radius: 8px;
+  color: #333;
+  font-size: 0.95rem;
+  padding: 0.6rem 1rem;
+  margin: 0 1rem 0.75rem;
+}
+.pricing-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+  margin: 0.4rem 0 0.2rem;
+}
+.pricing-choice,
+.pricing-other select {
+  min-height: 44px;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid #8b5a2b;
+  border-radius: 6px;
+  background: #fff;
+  color: #5c3a17;
+  font: inherit;
+  cursor: pointer;
+}
+.pricing-choice[aria-pressed='true'] { background: #8b5a2b; color: #fff; }
+/* The site's button rule removes the focus outline: these controls keep one for keyboard users. */
+.pricing-choice:focus-visible,
+.pricing-change:focus-visible,
+.pricing-other select:focus-visible { outline: 3px solid #1a5fb4; outline-offset: 2px; }
+.pricing-other select { max-width: 14rem; }
+.pricing-change {
+  background: none;
+  border: none;
+  padding: 0.4rem 0.2rem;
+  color: #7a4a1d;
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
+}
+.pricing-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

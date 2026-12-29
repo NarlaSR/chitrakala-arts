@@ -3,6 +3,7 @@
 // the differences between them. Read only. A figure that is not known keeps the whole statement PROVISIONAL; nothing
 // unknown is shown as zero without saying so.
 const reportModule = require('./report');
+const { plural, named } = require('./sharedReasons');
 const tax = require('./taxReport');
 const { standingFilings, unfiledMonths, electedBasis, bankCheck } = require('./taxRecords');
 const { signed, out, sum } = require('./amounts');
@@ -131,17 +132,23 @@ async function build(q, records, x) {
   const reasons = [...profit.reasons, ...figures.reasons];
   if (signed(tie.unexplained) !== 0) reasons.push('Sales in the profit report and in the tax worksheet differ by an amount that is not explained.');
   if (signed(taxTie.unexplained) !== 0) reasons.push('Sales tax in the worksheet and in the sales and refunds differs by an amount that is not explained.');
-  if (differences.length) reasons.push(`${differences.length} sale(s) hold more or less money than they should.`);
+  // A sale the worksheet already names as holding money that should go back is not warned about a second time.
+  const owed_named = new Set(figures.customer_money.map((o) => o.sale_id));
+  const others = differences.map((d) => d.sale_id).filter((id) => !owed_named.has(id));
+  if (others.length) {
+    const who = named(others);
+    reasons.push(`${who[0].toUpperCase()}${who.slice(1)} ${others.length === 1 ? 'holds more or less money than it' : 'hold more or less money than they'} should.`);
+  }
   const bank = await bankCheck(q);
   const within = (day) => day >= x.from && day <= x.to;
   const unrecorded = bank.unconfirmed_lines.filter((l) => within(l.date));
   const unseen = bank.unconfirmed_payments.filter((p) => within(p.paid_on));
   const unallocated = bank.unallocated.filter((p) => within(p.paid_on));
-  if (unrecorded.length) reasons.push(`${unrecorded.length} statement line(s) set aside as tax payments are not confirmed against a recorded tax payment.`);
-  if (unseen.length) reasons.push(`${unseen.length} recorded tax payment(s) are not confirmed against a statement line.`);
+  if (unrecorded.length) reasons.push(`${plural(unrecorded.length, 'statement line classified as a tax payment is', 'statement lines classified as tax payments are')} not matched to a recorded tax payment.`);
+  if (unseen.length) reasons.push(`${plural(unseen.length, 'recorded tax payment is', 'recorded tax payments are')} not matched to a statement line.`);
   if (unallocated.length) reasons.push(`$${out(sum(unallocated, (p) => p.total - p.allocated))} of money paid to the state is not recorded against any period.`);
   const changed = filed.filter((f) => f.changed_since_filing);
-  if (changed.length) reasons.push(`${changed.length} filed period(s) have changed since they were filed.`);
+  if (changed.length) reasons.push(`${plural(changed.length, 'filed period has', 'filed periods have')} changed since filing.`);
   // The money that actually left: each payment once, at its whole amount.
   const paidInPeriod = sum([...bank.payments.values()].filter((p) => within(p.paid_on)), (p) => p.total);
   const owed = sum(filed, (f) => Math.max(signed(f.outstanding), 0));
@@ -152,7 +159,7 @@ async function build(q, records, x) {
   const openEnd = tax.monthEnd(openStart);
   const openMonth = x.from <= openStart && x.to >= openStart && openEnd >= data.today
     && !filings.some((f) => f.period_start <= openEnd && f.period_end >= openStart)
-    ? { period_start: openStart, period_end: openEnd, estimated_due: tax.compute(data, { from: openStart, to: openEnd, basis: electedBasis(filings) || x.basis }).summary.estimated_due }
+    ? tax.compute(data, { from: openStart, to: openEnd, basis: electedBasis(filings) || x.basis })
     : null;
   const unfiledCredit = sum(unfiled, (m) => Math.max(-signed(m.now.summary.estimated_due), 0));
   return {
@@ -167,6 +174,20 @@ async function build(q, records, x) {
       costed_lines: profit.sales.costed_lines,
       operating_without_rate: profit.operating.expenses_without_rate.filter((e) => e.nature === 'OPERATING').length,
       operating_categories: profit.operating.expenses_by_category.length,
+      // ARCH-POS-14: what tells "none", "unknown", "partly known" and a confirmed zero apart.
+      fee_entries: profit.operating.fee_entries,
+      payments_with_known_fee: profit.operating.payments_with_known_fee,
+      refunds_without_fee: profit.operating.payments_without_fee.filter((p) => p.kind === 'REFUND').length,
+      processing_fees_actual: profit.operating.processing_fees_actual,
+      payments_with_estimated_fee: profit.operating.payments_with_estimated_fee,
+      fees_charged: profit.operating.fees_charged,
+      estimated_cost_lines: profit.sales.estimated_cost_lines,
+      use_tax_undecided: profit.operating.use_tax_undecided,
+      pieces_estimated: profit.operating.written_off.filter((w) => w.cost_status === 'ESTIMATED').length,
+      losses_with_cost: profit.operating.losses_with_cost,
+      losses_without_cost: profit.operating.losses_without_cost,
+      pieces_without_cost: profit.operating.pieces_without_cost,
+      pieces_recovered: profit.operating.written_off.filter((w) => w.recovered).length,
     },
     profit: {
       net_sales: profit.sales.net_sales, cogs: profit.sales.cogs, cogs_estimated: profit.sales.cogs_estimated, missing_cost_lines: profit.sales.missing_cost_lines,
@@ -186,7 +207,8 @@ async function build(q, records, x) {
       unfiled_months: unfiled.filter((m) => signed(m.now.summary.estimated_due) > 0).length, unfiled_estimate: out(unfiledEstimate),
       unfiled_credit: out(unfiledCredit),
       outstanding_total: out(owed + unfiledEstimate),
-      open_month: openMonth,
+      unfiled_undecided: sum(unfiled, (m) => tax.undecidedPurchases(m.now)),
+      open_month: openMonth && { period_start: openStart, period_end: openEnd, estimated_due: openMonth.summary.estimated_due, undecided: tax.undecidedPurchases(openMonth) },
     },
     money: {
       received: profit.cash.received, returned: profit.cash.returned, tax_paid: out(paidInPeriod),

@@ -41,7 +41,7 @@ describe('P0 made-to-order inquiry and legacy compatibility', () => {
           assert.ok(option.includes(want), `selector shows ${want}: ${option}`);
         }
         assert.ok((await page.innerText('.art-specifications')).includes(want), `page shows ${want} (USD + 15%)`);
-        assert.ok(/15% international markup/.test(await page.innerText('.art-specifications')));
+        assert.ok(!/15%|markup/i.test(await page.innerText('.art-specifications')), 'D-4: the percentage is not stated to customers');
         assert.match(await page.textContent('[data-testid=request-button]'), /Add to/i, 'orderable, not "Request Availability"');
         await page.click('[data-testid=request-button]');
         await page.locator('.request-cart-btn:visible').first().click();

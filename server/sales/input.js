@@ -5,6 +5,13 @@ const V = require('../invoicing/validate');
 const { toMinor, fromMinor } = require('../invoicing/money');
 const { chaseChannel } = require('./fees');
 
+// A reason or a piece of evidence has to be readable: invisible characters are not counted, and punctuation alone says
+// nothing.
+const says = (text, least) => {
+  const shown = String(text).replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}]/gu, '').trim();
+  return shown.length >= least && /[\p{L}\p{N}]/u.test(shown);
+};
+
 const { InvError, invalid, blank } = V;
 const LINE_TYPES = ['UNIT', 'MADE_TO_ORDER', 'CUSTOM', 'DELIVERY'];
 const MAX_LINES = 100;
@@ -64,8 +71,8 @@ function lines(value, opts) {
 
 function customer(value) {
   const c = value && typeof value === 'object' ? value : {};
-  const email = V.text(c.email, 'Customer e-mail', 254);
-  if (email && !/^[^\s@]+@[^\s@]+$/.test(email)) throw invalid('Customer e-mail is not an e-mail address.', 'email');
+  const email = V.text(c.email, 'Customer email', 254);
+  if (email && !/^[^\s@]+@[^\s@]+$/.test(email)) throw invalid('Customer email is not an email address.', 'email');
   return { name: V.text(c.name, 'Customer name', 255), email, phone: V.text(c.phone, 'Customer phone', 50) };
 }
 
@@ -157,8 +164,8 @@ function requestSale(body) {
 // What makes a request a sale that already happened: its real date, the tax actually collected and each payment with its
 // own date. Read the same way as the owner's existing past-sale entry.
 function pastDetails(raw) {
-  if (typeof raw !== 'object') throw invalid('historical must be an object.', 'historical');
-  if (typeof raw.already_reported !== 'boolean') throw invalid('Say whether this sale was already included in a filed tax return (already_reported).', 'already_reported');
+  if (typeof raw !== 'object') throw invalid('The past sale details could not be read. Reload the page and enter them again.', 'historical');
+  if (typeof raw.already_reported !== 'boolean') throw invalid('Choose whether this sale was already included in a filed tax return.', 'already_reported');
   return {
     sale_date: V.date(raw.sale_date, 'Sale date', { required: true }),
     already_reported: raw.already_reported,
@@ -191,7 +198,7 @@ function pastPayments(list) {
 
 // A sale that already happened: the money and tax are what was actually charged and collected.
 function historicalSale(body) {
-  if (typeof body.already_reported !== 'boolean') throw invalid('Say whether this sale was already included in a filed tax return (already_reported).', 'already_reported');
+  if (typeof body.already_reported !== 'boolean') throw invalid('Choose whether this sale was already included in a filed tax return.', 'already_reported');
   const payments = pastPayments(body.payments);
   return {
     client_request_id: clientRequestId(body.client_request_id),
@@ -228,7 +235,7 @@ function payment(body) {
   if (tendered !== null && entry.method !== 'CASH') throw invalid('Cash handed over is only for cash payments.', 'cash_tendered');
   if (tendered !== null && tendered < entry.amountMinor) throw invalid('Cash handed over cannot be less than the amount kept.', 'cash_tendered');
   const evidence = V.text(body.duplicate_evidence, 'Evidence', 1000);
-  if (evidence && evidence.length < 10) throw invalid('Say what shows this is a separate payment (at least 10 characters).', 'duplicate_evidence');
+  if (evidence && !says(evidence, 10)) throw invalid('Enter what shows this is a separate payment (at least 10 characters).', 'duplicate_evidence');
   return {
     ...entry,
     chase_channel: chaseChannel(entry.method, body.chase_channel, { required: true }),
@@ -261,7 +268,7 @@ function fees(body) {
 // POS-9. Money sent back: what was sent, how, the day it really went, and why. The entry count is what the screen had seen.
 const reasonText = (value, label = 'Reason') => {
   const t = V.text(value, label, 1000, { required: true });
-  if (t.length < 5) throw invalid(`${label}: say a little more (at least 5 characters).`, label);
+  if (!says(t, 5)) throw invalid(`${label}: say a little more (at least 5 characters).`, label);
   return t;
 };
 function refundEntry(body) {
@@ -279,7 +286,7 @@ function refundEntry(body) {
 // Voiding an entry: the reason, and for money returned by mistake the evidence and the owner's confirmation that no money moved.
 function voidRequest(body) {
   const evidence = V.text(body.evidence, 'Evidence', 1000) || null;
-  if (evidence && evidence.length < 10) throw invalid('Say what shows that no money moved (at least 10 characters).', 'evidence');
+  if (evidence && !says(evidence, 10)) throw invalid('Enter what shows that no money moved (at least 10 characters).', 'evidence');
   return { reason: V.text(body.reason, 'Reason', 1000, { required: true }), evidence, confirmedNoMoneyMoved: body.confirm_no_money_moved === true };
 }
 
@@ -287,7 +294,7 @@ function voidRequest(body) {
 function reversal(body) {
   if (body.confirm !== true) throw invalid('Confirm that this was entered by mistake.', 'confirm');
   const evidence = reasonText(body.evidence, 'What shows it was a mistake');
-  if (evidence.length < 10) throw invalid('Say what shows it was a mistake (at least 10 characters).', 'evidence');
+  if (!says(evidence, 10)) throw invalid('Enter what shows it was a mistake (at least 10 characters).', 'evidence');
   return {
     client_request_id: clientRequestId(body.client_request_id),
     reason: reasonText(body.reason, 'Reason'),
@@ -323,34 +330,55 @@ function returnRequest(body, { forPreview = false } = {}) {
 // A deposit the owner keeps. The owner says so twice: the amount, and the confirmation.
 function forfeiture(body) {
   const id = clientRequestId(body.client_request_id);
-  if (body.confirm !== true) throw invalid('Confirm that you are keeping this money.', 'confirm');
+  if (body.confirm !== true) throw invalid('Confirm that you are retaining this money.', 'confirm');
   return {
     client_request_id: id,
-    amountMinor: cents(body.amount, 'Amount kept', { required: true, positive: true }),
-    reason: reasonText(body.reason, 'Reason for keeping the deposit'),
+    amountMinor: cents(body.amount, 'Amount retained', { required: true, positive: true }),
+    reason: reasonText(body.reason, 'Reason for retaining the deposit'),
     forfeited_on: V.date(body.forfeited_on, 'Date'),
     entries_seen: V.whole(body.entries_seen, 'entries_seen', 0, 999999, { required: true }),
     override: flag(body.override_terms, 'override_terms'),
-    evidence: supporting(body.evidence),
-    customerAgreed: body.confirm_customer_agreed === true,
+    agreement: customerAgreement(body.customer_agreement),
+  };
+}
+// ARCH-POS-14 (D-1): the customer's agreement to the amount the owner retains, where non-refundable terms were not agreed
+// before the money was paid. The date, how they agreed, the amount, and their words or where the evidence is.
+const AGREEMENT_CHANNELS = ['IN_PERSON', 'PHONE', 'TEXT_MESSAGE', 'EMAIL', 'SIGNED_NOTE', 'OTHER'];
+function customerAgreement(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw invalid('Enter the customer’s agreement.', 'customer_agreement');
+  const words = V.text(value.words, 'What the customer said', 1000) || null;
+  const reference = V.text(value.evidence_reference, 'Where the evidence is', 500) || null;
+  if (words && !says(words, 10)) throw invalid('What the customer said: enter at least 10 characters.', 'words');
+  if (reference && !says(reference, 10)) throw invalid('Where the evidence is: enter at least 10 characters.', 'evidence_reference');
+  if (!words && !reference) throw invalid('Enter what the customer said, or where the evidence of their agreement is.', 'words');
+  return {
+    agreed_on: V.date(value.agreed_on, 'Date the customer agreed', { required: true }),
+    channel: V.oneOf(value.channel, 'How the customer agreed', AGREEMENT_CHANNELS),
+    amountMinor: cents(value.amount, 'Amount the customer agreed to', { required: true, positive: true }),
+    words,
+    evidence_reference: reference,
   };
 }
 // What shows that the customer agreed, where the agreement was made after they had paid; and what supports keeping money
 // that nothing says is non-refundable.
 function supporting(value) {
   const evidence = V.text(value, 'Evidence', 1000) || null;
-  if (evidence && evidence.length < 10) throw invalid('Evidence: say what shows or supports this (at least 10 characters).', 'evidence');
+  if (evidence && !says(evidence, 10)) throw invalid('Evidence: say what shows or supports this (at least 10 characters).', 'evidence');
   return evidence;
 }
 function depositTerms(body) {
   const terms = body.terms === 'NONE' || body.terms === null ? null : V.oneOf(body.terms, 'Terms', ['REFUNDABLE', 'NON_REFUNDABLE']);
+  const note = terms ? V.text(body.note, 'What the customer was told', 500, { required: true }) : null;
+  if (terms && !says(note, 2)) throw invalid('What the customer was told needs words or numbers.', 'note');
   return {
     terms,
-    note: terms ? V.text(body.note, 'What the customer was told', 500, { required: true }) : null,
+    note,
     // The day the customer agreed, and the owner's confirmation that they did: needed to change terms or record them late.
     agreedOn: V.date(body.agreed_on, 'Day the customer agreed'),
     confirmed: body.confirm_customer_agreed === true,
     evidence: supporting(body.evidence),
+    entries_seen: V.whole(body.entries_seen, 'entries_seen', 0, 999999, { required: true }),
   };
 }
 function taxReview(body) {

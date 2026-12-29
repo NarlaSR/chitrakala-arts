@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import { POS, Notice, failure, money } from './posShared';
-import { signedMoney, minus, Field } from './financeShared';
+import { signedMoney, minus, Field, counted, taxAmount, withoutUseTax } from './financeShared';
 import { TaxBadge, basisName, periodName, monthEnd, percentOf, Downloads } from './taxShared';
 import FinanceTaxFiling from './FinanceTaxFiling';
 import FinanceTaxEntries from './FinanceTaxEntries';
@@ -22,6 +22,9 @@ function Worksheet({ report }) {
   const s = report.summary;
   const returned = Number(s.returned_taxable) + Number(s.returned_exempt);
   const corrected = Number(s.corrected_taxable) + Number(s.corrected_exempt);
+  // F-22: use tax still waiting for a decision is unknown, not nothing.
+  const undecided = report.unresolved.filter((u) => u.type === 'UNDECIDED_PURCHASE').length;
+  const useTax = Number(s.use_tax_state) + Number(s.use_tax_local);
   return (
     <div className="pos-card" data-testid="tax-worksheet">
       <h2>Worksheet for {periodName(report.period.from, report.period.to)}</h2>
@@ -29,7 +32,7 @@ function Worksheet({ report }) {
       {report.reasons.length > 0 && <Notice kind="warning"><strong>Not settled yet:</strong><ul>{report.reasons.map((r) => <li key={r}>{r}</li>)}</ul></Notice>}
       {report.notes.map((n) => <p key={n} className="pos-muted">{n}</p>)}
       <dl className="pos-totals">
-        <Row label={`Gross sales (${s.sales_count} sale(s), Georgia)`} value={signedMoney(s.gross_sales)}
+        <Row label={`Gross sales (${counted(s.sales_count, 'sale')}, Georgia)`} value={signedMoney(s.gross_sales)}
           note={has(s.delivery_charges) ? `Of which delivery charges: ${money(s.delivery_charges)} (already in this figure)` : null} />
         <Row label="Discounts" value={minus(s.discounts)} />
         {returned !== 0 && <Row label="Returns refunded (taxable and exempt)" value={minus(returned.toFixed(2))} />}
@@ -50,11 +53,14 @@ function Worksheet({ report }) {
           value={Number(s.reversed_sale_tax) > 0 ? signedMoney(s.reversed_sale_tax) : minus((-Number(s.reversed_sale_tax)).toFixed(2))} />}
         {has(s.excess_collected) && <Row label="Collected above that (excess tax)" value={signedMoney(s.excess_collected)} />}
         {has(s.rounding_shortfall) && <Row label="Collected below that (rounding)" value={signedMoney(s.rounding_shortfall)} />}
-        {has(s.kept_deposit_tax) && <Row label="Tax you noted on kept deposits" value={signedMoney(s.kept_deposit_tax)} />}
+        {has(s.kept_deposit_tax) && <Row label="Tax you noted on retained deposits" value={signedMoney(s.kept_deposit_tax)} />}
         {has(s.adjustments) && <Row label="Your adjustments" value={signedMoney(s.adjustments)} />}
-        {(has(s.use_tax_state) || has(s.use_tax_local)) && <Row label="Use tax on your own purchases" value={signedMoney((Number(s.use_tax_state) + Number(s.use_tax_local)).toFixed(2))} />}
+        {(has(s.use_tax_state) || has(s.use_tax_local) || undecided > 0) && <Row label={undecided && useTax ? 'Known use tax on your own purchases' : 'Use tax on your own purchases'}
+          value={undecided && !useTax ? 'Unknown' : signedMoney(useTax.toFixed(2))}
+          note={undecided ? `${counted(undecided, 'purchase is', 'purchases are')} waiting for your use tax decision` : null} />}
         {has(s.late_refund_tax) && <Row label="Tax refunded after 90 days, not deducted" value={signedMoney(s.late_refund_tax)} />}
-        <Row className="total" label="Estimated amount due" value={signedMoney(s.estimated_due)} />
+        <Row className="total" label="Estimated amount due" value={undecided && !has(s.estimated_due) ? 'Unknown' : signedMoney(s.estimated_due)}
+          note={undecided ? 'Does not include use tax that is waiting for your decision' : null} />
       </dl>
       <p className="pos-muted">An estimate from your records, before vendor’s compensation, penalty or interest. The return decides the amount.</p>
 
@@ -92,10 +98,10 @@ function Worksheet({ report }) {
 
       {report.customer_money.length > 0 && (
         <div data-testid="tax-owed-back">
-          <h3>Money to return, or to correct</h3>
+          <h3>Overpayments and corrections</h3>
           <ul className="pos-lines">
             {report.customer_money.map((m) => (
-              <li key={m.sale_id}><Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> of {m.date} · {money(m.amount)} held beyond what the sale accounts for
+              <li key={m.sale_id}><Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> of {m.date} · unapplied amount {money(m.amount)}
                 {m.reversed && ` · reversed sale${Number(m.tax_in_it) ? `, ${money(m.tax_in_it)} of it sales tax still counted as due` : ''}${Number(m.tax_not_counted) ? `, ${money(m.tax_not_counted)} of it tax on a sale this worksheet does not count` : ''}`}</li>
             ))}
           </ul>
@@ -112,7 +118,7 @@ function Worksheet({ report }) {
               <li key={h.sale_id}><Link to={`${POS}/sales/${h.sale_id}`}>Sale #{h.sale_id}</Link> · {money(h.amount)} held · {h.terms === 'REFUNDABLE' ? 'refundable' : h.terms === 'NON_REFUNDABLE' ? 'non-refundable: tax not verified' : 'terms not recorded'}</li>
             ))}
             {report.deposits.kept.map((k) => (
-              <li key={`kept-${k.sale_id}-${k.forfeited_on}`}><Link to={`${POS}/sales/${k.sale_id}`}>Sale #{k.sale_id}</Link> · {money(k.amount)} kept on {k.forfeited_on} · {k.tax_review === 'REVIEWED' ? `tax reviewed${k.tax_noted ? `, ${money(k.tax_noted)} noted` : ''}` : 'waiting for your tax review'}</li>
+              <li key={`kept-${k.sale_id}-${k.forfeited_on}`}><Link to={`${POS}/sales/${k.sale_id}`}>Sale #{k.sale_id}</Link> · {money(k.amount)} retained on {k.forfeited_on} · {k.tax_review === 'REVIEWED' ? `tax reviewed${k.tax_noted ? `, ${money(k.tax_noted)} noted` : ''}` : 'waiting for your tax review'}</li>
             ))}
           </ul>
         </>
@@ -195,8 +201,8 @@ export default function FinanceTax() {
                 <div className="pos-line-head">
                   <span>{periodName(p.period_start, p.period_end)} <TaxBadge status={p.status} />{p.changed_since_filing > 0 && <TaxBadge status="CHANGED" label="Changed since filed" />}
                     <small>{p.filed ? `Filed ${p.filed_on}${p.revision > 1 ? `, amended (revision ${p.revision})` : ''} · paid ${money(p.paid)} · outstanding ${signedMoney(p.outstanding)}`
-                      : `Due ${p.due_next_weekday}${p.due_next_weekday !== p.due_on ? ` (the ${Number(p.due_on.slice(8))}th is a weekend)` : ''}${p.overdue ? ' (past)' : ''}${p.provisional ? ' · worksheet provisional' : ''}`}</small></span>
-                  <strong>{p.filed ? money(p.reported_amount) : signedMoney(p.estimate_now)}</strong>
+                      : `Due ${p.due_next_weekday}${p.due_next_weekday !== p.due_on ? ` (the ${Number(p.due_on.slice(8))}th is a weekend)` : ''}${p.overdue ? ' (past)' : ''}${p.provisional ? ' · worksheet provisional' : ''}${p.undecided ? ` · ${withoutUseTax(p.undecided).toLowerCase()}` : ''}`}</small></span>
+                  <strong>{p.filed ? money(p.reported_amount) : taxAmount(p.estimate_now, p.undecided)}</strong>
                 </div>
                 <button type="button" className="pos-link" onClick={() => open(p)}>Open {periodName(p.period_start, p.period_end)}</button>
               </li>

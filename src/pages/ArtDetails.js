@@ -3,7 +3,7 @@ import { useRequestCart } from '../context/RequestCartContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useParams, Link } from 'react-router-dom';
 import { artworksAPI, categoriesAPI } from '../services/api';
-import { getPriceForCountry, formatPrice, getLinePriceLabel } from '../utils/priceUtils';
+import { getLinePriceLabel } from '../utils/priceUtils';
 import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
 import {
   AVAILABILITY, availabilityLabel, getSelectedAvailability, getSizeAvailability, isRequestable, UNAVAILABLE_NOTE, requestButtonLabel,
@@ -177,11 +177,6 @@ const ArtDetails = () => {
                         </li>
                       );
                     })}
-                    {countryCode !== 'IN' && countryCode !== 'US' && (
-                      <li style={{fontSize: '0.85rem', color: '#666', fontStyle: 'italic'}}>
-                        * Prices include 15% international markup
-                      </li>
-                    )}
                   </>
                 ) : (
                   <>
@@ -189,15 +184,7 @@ const ArtDetails = () => {
                       <strong>Size:</strong> {artwork.dimensions}
                     </li>
                     <li>
-                      <strong>Price:</strong> {(() => {
-                        const { price: displayPrice, currency: displayCurrency } = getPriceForCountry(artwork, countryCode);
-                        return displayPrice != null ? formatPrice(displayPrice, displayCurrency) : 'Price on request';
-                      })()}
-                      {countryCode !== 'IN' && countryCode !== 'US' && (
-                        <span style={{fontSize: '0.85rem', color: '#666', marginLeft: '0.5rem'}}>
-                          (includes 15% international markup)
-                        </span>
-                      )}
+                      <strong>Price:</strong> {getLinePriceLabel({ inr: artwork.price_inr ?? artwork.price, usd: artwork.price_usd }, countryCode)}
                     </li>
                   </>
                 )}
@@ -221,11 +208,11 @@ const ArtDetails = () => {
                   onChange={(e) => setSelectedSizeIdx(Number(e.target.value))}
                 >
                   {artwork.sizes.map((sp, idx) => {
-                    // Same label as the size list above (includes the international markup — Gate 3A P2).
+                    // Same label as the size list above (Gate 3A P2).
                     const optionPrice = getLinePriceLabel({ inr: sp.price, usd: sp.price_usd, sized: true }, countryCode);
                     return (
                       <option key={idx} value={idx}>
-                        {sp.size_label} — {optionPrice}
+                        {sp.size_label}{countryCode ? ` — ${optionPrice}` : ''}
                         {getSizeAvailability(artwork, sp) === AVAILABILITY.UNAVAILABLE ? ' (currently unavailable)' : ''}
                       </option>
                     );
@@ -250,7 +237,7 @@ const ArtDetails = () => {
               </div>
             )}
             {showToast && (
-              <div className="request-toast">Added to your artwork request!</div>
+              <div className="request-toast">Added to your request list.</div>
             )}
 
             <div className="art-note">

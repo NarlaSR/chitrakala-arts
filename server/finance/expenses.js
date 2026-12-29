@@ -179,7 +179,7 @@ function createExpenseRepository(core, pool) {
   async function reverseIn(c, original, { requestId, hash, reason, actor }) {
     if (original.reverses_id) refuse(409, 'IS_REVERSAL', 'A reversing entry is not itself reversed. Record the expense again.');
     if (original.reversed_by_id) refuse(409, 'ALREADY_REVERSED', 'This entry is already reversed.');
-    if (original.bank_matched) refuse(409, 'EXPENSE_RECONCILED', 'This expense is matched to a bank transaction. Unmatch it before correcting it.');
+    if (original.bank_matched) refuse(409, 'EXPENSE_RECONCILED', 'This expense is matched to a bank transaction. Undo the match before correcting it.');
     const { id } = await first(c,
       `INSERT INTO finance_entries (kind, entry_date, amount, nature, category, original_amount, original_currency, fx_rate, fx_date, fx_source,
                                     description, vendor, reference, paid_from, reverses_id, client_request_id, request_hash, created_by)

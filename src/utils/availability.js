@@ -45,6 +45,6 @@ export const AVAILABILITY_REQUEST_NOTICE =
 
 /** Label of the main button on the artwork page. */
 export const requestButtonLabel = (availability, alreadyInRequest) => {
-  if (alreadyInRequest) return 'Added to Request';
-  return availability === AVAILABILITY.UNAVAILABLE ? 'Request Availability' : 'Add to Request';
+  if (alreadyInRequest) return 'Added to request list';
+  return availability === AVAILABILITY.UNAVAILABLE ? 'Request Availability' : 'Add to request list';
 };

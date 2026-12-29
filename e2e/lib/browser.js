@@ -18,8 +18,12 @@ async function launch() {
   return chromium.launch({ executablePath: CHROME, headless: true });
 }
 
-/** A fresh browser context at a viewport; optionally signed in as the throwaway admin (token injected, no UI login). */
-async function newPage(browser, { width = 1440, height = 900, admin = false, geo = null, timezoneId = undefined } = {}) {
+/**
+ * A fresh browser context at a viewport; optionally signed in as the throwaway admin (token injected, no UI login).
+ * The site asks a new visitor for their country (D-11), so the context has already chosen one (the United States, or
+ * "geo"); pricingCountry: null is a visitor who has not chosen yet.
+ */
+async function newPage(browser, { width = 1440, height = 900, admin = false, geo = null, pricingCountry = 'US', timezoneId = undefined } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, ignoreHTTPSErrors: true, ...(timezoneId ? { timezoneId } : {}) });
   const consoleErrors = []; const failedRequests = []; const blockedRequests = [];
   // Network allowlist (ARCH-CICD-01 Phase 3): anything that is not loopback is aborted before it leaves the machine and
@@ -36,7 +40,8 @@ async function newPage(browser, { width = 1440, height = 900, admin = false, geo
     const { token, user } = await adminLogin();
     await context.addInitScript(([t, u]) => { localStorage.setItem('authToken', t); localStorage.setItem('user', u); }, [token, JSON.stringify(user)]);
   }
-  if (geo) await context.addInitScript((g) => { try { localStorage.setItem('userCountry', g); } catch { /* ignore */ } }, geo);
+  const country = geo || pricingCountry;
+  if (country) await context.addInitScript((g) => { try { if (!localStorage.getItem('pricingCountry')) localStorage.setItem('pricingCountry', g); } catch { /* ignore */ } }, country);
   const page = await context.newPage();
   // A failed resource load names its path, so a report says which request failed. The text the tests filter on is
   // otherwise unchanged; a path containing "favicon" is not appended, so no existing filter matches more than before.

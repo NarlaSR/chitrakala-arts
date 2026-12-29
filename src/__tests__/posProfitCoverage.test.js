@@ -38,16 +38,16 @@ async function summary(s, operating = null) {
 
 test('nothing sold: no coverage warning and no invented margin', async () => {
   const text = await summary({});
-  expect(text).not.toMatch(/Profit cannot be stated yet/);
+  expect(text).not.toMatch(/Profit unavailable until missing costs are recorded/);
   expect(text).toMatch(/Gross margin—/);
   expect(text).toMatch(/Cost of goods sold\$0\.00/);
 });
 
 test('some costs missing: coverage leads, the margin is withheld and the known part is named', async () => {
   const text = await summary({ net_sales: '100.00', gross_sales: '100.00', cogs: '10.00', gross_profit: '90.00', costed_lines: 1, missing_cost_lines: 2, missing_cost_net_sales: '60.00', costed_net_sales: '40.00' });
-  expect(text.startsWith('Profit cannot be stated yet. 2 of 3 sold line(s) have no cost: $60.00 of $100.00 net sales')).toBe(true);
+  expect(text.startsWith('Profit unavailable until missing costs are recorded. 2 of 3 sold items have no cost: $60.00 of $100.00 net sales')).toBe(true);
   expect(text).toMatch(/Gross margin[^$]*Not shown/);
-  expect(text).toMatch(/Known cost of goods sold2 sold line\(s\) have no known cost/);
+  expect(text).toMatch(/Known cost of goods sold2 sold items have no known cost/);
   expect(text).not.toMatch(/100\.00%|Margin on sales with a known cost/);
 });
 

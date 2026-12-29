@@ -147,7 +147,8 @@ describe('POS-10 screens', () => {
         assert.match(summary, /Overall profit\s+Unavailable/);
         assert.match(summary, /operating expenses[\s\S]*processing fees/i); // what is known is still listed
         await page.getByText('Valuation review needed:').waitFor();
-        await page.getByText(/cash payment\(s\) from .* are not known to be free of fees/).waitFor();
+        // ARCH-POS-14 (F-01): was "... cash payment(s) from <date> are not known to be free of fees".
+        await page.getByText(/(The processing fee is|Processing fees are) unknown for \d+ cash payments?.*dated \d{4}-\d{2}-\d{2}/).waitFor();
         await page.getByText(/Each figure counts on its own date/).waitFor();
         await picture(page, `${label}-1-report-provisional`);
         clean(session);
@@ -342,7 +343,7 @@ describe('POS-10 screens', () => {
     await post(`/api/sales/${held.id}/hold`, {});
     const deposit = await post(`/api/sales/${held.id}/payments`, { client_request_id: `pos11e2e-deppay-${RUN}`, method: 'CASH', amount: '40.00', entries_seen: 0 });
     await post(`/api/payments/${deposit.payments.at(-1).id}/verify`, {}, staffToken);
-    await post(`/api/sales/${held.id}/forfeit`, { client_request_id: `pos11e2e-forfeit-${RUN}`, amount: '40.00', reason: 'Synthetic: never collected', override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it', confirm: true, entries_seen: await seen(held.id) });
+    await post(`/api/sales/${held.id}/forfeit`, { client_request_id: `pos11e2e-forfeit-${RUN}`, amount: '40.00', reason: 'Synthetic: never collected', override_terms: true, customer_agreement: { agreed_on: new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), channel: 'PHONE', amount: '40.00', words: 'Synthetic: you may keep this amount' }, confirm: true, entries_seen: await seen(held.id) });
     const kept = await one('SELECT id FROM deposit_forfeitures WHERE sale_id = $1', [held.id]);
     await post(`/api/admin/forfeitures/${kept.id}/tax-review`, { note: 'Synthetic: tax due on part of it', tax_adjustment: '2.80' });
 
@@ -356,7 +357,7 @@ describe('POS-10 screens', () => {
       await row.getByLabel('Total cost').fill('60.00');
       await row.getByLabel('What it is based on').fill('Synthetic: the returned mural sold again');
       await row.getByRole('button', { name: 'Record cost' }).click();
-      await row.getByLabel('If it is different work, say why').waitFor();
+      await row.getByLabel('Reason it is different work').waitFor();
       await picture(page, 'desktop-12-returned-work-asked');
       await row.getByLabel('Returned work sold again?').selectOption(String(first.line));
       await row.getByText('Its cost stays on the first sale').waitFor();
@@ -380,7 +381,7 @@ describe('POS-10 screens', () => {
       await page.getByText('looks like a processing fee already recorded').waitFor();
       await picture(page, 'desktop-15-duplicate-fee-and-overall-profit');
       await page.getByRole('button', { name: 'It is the same money: remove the duplicate' }).click();
-      await page.getByRole('button', { name: 'Yes, reverse this expense' }).click();
+      await page.getByRole('button', { name: 'Reverse expense' }).click();
       await page.getByText('looks like a processing fee already recorded').waitFor({ state: 'detached' });
       const report = await call('GET', `/api/admin/finance/report?from=${today.slice(0, 7)}-01&to=${today}`);
       const summary = await page.getByTestId('profit-summary').innerText();

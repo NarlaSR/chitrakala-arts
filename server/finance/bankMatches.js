@@ -53,7 +53,7 @@ function matchInput(body, { forPreview = false } = {}) {
   if (!out.lines.length) throw invalid('Choose at least one statement line.', 'lines');
   if (kind !== 'RECORDS' && (out.payments.length || out.expenses.length)) throw invalid('Only a match to records takes payments or expenses.', 'kind');
   if (kind === 'RECORDS' && !out.payments.length && !out.expenses.length) throw invalid('Choose what the statement line pays or is paid by.', 'records');
-  if (kind === 'NO_RECORD' && (!out.note || out.note.length < 5)) throw invalid('Say what this money is (at least 5 characters).', 'note');
+  if (kind === 'NO_RECORD' && (!out.note || out.note.length < 5)) throw invalid('Enter what this money is (at least 5 characters).', 'note');
   if (!forPreview) {
     out.client_request_id = clientRequestId(body.client_request_id);
     out.expected_hash = V.text(body.expected_hash, 'Preview', 64, { required: true });
@@ -75,7 +75,7 @@ async function loadLines(q, input) {
   return input.lines.map((asked) => {
     const t = found.find((x) => x.id === asked.id);
     if (!t) refuse(404, 'LINE_NOT_FOUND', 'No such statement line.');
-    if (t.status === 'EXCLUDED') refuse(409, 'LINE_EXCLUDED', 'That line is set aside. Restore it first.');
+    if (t.status === 'EXCLUDED') refuse(409, 'LINE_EXCLUDED', 'That line is excluded. Restore it first.');
     const net = input.kind === 'SETTLEMENT' && t.source === 'CHASE';
     const gross = signed(t.amount);
     const total = net ? gross - (signed(t.fee_amount) || 0) : gross;
@@ -258,7 +258,7 @@ async function plan(q, input) {
       l.alloc = l.asked === null ? l.remaining : l.asked;
       // Card sales, refunds, chargebacks and deductions are money of the business: they are explained, never set aside.
       if (l.source === 'CHASE' && !(l.type === 'ADJUSTMENT' && l.alloc > 0 && input.classification === 'OTHER')) {
-        refuse(409, 'NOT_SET_ASIDE', 'A card transaction is matched to what it is. Only a credit adjustment can be set aside, as "other".');
+        refuse(409, 'NOT_SET_ASIDE', 'A card transaction is matched to what it is. Only a credit adjustment can be classified as “Other”.');
       }
       if (['OWNER_FUNDING', 'CASH_NOT_FROM_SALES'].includes(input.classification) && l.alloc < 0) refuse(409, 'WRONG_DIRECTION', 'That is for money coming in; this line is money going out.');
       // POS-12: paying the state the tax it is owed is no expense; the payment itself is recorded with its tax filing.
@@ -409,7 +409,7 @@ function createMatchRepository(core) {
 
   async function reverse(id, body, actor) {
     const reason = maskNote(V.text(body.reason, 'Why it is unmatched', 1000, { required: true }));
-    if (reason.length < 5) throw invalid('Say why it is unmatched (at least 5 characters).', 'reason');
+    if (reason.length < 5) throw invalid('Enter the reason for undoing the match (at least 5 characters).', 'reason');
     return transaction(async (c) => {
       await lockReconciliation(c);
       const match = await first(c, 'SELECT id, reversed_at FROM bank_matches WHERE id = $1', [id]);

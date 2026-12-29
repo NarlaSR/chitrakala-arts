@@ -453,12 +453,12 @@ describe('POS-4: payments', () => {
     const late = body({ amount: '20.00', method: 'ZELLE', reference: reference(), entries_seen: 0 });
     const made = last(await recorded(sale, { amount: '10.00', entries_seen: 0 }));
     is(await voided(made), 200);
-    assert.equal((await read(sale)).entry_count, 1);
+    assert.equal((await read(sale)).entry_count, 2); // the payment, and its void (ARCH-POS-14)
     is(await api('POST', `/api/sales/${sale.id}/payments`, late), 409, 'PAYMENTS_CHANGED');
-    await recorded(sale, { amount: '10.00', entries_seen: 1 });
-    is(await record(sale, { amount: '10.00', entries_seen: 2, duplicate_evidence: 'synthetic: a second note' }), 202);
-    assert.equal((await read(sale)).entry_count, 3);
-    is(await record(sale, { amount: '5.00', entries_seen: 2 }), 409, 'PAYMENTS_CHANGED');
+    await recorded(sale, { amount: '10.00', entries_seen: 2 });
+    is(await record(sale, { amount: '10.00', entries_seen: 3, duplicate_evidence: 'synthetic: a second note' }), 202);
+    assert.equal((await read(sale)).entry_count, 4);
+    is(await record(sale, { amount: '5.00', entries_seen: 3 }), 409, 'PAYMENTS_CHANGED');
     is(await record(sale, { amount: '5.00', entries_seen: -1 }), 400, 'INVALID_INPUT');
   });
 

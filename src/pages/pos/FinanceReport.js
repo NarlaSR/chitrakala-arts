@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import { POS, Notice, money, failure, useAction, requestIdFor } from './posShared';
-import { signedMoney, minus, inCurrency, categoryName, natureName, Field, RangeButtons } from './financeShared';
+import { signedMoney, minus, inCurrency, categoryName, natureName, Field, RangeButtons, counted, feeRow, lossRow, cancelledRow, shipmentAmounts, profitLabel, purchaseTaxRow, RECOVERY_DATE_RULE } from './financeShared';
 import { reviewName, leftAsName } from './bankShared';
 
 const monthStart = (day) => `${day.slice(0, 7)}-01`;
@@ -58,12 +58,17 @@ function Summary({ report }) {
   const unrated = Boolean(o?.expenses_without_rate.some((e) => e.nature === 'OPERATING'));
   const unfeed = Boolean(o?.payments_without_fee.length);
   const unvalued = Boolean(o?.losses_without_cost);
+  const fees = o ? feeRow({ total: o.processing_fees, actual: o.processing_fees_actual, estimated: o.processing_fees_estimated, entries: o.fee_entries,
+    known: o.payments_with_known_fee, missing: o.payments_without_fee.length, missingRefunds: o.payments_without_fee.filter((p) => p.kind === 'REFUND').length, estimates: o.payments_with_estimated_fee, charged: o.fees_charged }) : null;
+  const losses = o ? lossRow({ total: o.inventory_losses, known: o.losses_with_cost, missing: o.losses_without_cost, pieces: o.pieces_without_cost,
+    recovered: o.written_off.some((w) => w.recovered), estimated: o.written_off.some((w) => w.cost_status === 'ESTIMATED') }) : null;
   const dead = o?.cancelled_shipments;
   const unconverted = Boolean(dead?.paid_without_rate || dead?.recovered_without_rate);
-  const unknown = incomplete || unrated || unfeed || unvalued || unconverted;
+  const undecided = o?.use_tax_undecided || 0;
+  const unknown = incomplete || unrated || unfeed || unvalued || unconverted || undecided > 0;
   const costNote = [
-    incomplete ? `${s.missing_cost_lines} sold line(s) have no known cost and are not in this figure` : null,
-    Number(s.cogs_estimated) !== 0 ? `Actual ${signedMoney(s.cogs_actual)}, estimated ${signedMoney(s.cogs_estimated)}` : null,
+    incomplete ? `${counted(s.missing_cost_lines, 'sold item has', 'sold items have')} no known cost and ${s.missing_cost_lines === 1 ? 'is' : 'are'} not in this figure` : null,
+    Number(s.cogs_estimated) !== 0 ? `Actual ${signedMoney(s.cogs_actual)}, estimated ${signedMoney(s.cogs_estimated)}` : s.estimated_cost_lines ? 'Includes estimated costs' : null,
   ].filter(Boolean).join('. ') || null;
   const keptNote = o ? [
     Number(kept.tax_held_out) !== 0 ? `After ${money(kept.tax_held_out)} of tax noted on them` : null,
@@ -73,9 +78,9 @@ function Summary({ report }) {
     <div className="pos-card" data-testid="profit-summary">
       {incomplete && (
         <Notice kind="warning">
-          <strong>Profit cannot be stated yet.</strong> {s.missing_cost_lines} of {s.missing_cost_lines + s.costed_lines} sold line(s) have no cost:{' '}
+          <strong>Profit unavailable until missing costs are recorded.</strong> {s.missing_cost_lines} of {counted(s.missing_cost_lines + s.costed_lines, 'sold item')} {s.missing_cost_lines === 1 ? 'has' : 'have'} no cost:{' '}
           {signedMoney(s.missing_cost_net_sales)} of {signedMoney(s.net_sales)} net sales have no cost taken off.{' '}
-          {noCost ? 'No sold work has a recorded cost, so no profit or margin is worked out. What is known is listed below.' : 'The figures below are part of the picture only.'}
+          {noCost ? 'No sold work has a recorded cost, so no profit or margin is worked out. What is known is listed below.' : 'The figures below are partial.'}
         </Notice>
       )}
       <dl className="pos-totals">
@@ -88,26 +93,20 @@ function Summary({ report }) {
         <Row className="due" label={incomplete && !noCost ? 'Gross profit before missing costs' : 'Gross profit'} value={noCost ? 'Unavailable' : signedMoney(s.gross_profit)}
           note={noCost ? 'Needs the cost of the sold work' : incomplete ? `Not a profit figure: ${signedMoney(s.missing_cost_net_sales)} of these sales have no cost taken off` : null} />
         <Row label="Gross margin" value={noCost ? 'Unavailable' : incomplete ? 'Not shown' : percentText(s.gross_margin_percent)}
-          note={incomplete ? `${s.missing_cost_lines} sold line(s) have no cost` : null} />
-        {incomplete && <Row label="Net sales with nothing missing" note="Includes any delivery charges, which carry no cost of goods" value={signedMoney(s.costed_net_sales)} />}
+          note={incomplete ? `${counted(s.missing_cost_lines, 'sold item has', 'sold items have')} no cost` : null} />
+        {incomplete && <Row label="Net sales with complete cost data" note="Includes any delivery charges, which carry no cost of goods" value={signedMoney(s.costed_net_sales)} />}
         {o && (
           <>
-            <Row label={unrated ? 'Known operating expenses' : 'Operating expenses'} value={known(o.expenses, unrated, o.expenses_by_category.length > 0)} />
-            <Row label={unfeed ? 'Known processing fees' : 'Processing fees'} note={Number(o.processing_fees_estimated) !== 0 ? `Actual ${signedMoney(o.processing_fees_actual)}, estimated ${signedMoney(o.processing_fees_estimated)}` : null}
-              value={known(o.processing_fees, unfeed, o.payments_with_known_fee > 0)} />
-            <Row label={unvalued ? 'Known cost written off' : 'Damaged or lost inventory written off'} note={o.written_off.some((w) => w.recovered) ? 'Less pieces recovered in this period' : null}
-              value={known(o.inventory_losses, unvalued, o.losses_with_cost > 0)} />
-            {dead && dead.shipments.length > 0 && (
-              <Row label={unconverted ? 'Known cancelled-shipment costs' : 'Cancelled-shipment costs'}
-                note={`Paid ${signedMoney(dead.paid)}${Number(dead.recovered) !== 0 ? `, less ${signedMoney(dead.recovered)} got back` : ''}${unconverted ? '. Rupee amounts without a rate are not in this figure' : ''}`}
-                value={known(o.cancelled_shipment_costs, unconverted, Number(dead.paid) !== 0 || Number(dead.recovered) !== 0)} />
-            )}
-            {Number(o.use_tax || 0) !== 0 && <Row label="Use tax on the business's own purchases" value={minus(o.use_tax)} />}
+            <Row label={unrated && o.expenses_by_category.length ? 'Known operating expenses' : 'Operating expenses'} value={known(o.expenses, unrated, o.expenses_by_category.length > 0)} />
+            <Row {...fees} />
+            <Row {...losses} />
+            {dead && dead.shipments.length > 0 && <Row {...cancelledRow({ total: o.cancelled_shipment_costs, shipments: dead.shipments })} />}
+            {(Number(o.use_tax || 0) !== 0 || undecided > 0) && <Row {...purchaseTaxRow({ total: o.use_tax, undecided, label: "Use tax on the business's own purchases" })} />}
             {Number(o.tax_penalties || 0) !== 0 && <Row label="Sales tax penalties and interest" value={minus(o.tax_penalties)} />}
             {Number(o.vendor_compensation || 0) !== 0 && <Row label="Vendor’s compensation kept on filed returns (added)" value={signedMoney(o.vendor_compensation)} />}
-            <Row className="due" label={noCost ? 'Operating profit' : unknown ? 'Provisional operating profit, from known figures' : provisional ? 'Provisional operating profit' : 'Operating profit'} value={noCost ? 'Unavailable' : signedMoney(o.operating_profit)} />
-            <Row label="Kept deposits, tax reviewed" note={keptNote} value={signedMoney(o.eligible_kept_deposits)} />
-            <Row className="total" label={noCost ? 'Overall profit' : unknown ? 'Provisional overall profit, from known figures' : provisional ? 'Provisional overall profit' : 'Overall profit'} value={noCost ? 'Unavailable' : signedMoney(o.overall_profit)} />
+            <Row className="due" label={profitLabel('operating', { noCost, missingFigures: unknown, provisional })} value={noCost ? 'Unavailable' : signedMoney(o.operating_profit)} />
+            <Row label="Retained deposits, tax reviewed" note={keptNote} value={signedMoney(o.eligible_kept_deposits)} />
+            <Row className="total" label={profitLabel('overall', { noCost, missingFigures: unknown, provisional })} value={noCost ? 'Unavailable' : signedMoney(o.overall_profit)} />
           </>
         )}
       </dl>
@@ -181,7 +180,18 @@ export default function FinanceReport({ openCosts }) {
 
       {report && (
         <>
-          <p className="pos-muted">{report.period.from} to {report.period.to} (New York time). Each figure counts on its own date: sales on the sale date, returns on the day returned (a sale reversed as entered wrongly on its sale date), expenses on the day spent, processing fees on the payment date, write-offs on the write-off date (a recovery on the day it is recorded), kept deposits on the day kept.{report.filter ? ' Narrowed report.' : ''}</p>
+          <p className="pos-muted">{report.period.from} to {report.period.to} (New York time). Each figure counts on its own date.{report.filter ? ' Narrowed report.' : ''}</p>
+          <details className="pos-muted">
+            <summary>How figures are dated</summary>
+            <ul>
+              <li>Sales: the sale date.</li>
+              <li>Returns: the day returned. A sale reversed as entered wrongly: its sale date.</li>
+              <li>Expenses: the day spent. Processing fees: the payment date.</li>
+              <li>Write-offs: the write-off date. A written-off piece that is recovered: the day the recovery is recorded.</li>
+              <li>Retained deposits: the day retained.</li>
+              <li>Cancelled shipments: {RECOVERY_DATE_RULE}</li>
+            </ul>
+          </details>
           {report.status === 'FINAL'
             ? <Notice kind="success">Complete for what is recorded: every cost in this period is actual.</Notice>
             : (
@@ -192,7 +202,7 @@ export default function FinanceReport({ openCosts }) {
             )}
           {review && review.damaged > 0 && (
             <Notice kind="warning">
-              <strong>Valuation review needed:</strong> {review.damaged} damaged piece(s) are not written off, so no loss is counted for them.
+              <strong>Valuation review needed:</strong> {counted(review.damaged, 'damaged piece is', 'damaged pieces are')} not written off, so no loss is counted.
               {Number(review.damaged_value) !== 0 && <> Recorded cost of these: {signedMoney(review.damaged_value)}.</>}
               {review.damaged_without_cost > 0 && <> {review.damaged_without_cost} without a known cost.</>} Decide each on the Losses tab.
             </Notice>
@@ -236,9 +246,9 @@ export default function FinanceReport({ openCosts }) {
                 </div>
               )}
               <div className="pos-card">
-                <h2>Kept deposits</h2>
+                <h2>Retained deposits</h2>
                 <dl className="pos-totals">
-                  <Row label={`${report.kept_deposits.count} kept in this period`} value={money(report.kept_deposits.amount)} />
+                  <Row label={`${report.kept_deposits.count} retained in this period`} value={money(report.kept_deposits.amount)} />
                   {report.kept_deposits.pending_count > 0 && <Row label={`Awaiting tax review (${report.kept_deposits.pending_count})`} value={money(report.kept_deposits.pending_amount)} />}
                 </dl>
                 <p className="pos-muted">{report.kept_deposits.note}</p>
@@ -254,9 +264,9 @@ export default function FinanceReport({ openCosts }) {
 
           {(report.operating?.cancelled_shipments?.late_changes || []).length > 0 && (
             <Notice kind="warning">
-              <strong>Cancelled-shipment costs of these dates were changed afterwards.</strong> The figures show them as they are now.
+              <strong>Cancelled-shipment costs revised after the period.</strong> The figures show them as they are now.
               <ul>{report.operating.cancelled_shipments.late_changes.map((s) => (
-                <li key={s.shipment_id}><Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {s.changes} cost entry(ies) made or changed after {report.period.to}, last on {s.last_changed_on}</li>
+                <li key={s.shipment_id}><Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {counted(s.changes, 'cost entry', 'cost entries')} made or changed after {report.period.to}, last on {s.last_changed_on}</li>
               ))}</ul>
             </Notice>
           )}
@@ -267,14 +277,14 @@ export default function FinanceReport({ openCosts }) {
                 {report.operating.cancelled_shipments.shipments.map((s) => (
                   <li key={s.shipment_id}>
                     <Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link> · cancelled {s.cancelled_on}:
-                    {' '}paid {signedMoney(s.paid)}, got back {signedMoney(s.recovered)}, not got back {signedMoney(s.not_recovered)} in this period.
-                    {s.without_rate > 0 && <small>{s.without_rate} rupee amount(s) have no exchange rate and are not in these figures. Add the rate on the shipment.</small>}
-                    {s.unconfirmed > 0 && <small>Provisional: {s.unconfirmed} cost(s) are not confirmed as paid apart from the supplier’s price.</small>}
-                    {Number(s.exchange_gain) !== 0 && <small>Exchange gain of {signedMoney(s.exchange_gain)} is not counted in profit: how to account for it is not yet decided.</small>}
+                    {' '}in this period, {shipmentAmounts(s)}
+                    {s.without_rate > 0 && <small>{counted(s.without_rate, 'rupee amount has', 'rupee amounts have')} no exchange rate and {s.without_rate === 1 ? 'is' : 'are'} not in these figures. Add the rate on the shipment.</small>}
+                    {s.unconfirmed > 0 && <small>Provisional: {counted(s.unconfirmed, 'cost is', 'costs are')} not confirmed as paid apart from the supplier’s price.</small>}
+                    {Number(s.exchange_gain) !== 0 && <small>A foreign exchange gain of {signedMoney(s.exchange_gain)} is excluded from profit: how to account for it is not yet decided.</small>}
                   </li>
                 ))}
               </ul>
-              <p className="pos-muted">Counted once, here. The pieces of these shipments are not written off as well, and the payments are not operating expenses.</p>
+              <p className="pos-muted">These amounts are for the selected dates only. {RECOVERY_DATE_RULE} They are counted once, here: the pieces of these shipments are not written off as well, and the payments are not operating expenses.</p>
             </div>
           )}
 
@@ -284,17 +294,17 @@ export default function FinanceReport({ openCosts }) {
               <ul>
                 {report.statements.review.map((x) => <li key={x.line_id}>{x.date} · {x.description} · {signedMoney(x.amount)}: {reviewName[x.review]}</li>)}
                 {report.statements.unexplained.lines > 0 && (
-                  <li>{report.statements.unexplained.lines} other statement line(s) in this period are not explained yet ({signedMoney(report.statements.unexplained.money_in)} in, {signedMoney(report.statements.unexplained.money_out)} out). A charge among them is not counted until it is recorded as an expense.</li>
+                  <li>{counted(report.statements.unexplained.lines, 'other statement line in this period is', 'other statement lines in this period are')} not explained yet ({signedMoney(report.statements.unexplained.money_in)} in, {signedMoney(report.statements.unexplained.money_out)} out). A charge among them is not counted until it is recorded as an expense.</li>
                 )}
                 {report.statements.set_aside_deductions > 0 && (
                   <li>
-                    {report.statements.set_aside_deductions} line(s) of money out in this period are not counted as a cost:
+                    {counted(report.statements.set_aside_deductions, 'line of money out in this period is', 'lines of money out in this period are')} not counted as a cost:
                     <ul>{report.statements.set_aside.map((x) => <li key={`${x.line_id}-${x.how}`}>{x.date} · {x.description} · {signedMoney(x.amount)} · {leftAsName(x.how)}: {x.reason}</li>)}</ul>
                   </li>
                 )}
                 {report.statements.left_out_rows > 0 && (
                   <li>
-                    {report.statements.left_out_rows} row(s) of the files for this period were left out and are not recorded:
+                    {counted(report.statements.left_out_rows, 'row of the files for this period was', 'rows of the files for this period were')} excluded and not recorded:
                     <ul>{report.statements.left_out.map((x) => <li key={`${x.import_id}-${x.row}`}>{x.file_name || 'File'}, row {x.row} · {x.text}: {x.reason}</li>)}</ul>
                   </li>
                 )}
@@ -306,13 +316,13 @@ export default function FinanceReport({ openCosts }) {
           {(open.reopened_sales.length > 0 || open.returns_to_reconcile > 0 || review.archived > 0 || unfeed.length > 0
             || report.changed_shipment_costs.length > 0 || report.possible_double_counts?.length > 0 || report.possible_resales.length > 0) && (
             <div className="pos-card">
-              <h2>Still open</h2>
+              <h2>Outstanding items</h2>
               <ul className="pos-lines">
                 {report.changed_shipment_costs.map((c) => (
-                  <li key={c.shipment_id}>Shipment {c.reference}: figures changed after its costs were confirmed ({c.units.length} counted piece(s)). <button type="button" className="pos-link" onClick={openCosts}>Open costs</button></li>
+                  <li key={c.shipment_id}>Shipment {c.reference}: figures changed after its costs were confirmed ({counted(c.units.length, 'counted piece')}). <button type="button" className="pos-link" onClick={openCosts}>Open costs</button></li>
                 ))}
                 {report.possible_resales.map((w) => (
-                  <li key={w.line_id}>“{w.title}” on <Link to={`${POS}/sales/${w.sale_id}`}>sale #{w.sale_id}</Link> looks like work that came back on <Link to={`${POS}/sales/${w.source_sale_id}`}>sale #{w.source_sale_id}</Link>.
+                  <li key={w.line_id}>“{w.title}” on <Link to={`${POS}/sales/${w.sale_id}`}>sale #{w.sale_id}</Link> appears to be the item returned on <Link to={`${POS}/sales/${w.source_sale_id}`}>sale #{w.source_sale_id}</Link>.
                     <small>Its cost may be counted twice. On the Costs tab, {w.unit_id ? `open piece #${w.unit_id}` : 'change its cost'} and say whether it is the returned work.</small></li>
                 ))}
                 {(report.possible_double_counts || []).map((e) => (
@@ -322,11 +332,11 @@ export default function FinanceReport({ openCosts }) {
                       : <>a processing fee already recorded on {e.sale_id ? <Link to={`${POS}/sales/${e.sale_id}`}>sale #{e.sale_id}</Link> : 'payments'}</>} too.
                     {' '}{removing === e.id ? (
                       <>
-                        <button type="button" className="pos-button primary" disabled={busy} onClick={() => removeDuplicate(e)}>Yes, reverse this expense</button>
-                        <button type="button" className="pos-link" onClick={() => setRemoving(null)}>Keep it</button>
+                        <button type="button" className="pos-button primary" disabled={busy} onClick={() => removeDuplicate(e)}>Reverse expense</button>
+                        <button type="button" className="pos-link" onClick={() => setRemoving(null)}>Cancel</button>
                       </>
                     ) : <button type="button" className="pos-link danger" onClick={() => setRemoving(e.id)}>It is the same money: remove the duplicate</button>}
-                    <small>If it is a different payment, correct it on the Expenses tab and say why.</small>
+                    <small>If it is a different payment, correct it on the Expenses tab and give the reason.</small>
                   </li>
                 ))}
                 {open.reopened_sales.map((s) => <li key={s.sale_id}><Link to={`${POS}/sales/${s.sale_id}`}>Sale #{s.sale_id}</Link> {s.status === 'OPEN' ? 'was reopened and is not completed again' : 'was reopened and then cancelled'} · {money(s.total)} · not counted</li>)}
@@ -334,13 +344,17 @@ export default function FinanceReport({ openCosts }) {
                   <small>Record the fee on the sale, or set the card rates on the <Link className="pos-link" to={`${POS}/owner`}>Owner screen</Link>. Until then it is unknown, not zero.</small></li>)}
                 {Object.keys(methodName).map((method) => {
                   const list = unfeed.filter((p) => p.method === method);
+                  const refunds = list.filter((p) => p.kind === 'REFUND').length;
+                  const what = [list.length > refunds ? counted(list.length - refunds, `${methodName[method]} payment`) : null,
+                    refunds ? counted(refunds, list.length > refunds ? 'refund' : `${methodName[method]} refund`) : null].filter(Boolean).join(' and ');
                   return list.length ? (
-                    <li key={method}>{list.length} {methodName[method]} payment(s) from {list[0].paid_on} are not known to be free of fees.
+                    <li key={method}>{list.length === 1 ? `The processing fee is unknown for ${what}, dated` : `Processing fees are unknown for ${what}, the first dated`} {list[0].paid_on}.
+                      <small>{[...new Set(list.map((p) => p.sale_id))].slice(0, 10).map((id) => <Link key={id} className="pos-link" to={`${POS}/sales/${id}`}>Sale #{id} </Link>)}</small>
                       <small>If {methodName[method]} costs you nothing, add a {methodName[method]} rate of 0% with no fixed fee on the <Link className="pos-link" to={`${POS}/owner`}>Owner screen</Link>, starting on or before that date. Otherwise record the fee on each sale.</small></li>
                   ) : null;
                 })}
-                {open.returns_to_reconcile > 0 && <li>{open.returns_to_reconcile} reversed return(s) with a piece to reconcile</li>}
-                {review.archived > 0 && <li>{review.archived} archived piece(s) not written off (not counted as a loss)</li>}
+                {open.returns_to_reconcile > 0 && <li>{counted(open.returns_to_reconcile, 'reversed return')} with a piece to reconcile</li>}
+                {review.archived > 0 && <li>{counted(review.archived, 'archived piece')} not written off (not counted as a loss)</li>}
               </ul>
             </div>
           )}

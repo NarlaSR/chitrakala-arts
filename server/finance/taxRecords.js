@@ -163,7 +163,7 @@ const input = {
     };
     if (x.use_date < x.purchase_date) throw invalid('It cannot be used before it was bought.', 'use_date');
     if (taxable && !(toMinor(x.taxable_amount) > 0)) throw invalid('Give the amount the tax is worked out on.', 'taxable_amount');
-    if (paidIn === 'NONE' && (toMinor(x.paid_state_tax) || toMinor(x.paid_local_tax))) throw invalid('Say where that tax was paid.', 'paid_in');
+    if (paidIn === 'NONE' && (toMinor(x.paid_state_tax) || toMinor(x.paid_local_tax))) throw invalid('Choose where that tax was paid.', 'paid_in');
     if (body.claim_credit === true) {
       if (paidIn !== 'OTHER_STATE') throw invalid('Only tax paid to another state needs that confirmation.', 'claim_credit');
       x.reciprocity_evidence = reasonOf(body.reciprocity_evidence, 'How you know that state gives the same credit', 20);
@@ -277,7 +277,7 @@ function createTaxRecords(core, pool) {
       revision: latest.revision, filing_id: latest.id, basis: latest.basis, filed_on: latest.filed_on,
       reported_amount: latest.reported_amount, paid: out(paidTotal), outstanding: out(outstanding),
       status: outstanding < 0 ? 'OVERPAID' : outstanding === 0 ? (reported === 0 ? 'NOTHING_DUE' : 'PAID') : paidTotal ? 'PARTLY_PAID' : 'UNPAID',
-      changed_since_filing: changes.filter((c) => c.change !== 'RESOLVED').length, estimate_change: out(change), estimate_now: now.summary.estimated_due,
+      changed_since_filing: changes.filter((c) => c.change !== 'RESOLVED').length, estimate_change: out(change), estimate_now: now.summary.estimated_due, undecided_now: tax.undecidedPurchases(now),
     };
   }
 
@@ -295,7 +295,7 @@ function createTaxRecords(core, pool) {
       const use = elected || basis;
       for (const { period_start: month, period_end: end, now } of unfiledMonths(data, all, use)) {
         list.push({ period_start: month, period_end: end, due_on: tax.dueDate(end), due_next_weekday: tax.weekendRoll(tax.dueDate(end)), filed: false, basis: use, status: 'NOT_FILED',
-          estimate_now: now.summary.estimated_due, provisional: now.status === 'PROVISIONAL', overdue: tax.weekendRoll(tax.dueDate(end)) < data.today });
+          estimate_now: now.summary.estimated_due, undecided: tax.undecidedPurchases(now), provisional: now.status === 'PROVISIONAL', overdue: tax.weekendRoll(tax.dueDate(end)) < data.today });
       }
       list.sort((a, b) => b.period_start.localeCompare(a.period_start));
       return { periods: list, elected_basis: elected, today: data.today };
@@ -326,7 +326,7 @@ function createTaxRecords(core, pool) {
       expected_basis: latest ? latest.basis : basisFor(all, x.from),
       overlaps: standingFilings(all).filter((f) => !(f.period_start === x.from && f.period_end === x.to) && f.period_start <= x.to && f.period_end >= x.from)
         .map((f) => ({ period_start: f.period_start, period_end: f.period_end, revision: f.revision })),
-      filings: recorded.map(({ figures: kept, ...f }) => ({ ...f, estimate_when_filed: kept.summary.estimated_due, status_when_filed: kept.status })),
+      filings: recorded.map(({ figures: kept, ...f }) => ({ ...f, estimate_when_filed: kept.summary.estimated_due, undecided_when_filed: tax.undecidedPurchases(kept), status_when_filed: kept.status })),
       payments: paid.map(({ key, ...p }) => {
         const whole = p.reversed_at ? null : bank.payments.get(key);
         return { ...p, confirmation: whole ? whole.confirmation : null, suggestions: whole ? whole.suggestions : [],
@@ -368,7 +368,7 @@ function createTaxRecords(core, pool) {
         refuse(409, 'ALREADY_FILED', revision ? 'A filing of this period is already recorded. Look at it, and record an amendment if the return was amended.'
           : 'There is no filing of this period to amend.', { revision });
       }
-      if (revision && !x.amendment_reason) refuse(400, 'REASON_REQUIRED', 'Say why the return was amended.', { field: 'amendment_reason' });
+      if (revision && !x.amendment_reason) refuse(400, 'REASON_REQUIRED', 'Enter the reason the return was amended.', { field: 'amendment_reason' });
       if (!revision && x.amendment_reason) refuse(400, 'INVALID_INPUT', 'The first filing of a period is not an amendment.', { field: 'amendment_reason' });
       if (revision && x.basis !== filed[filed.length - 1].basis) {
         refuse(409, 'BASIS_OF_AMENDMENT', `An amended return uses the ${filed[filed.length - 1].basis.toLowerCase()} basis of the return it amends.`);
@@ -493,7 +493,7 @@ function createTaxRecords(core, pool) {
         refuse(409, 'ALREADY_CONFIRMED', `This payment is already confirmed with the statement line of ${whole.confirmation.date}. Take that back first.`);
       }
       if (!whole.suggestions.some((s) => s.line_id === x.line_id)) {
-        refuse(409, 'NOT_THIS_PAYMENT', 'That statement line is not set aside as a tax payment of this whole amount within a month of it, or it already stands for another payment.');
+        refuse(409, 'NOT_THIS_PAYMENT', 'That statement line is not classified as a tax payment of this whole amount within a month of it, or it already stands for another payment.');
       }
       const { id } = await first(c,
         `INSERT INTO tax_bank_confirmations (bank_transaction_id, reference_key, paid_on, total_paid, client_request_id, request_hash, created_by)

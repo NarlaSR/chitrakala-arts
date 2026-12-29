@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import { Notice, failure, useAction } from './posShared';
-import { signedMoney, Field } from './financeShared';
+import { signedMoney, Field, counted } from './financeShared';
 import { LineHead, StateBadge, sourceName, settlementName, reviewName, classificationName } from './bankShared';
 
 // Money that left the account takes a fuller reason before it is set aside.
@@ -18,7 +18,7 @@ function Side({ title, side }) {
         <Pair label="Matched to records" value={signedMoney(side.matched)} />
         <Pair label="Explained, no record" value={signedMoney(side.set_aside)} />
         <Pair label="Unresolved" value={signedMoney(side.unresolved)} />
-        <Pair label="Set aside as recorded by mistake" value={signedMoney(side.excluded)} />
+        <Pair label="Excluded as recorded by mistake" value={signedMoney(side.excluded)} />
         <dt className="due">On the statement</dt><dd className="due">{signedMoney(side.total)}</dd>
       </dl>
     </>
@@ -28,7 +28,7 @@ function Side({ title, side }) {
 const outstandingName = {
   card_payments: 'Card payments', card_refunds: 'Card refunds', zelle_received: 'Zelle received', zelle_returned: 'Zelle returned', cash_not_banked: 'Cash taken or returned', expenses: 'Expenses and other records', owner_money: 'Owner money put in, coming in',
 };
-const filters = { open: 'Unresolved', all: 'All', MATCHED: 'Matched', SET_ASIDE: 'Explained, no record', EXCLUDED: 'Set aside' };
+const filters = { open: 'Unresolved', all: 'All', MATCHED: 'Matched', SET_ASIDE: 'Explained, no record', EXCLUDED: 'Excluded' };
 
 export default function FinanceBankSummary() {
   const today = businessToday();
@@ -102,7 +102,7 @@ export default function FinanceBankSummary() {
             {data.accounts.map((a) => (
               <div className="pos-card" key={`${a.source}|${a.account}`} data-testid="account-summary">
                 <h2>{sourceName[a.source]}: {a.account}</h2>
-                <p className="pos-muted">{a.lines} line(s): {a.counts.matched} matched, {a.counts.partial} part matched, {a.counts.unmatched} not matched{a.counts.set_aside ? `, ${a.counts.set_aside} explained` : ''}{a.counts.excluded ? `, ${a.counts.excluded} set aside` : ''}.</p>
+                <p className="pos-muted">{counted(a.lines, 'line')}: {a.counts.matched} matched, {a.counts.partial} part matched, {a.counts.unmatched} not matched{a.counts.set_aside ? `, ${a.counts.set_aside} explained` : ''}{a.counts.excluded ? `, ${a.counts.excluded} excluded` : ''}.</p>
                 <Side title="Money in" side={a.money_in} />
                 <Side title="Money out" side={a.money_out} />
                 {!(a.money_in.balances && a.money_out.balances) && <Notice>These figures do not add up. Report this before relying on them.</Notice>}
@@ -161,12 +161,12 @@ export default function FinanceBankSummary() {
                     {l.settlement && <span className="pos-badge">{settlementName[l.settlement]}</span>}
                     {l.classification && <small>{classificationName[l.classification]}</small>}
                   </div>
-                  {l.exclude_reason && <small>Set aside: {l.exclude_reason}</small>}
+                  {l.exclude_reason && <small>Excluded: {l.exclude_reason}</small>}
                   {l.state === 'EXCLUDED' && (both.id === l.id ? (
                     <div className="pos-row">
                       <Field label="A line in force looks the same. Why are both real?"><input maxLength={500} value={both.reason} onChange={(e) => setBoth({ id: l.id, reason: e.target.value })} /></Field>
                       <button type="button" className="pos-button primary" disabled={busy || both.reason.trim().length < 5} onClick={() => restore(l.id, { reason: both.reason })}>Restore anyway</button>
-                      <button type="button" className="pos-link" onClick={() => setBoth({ id: null, reason: '' })}>Leave it set aside</button>
+                      <button type="button" className="pos-link" onClick={() => setBoth({ id: null, reason: '' })}>Keep it excluded</button>
                     </div>
                   ) : <button type="button" className="pos-link" disabled={busy} onClick={() => restore(l.id)}>Restore</button>)}
                   {l.state === 'UNMATCHED' && !l.matches.length && (aside.id === l.id ? (
@@ -176,8 +176,8 @@ export default function FinanceBankSummary() {
                           <input maxLength={500} value={aside.reason} onChange={(e) => setAside({ ...aside, reason: e.target.value })} />
                         </Field>
                         <button type="button" className="pos-button primary" disabled={busy || aside.reason.trim().length < (takes(l) ? 20 : 5) || (takes(l) && !aside.confirm)}
-                          onClick={() => change(() => financeAPI.excludeLine(l.id, { reason: aside.reason, confirm_deduction: aside.confirm }), 'Set aside. It stays in the records.')}>Set it aside</button>
-                        <button type="button" className="pos-link" onClick={() => setAside({ id: null, reason: '', confirm: false })}>Keep it</button>
+                          onClick={() => change(() => financeAPI.excludeLine(l.id, { reason: aside.reason, confirm_deduction: aside.confirm }), 'Excluded. It stays in the records.')}>Exclude line</button>
+                        <button type="button" className="pos-link" onClick={() => setAside({ id: null, reason: '', confirm: false })}>Cancel</button>
                       </div>
                       {takes(l) && (
                         <label className="pos-check"><input type="checkbox" checked={aside.confirm} onChange={(e) => setAside({ ...aside, confirm: e.target.checked })} /> Do not count the {signedMoney(String(l.amount).slice(1))} that left the account</label>

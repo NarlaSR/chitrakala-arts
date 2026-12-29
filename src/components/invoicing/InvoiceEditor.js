@@ -133,7 +133,7 @@ export default function InvoiceEditor({ view, onChanged, onPreview, onClose, onD
           </Field>
         )}
         {!isRevision && form.issuer_type === 'SUPPLIER_AUTHORIZED' && (
-          <Field label="Supplier's authorization reference" hint="For example their signed invoice number or approval e-mail.">
+          <Field label="Supplier's authorization reference" hint="For example their signed invoice number or approval email.">
             <input className="asd-input" value={form.supplier_approval_reference} onChange={(e) => change({ supplier_approval_reference: e.target.value })} />
           </Field>
         )}

@@ -8,14 +8,14 @@ import { pendingStore, beginAttempt, askAfter, attemptMessage, attemptName, repl
 
 const METHODS = ['CASH', 'ZELLE', 'CHASE'];
 const KINDS = {
-  RETURN: 'Pieces come back',
-  ALLOWANCE: 'Price refund only (nothing comes back; the customer keeps the piece)',
-  CORRECTION: 'Cancel the whole sale (it was entered wrongly)',
+  RETURN: 'Return of goods (the pieces come back)',
+  ALLOWANCE: 'Price adjustment (no return: the customer keeps the piece)',
+  CORRECTION: 'Reverse sale (entry error)',
 };
 const businessDay = (value) => new Date(value).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const businessToday = () => businessDay(Date.now());
 const dayText = (value) => (value ? new Date(`${String(value).slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' }) : '');
-const kindWords = { RETURN: 'Return', ALLOWANCE: 'Price refund only (nothing came back)', CORRECTION: 'Whole sale reversed' };
+const kindWords = { RETURN: 'Return', ALLOWANCE: 'Price adjustment (no return)', CORRECTION: 'Whole sale reversed' };
 const unitWords = {
   INSPECTION_REQUIRED: 'waiting for inspection: not for sale',
   INSPECTED: 'inspected: not yet made available',
@@ -30,7 +30,7 @@ const remainingOn = (sale, p) => toCents(p.amount) - sale.payments
 
 function Preview({ shown }) {
   return (
-    <div className="pos-card" aria-label="What this return comes to">
+    <div className="pos-card" aria-label="Refund summary">
       <h3>This comes to</h3>
       <ul className="pos-lines">
         {shown.lines.map((l) => (
@@ -45,7 +45,7 @@ function Preview({ shown }) {
       <dl className="pos-totals">
         <dt>Price</dt><dd>{money(shown.goods)}</dd>
         <dt>Sales tax with it</dt><dd>{money(shown.tax)}</dd>
-        <dt className="total">Refund owed to the customer</dt><dd className="total">{money(shown.refund_due)}</dd>
+        <dt className="total">Refund due to customer</dt><dd className="total">{money(shown.refund_due)}</dd>
       </dl>
     </div>
   );
@@ -143,10 +143,10 @@ function ReturnForm({ sale, busy, run, reload, say, settle }) {
       </label>
       {problem && <Notice>{problem.message}</Notice>}
       {shown && <Preview shown={shown} />}
-      {!shown && kind !== 'CORRECTION' && <button type="submit" className="pos-button primary wide" disabled={busy || !ready}>See what this comes to</button>}
+      {!shown && kind !== 'CORRECTION' && <button type="submit" className="pos-button primary wide" disabled={busy || !ready}>Preview refund</button>}
       {(shown || kind === 'CORRECTION') && (
         <button type="submit" className="pos-button primary wide" disabled={busy || !ready || reason.trim().length < 5}>
-          {kind === 'CORRECTION' ? 'Reverse the whole sale' : kind === 'ALLOWANCE' ? 'Record the price refund owed' : 'Record the return'}
+          {kind === 'CORRECTION' ? 'Reverse the whole sale' : kind === 'ALLOWANCE' ? 'Record price adjustment' : 'Record the return'}
         </button>
       )}
       {shown && kind !== 'ALLOWANCE' && <p className="pos-muted">Pieces that come back are held for inspection. They are never offered for sale until the owner has inspected them.</p>}
@@ -208,9 +208,9 @@ function RefundForm({ sale, busy, run, reload, say, settle }) {
   });
 
   return (
-    <form className="pos-card" aria-label="Record money returned" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <h3>Record the money returned</h3>
-      <p>{money(m.refund_still_owed)} is still owed to the customer for the returns above. Send it first (cash, Zelle or Chase), then record what you sent. This screen does not send money.</p>
+    <form className="pos-card" aria-label="Record a refund" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <h3>Record a refund</h3>
+      <p>Refund due to customer for the returns above: {money(m.refund_still_owed)}. Record a refund only after you have paid the customer (cash, Zelle or Chase). This action does not send money.</p>
       {payments.length > 1 && (
         <label className="pos-field">Returned against
           <select value={chosen.id} onChange={(e) => { setPaymentId(e.target.value); setTyped(null); }}>
@@ -250,7 +250,7 @@ function RefundForm({ sale, busy, run, reload, say, settle }) {
       </label>
       <label className="pos-check"><input type="checkbox" checked={sent} onChange={(e) => setSent(e.target.checked)} /> I have sent this money to the customer</label>
       {problem && <Notice>{problem.message}</Notice>}
-      <button type="submit" className="pos-button primary wide" disabled={busy || !sent || reason.trim().length < 5 || (another && exception.trim().length < 5)}>Record {money(amount)} returned</button>
+      <button type="submit" className="pos-button primary wide" disabled={busy || !sent || reason.trim().length < 5 || (another && exception.trim().length < 5)}>Record refund of {money(amount)}</button>
     </form>
   );
 }
@@ -327,7 +327,7 @@ function ReturnList({ sale, owner, busy, run, reload }) {
 }
 
 // A retry reached the server after the attempt it replaces had been saved under the same request id.
-const EARLIER = 'The earlier attempt had arrived after all, so what you just entered was not recorded. Check the list.';
+const EARLIER = 'An earlier submission was recorded. This entry was not added. Review the list.';
 
 // The figures a message about a return or a refund speaks of.
 const stateOf = (s) => (s?.money ? [s.status, s.money.refund_due, s.money.refunded_for_returns].join('|') : undefined);
@@ -380,17 +380,17 @@ export function ReturnsPanel({ sale, owner, busy, run, reload }) {
       {sale.returns.length > 0 && <ReturnList sale={sale} owner={owner} busy={busy} run={run} reload={reload} />}
       {sale.returns.length > 0 && (
         <dl className="pos-totals">
-          <dt>Refunds owed to the customer for returns</dt><dd>{money(m.refund_due)}</dd>
+          <dt>Refunds due to customer for returns</dt><dd>{money(m.refund_due)}</dd>
           <dt>Money actually returned so far</dt><dd>{money(m.refunded_for_returns)}</dd>
           <dt>Sales tax returned with it</dt><dd>{money(m.tax_refunded)}</dd>
-          <dt className={owing ? 'due' : ''}>Still to return to the customer</dt><dd className={owing ? 'due' : ''}>{money(m.refund_still_owed)}</dd>
+          <dt className={owing ? 'due' : ''}>Refund due to customer</dt><dd className={owing ? 'due' : ''}>{money(m.refund_still_owed)}</dd>
         </dl>
       )}
       {!owner && <p className="pos-muted">Only the owner records returns and refunds. A customer who wants to return something should be told the owner will deal with it.</p>}
       {pending && (
-        <Outcome kind="warning" label="Refund not confirmed" lead="Do not send the money again." watch={pending}>
-          <p>Not known yet: the refund of {attemptName('refund', pending)} may or may not have been saved.</p>
-          <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(async () => { await settle(); await reload(); })}>Check what was recorded</button>
+        <Outcome kind="warning" label="Refund not confirmed" lead="Do not send the refund again." watch={pending}>
+          <p>We couldn’t confirm whether the refund of {attemptName('refund', pending)} was saved.</p>
+          <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(async () => { await settle(); await reload(); })}>Check refund status</button>
         </Outcome>
       )}
       {pendingReturn && (
@@ -453,6 +453,7 @@ export function DepositPanel({ sale, owner, busy, run, reload }) {
   const terms = sale.deposit_terms;
   const termsName = { REFUNDABLE: 'Refundable', NON_REFUNDABLE: 'Non-refundable' };
   const live = forfeitures.filter((f) => !f.reversal_id);
+  const refundable = centsToText(money_ - toCents(m.forfeited));
   const history = sale.deposit_terms_history || [];
   const keptNow = live.reduce((a, f) => a + toCents(f.amount), 0);
   return (
@@ -460,6 +461,9 @@ export function DepositPanel({ sale, owner, busy, run, reload }) {
       <h2>Deposit</h2>
       {said}
       <p>{terms ? <>The customer was told: <strong>{termsName[terms]}</strong>{sale.deposit_terms_agreed_on ? ` (agreed ${dayText(sale.deposit_terms_agreed_on)})` : ''}. <span className="pos-muted">{sale.deposit_terms_note}{sale.deposit_terms_by ? ` (${sale.deposit_terms_by})` : ''}</span></> : 'No deposit terms are recorded for this sale.'}</p>
+      {sale.status === 'OPEN' && !live.length && toCents(refundable) > 0 && sale.keep_needs_agreement && (
+        <p>Refund due to the customer if this sale is cancelled: <strong>{money(refundable)}</strong>. Non-refundable terms were not agreed before payment.{(sale.payments || []).some((p) => p.status === 'RECORDED') && ' Unconfirmed payments are not included.'}</p>
+      )}
       {history.length > 1 && (
         <ul className="pos-lines" aria-label="What the customer was told, over time">
           {history.map((h, i) => (
@@ -469,17 +473,17 @@ export function DepositPanel({ sale, owner, busy, run, reload }) {
         </ul>
       )}
       {live.length > 0 && (
-        <dl className="pos-totals" aria-label="Deposit kept">
-          <dt>Money kept by you</dt><dd>{money(centsToText(keptNow))}</dd>
-          <dt className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>Still to return to the customer</dt><dd className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>{money(m.kept_to_return)}</dd>
+        <dl className="pos-totals" aria-label="Deposit retained">
+          <dt>Deposit retained</dt><dd>{money(centsToText(keptNow))}</dd>
+          <dt className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>Refund due to customer</dt><dd className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>{money(m.kept_to_return)}</dd>
           <dt>Sale</dt><dd>{sale.status === 'OPEN' ? 'Not cancelled yet: it can only be cancelled' : sale.status === 'CANCELLED' ? 'Cancelled; the pieces were released' : sale.status.toLowerCase()}</dd>
         </dl>
       )}
-      {live.length > 0 && sale.status === 'OPEN' && <Notice kind="warning">A deposit was kept, so no more money is taken on this sale and nothing is left to collect. {toCents(m.kept_to_return) > 0 ? `${money(m.kept_to_return)} of the money held is still to be returned or voided before the sale can be cancelled. ` : ''}Cancelling the sale releases its pieces.</Notice>}
+      {live.length > 0 && sale.status === 'OPEN' && <Notice kind="warning">A deposit was retained, so no more money is taken on this sale and nothing is left to collect. {toCents(m.kept_to_return) > 0 ? `A refund of ${money(m.kept_to_return)} is due to the customer. Return it, or void an entry made by mistake, before the sale can be cancelled. ` : ''}Cancelling the sale releases its pieces.</Notice>}
       {sale.status === 'OPEN' && owner && !live.length && !everPaidInFull && form !== 'keep' && <TermsForm sale={sale} busy={busy} run={run} reload={reload} open={form === 'terms'} setOpen={(on) => setForm(on ? 'terms' : null)} />}
       {forfeitures.map((f) => <Forfeiture key={f.id} f={f} sale={sale} owner={owner} busy={busy} run={run} reload={reload} />)}
       {sale.status === 'OPEN' && everPaidInFull && !paidInFull && terms !== 'NON_REFUNDABLE' && (
-        <p className="pos-muted">This sale was paid in full before money was returned, so none of it can be kept: the customer was not told it is non-refundable. Take the balance and complete the sale, or return the rest and cancel it.</p>
+        <p className="pos-muted">This sale was paid in full before money was returned, so none of it can be retained: the customer was not told it is non-refundable. Take the balance and complete the sale, or return the rest and cancel it.</p>
       )}
       {sale.status === 'OPEN' && owner && !pending && money_ > 0 && form !== 'terms' && (!everPaidInFull || terms === 'NON_REFUNDABLE') && (
         terms === 'NON_REFUNDABLE' && !everPaidInFull
@@ -487,12 +491,12 @@ export function DepositPanel({ sale, owner, busy, run, reload }) {
           : (
             <details className="pos-more">
               <summary>The customer is not going ahead?</summary>
-              <p className="pos-muted">{paidInFull ? 'This sale is paid in full. Complete it, or return the money and cancel it. Because the customer was told the money is non-refundable, keeping it is also possible.' : everPaidInFull ? 'This sale was paid in full before money was returned. Because the customer was told the money is non-refundable, keeping what is held is possible.' : 'A part payment is not by itself a deposit you may keep. Return money is under Payments.'}</p>
+              <p className="pos-muted">{paidInFull ? 'This sale is paid in full. Complete it, or return the money and cancel it. Because the customer was told the money is non-refundable, retaining it is also possible.' : everPaidInFull ? 'This sale was paid in full before money was returned. Because the customer was told the money is non-refundable, retaining what is held is possible.' : 'A partial payment is not by itself a deposit you may retain. To give money back, use Record refund under Payments.'}</p>
               <KeepForm sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settle} open={form === 'keep'} setOpen={(on) => setForm(on ? 'keep' : null)} />
             </details>
           )
       )}
-      {sale.status === 'OPEN' && !owner && <p className="pos-muted">Only the owner returns a deposit or keeps it.</p>}
+      {sale.status === 'OPEN' && !owner && <p className="pos-muted">Only the owner returns a deposit or retains it.</p>}
     </section>
   );
 }
@@ -510,10 +514,12 @@ function TermsForm({ sale, busy, run, reload, open, setOpen }) {
   // Money already paid becomes non-refundable only with what shows the customer agreed.
   const showEvidence = paid && terms === 'NON_REFUNDABLE';
   const toNon = sale.deposit_terms === 'REFUNDABLE' && terms === 'NON_REFUNDABLE';
+  // A confirmation belongs to the sale and to what was on the form when it was ticked.
+  useEffect(() => setAgreed(false), [sale.entry_count, sale.deposit_terms, terms, note, agreedOn, evidence]);
   if (!open) return <button type="button" className="pos-link" onClick={() => setOpen(true)}>{sale.deposit_terms ? 'Change what the customer was told' : 'Record what the customer was told'}</button>;
   const save = () => run(async () => {
     setProblem(null);
-    try { await salesAPI.setDepositTerms(sale.id, { terms, note: note.trim(), ...(documented ? { agreed_on: agreedOn, confirm_customer_agreed: agreed } : {}), ...(showEvidence ? { evidence: evidence.trim() } : {}) }); setOpen(false); } catch (e) { setProblem(failure(e)); }
+    try { await salesAPI.setDepositTerms(sale.id, { entries_seen: sale.entry_count, terms, note: note.trim(), ...(documented ? { agreed_on: agreedOn, confirm_customer_agreed: agreed } : {}), ...(showEvidence ? { evidence: evidence.trim() } : {}) }); setOpen(false); } catch (e) { setProblem(failure(e)); }
     await reload();
   });
   return (
@@ -554,6 +560,23 @@ function TermsForm({ sale, busy, run, reload, open, setOpen }) {
   );
 }
 
+// F-03: the form and the record state only what is known about the deposit terms.
+const approvingAs = (terms) => ({
+  NON_REFUNDABLE: 'The non-refundable terms were recorded after money was paid. I approve retaining this money',
+  REFUNDABLE: 'This deposit is recorded as refundable. I approve retaining this money despite those terms',
+}[terms] || 'No deposit terms are recorded for this sale. I approve retaining this money');
+const retainedBecause = (f) => {
+  if (f.terms === 'NON_REFUNDABLE') {
+    return f.overrides_terms ? 'non-refundable terms were recorded after payment; retained on the owner’s approval' : 'the customer was told it is non-refundable';
+  }
+  return f.terms === 'REFUNDABLE' ? 'recorded as refundable; retained on the owner’s approval, despite those terms'
+    : 'no deposit terms were recorded; retained on the owner’s approval';
+};
+// D-1: how the customer agreed to the amount retained.
+const agreedBy = { IN_PERSON: 'In person', PHONE: 'Phone', TEXT_MESSAGE: 'Text message', EMAIL: 'Email', SIGNED_NOTE: 'Signed note', OTHER: 'Another way' };
+
+const NO_AGREEMENT = { agreed_on: '', channel: '', amount: '', words: '', evidence_reference: '' };
+
 function KeepForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
   const m = sale.money;
   const available = centsToText(toCents(m.verified) - toCents(m.forfeited));
@@ -563,68 +586,83 @@ function KeepForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
   const [confirmed, setConfirmed] = useState(false);
   const [override, setOverride] = useState(false);
   const [problem, setProblem] = useState(null);
-  // Terms recorded after the money was paid: only the server knows, and says so; the owner's own decision is then asked for.
-  const [late, setLate] = useState(false);
-  const [evidence, setEvidence] = useState('');
-  const exceptional = sale.deposit_terms !== 'NON_REFUNDABLE' || late;
-  // Agreed after payment: the customer's agreement and what shows it are asked for here where they are not on record.
-  const agreement = (sale.deposit_terms_history || []).slice(-1)[0];
-  const needEvidence = late && !agreement?.evidence;
-  // Nothing says the money is non-refundable: the decision to keep it needs what supports it.
-  const untold = sale.deposit_terms !== 'NON_REFUNDABLE';
-  const needAgreed = late && agreement?.confirmed !== 'true';
-  const [customerAgreed, setCustomerAgreed] = useState(false);
+  // D-1: non-refundable terms were not agreed before the money was paid, so the customer's agreement to the amount is recorded.
+  const exceptional = sale.keep_needs_agreement !== false;
+  const [agreement, setAgreement] = useState(NO_AGREEMENT);
+  // What is already retained under the customer's agreement: a further amount needs their agreement to the new total.
+  const agreedAlready = (sale.forfeitures || []).filter((f) => !f.reversal_id && f.customer_agreement).reduce((a, f) => a + toCents(f.amount), 0);
+  const agreed = (field) => (e) => setAgreement((a) => ({ ...a, [field]: e.target.value }));
+  // F-14: what was ticked was ticked about the sale as it then stood. If it has changed, it is read and ticked again.
+  useEffect(() => { setOverride(false); setConfirmed(false); }, [sale.entry_count, sale.deposit_terms]);
   if (toCents(available) <= 0) return null;
-  if (!open) return <button type="button" className="pos-button wide" onClick={() => setOpen(true)}>Keep the deposit</button>;
-  const body = { amount: amount ?? available, forfeited_on: date, reason: reason.trim(), confirm: true, ...(exceptional && override ? { override_terms: true } : {}), ...(needEvidence || untold ? { evidence: evidence.trim() } : {}), ...(needAgreed ? { confirm_customer_agreed: customerAgreed } : {}) };
+  if (!open) return <button type="button" className="pos-button wide" onClick={() => setOpen(true)}>Retain the deposit</button>;
+  const body = {
+    amount: amount ?? available, forfeited_on: date, reason: reason.trim(), confirm: true,
+    ...(exceptional && override ? { override_terms: true } : {}),
+    ...(exceptional ? { customer_agreement: { ...agreement, words: agreement.words.trim(), evidence_reference: agreement.evidence_reference.trim() } } : {}),
+  };
   const keep = () => run(async () => {
     setProblem(null); say(null);
     const attempt = beginAttempt(sale, 'forfeit', { amount: body.amount });
     try {
       await salesAPI.forfeit(sale.id, { client_request_id: attempt.requestId, entries_seen: sale.entry_count, ...body });
       attempt.saved(); setOpen(false);
+      // Nothing of one retention is offered again for the next.
+      setAgreement(NO_AGREEMENT); setAmount(null); setReason('');
       if (attempt.earlier) say({ text: `Saved: ${attemptName('forfeit', { amount: body.amount })}.${replacedBy('forfeit', attempt, { amount: body.amount })}` });
     } catch (e) {
       const found = failure(e);
       if (uncertain(found)) { attempt.unanswered(); await settle(); setOpen(false); }
-      else if (attempt.earlier && found.code === 'IDEMPOTENCY_CONFLICT') { attempt.unanswered(); await settle('The earlier attempt had arrived after all, so what you just entered was not recorded.'); setOpen(false); }
-      else { attempt.refused(); if (found.code === 'TERMS_NOT_NON_REFUNDABLE' || found.code === 'AGREEMENT_EVIDENCE_REQUIRED' || found.code === 'AGREEMENT_REQUIRED') setLate(sale.deposit_terms === 'NON_REFUNDABLE'); setProblem(found); }
+      else if (attempt.earlier && found.code === 'IDEMPOTENCY_CONFLICT') { attempt.unanswered(); await settle('An earlier submission was recorded. This entry was not added.'); setOpen(false); }
+      else { attempt.refused(); setProblem(found); }
     }
     await reload();
   });
   return (
-    <form className="pos-ask" aria-label="Keep the deposit" onSubmit={(e) => { e.preventDefault(); keep(); }}>
-      <Notice kind="warning">Keeping a deposit is the owner’s decision and is recorded with your name. It does not change any sales tax by itself: the tax treatment is reviewed afterwards. The sale can then only be cancelled.</Notice>
-      <label className="pos-field">Amount kept ($, up to {money(available)})
+    <form className="pos-ask" aria-label="Retain the deposit" onSubmit={(e) => { e.preventDefault(); keep(); }}>
+      <Notice kind="warning">Retaining a deposit needs your approval and is recorded with your name. It does not change any sales tax by itself: the tax treatment is reviewed afterwards. The sale can then only be cancelled.</Notice>
+      <label className="pos-field">Amount retained ($, up to {money(available)})
         <input type="number" inputMode="decimal" min="0.01" step="0.01" required value={amount ?? available} onChange={(e) => setAmount(e.target.value)} />
       </label>
       <label className="pos-field">Date
         <input type="date" required max={businessToday()} value={date} onChange={(e) => setDate(e.target.value)} />
       </label>
-      <label className="pos-field">Why it is being kept
+      <label className="pos-field">Reason for retaining the deposit
         <input required minLength={5} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       {exceptional && (
-        <label className="pos-check"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /> {late ? 'The terms were recorded after the money was paid; I am keeping it as my own decision' : 'The customer was not told this deposit is non-refundable; I am keeping it as my own decision'}</label>
+        <fieldset className="pos-decision">
+          <legend>The customer’s agreement to the amount retained</legend>
+          <p className="pos-muted">Needed because non-refundable terms were not agreed before payment. Without it, {money(available)} is due back to the customer if this sale is cancelled.</p>
+          <label className="pos-field">Date the customer agreed
+            <input type="date" required max={businessToday()} value={agreement.agreed_on} onChange={agreed('agreed_on')} />
+          </label>
+          <label className="pos-field">How the customer agreed
+            <select required value={agreement.channel} onChange={agreed('channel')}>
+              <option value="">Choose…</option>
+              {Object.entries(agreedBy).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+          </label>
+          {agreedAlready > 0 && <p className="pos-muted">{money(centsToText(agreedAlready))} is already retained with the customer’s agreement. Enter the total they now agree to, including that amount.</p>}
+          <label className="pos-field">Amount the customer agreed to ($)
+            <input type="number" inputMode="decimal" min="0.01" step="0.01" required value={agreement.amount} onChange={agreed('amount')} />
+          </label>
+          <label className="pos-field">What the customer said (in their words)
+            <input required={!agreement.evidence_reference.trim()} minLength={10} maxLength={1000} value={agreement.words} onChange={agreed('words')} />
+          </label>
+          <label className="pos-field">Where the evidence is (for example, the date of their email or the name of a saved file)
+            <input required={!agreement.words.trim()} minLength={10} maxLength={500} value={agreement.evidence_reference} onChange={agreed('evidence_reference')} />
+            <small className="pos-muted">Enter their words, where the evidence is, or both. Your own note that they agreed is not enough by itself.</small>
+          </label>
+        </fieldset>
       )}
-      {needEvidence && (
-        <label className="pos-field">What shows the customer agreed? (for example, their message or signed note)
-          <input required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
-        </label>
+      {exceptional && (
+        <label className="pos-check"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /> {approvingAs(sale.deposit_terms)}</label>
       )}
-      {untold && (
-        <label className="pos-field">What supports keeping it? (for example, the customer’s message, a signed note, or your dated note of the conversation)
-          <input required minLength={10} maxLength={1000} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
-          <small className="pos-muted">Needed because nothing here says the customer was told this money is non-refundable. It is kept in the record with your reason.</small>
-        </label>
-      )}
-      {needAgreed && (
-        <label className="pos-check"><input type="checkbox" required checked={customerAgreed} onChange={(e) => setCustomerAgreed(e.target.checked)} /> The customer agreed to this</label>
-      )}
-      <label className="pos-check"><input type="checkbox" required checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I am keeping this money</label>
+      <label className="pos-check"><input type="checkbox" required checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I am retaining this money</label>
       {problem && <Notice>{problem.message}</Notice>}
       <div className="pos-row">
-        <button type="submit" className="pos-button primary" disabled={busy || !confirmed || (exceptional && !override)}>Keep {money(amount ?? available)}</button>
+        <button type="submit" className="pos-button primary" disabled={busy || !confirmed || (exceptional && !override)}>Retain {money(amount ?? available)}</button>
         <button type="button" className="pos-link" onClick={() => setOpen(false)}>Back</button>
       </div>
     </form>
@@ -647,11 +685,15 @@ function Forfeiture({ f, sale, owner, busy, run, reload }) {
     await reload();
   });
   return (
-    <div className="pos-card" aria-label="Deposit kept">
-      {f.reversal_id && <Notice kind="info">Reversed: this deposit was kept by mistake ({f.reversal_reason}) · by {f.reversed_by}, {dayText(f.reversed_at)}. The money is held for the customer again. No money moved and no tax was changed. Evidence kept: {f.reversal_evidence}</Notice>}
-      <p className={f.reversal_id ? 'pos-void' : ''}><strong>{money(f.amount)} kept</strong> on {dayText(f.forfeited_on)} · approved by {f.approved_by}
-        {(f.terms === 'NON_REFUNDABLE' || f.overrides_terms) && <small className="pos-muted"> · {f.terms === 'NON_REFUNDABLE' ? 'the customer was told it is non-refundable' : 'kept as the owner’s own decision, not as agreed with the customer'}</small>}</p>
-      <p className="pos-muted">Why: {f.reason}</p>
+    <div className="pos-card" aria-label="Deposit retained">
+      {f.reversal_id && <Notice kind="info">Reversed: this deposit was retained by mistake ({f.reversal_reason}) · by {f.reversed_by}, {dayText(f.reversed_at)}. The money is held for the customer again. No money moved and no tax was changed. Evidence kept: {f.reversal_evidence}</Notice>}
+      <p className={f.reversal_id ? 'pos-void' : ''}><strong>Deposit retained: {money(f.amount)}</strong> on {dayText(f.forfeited_on)} · approved by {f.approved_by}
+        {(f.terms === 'NON_REFUNDABLE' || f.overrides_terms) && <small className="pos-muted"> · {retainedBecause(f)}</small>}</p>
+      <p className="pos-muted">Reason: {f.reason}</p>
+      {f.customer_agreement && (
+        <p className="pos-muted">The customer agreed to {money(f.customer_agreement.amount)} on {dayText(f.customer_agreement.agreed_on)} ({agreedBy[f.customer_agreement.channel].toLowerCase()}).
+          {f.customer_agreement.words ? ` Their words: “${f.customer_agreement.words}”` : ''}{f.customer_agreement.evidence_reference ? ` Evidence: ${f.customer_agreement.evidence_reference}` : ''}</p>
+      )}
       {f.reversal_id && f.tax_review === 'PENDING' ? null : f.tax_review === 'PENDING' ? (
         <>
           <Notice kind="warning">Sales tax on this money has <strong>not been reviewed</strong>. Nothing was changed automatically.</Notice>
@@ -680,7 +722,7 @@ function Forfeiture({ f, sale, owner, busy, run, reload }) {
           {owner && !open && <button type="button" className="pos-link" onClick={() => setOpen(true)}>Record the tax review of the reversal</button>}
           {owner && open && (
             <form className="pos-ask" onSubmit={(e) => { e.preventDefault(); save(); }}>
-              <p className="pos-muted">Record what you decided about the tax adjustment now that the deposit is not kept, and the amount of any adjustment you make in your own tax records. This can be done once.</p>
+              <p className="pos-muted">Record what you decided about the tax adjustment now that the deposit is not retained, and the amount of any adjustment you make in your own tax records. This can be done once.</p>
               <label className="pos-field">What was decided
                 <input required minLength={5} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
               </label>
@@ -698,8 +740,8 @@ function Forfeiture({ f, sale, owner, busy, run, reload }) {
       )}
       {f.tax_adjustment_review === 'REVIEWED' && <p className="pos-muted">Tax adjustment after the reversal reviewed by {f.reversal_tax_reviewed_by}: {f.reversal_tax_note}{f.reversal_tax_adjustment ? ` · adjustment ${money(f.reversal_tax_adjustment)}` : ''}</p>}
       {owner && !f.reversal_id && (sale.status === 'OPEN' || sale.status === 'CANCELLED') && (
-        <Reverse label="This deposit was kept by mistake: reverse it" sale={sale} id={f.id} send={salesAPI.reverseForfeiture} busy={busy} run={run} reload={reload} request={request}
-          warning="The record that it was kept stays and is marked reversed. The money is held for the customer again: return it, or take the sale on as normal. No money moves and no sales tax is changed; any tax review already recorded stays for you to look at again." />
+        <Reverse label="This deposit was retained by mistake: reverse it" sale={sale} id={f.id} send={salesAPI.reverseForfeiture} busy={busy} run={run} reload={reload} request={request}
+          warning="The record that it was retained stays and is marked reversed. The money is held for the customer again: return it, or take the sale on as normal. No money moves and no sales tax is changed; any tax review already recorded stays for you to look at again." />
       )}
     </div>
   );

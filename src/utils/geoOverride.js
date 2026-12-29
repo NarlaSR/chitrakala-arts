@@ -1,7 +1,7 @@
 // Local-testing overrides for the customer's pricing country and the synthetic browser state.
 //
 //   ?geo=GB            pretend to be a customer in that country (two letters) — kept for the browser session
-//   ?geo=auto          clear the override and go back to automatic detection
+//   ?geo=auto          clear the override and go back to the visitor's own choice
 //   ?resetTestState=1  clear the synthetic browser state (request cart, last confirmation, remembered country,
 //                      geo override, expired-session notice) and then continue normally
 //
@@ -12,7 +12,7 @@
 export const GEO_STORAGE_KEY = 'geoOverride';
 export const RESET_PARAM = 'resetTestState';
 // Everything that makes a test browser "dirty" (never touches the admin login in localStorage).
-export const TEST_STATE_KEYS = ['orderRequestCart', 'orderRequestConfirmation', 'userCountry', GEO_STORAGE_KEY, 'sessionExpired'];
+export const TEST_STATE_KEYS = ['orderRequestCart', 'orderRequestConfirmation', 'userCountry', 'pricingCountry', GEO_STORAGE_KEY, 'sessionExpired'];
 
 export const isTestOverrideEnabled = () => process.env.NODE_ENV !== 'production';
 

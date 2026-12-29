@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useCurrency } from '../context/CurrencyContext';
-import { getStartingPriceForCountry, getPriceForCountry, formatPrice } from '../utils/priceUtils';
+import { getListingPrice, formatPrice, CHOOSE_COUNTRY_LABEL } from '../utils/priceUtils';
 import { PLACEHOLDER_IMAGE, handleImageError } from '../utils/imageFallback';
 import { AVAILABILITY, availabilityLabel, getArtworkAvailability } from '../utils/availability';
 import '../styles/ArtCard.css';
@@ -15,15 +15,11 @@ const ArtCard = ({ artwork }) => {
     ? `${artwork.image}?t=${artwork.updatedAt || Date.now()}`
     : PLACEHOLDER_IMAGE;
   
-  // For multi-size artworks show "Prices from X", otherwise show single price or "Price on request"
-  const startingPrice = getStartingPriceForCountry(artwork, countryCode);
-  let formattedPrice;
-  if (startingPrice) {
-    formattedPrice = `Prices from ${formatPrice(startingPrice.price, startingPrice.currency)}`;
-  } else {
-    const { price: rawPrice, currency: rawCurrency } = getPriceForCountry(artwork, countryCode);
-    formattedPrice = rawPrice != null ? formatPrice(rawPrice, rawCurrency) : 'Price on request';
-  }
+  // The same price as the artwork page: "Prices from X" for several sizes, the size's price for one.
+  const listing = getListingPrice(artwork, countryCode);
+  const formattedPrice = listing
+    ? `${listing.from ? 'Prices from ' : ''}${formatPrice(listing.amount, listing.currency)}`
+    : countryCode ? 'Price on request' : CHOOSE_COUNTRY_LABEL;
 
   // D6: the badge reflects eligible stock for the artwork (any size), not just the catalog status.
   const availability = getArtworkAvailability(artwork);

@@ -5,8 +5,9 @@
 // Costs, margins, processing fees, staff names, discount reasons and notes are never read into a receipt.
 const crypto = require('node:crypto');
 const V = require('../invoicing/validate');
+const { describeError } = require('../contactDelivery');
 const { toMinor, fromMinor } = require('../invoicing/money');
-const { renderReceiptPdf, wordingNeeded, withWording, isEnglishWording } = require('./receiptPdf');
+const { renderReceiptPdf, wordingNeeded, withWording, isEnglishWording, dollars, depositWords, RECEIPT_WORDING } = require('./receiptPdf');
 
 const { InvError, invalid } = V;
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
@@ -39,7 +40,7 @@ function receiptKind(sale) {
     refuse(409, 'NO_RECEIPT', sale.status === 'DRAFT' ? 'Nothing has been paid on a draft.' : 'A new receipt cannot be issued for this sale.');
   }
   if (sale.pending_approvals.length) refuse(409, 'APPROVAL_PENDING', 'A payment is waiting for the owner to decide. Issue the receipt after that.');
-  if (sale.payments.some((p) => p.status === 'RECORDED')) refuse(409, 'UNVERIFIED_PAYMENT', 'Verify or void the unconfirmed payment first: a receipt lists only money that has been seen.');
+  if (sale.payments.some((p) => p.status === 'RECORDED')) refuse(409, 'UNVERIFIED_PAYMENT', 'Confirm that the unconfirmed payment was received, or void it, first: a receipt lists only money that has been seen.');
   const { paid } = moneyOf(sale);
   if (paid <= 0) refuse(409, 'NOTHING_PAID', 'No payment has been received on this sale.');
   if (paid >= toMinor(sale.total)) refuse(409, 'COMPLETE_FIRST', 'The sale is paid in full. Complete it, then issue the receipt.');
@@ -77,7 +78,7 @@ function snapshotOf(sale, kind, { number, issuedAt, location, emails, earlier })
   }
   const rated = sale.state_rate !== null && sale.state_rate !== undefined && !sale.tax_exempt;
   return {
-    version: 2,
+    version: RECEIPT_WORDING,
     kind,
     number,
     issued_at: issuedAt,
@@ -93,6 +94,8 @@ function snapshotOf(sale, kind, { number, issuedAt, location, emails, earlier })
       subtotal: fromMinor(subtotalMinor), tax: sale.tax_total, total: sale.total, tax_exempt: !!sale.tax_exempt,
       state_percent: rated ? percent(sale.state_rate) : null, local_percent: rated ? percent(sale.local_rate) : null,
     },
+    // D-9: a partial payment receipt states the deposit terms as recorded, or that none were.
+    ...(kind === 'DEPOSIT' ? { deposit: { terms: sale.deposit_terms || null, agreed_on: sale.deposit_terms_agreed_on || null } } : {}),
     // "amount" is the net payment. Where change was handed back, what the customer handed over is stated too.
     payments: seen.map((p) => ({
       id: p.id, date: p.received_at, kind: p.kind, method: p.method, channel: p.chase_channel || null, reference: p.reference || null,
@@ -130,7 +133,7 @@ function refundSnapshot(sale, p, { number, issuedAt, location, emails, originals
   const amount = toMinor(p.amount);
   const tax = toMinor(p.refund_tax_amount || 0);
   return {
-    version: 2,
+    version: RECEIPT_WORDING,
     kind: 'REFUND',
     number,
     issued_at: issuedAt,
@@ -155,11 +158,14 @@ function refundSnapshot(sale, p, { number, issuedAt, location, emails, originals
 
 function emailAddress(value) {
   const s = typeof value === 'string' ? value.trim() : '';
-  if (s.length > 254 || !/^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]{2,}$/.test(s)) throw invalid('Enter one e-mail address.', 'to');
+  if (s.length > 254 || !/^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]{2,}$/.test(s)) throw invalid('Enter one email address.', 'to');
   return s;
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+// A reply reaches the business only where the message carries a reply address, so it is only then invited.
+const closing = (snapshot) => [snapshot.business.emails[0] ? 'Thank you. If you have questions about this receipt, please reply to this email.' : 'Thank you.'];
 
 function message(snapshot, to, pdf) {
   const part = snapshot.kind === 'DEPOSIT';
@@ -167,7 +173,8 @@ function message(snapshot, to, pdf) {
   if (snapshot.kind === 'REFUND') {
     const lines = [
       snapshot.customer.name ? `Hello ${snapshot.customer.name},` : 'Hello,',
-      `Your refund receipt ${snapshot.number} is attached. Refund: $${snapshot.refund.amount}.${snapshot.refund.purpose === 'RETURN' && Number(snapshot.refund.still_to_return) > 0 ? ` Still to be returned to you: $${snapshot.refund.still_to_return}.` : ''}`,
+      `Your refund receipt ${snapshot.number} is attached. Refund amount: ${dollars(snapshot.refund.amount)}.${snapshot.refund.purpose === 'RETURN' && Number(snapshot.refund.still_to_return) > 0 ? ` Refund due to customer: ${dollars(snapshot.refund.still_to_return)}.` : ''}`,
+      ...closing(snapshot),
       `${BUSINESS.name}, operated by ${BUSINESS.operator}`,
     ];
     return {
@@ -181,21 +188,23 @@ function message(snapshot, to, pdf) {
     };
   }
   const partWords = money.earlier
-    ? `Received since your last receipt: $${money.received}. Total paid to date: $${money.paid}. Balance due: $${money.balance}.${
-      Number(money.earlier.paid) < Number(money.earlier.shown) ? ` The amount of $${money.earlier.shown} shown on receipt ${money.earlier.number} is no longer counted; this receipt replaces it.` : ''}`
-    : `Amount paid: $${money.paid}. Balance due: $${money.balance}.`;
+    // Money that went back since the last receipt is said as a refund, as on the receipt, never as a negative payment.
+    ? `${money.received.startsWith('-') ? `Refunded since your last receipt: ${dollars(money.received.slice(1))}` : `Amount paid since your last receipt: ${dollars(money.received)}`}. Amount paid to date: ${dollars(money.paid)}. Balance due: ${dollars(money.balance)}.${
+      Number(money.earlier.paid) < Number(money.earlier.shown) ? ` The amount of ${dollars(money.earlier.shown)} shown on receipt ${money.earlier.number} is no longer counted; this receipt replaces it.` : ''}`
+    : `Amount paid: ${dollars(money.paid)}. Balance due: ${dollars(money.balance)}.`;
   const lines = [
     snapshot.customer.name ? `Hello ${snapshot.customer.name},` : 'Hello,',
     part
-      ? `Your part payment receipt ${snapshot.number} is attached. ${partWords}`
-      : `Your receipt ${snapshot.number} for $${snapshot.totals.total} is attached.`,
-    `${BUSINESS.name}, operated by ${BUSINESS.operator}`,
+      ? `Your partial payment receipt ${snapshot.number} is attached. ${partWords}${snapshot.deposit ? ` ${depositWords(snapshot.deposit)}` : ''}`
+      : `Your receipt ${snapshot.number} for ${dollars(snapshot.totals.total)} is attached.`,
+    ...closing(snapshot),
+      `${BUSINESS.name}, operated by ${BUSINESS.operator}`,
   ];
   return {
     from: SENDER,
     to: [to],
     ...(snapshot.business.emails[0] ? { replyTo: snapshot.business.emails[0] } : {}),
-    subject: `${part ? 'Part payment receipt' : 'Your receipt'} ${snapshot.number} from ${BUSINESS.name}`,
+    subject: `${part ? 'Partial payment receipt' : 'Your receipt'} ${snapshot.number} from ${BUSINESS.name}`,
     text: lines.join('\n\n'),
     html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(''),
     attachments: [{ filename: `${snapshot.number}.pdf`, content: pdf.toString('base64') }],
@@ -245,7 +254,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
     const r = await found(id);
     const needed = wordingNeeded(r.snapshot);
     if (!needed.length) refuse(409, 'NO_WORDING_NEEDED', 'This receipt prints as it is.');
-    if (confirmed !== true) throw invalid('Say that you have checked the English wording.', 'confirmed');
+    if (confirmed !== true) throw invalid('Confirm that you have checked the English wording.', 'confirmed');
     const given = new Map((Array.isArray(wording) ? wording : []).map((w) => [w && w.original, w && w.english]));
     const entries = needed.map(({ original }) => {
       const english = V.text(given.get(original), 'English wording', 300, { required: true });
@@ -363,7 +372,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
     if (!needed.length) refuse(409, 'NO_WORDING_NEEDED', 'This receipt prints as it is, so it has no English wording to correct. A mistake in the money is corrected with a refund or a return.');
     const before = await confirmedWording(pool, id);
     if (!before) refuse(409, 'WORDING_NOT_CONFIRMED', 'No English wording has been confirmed for this receipt yet. Confirm it; a correction replaces wording already confirmed.');
-    if (confirmed !== true) throw invalid('Say that you have checked the corrected English wording.', 'confirmed');
+    if (confirmed !== true) throw invalid('Confirm that you have checked the corrected English wording.', 'confirmed');
     const given = new Map(wording.map((w) => [w.original, w.english]));
     const entries = needed.map(({ original }) => {
       const english = V.text(given.get(original), 'English wording', 300, { required: true });
@@ -382,7 +391,8 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
       }
       if (same(entries, before.entries)) refuse(409, 'NOTHING_CHANGED', 'That is the wording already confirmed for this receipt.');
       const { today, number } = await nextNumber(c);
-      const snapshot = { ...r.snapshot, number, issued_at: today, business: { ...r.snapshot.business, emails: emails.length ? emails : r.snapshot.business.emails },
+      // A corrected receipt is a new document, so it prints in the current wording; the one it replaces stays as it was.
+      const snapshot = { ...r.snapshot, version: RECEIPT_WORDING, number, issued_at: today, business: { ...r.snapshot.business, emails: emails.length ? emails : r.snapshot.business.emails },
         correction: { replaces: { number: r.receipt_number, issued_at: r.snapshot.issued_at } } };
       const { id: newId } = await first(c,
         'INSERT INTO receipts (sale_id, receipt_number, kind, snapshot, created_by, payment_id, corrects_receipt_id, correction_reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
@@ -498,7 +508,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
         return { repeated: before.details };
       }
       const sale = await first(c, 'SELECT status FROM sales WHERE id = $1', [r.sale_id]);
-      if (sale.status === 'CANCELLED' && r.kind !== 'REFUND') refuse(409, 'SALE_CANCELLED', 'This sale was cancelled, so its receipt is not e-mailed.');
+      if (sale.status === 'CANCELLED' && r.kind !== 'REFUND') refuse(409, 'SALE_CANCELLED', 'This sale was cancelled, so its receipt is not emailed.');
       const replacement = await first(c, 'SELECT receipt_number FROM receipts WHERE corrects_receipt_id = $1', [id]);
       if (replacement) refuse(409, 'SUPERSEDED', `This receipt was replaced by ${replacement.receipt_number}. Send that one.`);
       const retired = await notCurrent(id);
@@ -518,10 +528,10 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
       if (!overrideReason) {
         if (recent) {
           refuse(409, 'RECENTLY_SENT', `${accepted
-            ? 'The e-mail service accepted this receipt for that address less than a minute ago. That does not confirm it arrived.'
-            : 'A send to that address was started less than a minute ago, and it is not known whether the e-mail service accepted it.'} Wait a minute before sending it again.`);
+            ? 'The email service accepted this receipt for that address less than a minute ago. That does not confirm it arrived.'
+            : 'A send to that address was started less than a minute ago, and it is not known whether the email service accepted it.'} Wait a minute before sending it again.`);
         }
-        if (total >= MAX_SENDS) refuse(429, 'SEND_LIMIT', `There have been ${MAX_SENDS} attempts to e-mail this receipt, the most allowed. Download it and send it yourself.`);
+        if (total >= MAX_SENDS) refuse(429, 'SEND_LIMIT', `There have been ${MAX_SENDS} attempts to email this receipt, the most allowed. Download it and send it yourself.`);
       }
       await audit(c, 'RECEIPT_EMAIL', r.sale_id, id, actor, { request_id: requestId, to, status: 'SENDING', ...override });
       return {};
@@ -543,7 +553,7 @@ function createReceiptRepository({ pool, transaction, view, lockSale, businessDa
     } catch (error) {
       problem = error.message;
     } finally { clearTimeout(timer); }
-    if (problem) console.warn(`Receipt ${id}: e-mail ${status}:`, String(problem).slice(0, 200));
+    if (problem) console.warn(`Receipt ${id}: email ${status}:`, describeError({ message: problem }).slice(0, 200));
     await audit(pool, 'RECEIPT_EMAIL', r.sale_id, id, actor, { request_id: requestId, to, status, ...override });
     return { delivery: { to, status }, receipt: await get(id) };
   }

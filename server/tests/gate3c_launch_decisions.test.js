@@ -362,8 +362,54 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
         items: [line(small, 1, { displayed_unit_price: 1, displayed_currency: 'USD' })] }, 'QUOTE_MISMATCH', false);
       await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'IN',
         items: [line(small, 1, { displayed_unit_price: 4000, displayed_currency: 'USD' })] }, 'QUOTE_MISMATCH', false);
+      // Shown “Price on request”, and priced since: not quoted unseen.
+      await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'US',
+        items: [line(small, 1, { displayed_unit_price: null })] }, 'QUOTE_MISMATCH', false);
       const ok = await placeOrder([line(small, 1, { displayed_unit_price: 47.14, displayed_currency: 'USD' })], { country_code: 'GB' });
       assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    });
+
+    // ARCH-POS-14 F-12: an older unsized artwork may hold its rupee price only in `price`, which is what its page shows.
+    it('an unsized artwork priced only in the older price column is quoted at the price its page shows', async () => {
+      const U = await mkArtwork('D1Q unsized', { price: '3500' });
+      await mkUnit(U.id, 'AVAILABLE'); await publish(U.id);
+      await q('UPDATE artworks SET price = 3500, price_inr = NULL WHERE id = $1', [U.id]);
+      const item = { artwork_id: U.id, quantity: 1, displayed_currency: 'INR' };
+      await rejected(409, 'POST', '/api/order-requests', { name: 'G3C Customer', email: 'g3c@example.invalid', country_code: 'IN',
+        items: [{ ...item, displayed_unit_price: 3000 }] }, 'QUOTE_MISMATCH', false);
+      const r = await placeOrder([{ ...item, displayed_unit_price: 3500 }], { country_code: 'IN' });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const saved = r.body.orderRequest.items[0];
+      assert.deepEqual([Number(saved.quoted_unit_price), Number(saved.snapshot_price_inr)], [3500, 3500]);
+    });
+
+    it('a price withdrawn after the visitor saw it is refused too, and nothing is saved; price on request still goes through', async () => {
+      const W = await mkArtwork('D1Q withdrawn', { price: '3500' });
+      await mkUnit(W.id, 'AVAILABLE'); await publish(W.id);
+      const email = 'g3c-withdrawn@example.invalid';
+      const saved = async () => (await q('SELECT count(*)::int AS n FROM order_requests WHERE customer_email = $1', [email]))[0].n;
+      const ask = (country, item) => api('POST', '/api/order-requests', { name: 'G3C Customer', email, country_code: country, items: [{ artwork_id: W.id, quantity: 1, ...item }] }, false);
+      // Priced, then withdrawn while the artwork stays public.
+      await q('UPDATE artworks SET price = NULL, price_inr = NULL, price_usd = NULL WHERE id = $1', [W.id]);
+      for (const [country, amount, currency] of [['IN', 3500, 'INR'], ['US', 60, 'USD'], ['GB', 69, 'USD']]) {
+        for (const shown of [amount, String(amount), 0, 'sixty', '']) {
+          const r = await ask(country, { displayed_unit_price: shown, displayed_currency: currency });
+          assert.deepEqual([r.status, r.body.code], [409, 'QUOTE_MISMATCH'], `${country} ${JSON.stringify(shown)}: ${JSON.stringify(r.body)}`);
+        }
+      }
+      assert.equal(await saved(), 0);
+      // The visitor who was shown "Price on request", and an older client that mentions no price, can still ask.
+      for (const item of [{ displayed_unit_price: null }, {}]) {
+        const r = await ask('US', item);
+        assert.equal(r.status, 201, JSON.stringify(r.body));
+        assert.deepEqual([r.body.orderRequest.items[0].quoted_unit_price, r.body.orderRequest.quote_total], [null, null]);
+      }
+      assert.equal(await saved(), 2);
+      // One line of several is out of date: the whole request is refused.
+      const mixed = await api('POST', '/api/order-requests', { name: 'G3C Customer', email, country_code: 'US',
+        items: [line(small, 1, { displayed_unit_price: 40.99, displayed_currency: 'USD' }), { artwork_id: W.id, quantity: 1, displayed_unit_price: 60, displayed_currency: 'USD' }] }, false);
+      assert.equal(mixed.status, 409, JSON.stringify(mixed.body));
+      assert.equal(await saved(), 2);
     });
 
     it('client-supplied amounts, totals and currencies are ignored', async () => {
@@ -410,7 +456,7 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
       assert.equal(computeUnitQuote('', { priceInr: 4000, priceUsd: 84 }), null);
     });
 
-    it('the owner e-mail template carries the quote and availability markers (static check; no e-mail is sent here)', () => {
+    it('the owner email template carries the quote and availability markers (static check; no email is sent here)', () => {
       const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
       assert.match(src, /Quoted to customer/); assert.match(src, /Quoted total/); assert.match(src, /AVAILABILITY REQUEST/);
     });
@@ -532,7 +578,7 @@ describe('Launch decisions — D2-M, D1-Q, D6-R, D3b (migration applied)', { ski
         const sh = await newShipment(`MIX-${status}`, [{ artwork_id: A.id, quantity: 3 }], status);
         await q(`UPDATE physical_inventory SET status='RECEIVED' WHERE id=$1`, [sh.units[1]]);   // an unusual state: progressed unit
         const r = await rejected(409, 'PATCH', `/api/admin/shipments/${sh.id}`, { status: 'CANCELLED', cancellation_reason: 'should be blocked' }, 'SHIPMENT_UNITS_PROGRESSED');
-        assert.match(r.body.error, new RegExp(`#${sh.units[1]} RECEIVED`));
+        assert.match(r.body.error, new RegExp(`#${sh.units[1]} received`));
         assert.equal((await q('SELECT status FROM shipments WHERE id=$1', [sh.id]))[0].status, status);
         assert.deepEqual((await q('SELECT status FROM physical_inventory WHERE id = ANY($1) ORDER BY id', [sh.units])).map(x => x.status), ['PENDING_SHIPMENT', 'RECEIVED', 'PENDING_SHIPMENT']);
       }

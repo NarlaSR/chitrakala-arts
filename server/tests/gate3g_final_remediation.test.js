@@ -213,7 +213,7 @@ describe('Final Gate 3A remediation — HTTP', { skip: SKIP || false }, () => {
       const del = await api('DELETE', `/api/admin/shipments/${sh.id}/items/${items[0].id}`);
       assert.equal(del.status, 400); assert.match(del.body.error, /DRAFT/);
       const back = await patch(sh.id, { status: 'DRAFT' });
-      assert.equal(back.status, 400); assert.match(back.body.error, /Cannot transition/);
+      assert.equal(back.status, 400); assert.match(back.body.error, /cannot be changed from “Ready to ship” to “Draft”/);
       assert.equal((await q('SELECT count(*)::int n FROM physical_inventory WHERE shipment_id = $1', [sh.id]))[0].n, 3, 'nothing was removed');
     });
   });
@@ -404,7 +404,7 @@ describe('Final Gate 3A remediation — HTTP', { skip: SKIP || false }, () => {
       assert.equal((await api('POST', '/api/artworks/recalculate-prices', { preview: true }, false)).status, 401);
       const sh = (await api('POST', '/api/admin/shipments', { reference_number: `${TAG}-BADTR`, source_location: 'a', destination_location: 'b' })).body;
       const r = await api('PATCH', `/api/admin/shipments/${sh.id}`, { status: 'DELIVERED' });
-      assert.equal(r.status, 400); assert.match(r.body.error, /Cannot transition shipment from DRAFT to DELIVERED/);
+      assert.equal(r.status, 400); assert.match(r.body.error, /A shipment cannot be changed from “Draft” to “Delivered”/);
     });
   });
 });

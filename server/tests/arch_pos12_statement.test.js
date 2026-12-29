@@ -85,7 +85,7 @@ describe('POS-11: reading a statement file', () => {
     assert.match(t({ t: 'S', a: '-1.00' }).error, /negative/);
     assert.match(t({ t: 'S', a: '1.00', f: '2.00' }).error, /fee of a sale/);
     assert.match(t({ t: 'S', a: '10.00', f: '0.30', n: '9.00' }).error, /net does not equal/);
-    assert.match(t({ t: 'Z', a: '1.00' }).error, /what the kind/);
+    assert.match(t({ t: 'Z', a: '1.00' }).error, /Choose what the row type “Z” means\./);
     assert.match(t({ t: '', a: '1.00' }).error, /blank/);
     assert.ok(t({ t: 'D', a: '1.00' }).ignored);
     // A processor that writes charged fees as negatives.

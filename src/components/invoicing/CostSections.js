@@ -8,6 +8,7 @@ import { Amounts, Field, Notices, Table, WarningList } from './shared';
 import { confirmDiscard, useUnsaved } from './unsaved';
 import { businessToday } from '../../pages/AdminSalesTaxPage';
 import { newRequestId } from '../../pages/pos/posShared';
+import { RECOVERY_DATE_RULE } from '../../pages/pos/financeShared';
 
 const EMPTY_EXPENSE = { category: 'FREIGHT', description: '', amount: '', currency: 'INR', treatment: 'UNCONFIRMED', inr_per_usd: '', payment_date: '', paid_by: '', reference: '' };
 
@@ -66,7 +67,7 @@ const ExpenseForm = ({ shipmentId, expense, expenses, hidden, cancelledOn, onDon
   };
   return (
     <form className="sinv-box" hidden={hidden} onSubmit={(e) => { e.preventDefault(); save(false); }} data-testid={hidden ? 'sinv-expense-form-waiting' : 'sinv-expense-form'}>
-      <h4 className="sinv-subtitle">{expense ? `Edit expense: ${CATEGORY_LABELS[expense.category]}` : cancelledOn ? 'Record a late cost' : 'Record a payment'}</h4>
+      <h4 className="sinv-subtitle">{expense ? `Edit expense: ${CATEGORY_LABELS[expense.category]}` : cancelledOn ? 'Record a late expense' : 'Record a payment'}</h4>
       <Notices action={action} />
       {action.error?.code === 'DUPLICATE_EXPENSE' && (
         <button type="button" className="btn-secondary" onClick={() => save(true)}>It was really paid twice: record it</button>
@@ -96,7 +97,7 @@ const ExpenseForm = ({ shipmentId, expense, expenses, hidden, cancelledOn, onDon
         </Field>
         <Field label="Payment date (if known)"><input className="asd-input" type="date" value={form.payment_date ?? ''} onChange={set('payment_date')} /></Field>
         <Field label="Paid by"><input className="asd-input" maxLength={255} value={form.paid_by ?? ''} onChange={set('paid_by')} /></Field>
-        <Field label={isLate ? 'Receipt / reference number (required)' : 'Receipt / reference number'}><input className="asd-input" maxLength={255} value={form.reference ?? ''} onChange={set('reference')} /></Field>
+        <Field label={isLate ? 'Expense invoice or payment reference (required)' : 'Expense invoice or payment reference'}><input className="asd-input" maxLength={255} value={form.reference ?? ''} onChange={set('reference')} /></Field>
         <Field label="Description" wide><input className="asd-input" maxLength={500} value={form.description ?? ''} onChange={set('description')} /></Field>
       </div>
       {material.length > 0 && (
@@ -111,7 +112,7 @@ const ExpenseForm = ({ shipmentId, expense, expenses, hidden, cancelledOn, onDon
       {isLate && (
         <div className="sinv-box sinv-box--confirm" data-testid="sinv-late-cost">
           <p className="sinv-note">
-            This shipment was cancelled on {cancelledOn}. Only money already owed on or before that day can be added. It is kept in the history
+            This shipment was cancelled on {cancelledOn}. Only include charges incurred on or before {cancelledOn}. This entry is kept in the history
             with what you write here.
           </p>
           <div className="sinv-grid">
@@ -121,14 +122,14 @@ const ExpenseForm = ({ shipmentId, expense, expenses, hidden, cancelledOn, onDon
         </div>
       )}
       <div className="sinv-actions">
-        <button type="submit" className="btn-primary" disabled={action.busy || lateMissing || (material.length > 0 && !correction.trim())}>{action.busy ? 'Saving…' : expense ? 'Save changes' : cancelledOn ? 'Record late cost' : 'Record expense'}</button>
+        <button type="submit" className="btn-primary" disabled={action.busy || lateMissing || (material.length > 0 && !correction.trim())}>{action.busy ? 'Saving…' : expense ? 'Save changes' : cancelledOn ? 'Record late expense' : 'Record expense'}</button>
         {onCancel && <button type="button" className="btn-secondary" onClick={onCancel}>Close</button>}
       </div>
     </form>
   );
 };
 
-// Money that came back for a cost of a cancelled shipment: a refund or a claim paid. The cost itself stays as paid.
+// A recovery against a cost of a cancelled shipment: a refund or a claim paid. The cost itself stays as paid.
 const RecoveryForm = ({ expense, onDone, onCancel, onDirty }) => {
   const action = useAction();
   const [empty] = useState(() => ({ amount: '', currency: expense.currency, inr_per_usd: '', received_on: businessToday(), reference: '', note: '' }));
@@ -138,39 +139,68 @@ const RecoveryForm = ({ expense, onDone, onCancel, onDirty }) => {
   useUnsaved(dirty);
   useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
   // A changed entry is a new request; the same one sent again after a lost answer is not recorded twice.
-  const set = (k) => (e) => { requestId.current = newRequestId(); setForm((f) => ({ ...f, [k]: e.target.value })); };
+  // A dollar recovery of a dollar cost needs no rate, so none is asked for and none that was typed earlier is sent.
+  const usesRate = (currency) => currency !== expense.currency || currency === 'INR';
+  const set = (k) => (e) => {
+    const { value } = e.target;
+    requestId.current = newRequestId();
+    setForm((f) => ({ ...f, [k]: value, ...(k === 'currency' && !usesRate(value) ? { inr_per_usd: '' } : {}) }));
+  };
   const needsRate = form.currency !== expense.currency;
+  const showRate = usesRate(form.currency);
   const save = async (e) => {
     e.preventDefault();
     if (await action.run(() => invoicingAPI.recordRecovery(expense.id, { ...form, client_request_id: requestId.current }))) onDone();
   };
   return (
     <form className="sinv-box" onSubmit={save} data-testid="sinv-recovery-form">
-      <h4 className="sinv-subtitle">Money got back: {CATEGORY_LABELS[expense.category]} {money(expense.amount, expense.currency)}</h4>
+      <h4 className="sinv-subtitle">Record recovery: {CATEGORY_LABELS[expense.category]} {money(expense.amount, expense.currency)}</h4>
       <p className="sinv-note">Record a refund or a claim that has actually been received. This pays nothing and receives nothing by itself.</p>
       <Notices action={action} />
       <div className="sinv-grid">
-        <Field label="Amount received"><input className="asd-input" inputMode="decimal" value={form.amount} onChange={set('amount')} /></Field>
+        <Field label="Amount recovered"><input className="asd-input" inputMode="decimal" value={form.amount} onChange={set('amount')} /></Field>
         <Field label="Currency received">
           <select className="asd-select" value={form.currency} onChange={set('currency')}>
             <option value="INR">INR</option>
             <option value="USD">USD</option>
           </select>
         </Field>
-        <Field label={needsRate ? 'Exchange rate (INR for 1 USD), required' : 'Exchange rate (INR for 1 USD)'} hint={form.currency === 'INR' ? 'Without it, the US dollar figures stay incomplete.' : undefined}>
-          <input className="asd-input" inputMode="decimal" value={form.inr_per_usd} onChange={set('inr_per_usd')} />
-        </Field>
+        {showRate && (
+          <Field label={needsRate ? 'Exchange rate (INR for 1 USD), required' : 'Exchange rate (INR for 1 USD)'} hint={!needsRate ? 'Without it, the US dollar figures stay incomplete.' : undefined}>
+            <input className="asd-input" inputMode="decimal" value={form.inr_per_usd} onChange={set('inr_per_usd')} />
+          </Field>
+        )}
         <Field label="Date received"><input className="asd-input" type="date" max={businessToday()} value={form.received_on} onChange={set('received_on')} /></Field>
-        <Field label="Receipt / reference number (required)"><input className="asd-input" maxLength={255} value={form.reference} onChange={set('reference')} /></Field>
+        <Field label="Recovery reference (required)"><input className="asd-input" maxLength={255} value={form.reference} onChange={set('reference')} /></Field>
         <Field label="Note" wide><input className="asd-input" maxLength={500} value={form.note} onChange={set('note')} /></Field>
       </div>
       <div className="sinv-actions">
         <button type="submit" className="btn-primary" disabled={action.busy || !form.amount.trim() || !form.reference.trim() || !form.received_on || (needsRate && !form.inr_per_usd.trim())}>
-          {action.busy ? 'Saving…' : 'Record money got back'}
+          {action.busy ? 'Saving…' : /^\d+(\.\d{1,2})?$/.test(form.amount.trim()) && Number(form.amount) > 0 ? `Record ${money(Number(form.amount.trim()).toFixed(2), form.currency)} recovery` : 'Record recovery'}
         </button>
         <button type="button" className="btn-secondary" onClick={onCancel}>Close</button>
       </div>
     </form>
+  );
+};
+
+// W-19: what of a cancelled shipment's cost has been recovered, and what is still the loss, beside the original cost.
+const CancelledCostStatus = ({ expense, inside }) => {
+  const minor = (value) => Math.round(Number(value) * 100);
+  const recovered = (expense.recoveries || []).reduce((sum, r) => sum + minor(r.in_expense_currency), 0);
+  if (inside) return <span className="sinv-badge sinv-badge--incomplete">Inside the supplier payment</span>;
+  // A rupee amount with no exchange rate has no dollar figure, so the reports do not count it yet.
+  const unrated = expense.currency === 'INR' && !expense.inr_per_usd;
+  if (!recovered) return <span className="sinv-badge sinv-badge--incomplete">{unrated ? 'Not counted yet: no exchange rate' : 'Counted as a loss'}</span>;
+  const left = minor(expense.amount) - recovered;
+  return (
+    <>
+      <span className={`sinv-badge sinv-badge--${left > 0 ? 'incomplete' : 'complete'}`}>{left > 0 ? 'Partly recovered' : 'Fully recovered'}</span>
+      <div className="sinv-muted" data-testid="sinv-unrecovered">
+        Amount recovered {money((recovered / 100).toFixed(2), expense.currency)} · Unrecovered amount {money((left / 100).toFixed(2), expense.currency)}
+        {expense.currency === 'INR' && <div>{unrated ? 'Not counted in dollar reports until an exchange rate is recorded.' : 'Reports convert each amount at its own exchange rate, so the dollar figures can differ.'}</div>}
+      </div>
+    </>
   );
 };
 
@@ -188,12 +218,13 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
   const onEditDirty = useCallback((dirty) => { editDirty.current = dirty; }, []);
   const recoveryDirty = useRef(false);
   const onRecoveryDirty = useCallback((dirty) => { recoveryDirty.current = dirty; }, []);
-  const keepRecovery = () => recoveryDirty.current && !confirmDiscard('The money got back being entered is not saved. Discard it?');
+  const keepRecovery = () => recoveryDirty.current && !confirmDiscard('The recovery you are entering is not saved. Discard it?');
   useUnsaved(!!reason);
   const supplierPaid = view.expenses.some((e) => e.status === 'ACTIVE' && e.category === 'SUPPLIER_PURCHASE');
   const insideSupplier = (e) => e.treatment === 'INCLUDED_IN_SUPPLIER_PRICE' && supplierPaid;
   const undo = async () => {
-    if (!(await action.run(() => invoicingAPI.reverseRecovery(undoing.id, { reason }), 'Entry cancelled.'))) return;
+    const reversed = `Recovery of ${money(undoing.amount, undoing.currency)} reversed. The original cost remains recorded.`;
+    if (!(await action.run(() => invoicingAPI.reverseRecovery(undoing.id, { reason }), reversed))) return;
     setUndoing(null);
     setReason('');
     refresh();
@@ -219,9 +250,8 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
       <p className="sinv-note">Expenses are kept apart from the invoice. They never change website prices.</p>
       {cancelledOn ? (
         <p className="sinv-note sinv-missing" data-testid="sinv-cancelled-costs">
-          This shipment was cancelled on {cancelledOn}. What was paid for it, less what you got back, is shown under Profit as a cancelled-shipment
-          cost on that day. Do not enter it again under Profit, then Expenses. If goods paid for here are sent on another shipment, void the payment
-          here with that reason and record it there.
+          This shipment was cancelled on {cancelledOn}. {RECOVERY_DATE_RULE} Profit counts these amounts (a rupee amount only once it has an exchange rate), so do not enter them again
+          under Profit, then Expenses. If goods paid for here are sent on another shipment, void the payment here with that reason and record it there.
         </p>
       ) : (
         <p className="sinv-note">
@@ -231,14 +261,14 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
       )}
       <Notices action={action} />
       {view.expenses.length === 0 ? <p className="asd-empty">No payments recorded yet.</p> : (
-        <Table head={['Type', 'Amount', 'Status', 'Paid', 'Reference', 'Receipts', 'Actions']}>
+        <Table head={['Type', 'Amount', 'Status', 'Payment date', 'Reference', 'Receipts', 'Actions']}>
           {view.expenses.map((e) => (
             <tr key={e.id} className={e.status === 'VOID' ? 'sinv-void-row' : ''}>
               <td>{CATEGORY_LABELS[e.category]}{e.description ? <div className="sinv-muted">{e.description}</div> : null}</td>
               <td className="sinv-nowrap">{money(e.amount, e.currency)}</td>
               <td>
                 {cancelledOn && e.status === 'ACTIVE' ? (
-                  <span className="sinv-badge sinv-badge--incomplete">{insideSupplier(e) ? 'Inside the supplier payment' : 'Counted as a loss'}</span>
+                  <CancelledCostStatus expense={e} inside={insideSupplier(e)} />
                 ) : (
                   <>
                     <span className={`sinv-badge sinv-badge--${e.state.toLowerCase()}`}>{STATE_LABELS[e.state]}</span>
@@ -253,15 +283,15 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
                 )}
                 {(e.recoveries || []).map((r) => (
                   <div key={r.id} className="sinv-muted" data-testid="sinv-recovery">
-                    Got back {money(r.amount, r.currency)} on {r.received_on} · {r.reference}{r.note ? ` · ${r.note}` : ''}{' '}
-                    <button type="button" className="sinv-link sinv-link--danger" aria-label={`Cancel the entry of ${money(r.amount, r.currency)} got back`}
-                      onClick={() => { setUndoing(r); setVoiding(null); setReason(''); }}>Cancel entry</button>
+                    Recovered {money(r.amount, r.currency)} on {r.received_on} · {r.reference}{r.note ? ` · ${r.note}` : ''}{' '}
+                    <button type="button" className="sinv-link sinv-link--danger" aria-label={`Reverse recovery of ${money(r.amount, r.currency)}`}
+                      onClick={() => { setUndoing(r); setVoiding(null); setReason(''); }}>Reverse recovery</button>
                   </div>
                 ))}
                 {e.status === 'VOID' && <div className="sinv-muted">{e.void_reason}</div>}
                 {!e.allocation && e.last_withdrawal && <div className="sinv-muted" data-testid="sinv-withdrawal"><Withdrawal withdrawal={e.last_withdrawal} /></div>}
               </td>
-              <td>{e.payment_date || '—'}{e.paid_by ? <div className="sinv-muted">{e.paid_by}</div> : null}</td>
+              <td>{e.payment_date || 'Not recorded'}{e.paid_by ? <div className="sinv-muted">Paid by {e.paid_by}</div> : null}</td>
               <td>{e.reference || '—'}</td>
               <td>
                 {e.documents.map((d) => <button key={d.id} type="button" className="sinv-link" onClick={() => download(d)}>{d.filename}</button>)}
@@ -278,7 +308,7 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
                     <button type="button" className="sinv-link" onClick={() => edit(e)}>Edit</button>
                     <button type="button" className="sinv-link sinv-link--danger" onClick={() => { if (keepEdit()) return; closeEdit(); setUndoing(null); setVoiding(e); }}>Void</button>
                     {cancelledOn && !insideSupplier(e) && (
-                      <button type="button" className="sinv-link" onClick={() => { if (keepRecovery()) return; recoveryDirty.current = false; setRecovering(e); }}>Money got back</button>
+                      <button type="button" className="sinv-link" onClick={() => { if (keepRecovery()) return; recoveryDirty.current = false; setRecovering(e); }}>Record recovery</button>
                     )}
                   </div>
                 )}
@@ -294,18 +324,18 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
           <Field label="Reason (required)" wide><input className="asd-input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           <div className="sinv-actions">
             <button type="button" className="btn-primary" disabled={action.busy || !reason.trim()} onClick={voidIt}>Void expense</button>
-            <button type="button" className="btn-secondary" onClick={() => { setVoiding(null); setReason(''); }}>Keep it</button>
+            <button type="button" className="btn-secondary" onClick={() => { setVoiding(null); setReason(''); }}>Cancel</button>
           </div>
         </div>
       )}
       {undoing && (
         <div className="sinv-box sinv-box--danger">
-          <h4 className="sinv-subtitle">Cancel the entry: got back {money(undoing.amount, undoing.currency)} on {undoing.received_on}</h4>
+          <h4 className="sinv-subtitle">Reverse recovery: {money(undoing.amount, undoing.currency)} received on {undoing.received_on}</h4>
           <p className="sinv-note">Only for an entry made by mistake. It stays in the history.</p>
           <Field label="Reason (required)" wide><input className="asd-input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           <div className="sinv-actions">
-            <button type="button" className="btn-primary" disabled={action.busy || !reason.trim()} onClick={undo}>Cancel entry</button>
-            <button type="button" className="btn-secondary" onClick={() => { setUndoing(null); setReason(''); }}>Keep it</button>
+            <button type="button" className="btn-primary" disabled={action.busy || !reason.trim()} onClick={undo}>Reverse recovery</button>
+            <button type="button" className="btn-secondary" onClick={() => { setUndoing(null); setReason(''); }}>Keep recovery</button>
           </div>
         </div>
       )}
@@ -320,7 +350,7 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
       )}
       {/* kept mounted while another expense is edited, so a half-typed payment is not lost */}
       {cancelledOn && !addingLate && (
-        <p><button type="button" className="btn-secondary" onClick={() => setAddingLate(true)}>Record a late cost owed before the cancellation</button></p>
+        <p><button type="button" className="btn-secondary" onClick={() => setAddingLate(true)}>Record a late expense</button></p>
       )}
       {(!cancelledOn || addingLate) && <ExpenseForm shipmentId={shipmentId} cancelledOn={cancelledOn} hidden={!!editing} onDone={() => refresh()} />}
     </>

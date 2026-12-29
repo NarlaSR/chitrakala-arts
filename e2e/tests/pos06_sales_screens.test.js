@@ -157,10 +157,10 @@ describe('POS-6 screens', () => {
       assert.match(await page.locator('.pos-totals').innerText(), /Total to pay\s+\$128\.40/);
       assert.equal(await page.getByRole('button', { name: 'Complete sale' }).isDisabled(), true);
 
-      await page.getByLabel(/Cash handed over/).fill('140');
+      await page.getByLabel(/Cash tendered/).fill('140');
       assert.match(await page.locator('.pos-change').innerText(), /\$11\.60/);
       await picture(page, 'phone-2-cash-payment');
-      await page.getByRole('button', { name: 'Cash received' }).dblclick();
+      await page.getByRole('button', { name: 'Record cash payment' }).dblclick();
       await page.getByRole('button', { name: 'Complete sale' }).and(page.locator(':enabled')).waitFor();
       assert.deepEqual(await paymentsOf(id), [{ kind: 'PAYMENT', method: 'CASH', amount: '128.40', status: 'VERIFIED', change_given: '11.60' }]);
 
@@ -243,15 +243,15 @@ describe('POS-6 screens', () => {
       await page.getByLabel(/Amount \(to collect/).fill('200');
       await page.getByLabel('Zelle reference').fill(`SYN-${RUN}-Z1`);
       await page.getByRole('button', { name: 'Record Zelle payment' }).click();
-      await page.getByRole('button', { name: 'Verify: I have the money' }).waitFor();
+      await page.getByRole('button', { name: 'Confirm payment received' }).waitFor();
       await page.getByRole('button', { name: 'Cash' }).click();
-      await page.getByRole('button', { name: 'Cash received' }).click();
-      await page.getByText('Verify the payments first.').waitFor();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
+      await page.getByText('Confirm first that the payments were received.').waitFor();
       await picture(page, 'phone-5-split-awaiting-verification');
-      await page.getByRole('button', { name: 'Verify: I have the money' }).click();
+      await page.getByRole('button', { name: 'Confirm payment received' }).click();
       await page.getByRole('button', { name: 'Complete sale' }).and(page.locator(':enabled')).click();
       await page.getByText('Sale completed.').waitFor();
-      assert.equal(await page.getByRole('button', { name: /^Void(: \$|$)/ }).count(), 0, 'a completed sale is not voided');
+      assert.equal(await page.getByRole('button', { name: /^Void( payment| refund)?(: \$|$)/ }).count(), 0, 'a completed sale is not voided');
       assert.deepEqual((await paymentsOf(id)).map((p) => [p.method, p.amount, p.status]), [['ZELLE', '200.00', 'VERIFIED'], ['CASH', '126.35', 'VERIFIED']]);
       for (const w of works) assert.equal((await unitOf(w)).status, 'SOLD');
       await page.getByRole('button', { name: 'Show history' }).click();
@@ -276,7 +276,7 @@ describe('POS-6 screens', () => {
           await route.abort('failed');
         }, { times: 1 });
         await page.getByLabel(/Amount \(to collect/).fill('20');
-        await page.getByRole('button', { name: 'Cash received' }).click();
+        await page.getByRole('button', { name: 'Record cash payment' }).click();
         await page.getByText('Not recorded so far: $20.00 Cash.', { exact: false }).waitFor();
       };
       const arrive = async () => {
@@ -292,7 +292,7 @@ describe('POS-6 screens', () => {
       await page.getByRole('region', { name: 'Payment result' }).getByText('Do not charge the customer again.', { exact: true }).waitFor();
       // Staff type a different amount; the retry lands first.
       await page.getByLabel(/Amount \(to collect/).fill('25');
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       await page.getByText('The earlier attempt for $20.00 Cash was not recorded as well.', { exact: false }).waitFor();
       await picture(page, 'phone-19-changed-retry');
       assert.deepEqual(await arrive(), [409, 'IDEMPOTENCY_CONFLICT']);
@@ -302,8 +302,8 @@ describe('POS-6 screens', () => {
       await hold();
       assert.equal((await arrive())[0], 201);
       await page.getByLabel(/Amount \(to collect/).fill('15');
-      await page.getByRole('button', { name: 'Cash received' }).click();
-      await page.getByText('The earlier attempt had arrived after all', { exact: false }).waitFor();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
+      await page.getByText('An earlier submission was recorded', { exact: false }).waitFor();
       await picture(page, 'phone-20-original-arrived');
       assert.deepEqual((await paymentsOf(id)).map((p) => p.amount).sort(), ['20.00', '25.00']);
     } finally { await seller.context.close(); }
@@ -319,12 +319,12 @@ describe('POS-6 screens', () => {
       await page.getByLabel(/Amount \(to collect/).fill('30');
       // Another device records a part payment while this one is still typing.
       await post(`/api/sales/${id}/payments`, { client_request_id: `e2e-pos6-other-${RUN}`, method: 'CASH', amount: '10.00', entries_seen: 0 }, staffToken);
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       await page.getByText('The payments on this sale changed', { exact: false }).waitFor();
       assert.equal((await paymentsOf(id)).length, 1);
       assert.equal(await page.getByLabel(/Amount \(to collect/).inputValue(), '30', 'the figure typed is kept');
       await picture(page, 'phone-21-split-second-device');
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       await page.getByRole('region', { name: 'Payments' }).getByText('$30.00').waitFor();
       assert.deepEqual((await paymentsOf(id)).map((p) => p.amount), ['10.00', '30.00']);
     } finally { await seller.context.close(); }
@@ -344,7 +344,7 @@ describe('POS-6 screens', () => {
       // The request never reaches the server: the check says so, and the payment can be taken again.
       await page.route(sending, (route) => route.abort('failed'), { times: 1 });
       await page.getByLabel(/Amount \(to collect/).fill('20');
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       await page.getByText('Not recorded so far: $20.00 Cash.', { exact: false }).waitFor();
       await page.getByRole('region', { name: 'Payment result' }).getByText('Do not charge the customer again.', { exact: true }).waitFor();
       assert.equal((await paymentsOf(id)).length, 0);
@@ -355,7 +355,7 @@ describe('POS-6 screens', () => {
       await page.route(sending, async (route) => { await route.fetch(); await route.abort('failed'); }, { times: 1 });
       await page.route(looking, (route) => route.abort('failed'));
       await page.getByLabel(/Amount \(to collect/).fill('20');
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       const unsure = page.getByRole('region', { name: 'Payment not confirmed' });
       await unsure.waitFor();
       const locked = async () => {
@@ -374,12 +374,12 @@ describe('POS-6 screens', () => {
       assert.equal(await unsure.count(), 0);
       assert.equal((await paymentsOf(id)).length, 1);
       await picture(page, 'phone-7b-payment-confirmed');
-      await page.getByRole('button', { name: 'Verify: I have the money' }).click();
+      await page.getByRole('button', { name: 'Confirm payment received' }).click();
 
       await page.getByLabel(/Amount \(to collect/).fill('20');
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       await page.getByLabel('What shows this is a second payment?').fill('synthetic: a second note from the same visitor');
-      await page.getByRole('button', { name: 'Send with this evidence' }).click();
+      await page.getByRole('button', { name: 'Record with this evidence' }).click();
       await page.getByText('Waiting for the owner:', { exact: false }).waitFor();
       assert.equal((await paymentsOf(id)).length, 1, 'nothing is recorded while it waits');
       assert.equal(await page.getByRole('button', { name: 'Complete sale' }).isDisabled(), true);
@@ -409,7 +409,7 @@ describe('POS-6 screens', () => {
       await page.getByRole('button', { name: 'Add rate' }).click();
       await page.getByText('Fee rate added.').waitFor();
       await page.getByText('Chase · Tap to Pay', { exact: false }).waitFor();
-      await page.getByText('No Chase rate in force for: Card reader, Payment link, Manual entry.', { exact: false }).waitFor();
+      await page.getByText('No Chase rate in force for: Card reader, Payment link, Manually keyed.', { exact: false }).waitFor();
       await picture(page, 'phone-10-owner-fee-rates');
       clean(owner);
     } finally { await owner.context.close(); }

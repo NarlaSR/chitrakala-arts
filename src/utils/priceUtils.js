@@ -42,6 +42,8 @@ export const getPriceForCountry = (artwork, countryCode) => {
   if (!artwork) {
     return { price: 0, currency: 'INR' };
   }
+  // No country chosen yet (D-11): no market is assumed, so there is no price to show.
+  if (!countryCode) return { price: null, currency: null };
 
   // Policy D1 (approved): India INR, United States USD, every other country USD + 15% (rounded to the cent once).
   // A price that does not exist in the needed currency is "Price on request" (null) — never another currency.
@@ -74,7 +76,7 @@ export const getFormattedPriceForCountry = (artwork, countryCode) => {
  */
 export const getStartingPriceForCountry = (artwork, countryCode) => {
   const sizes = artwork.sizes;
-  if (!sizes || !Array.isArray(sizes) || sizes.length <= 1) return null;
+  if (!countryCode || !sizes || !Array.isArray(sizes) || sizes.length <= 1) return null;
 
   if (countryCode === 'IN') {
     const prices = sizes.map(s => Number(s.price)).filter(p => !isNaN(p) && p > 0);
@@ -87,6 +89,25 @@ export const getStartingPriceForCountry = (artwork, countryCode) => {
   if (!usdPrices.length) return null;
   const minUsd = Math.min(...usdPrices);
   return { price: countryCode === 'US' ? minUsd : internationalUsd(minUsd), currency: 'USD' };
+};
+
+/**
+ * The price a listing card shows (decision D-7): an artwork with sizes is priced by its sizes, exactly as on the
+ * artwork page, in the request list and in the saved quote; the artwork's own price applies only when it has no sizes.
+ * Display only: no stored price is changed.
+ * @returns {{ amount: number, currency: 'INR'|'USD', from: boolean } | null} null = "Price on request";
+ *          `from` is true when there are several sizes and the amount is the lowest.
+ */
+export const getListingPrice = (artwork, countryCode) => {
+  const sizes = Array.isArray(artwork?.sizes) ? artwork.sizes : [];
+  if (!sizes.length) {
+    const { price, currency } = getPriceForCountry(artwork, countryCode);
+    return Number(price) > 0 ? { amount: Number(price), currency, from: false } : null;
+  }
+  const priced = sizes.map((s) => getLinePrice({ inr: s.price, usd: s.price_usd }, countryCode)).filter(Boolean);
+  if (!priced.length) return null;
+  const lowest = priced.reduce((a, b) => (b.amount < a.amount ? b : a));
+  return { ...lowest, from: sizes.length > 1 };
 };
 
 /**
@@ -142,7 +163,9 @@ export const getLinePrice = ({ inr, usd }, countryCode) => {
  * (The `sized` flag is accepted for backwards compatibility; the rule is the same for every line.)
  * Display only: it never changes any stored/snapshotted price.
  */
+export const CHOOSE_COUNTRY_LABEL = 'Choose your country to see the price';
 export const getLinePriceLabel = (line, countryCode) => {
+  if (!countryCode) return CHOOSE_COUNTRY_LABEL;
   const p = getLinePrice(line, countryCode);
   return p ? formatPrice(p.amount, p.currency) : 'Price on request';
 };
@@ -258,7 +281,9 @@ export const getStoredQuoteLabel = (item) => {
 /** The per-line payload the request modal sends so the server can compare the price shown with its own. */
 export const getDisplayedPricePayload = (item, countryCode) => {
   const p = getLinePrice({ inr: item.price_inr, usd: item.price_usd }, countryCode);
-  return p ? { displayed_unit_price: p.amount, displayed_currency: p.currency } : {};
+  if (p) return { displayed_unit_price: p.amount, displayed_currency: p.currency };
+  // With a country chosen and no price to show, say so: a price added since is then not quoted unseen.
+  return countryCode ? { displayed_unit_price: null } : {};
 };
 
 /** A repricing larger than this (percent, up or down) is called out to the administrator. Same value as the server's bulk check. */

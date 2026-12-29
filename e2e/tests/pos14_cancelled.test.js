@@ -87,17 +87,17 @@ describe('ARCH-POS-14 cancelled shipment costs', () => {
       assert.equal(await section.getByText('Counted as a loss').count(), 2);
       await picture(page, 'desktop-30-cancelled-shipment-expenses');
 
-      await section.getByRole('button', { name: 'Record a late cost owed before the cancellation' }).click();
+      await section.getByRole('button', { name: 'Record a late expense' }).click();
       const form = section.getByTestId('sinv-expense-form');
       await field(page, form, 'Amount').fill('25');
       await field(page, form, 'Currency paid').selectOption('USD');
       await field(page, form, "Is it already inside the supplier's price?").selectOption('SEPARATE');
-      const record = form.getByRole('button', { name: 'Record late cost' });
+      const record = form.getByRole('button', { name: 'Record late expense' });
       assert.equal(await record.isDisabled(), true, 'not without the date, the reason and the reference');
       await field(page, form, 'Date the cost was incurred').fill(today);
       await field(page, form, 'Why it is recorded after the cancellation').fill('Synthetic: the carrier billed the booking later');
       assert.equal(await record.isDisabled(), true, 'still no reference');
-      await field(page, form, 'Receipt / reference number').fill(`LATE-${RUN}`);
+      await field(page, form, 'Expense invoice or payment reference').fill(`LATE-${RUN}`);
       await picture(page, 'desktop-31-late-cost-form');
       await record.click();
       await section.getByTestId('sinv-recorded-late').waitFor();
@@ -107,24 +107,28 @@ describe('ARCH-POS-14 cancelled shipment costs', () => {
       assert.equal(audit[0].details.incurred_on, today);
 
       const freight = section.locator('tr', { hasText: `FR-${RUN}` });
-      await freight.getByRole('button', { name: 'Money got back' }).click();
+      await freight.getByRole('button', { name: 'Record recovery' }).click();
       const back = section.getByTestId('sinv-recovery-form');
-      await field(page, back, 'Amount received').fill('30');
-      await field(page, back, 'Receipt / reference number').fill(`CLAIM-${RUN}`);
-      await back.getByRole('button', { name: 'Record money got back' }).click();
+      await field(page, back, 'Amount recovered').fill('30');
+      assert.equal(await back.getByText('Exchange rate').count(), 0, 'a dollar recovery of a dollar cost asks for no rate');
+      await field(page, back, 'Recovery reference').fill(`CLAIM-${RUN}`);
+      await back.getByRole('button', { name: 'Record USD 30.00 recovery' }).click();
       await section.getByTestId('sinv-recovery').waitFor();
-      assert.match(await textOf(section.getByTestId('sinv-recovery')), /Got back USD 30\.00 on/);
+      assert.match(await textOf(section.getByTestId('sinv-recovery')), /Recovered USD 30\.00 on/);
+      assert.match(await textOf(freight), /Partly recovered.*Amount recovered USD 30\.00 · Unrecovered amount USD 10\.00/);
       await picture(page, 'desktop-32-late-cost-and-money-got-back');
 
       // An entry made by mistake is cancelled with a reason, and recorded again.
-      await section.getByRole('button', { name: /^Cancel the entry of USD 30\.00/ }).click();
+      await section.getByRole('button', { name: /^Reverse recovery of USD 30\.00/ }).click();
       await section.getByLabel(/Reason \(required\)/).fill('Synthetic: entered before it arrived');
-      await section.getByRole('button', { name: 'Cancel entry', exact: true }).last().click();
+      await section.getByRole('button', { name: 'Reverse recovery', exact: true }).last().click();
       await section.getByTestId('sinv-recovery').waitFor({ state: 'detached' });
-      await freight.getByRole('button', { name: 'Money got back' }).click();
-      await field(page, back, 'Amount received').fill('30');
-      await field(page, back, 'Receipt / reference number').fill(`CLAIM2-${RUN}`);
-      await back.getByRole('button', { name: 'Record money got back' }).click();
+      await section.getByText('Recovery of USD 30.00 reversed. The original cost remains recorded.').waitFor();
+      assert.equal(await freight.count(), 1, 'the original cost is still listed');
+      await freight.getByRole('button', { name: 'Record recovery' }).click();
+      await field(page, back, 'Amount recovered').fill('30');
+      await field(page, back, 'Recovery reference').fill(`CLAIM2-${RUN}`);
+      await back.getByRole('button', { name: 'Record USD 30.00 recovery' }).click();
       await section.getByTestId('sinv-recovery').waitFor();
 
       // A correction that would start counting a cost asks what a late cost asks, before it can be saved.
@@ -167,13 +171,14 @@ describe('ARCH-POS-14 cancelled shipment costs', () => {
         await page.getByRole('tab', { name: 'Profit' }).click();
         const card = page.getByTestId('cancelled-costs');
         await card.waitFor();
-        assert.match(await textOf(card.locator('li', { hasText: REFERENCE })), /paid \$165\.00, got back \$30\.00, not got back \$135\.00/);
+        assert.match(await textOf(card.locator('li', { hasText: REFERENCE })), /amount paid \$165\.00, amount recovered \$30\.00, net loss \$135\.00/);
         assert.equal(await card.getByRole('link', { name: `Shipment ${REFERENCE}` }).getAttribute('class'), 'pos-link');
-        assert.match(await textOf(page.getByTestId('profit-summary')), /Cancelled-shipment costs/);
+        assert.match(await textOf(page.getByTestId('profit-summary')), /Net loss on cancelled shipments\s*In this period: paid \$[\d,.]+, recovered \$[\d,.]+/);
         await picture(page, `${width === PHONE ? 'phone' : 'desktop'}-33-profit-with-cancelled-shipment-costs`);
         if (width === DESKTOP) {
           await page.getByRole('tab', { name: 'Books' }).click();
-          await page.getByText('Cancelled-shipment costs not got back').waitFor();
+          await page.getByText('Net loss on cancelled shipments').waitFor();
+          assert.match(await textOf(page.getByTestId('books-profit')), /Net loss on cancelled shipments/);
           await picture(page, 'desktop-34-books-cancelled-shipment-costs');
           await page.getByRole('tab', { name: 'Losses' }).click();
           const piece = page.locator('li', { hasText: `Piece #${unit} ` });
@@ -205,8 +210,8 @@ describe('ARCH-POS-14 cancelled shipment costs', () => {
         const card = page.getByTestId('cancelled-costs');
         const line = card.locator('li', { hasText: reference });
         await line.waitFor();
-        assert.match(await textOf(line), /paid \$100\.00, got back \$50\.00, not got back \$50\.00 .*Provisional: 1 cost\(s\).*Exchange gain of \$3\.33 is not counted/);
-        await page.getByText('Cancelled-shipment costs of these dates were changed afterwards.').waitFor();
+        assert.match(await textOf(line), /amount paid \$100\.00, amount recovered \$50\.00, net loss \$50\.00\. .*Provisional: 1 cost is not confirmed.*foreign exchange gain of \$3\.33 is excluded from profit/);
+        await page.getByText('Cancelled-shipment costs revised after the period.').waitFor();
         await picture(page, `${width === PHONE ? 'phone' : 'desktop'}-36-cancelled-costs-changed-afterwards`);
         clean(made);
       } finally { await context.close(); }

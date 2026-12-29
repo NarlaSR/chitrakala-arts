@@ -8,6 +8,7 @@ const { toMinor, fromMinor } = require('../invoicing/money');
 const { totals, taxedByRate, net } = require('./totals');
 const { MAX_PERCENT, toPercent } = require('./tax');
 const { captureCosts, refuseWrittenOff } = require('../finance/capture');
+const { statusWords } = require('../statusWords');
 
 const BUSINESS_TIME_ZONE = 'America/New_York';
 // Why the accountant has to look at a finished sale. `s` needs channel, tax_location_id, county_code and rate_accepted.
@@ -23,6 +24,7 @@ const taxFlags = (s) => [
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
 // Discounts, price changes and exemptions are the owner's alone. The role is the one in the users table, not the request.
 const isOwner = (actor) => actor.role === 'admin';
+const saleIs = (status) => ({ CANCELLED: 'has been cancelled', COMPLETED: 'is already completed', OPEN: 'is held', DRAFT: 'is not held yet' }[status] || `is ${statusWords(status)}`);
 // The lines a sale shows: those on it, those returned, and for a cancelled sale those it had when it was cancelled. A
 // cancelled line stays inactive, so it holds no piece; lines replaced by an edit of the draft are older and stay hidden.
 // (All lines written together carry the same time.) `l` is the line and `s` its sale.
@@ -120,6 +122,17 @@ function createRepository(pool, db) {
                  AND a.details->>'confirmed_no_money_moved' = 'true' AND a.details->'payment_ids' @> to_jsonb(p.id)))`, [saleId]))[0];
   }
 
+  // True when the terms were agreed after the first money was taken, or written down after it (or not dated at all): they then
+  // do not stand as terms agreed before payment. An earlier "agreed on" day typed afterwards does not change that. "Written
+  // down after it" covers both money entered before the terms and money entered later as received on an earlier day.
+  async function agreedAfterPayment(executor, s) {
+    if (!s.deposit_terms_agreed_on) return true;
+    const money = await enteredMoney(executor, s.id);
+    if (!money.any) return false;
+    const r = await first(executor, `SELECT deposit_terms_agreed_on::text AS agreed, deposit_terms_at AS recorded, (deposit_terms_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date::text AS recorded_day FROM sales WHERE id = $1`, [s.id]);
+    return r.agreed > money.day || r.recorded_day > money.day || new Date(r.recorded) > new Date(money.entered);
+  }
+
   const activeLines = (executor, saleId) => rows(executor, 'SELECT * FROM sale_lines WHERE sale_id = $1 AND active ORDER BY line_no', [saleId]);
 
   // Whether the tax shown is final, an estimate, or missing because nothing is set up (then 0.00 does not mean "no tax").
@@ -195,12 +208,14 @@ function createRepository(pool, db) {
               coalesce((SELECT sum(r.tax_amount) FROM sale_return_lines_live r WHERE r.sale_line_id = l.id), 0) AS returned_tax,
               (SELECT u.status FROM physical_inventory u WHERE u.id = l.physical_inventory_id) AS unit_status
          FROM sale_lines l JOIN sales s ON s.id = l.sale_id WHERE l.sale_id = $1 AND ${SHOWN_LINES} ORDER BY l.line_no`, [saleId]);
-    const payments = (await rows(executor,
-      `SELECT id, kind, method, chase_channel, amount, status, reference, received_at, note, created_by, verified_by, verified_at, voided_by, voided_at,
+    const paymentRows = (await rows(executor,
+      `SELECT coalesce(verified_at <> created_at, false) AS verified_later, id, kind, method, chase_channel, amount, status, reference, received_at, note, created_by, verified_by, verified_at, voided_by, voided_at,
               void_reason, void_evidence, refunds_payment_id, fee_estimated, fee_amount AS fee_actual, change_given, refund_reason, refund_method_exception,
               for_return, refund_tax_amount, bank_transaction_id IS NOT NULL AS bank_matched
-         FROM payments WHERE sale_id = $1 ORDER BY id`, [saleId]))
-      .map((p) => ({ ...p, self_verified: p.kind !== 'REFUND' && p.status === 'VERIFIED' && p.verified_by === p.created_by }));
+         FROM payments WHERE sale_id = $1 ORDER BY id`, [saleId]));
+    // Confirmations and voids made after a payment was recorded change what is held without adding a record.
+    const paymentChanges = paymentRows.filter((p) => p.verified_later).length + paymentRows.filter((p) => p.voided_at).length;
+    const payments = paymentRows.map(({ verified_later: _, ...p }) => ({ ...p, self_verified: p.kind !== 'REFUND' && p.status === 'VERIFIED' && p.verified_by === p.created_by }));
     const m = await money(executor, saleId);
     const pendingApprovals = await rows(executor,
       `SELECT id, method, amount, request->>'reference' AS reference, evidence, requested_by, requested_at
@@ -222,7 +237,8 @@ function createRepository(pool, db) {
               f.tax_adjustment, f.tax_reviewed_by, f.tax_reviewed_at,
               v.id AS reversal_id, v.reason AS reversal_reason, v.evidence AS reversal_evidence, v.created_by AS reversed_by, v.created_at AS reversed_at,
               v.tax_review_at_reversal, t.id AS reversal_tax_review_id, t.note AS reversal_tax_note, t.tax_adjustment AS reversal_tax_adjustment,
-              t.reviewed_by AS reversal_tax_reviewed_by, t.reviewed_at AS reversal_tax_reviewed_at
+              t.reviewed_by AS reversal_tax_reviewed_by, t.reviewed_at AS reversal_tax_reviewed_at,
+              (SELECT a.details->'customer_agreement' FROM sales_audit a WHERE a.sale_id = f.sale_id AND a.action = 'DEPOSIT_KEPT' AND a.entity_id = f.id::text ORDER BY a.id LIMIT 1) AS customer_agreement
          FROM deposit_forfeitures f LEFT JOIN deposit_forfeiture_reversals v ON v.forfeiture_id = f.id
               LEFT JOIN deposit_reversal_tax_reviews t ON t.reversal_id = v.id WHERE f.sale_id = $1 ORDER BY f.id`, [saleId]))
       // After a reversal of a deposit whose tax had been reviewed, the owner reviews the tax again (PENDING until recorded).
@@ -257,9 +273,11 @@ function createRepository(pool, db) {
       returns: returns.map((r) => ({ ...r, lines: returnLines.filter((l) => l.return_id === r.id) })),
       forfeitures,
       deposit_terms_history: termsHistory,
+      // D-1: whether retaining money on this held sale needs the customer's recorded agreement to the amount.
+      keep_needs_agreement: s.status === 'OPEN' && (s.deposit_terms !== 'NON_REFUNDABLE' || await agreedAfterPayment(executor, s)),
       payment_state: paymentState,
       pending_approvals: pendingApprovals,
-      entry_count: payments.length + entries + returns.length + forfeitures.length + Number(reversals),
+      entry_count: payments.length + paymentChanges + entries + returns.length + forfeitures.length + Number(reversals) + termsHistory.length,
       // recorded: entered and not voided; verified: seen; to_collect: still to take; balance_due: not yet verified.
       money: {
         recorded: fromMinor(net), verified: fromMinor(seen), unverified: fromMinor(net - seen),
@@ -372,7 +390,7 @@ function createRepository(pool, db) {
       if (other) refuse(409, 'UNIT_IN_ANOTHER_SALE', `Piece #${unit.id} is already on sale #${other.sale_id}.`, { sale_id: other.sale_id, physical_inventory_id: unit.id });
       // The piece a website request holds is already set aside, for this sale.
       const expected = line.reserved_for_request ? 'RESERVED' : 'AVAILABLE';
-      if (unit.status !== expected) refuse(409, 'UNIT_NOT_AVAILABLE', `Piece #${unit.id} is not ${expected.toLowerCase()} (it is ${unit.status}).`, { physical_inventory_id: unit.id });
+      if (unit.status !== expected) refuse(409, 'UNIT_NOT_AVAILABLE', `Piece #${unit.id} is not ${statusWords(expected)}: it is ${statusWords(unit.status)}.`, { physical_inventory_id: unit.id });
       if (unit.artwork_size_id === null && await db.artworkHasDefinedSizes(executor, unit.artwork_id)) {
         refuse(409, 'SIZE_AMBIGUOUS', `Piece #${unit.id} has no size recorded, but the artwork comes in sizes. Record its size first.`, { physical_inventory_id: unit.id });
       }
@@ -502,7 +520,7 @@ function createRepository(pool, db) {
     const units = ids.length ? await rows(executor, 'SELECT id, artwork_id, status FROM physical_inventory WHERE id = ANY($1) ORDER BY id FOR UPDATE', [ids]) : [];
     for (const u of units) {
       const expected = typeof wanted === 'function' ? wanted(u) : wanted;
-      if (u.status !== expected) refuse(409, 'UNIT_NOT_AVAILABLE', `Piece #${u.id} is ${u.status}, not ${expected}.`, { physical_inventory_id: u.id });
+      if (u.status !== expected) refuse(409, 'UNIT_NOT_AVAILABLE', `Piece #${u.id} is ${statusWords(u.status)}, not ${statusWords(expected)}.`, { physical_inventory_id: u.id });
     }
     if (units.length !== ids.length) refuse(409, 'UNIT_NOT_AVAILABLE', 'A piece on this sale no longer exists.');
     return units;
@@ -595,7 +613,7 @@ function createRepository(pool, db) {
     return transaction(async (c) => {
       const s = await lockSale(c, id, version);
       if (s.status === 'OPEN') return view(c, id);
-      if (s.status !== 'DRAFT') refuse(409, 'SALE_CLOSED', `This sale is ${s.status}.`);
+      if (s.status !== 'DRAFT') refuse(409, 'SALE_CLOSED', `This sale ${saleIs(s.status)}.`);
       if (prices) await stillCatalogue(c, id, prices);
       await holdIn(c, s, taxLocationId, actor);
       return view(c, id);
@@ -642,9 +660,9 @@ function createRepository(pool, db) {
       if (await first(c, "SELECT 1 FROM payment_approvals WHERE sale_id = $1 AND status = 'PENDING' LIMIT 1", [id])) {
         refuse(409, 'PAYMENTS_HELD', 'A payment on this sale is waiting for the owner to decide. It cannot be cancelled yet.');
       }
-      if (s.status !== 'DRAFT' && s.status !== 'OPEN') refuse(409, 'SALE_CLOSED', `This sale is ${s.status}. A completed sale is reversed with a refund.`);
+      if (s.status !== 'DRAFT' && s.status !== 'OPEN') refuse(409, 'SALE_CLOSED', `This sale ${saleIs(s.status)}. A completed sale is reversed with a refund.`);
       const m = await money(c, id);
-      if (m.recorded - m.returned - m.forfeited !== 0 || m.extra !== 0) refuse(409, 'PAYMENTS_HELD', 'Money is recorded on this sale. Before it can be cancelled, the owner returns money that was given back to the customer, keeps a deposit, or voids an entry that was made by mistake.');
+      if (m.recorded - m.returned - m.forfeited !== 0 || m.extra !== 0) refuse(409, 'PAYMENTS_HELD', 'Money is recorded on this sale. Before it can be cancelled, the owner returns money that was given back to the customer, records the money retained as a deposit, or voids an entry that was made by mistake.');
       const lines = await activeLines(c, id);
       // A draft never moved a piece; a piece reserved by a website request stays reserved for that request.
       const units = s.status === 'OPEN' ? await lockUnits(c, unitIds(lines.filter((l) => !l.was_reserved_by_request)), 'RESERVED') : [];
@@ -654,7 +672,7 @@ function createRepository(pool, db) {
       if (recovering) {
         if (!isOwner(actor)) refuse(403, 'OWNER_ONLY', 'This sale was completed before, so only the owner can cancel it, once the pieces are back.');
         if (!recoveryConfirmed) refuse(400, 'CONFIRM_PIECES_RECOVERED', 'Confirm that the pieces are physically back. While the customer may still have them, the sale stays held.');
-        if (!recoveryNote || recoveryNote.length < 10) refuse(400, 'RECOVERY_NOTE_REQUIRED', 'Say how and when the pieces came back (or what shows they never left).');
+        if (!recoveryNote || recoveryNote.length < 10) refuse(400, 'RECOVERY_NOTE_REQUIRED', 'Enter how and when the pieces came back (or what shows they never left).');
       }
       await c.query('UPDATE sale_lines SET active = false WHERE sale_id = $1 AND active', [id]);
       await moveUnits(c, units, recovering ? 'INSPECTION_REQUIRED' : 'AVAILABLE', recovering ? 'RETURNED' : 'RESERVATION_RELEASED', id,
@@ -673,7 +691,7 @@ function createRepository(pool, db) {
     return transaction(async (c) => {
       const s = await lockSale(c, id);
       if (s.status === 'COMPLETED') return view(c, id);
-      if (s.status !== 'OPEN') refuse(409, 'NOT_OPEN', s.status === 'DRAFT' ? 'Hold the sale before completing it.' : `This sale is ${s.status}.`);
+      if (s.status !== 'OPEN') refuse(409, 'NOT_OPEN', s.status === 'DRAFT' ? 'Hold the sale before completing it.' : `This sale ${saleIs(s.status)}.`);
       // A payment the owner has not yet decided on may be money in hand.
       if (await first(c, "SELECT 1 FROM payment_approvals WHERE sale_id = $1 AND status = 'PENDING' LIMIT 1", [id])) {
         refuse(409, 'APPROVAL_PENDING', 'A payment on this sale is waiting for the owner to decide. It cannot be completed yet.');
@@ -707,7 +725,7 @@ function createRepository(pool, db) {
       // The request is locked before the pieces, the same order the older order actions use.
       const request = s.order_request_id ? await first(c, 'SELECT id, status FROM order_requests WHERE id = $1 FOR UPDATE', [s.order_request_id]) : null;
       if (request && request.status !== 'CONFIRMED') {
-        refuse(409, 'REQUEST_NOT_CONFIRMED', `Website request #${request.id} is ${request.status}, so this sale cannot complete it. Ask the owner to check the request.`);
+        refuse(409, 'REQUEST_NOT_CONFIRMED', `Website request #${request.id} is ${statusWords(request.status)}, so this sale cannot complete it. Ask the owner to check the request.`);
       }
       const units = await lockUnits(c, unitIds(lines), 'RESERVED');
       await moveUnits(c, units, 'SOLD', 'SOLD', id, `Sold on sale #${id}`, actor);
@@ -869,7 +887,7 @@ function createRepository(pool, db) {
   }
 
   return { list, get: (id) => view(pool, id), createDraft, updateDraft, hold, cancel, complete, createHistorical, reconciliation, reprice, offerings, transaction, businessDate,
-    core: { pool, transaction, view, lockSale, money, paidInFullOnce, enteredMoney, businessDate, isOwner, shownLines: SHOWN_LINES, timeZone: BUSINESS_TIME_ZONE },
+    core: { pool, transaction, view, lockSale, money, paidInFullOnce, enteredMoney, agreedAfterPayment, businessDate, isOwner, shownLines: SHOWN_LINES, timeZone: BUSINESS_TIME_ZONE },
     // What a website request needs to become a sale (server/sales/requests.js).
     cart: { rows, first, audit, catalogue, listCents, writeCart, holdIn, once, historicalIn, moveUnits, lockUnits } };
 }

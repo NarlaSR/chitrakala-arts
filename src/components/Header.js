@@ -54,9 +54,9 @@ const Header = () => {
         <button
           className="request-cart-btn request-cart-btn--mobile"
           onClick={() => setShowRequestCart(true)}
-          aria-label="View Artwork Request"
+          aria-label={`Request list, ${requestItems.length} ${requestItems.length === 1 ? 'artwork' : 'artworks'}`}
         >
-          <span role="img" aria-label="artwork request">🛒</span>
+          <span className="request-cart-label" aria-hidden="true">Request list</span>
           {requestItems.length > 0 && (
             <span className="request-cart-count">{requestItems.length}</span>
           )}
@@ -84,9 +84,9 @@ const Header = () => {
           <button
             className="request-cart-btn"
             onClick={() => setShowRequestCart(true)}
-            aria-label="View Artwork Request"
+            aria-label={`Request list, ${requestItems.length} ${requestItems.length === 1 ? 'artwork' : 'artworks'}`}
           >
-            <span role="img" aria-label="artwork request">🛒</span>
+            <span className="request-cart-label" aria-hidden="true">Request list</span>
             {requestItems.length > 0 && (
               <span className="request-cart-count">{requestItems.length}</span>
             )}

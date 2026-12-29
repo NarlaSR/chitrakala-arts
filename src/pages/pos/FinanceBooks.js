@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import { POS, Notice, failure, money } from './posShared';
-import { signedMoney, minus, natureName, Field, RangeButtons } from './financeShared';
+import { signedMoney, minus, natureName, Field, RangeButtons, counted, feeRow, lossRow, cancelledRow, profitLabel, purchaseTaxRow, notes, taxAmount, withoutUseTax } from './financeShared';
 import { classificationName } from './bankShared';
 import { TaxBadge, basisName, periodName, Downloads } from './taxShared';
 
@@ -32,15 +32,15 @@ export default function FinanceBooks() {
     load({ from: `${query.from.slice(0, 7)}-01`, to: monthEndOf(query.to), basis: query.basis });
   };
   const p = books?.profit;
-  const cancelledUnrated = (books?.cancelled_shipments || []).reduce((a, s) => a + s.without_rate, 0);
-  const cancelledUnconfirmed = (books?.cancelled_shipments || []).reduce((a, s) => a + s.unconfirmed, 0);
-  const cancelledNote = [cancelledUnrated ? 'Some are in rupees without an exchange rate and are not in it' : null,
-    cancelledUnconfirmed ? 'Provisional: some are not confirmed as paid apart from the supplier’s price' : null].filter(Boolean).join('. ');
+  const cancelled = books?.cancelled_shipments || [];
   const t = books?.tax;
   const incomplete = p && p.missing_cost_lines > 0;
   const scope = books?.profit_scope || {};
   const noCost = incomplete && !scope.costed_lines; // not one sold work has a recorded cost: no profit is shown
   const unrated = scope.operating_without_rate || 0;
+  const undecided = scope.use_tax_undecided || 0;
+  const missingFigures = Boolean(incomplete || unrated || p?.payments_without_fee || scope.losses_without_cost || undecided > 0 || cancelled.some((s) => s.without_rate > 0));
+  const headings = { noCost, missingFigures, provisional: books?.status !== 'FINAL' };
 
   return (
     <>
@@ -69,27 +69,29 @@ export default function FinanceBooks() {
               <h2>Profit</h2>
               {incomplete && (
                 <Notice kind="warning">
-                  <strong>Profit cannot be stated yet.</strong> {p.missing_cost_lines} sold line(s) have no cost: {signedMoney(p.missing_cost_net_sales)} of {signedMoney(p.net_sales)} net sales
+                  <strong>Profit unavailable until missing costs are recorded.</strong> {counted(p.missing_cost_lines, 'sold item has', 'sold items have')} no cost: {signedMoney(p.missing_cost_net_sales)} of {signedMoney(p.net_sales)} net sales
                   have no cost taken off.{noCost && ' No sold work has a recorded cost, so no profit is worked out. What is known is listed below.'}
                 </Notice>
               )}
               <dl className="pos-totals">
                 <Row label="Net sales (sales tax not included)" value={signedMoney(p.net_sales)} />
                 <Row label={incomplete ? 'Known cost of goods sold' : 'Cost of goods sold'} value={noCost ? 'Unknown' : minus(p.cogs)}
-                  note={incomplete ? `${p.missing_cost_lines} sold line(s) with ${money(p.missing_cost_net_sales)} of sales have no cost yet` : Number(p.cogs_estimated) ? `${money(p.cogs_estimated)} estimated` : null} />
-                <Row label={unrated ? 'Known operating expenses' : 'Operating expenses'} value={unrated && !scope.operating_categories ? 'Unknown' : minus(p.expenses)}
-                  note={unrated ? `${unrated} rupee expense(s) without an exchange rate are not in it` : null} />
-                <Row label="Processing fees" value={minus(p.processing_fees)} note={p.payments_without_fee ? `${p.payments_without_fee} payment(s) with an unknown fee are not in it` : null} />
-                <Row label="Inventory written off" value={minus(p.inventory_losses)} />
-                {(Number(p.cancelled_shipment_costs || 0) !== 0 || cancelledUnrated > 0) && <Row label="Cancelled-shipment costs not got back"
-                  value={cancelledUnrated && !Number(p.cancelled_shipment_costs) ? 'Unknown' : minus(p.cancelled_shipment_costs)}
-                  note={cancelledNote || null} />}
-                <Row label="Use tax" value={minus(p.use_tax)} />
+                  note={incomplete ? `${counted(p.missing_cost_lines, 'sold item', 'sold items')} with ${money(p.missing_cost_net_sales)} of sales ${p.missing_cost_lines === 1 ? 'has' : 'have'} no cost yet`
+                    : Number(p.cogs_estimated) ? `${money(p.cogs_estimated)} estimated` : scope.estimated_cost_lines ? 'Includes estimated costs' : null} />
+                <Row label={unrated && scope.operating_categories ? 'Known operating expenses' : 'Operating expenses'} value={unrated && !scope.operating_categories ? 'Unknown' : minus(p.expenses)}
+                  note={unrated ? `${counted(unrated, 'rupee expense')} without an exchange rate ${unrated === 1 ? 'is' : 'are'} not in it` : null} />
+                <Row {...feeRow({ total: p.processing_fees, actual: scope.processing_fees_actual, estimated: p.processing_fees_estimated, entries: scope.fee_entries,
+                  known: scope.payments_with_known_fee, missing: p.payments_without_fee, missingRefunds: scope.refunds_without_fee,
+                  estimates: scope.payments_with_estimated_fee, charged: scope.fees_charged })} />
+                <Row {...lossRow({ total: p.inventory_losses, known: scope.losses_with_cost, missing: scope.losses_without_cost, pieces: scope.pieces_without_cost,
+                  recovered: scope.pieces_recovered > 0, estimated: scope.pieces_estimated > 0 })} />
+                {cancelled.length > 0 && <Row {...cancelledRow({ total: p.cancelled_shipment_costs, shipments: cancelled })} />}
+                <Row {...purchaseTaxRow({ total: p.use_tax, undecided })} />
                 <Row label="Tax penalties and interest" value={minus(p.tax_penalties)} />
                 <Row label="Vendor’s compensation (added)" value={signedMoney(p.vendor_compensation)} />
-                <Row className="due" label={books.status === 'FINAL' || noCost ? 'Operating profit' : incomplete ? 'Provisional operating profit, before missing costs' : 'Provisional operating profit'} value={noCost ? 'Unavailable' : signedMoney(p.operating_profit)} />
-                <Row label="Kept deposits, tax reviewed" value={signedMoney(p.eligible_kept_deposits)} />
-                <Row className="total" label={books.status === 'FINAL' || noCost ? 'Overall profit' : incomplete ? 'Provisional overall profit, before missing costs' : 'Provisional overall profit'} value={noCost ? 'Unavailable' : signedMoney(p.overall_profit)} />
+                <Row className="due" label={profitLabel('operating', headings)} value={noCost ? 'Unavailable' : signedMoney(p.operating_profit)} />
+                <Row label="Retained deposits, tax reviewed" value={signedMoney(p.eligible_kept_deposits)} />
+                <Row className="total" label={profitLabel('overall', headings)} value={noCost ? 'Unavailable' : signedMoney(p.overall_profit)} />
               </dl>
             </div>
             <div className="pos-card" data-testid="books-tax">
@@ -101,19 +103,21 @@ export default function FinanceBooks() {
                 {Number(t.kept_on_reversed) !== 0 && <Row label="Collected on reversed sales, not returned by the reversal" value={signedMoney(t.kept_on_reversed)} />}
                 {Number(t.returned_on_reversed) !== 0 && <Row label="Of that, returned to customers" value={minus(t.returned_on_reversed)} />}
                 <Row className="due" label="Collected, net" value={signedMoney(t.collected)} />
-                <Row label="Noted on kept deposits" value={signedMoney(t.kept_deposit_tax)} />
+                <Row label="Noted on retained deposits" value={signedMoney(t.kept_deposit_tax)} />
                 <Row label="Your adjustments" value={signedMoney(t.adjustments)} />
-                <Row label="Use tax" value={signedMoney(t.use_tax)} />
-                <Row className="due" label={`Worksheet estimate, ${periodName(books.period.from, books.period.to)}`} value={signedMoney(t.estimated_due)} />
+                <Row {...purchaseTaxRow({ total: t.use_tax, undecided })} />
+                <Row className="due" label={`Worksheet estimate, ${periodName(books.period.from, books.period.to)}`} value={undecided && !Number(t.estimated_due) ? 'Unknown' : signedMoney(t.estimated_due)}
+                  note={undecided ? `Does not include use tax on ${counted(undecided, 'purchase')} waiting for your decision` : null} />
                 <Row label="Paid to the state in these months" value={signedMoney(t.paid_to_state_in_period)} />
                 <Row className="due" label="Filed and not yet paid" value={signedMoney(t.filed_outstanding)} />
-                {Number(t.filed_overpaid) !== 0 && <Row label="Paid above what filed returns showed" note="Not taken off what is owed for other periods" value={signedMoney(t.filed_overpaid)} />}
-                <Row label={`Estimate for ended months not filed (${t.unfiled_months} with tax)`} value={signedMoney(t.unfiled_estimate)} />
-                {Number(t.unfiled_credit) !== 0 && <Row label="Months not filed that net to money back" note="Not taken off what is owed" value={signedMoney(t.unfiled_credit)} />}
-                <Row className="total" label="Total outstanding (estimate)" note="Filed returns and ended months only" value={signedMoney(t.outstanding_total)} />
-                {t.open_month && <Row label={`${periodName(t.open_month.period_start, t.open_month.period_end)}: month still open`} note="Estimate so far, not in the total above" value={signedMoney(t.open_month.estimated_due)} />}
+                {Number(t.filed_overpaid) !== 0 && <Row label="Overpayments on filed returns" note="Not offset against amounts due for other periods" value={signedMoney(t.filed_overpaid)} />}
+                <Row label={t.unfiled_undecided && !Number(t.unfiled_estimate) ? 'Estimate for ended months not filed' : `Estimate for ended months not filed (${t.unfiled_months} with tax)`}
+                  value={taxAmount(t.unfiled_estimate, t.unfiled_undecided)} note={withoutUseTax(t.unfiled_undecided)} />
+                {Number(t.unfiled_credit) !== 0 && <Row label="Unfiled months with a net credit" note="Not offset against amounts due" value={signedMoney(t.unfiled_credit)} />}
+                <Row className="total" label="Total outstanding (estimate)" note={notes('Filed returns and ended months only', withoutUseTax(t.unfiled_undecided))} value={taxAmount(t.outstanding_total, t.unfiled_undecided)} />
+                {t.open_month && <Row label={`${periodName(t.open_month.period_start, t.open_month.period_end)}: month still open`} note={notes('Estimate so far, not in the total above', withoutUseTax(t.open_month.undecided))} value={taxAmount(t.open_month.estimated_due, t.open_month.undecided)} />}
               </dl>
-              <p className="pos-muted">Sales tax is money held for the state: it is not part of sales or profit.</p>
+              <p className="pos-muted">Sales tax collected is a liability to the state and is excluded from sales and profit.</p>
               {t.filed.length > 0 && (
                 <ul className="pos-lines">
                   {t.filed.map((f) => <li key={f.period_start}>{periodName(f.period_start, f.period_end)}: filed {money(f.reported)}, paid {money(f.paid)}, outstanding {signedMoney(f.outstanding)}{f.changed_since_filing ? ' · changed since filed' : ''}</li>)}
@@ -144,8 +148,8 @@ export default function FinanceBooks() {
               <>
                 <h3>Tax payments to check</h3>
                 <ul className="pos-lines">
-                  {books.tax_bank.unconfirmed_lines.map((l) => <li key={`line-${l.line_id}`}>Statement line of {l.date}, {money(l.amount)}, set aside as a tax payment: {l.suggested ? 'a recorded payment may be it' : 'no recorded payment fits it'}</li>)}
-                  {books.tax_bank.unconfirmed_payments.map((x) => <li key={`paid-${x.id}`}>Payment of {x.paid_on}, {money(x.amount)}, confirmation {x.reference}: not confirmed against a statement line{x.suggested ? ' (one is suggested)' : ''}</li>)}
+                  {books.tax_bank.unconfirmed_lines.map((l) => <li key={`line-${l.line_id}`}>Statement line of {l.date}, {money(l.amount)}, classified as a tax payment: {l.suggested ? 'possible tax payment match' : 'no matching tax payment found'}</li>)}
+                  {books.tax_bank.unconfirmed_payments.map((x) => <li key={`paid-${x.id}`}>Payment of {x.paid_on}, {money(x.amount)}, confirmation {x.reference}: not matched to a bank transaction{x.suggested ? ' (possible match found)' : ''}</li>)}
                   {books.tax_bank.unallocated.map((x) => <li key={`part-${x.id}`}>Payment of {x.paid_on}, {money(x.total)}, confirmation {x.reference}: {money(x.unallocated)} is recorded against no period</li>)}
                 </ul>
                 <p className="pos-muted">Confirm a statement line on the Tax tab, under a period the payment paid. None of this adds an expense.</p>
@@ -153,9 +157,9 @@ export default function FinanceBooks() {
             )}
             {books.money_differences.length > 0 && (
               <>
-                <h3>Sales whose money does not match</h3>
+                <h3>Sales with payment discrepancies</h3>
                 <ul className="pos-lines">
-                  {books.money_differences.map((d) => <li key={d.sale_id}><Link to={`${POS}/sales/${d.sale_id}`}>Sale #{d.sale_id}</Link>: holds {money(d.held)}, should hold {money(d.expected)} ({Number(d.difference) > 0 ? 'owed back' : 'short'} {money(Math.abs(Number(d.difference)).toFixed(2))})</li>)}
+                  {books.money_differences.map((d) => <li key={d.sale_id}><Link to={`${POS}/sales/${d.sale_id}`}>Sale #{d.sale_id}</Link>: recorded {money(d.held)}, expected {money(d.expected)} ({Number(d.difference) > 0 ? 'owed back' : 'short'} {money(Math.abs(Number(d.difference)).toFixed(2))})</li>)}
                 </ul>
               </>
             )}
@@ -168,14 +172,14 @@ export default function FinanceBooks() {
               <Row label="Sales reversed as entered wrongly" value={signedMoney(books.events.reversed_sales)} />
               <Row label={`Lost chargebacks recorded (${books.events.chargebacks_recorded.count})`} value={signedMoney(books.events.chargebacks_recorded.total)}
                 note={books.events.chargebacks_on_statements_to_review ? `${books.events.chargebacks_on_statements_to_review} more on card statements to review` : null} />
-              <Row label={`Kept deposits (${books.events.kept_deposits.count})`} value={signedMoney(books.events.kept_deposits.amount)}
+              <Row label={`Retained deposits (${books.events.kept_deposits.count})`} value={signedMoney(books.events.kept_deposits.amount)}
                 note={books.events.kept_deposits.waiting_for_tax_review ? `${books.events.kept_deposits.waiting_for_tax_review} waiting for tax review` : null} />
               <Row label="Costs recorded after these months, counted in them" value={signedMoney(books.events.costs_recorded_after_period)} />
             </dl>
             {(books.cancelled_shipment_changes || []).length > 0 && (
-              <ul className="pos-lines" aria-label="Cancelled shipments changed afterwards">
+              <ul className="pos-lines" aria-label="Cancelled-shipment costs revised after the period">
                 {books.cancelled_shipment_changes.map((s) => (
-                  <li key={s.shipment_id}><Link to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {s.changes} cost entry(ies) made or changed after these months, last on {s.last_changed_on}. The figures show them as they are now.</li>
+                  <li key={s.shipment_id}><Link to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {counted(s.changes, 'cost entry', 'cost entries')} made or changed after these months, last on {s.last_changed_on}. The figures show them as they are now.</li>
                 ))}
               </ul>
             )}
@@ -186,7 +190,7 @@ export default function FinanceBooks() {
             )}
           </div>
           <div className="pos-card" data-testid="books-tie">
-            <h2>Ties between the records</h2>
+            <h2>Reconciliation</h2>
             <h3>Sales: profit report and tax worksheet</h3>
             <dl className="pos-totals">
               <Row label="Net sales in the profit report" value={signedMoney(books.bridge.profit_net_sales)} />
@@ -195,7 +199,7 @@ export default function FinanceBooks() {
               <Row label="Past sales already reported" value={signedMoney(books.bridge.less_already_reported)} />
               <Row label="Sales delivered outside Georgia" value={signedMoney(books.bridge.less_outside_georgia)} />
               <Row className="due" label="Total sales in the tax worksheet" value={signedMoney(books.bridge.worksheet_total_sales)} />
-              <Row label="Not explained" value={signedMoney(books.bridge.unexplained)} />
+              <Row label="Unexplained difference" value={signedMoney(books.bridge.unexplained)} />
             </dl>
             <h3>Sales tax: records and worksheet</h3>
             <dl className="pos-totals">
@@ -205,9 +209,9 @@ export default function FinanceBooks() {
               <Row label="Inside refunds paid in these months" value={signedMoney(books.tax_bridge.less_refunded_in_period)} />
               <Row label="Refunds not deducted: returned after 90 days" value={signedMoney(books.tax_bridge.add_refunds_not_deducted_late)} />
               <Row className="due" label="Net sales tax in the worksheet" value={signedMoney(books.tax_bridge.worksheet_tax_collected)} />
-              <Row label="Sales tax not explained" value={signedMoney(books.tax_bridge.unexplained)} />
+              <Row label="Unexplained sales tax difference" value={signedMoney(books.tax_bridge.unexplained)} />
             </dl>
-            <p className="pos-muted">The worksheet side of both ties is by sale date, whatever basis is chosen above.</p>
+            <p className="pos-muted">The worksheet side of both reconciliations is by sale date, whatever basis is chosen above.</p>
           </div>
           <Downloads params={{ from: books.period.from, to: books.period.to, basis: books.basis }} onError={setError} />
         </>

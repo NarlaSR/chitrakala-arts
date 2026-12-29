@@ -12,7 +12,9 @@
       "server/tests/arch_pos01_policy.test.js",
       "server/tests/arch_pos09_math.test.js",
       "server/tests/arch_pos11_math.test.js",
-      "server/tests/arch_pos12_statement.test.js"
+      "server/tests/arch_pos12_statement.test.js",
+      "server/tests/arch_pos14_location.test.js",
+      "server/tests/arch_pos14_reconcile.test.js"
     ],
     "db": {
       "reason": "Connects to PostgreSQL. Phase 2 runs these, in this order, against a disposable chitrakala_scratch_* database built from repository files (.github/ci/db/schema-build.json), once for every profile, under .github/ci/db-safety-guard.cjs.",
@@ -55,7 +57,9 @@
         "server/tests/arch_pos11_finance.test.js",
         "server/tests/arch_pos12_bank.test.js",
         "server/tests/arch_pos13_tax.test.js",
-        "server/tests/arch_pos14_cancelled.test.js"
+        "server/tests/arch_pos14_cancelled.test.js",
+        "server/tests/arch_pos14_contact.test.js",
+        "server/tests/arch_pos14_reporting.test.js"
       ]
     },
     "dbExcluded": {
@@ -82,7 +86,11 @@
       "src/__tests__/posRequestPlan.test.js",
       "src/__tests__/posCellLabels.test.js",
       "src/__tests__/posPendingMoney.test.js",
-      "src/__tests__/posProfitCoverage.test.js"
+      "src/__tests__/posProfitCoverage.test.js",
+      "src/__tests__/pricingCountry.test.js",
+      "src/__tests__/publicDiagnosticRoute.test.js",
+      "src/__tests__/posFinanceWording.test.js",
+      "src/__tests__/listingPrice.test.js"
     ]
   },
   "browser": {
@@ -112,6 +120,7 @@
         "e2e/tests/pos14_corrections.test.js",
         "e2e/tests/pos14_recovery.test.js",
         "e2e/tests/pos14_cancelled.test.js",
+        "e2e/tests/pos14_reconciliation.test.js",
         "e2e/tests/z_login_limit.test.js"
       ]
     },

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import '../styles/RequestCartModal.css';
 import { useRequestCart } from '../context/RequestCartContext';
 import RequestDetailsForm from './RequestDetailsForm';
+import { CountryChoices, countryName } from './PricingCountry';
 import { orderRequestsAPI } from '../services/api';
 import { useCurrency } from '../context/CurrencyContext';
 import { getCartItemPriceLabel, getCartTotal, getDisplayedPricePayload, formatPrice } from '../utils/priceUtils';
@@ -84,7 +85,7 @@ const RequestCartModal = ({ open, onClose }) => {
         // Backend validation rejected one or more items (no longer public/
         // orderable, bad size reference, etc.) — cart is preserved so the
         // customer can remove/update the offending item and retry.
-        setSubmitError('One or more items in your request are no longer available or valid. Please remove or update them and try again.');
+        setSubmitError('One or more artworks in your request list are no longer available or valid. Please remove or update them and try again.');
       } else if (backendError) {
         // Every error message this endpoint returns (validation errors,
         // the maintenance-mode 503, the generic 500 fallback) is already a
@@ -102,10 +103,10 @@ const RequestCartModal = ({ open, onClose }) => {
     <div className="request-cart-overlay" onClick={onClose}>
       <div className="request-cart-modal" onClick={(e) => e.stopPropagation()}>
         <button className="request-cart-close" onClick={onClose} aria-label="Close">&times;</button>
-        <h2>Your Artwork Request</h2>
+        <h2>Your request list</h2>
 
         {items.length === 0 ? (
-          <p>You haven&rsquo;t added any artworks to your request yet.</p>
+          <p>Your request list is empty.</p>
         ) : (
           <>
             <ul className="request-cart-list">
@@ -158,7 +159,13 @@ const RequestCartModal = ({ open, onClose }) => {
               <button className="btn-secondary" onClick={onClose}>Continue Browsing</button>
             </div>
 
-            <RequestDetailsForm onSubmit={handleSubmit} submitting={submitting} />
+            {/* D-11: the quote is for a country the visitor has chosen; nothing is sent without one. */}
+            <div className="request-cart-country">
+              <p>{countryCode ? <>Your request is priced for <strong>{countryName(countryCode)}</strong>. Change it here if that is not where you are buying from.</>
+                : <strong>Choose your country before sending the request.</strong>}</p>
+              <CountryChoices idPrefix="request" />
+            </div>
+            <RequestDetailsForm onSubmit={handleSubmit} submitting={submitting} blocked={!countryCode} />
             {submitError && (
               <div className="request-form-error request-cart-submit-error">{submitError}</div>
             )}

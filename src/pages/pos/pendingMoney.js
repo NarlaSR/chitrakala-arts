@@ -67,9 +67,9 @@ export function beginAttempt(sale, slot, details) {
   };
 }
 
-const returnWords = { ALLOWANCE: 'the price refund', CORRECTION: 'the reversal of the whole sale', RETURN: 'the return' };
+const returnWords = { ALLOWANCE: 'the price adjustment', CORRECTION: 'the reversal of the whole sale', RETURN: 'the return' };
 export const attemptName = (slot, entry) => (slot === 'refund' ? `${money(entry.amount)} by ${methodName[entry.method] || entry.method}`
-  : slot === 'forfeit' ? `keeping ${money(entry.amount)} of the deposit` : returnWords[entry.kind] || 'the return');
+  : slot === 'forfeit' ? `retaining ${money(entry.amount)} of the deposit` : returnWords[entry.kind] || 'the return');
 const names = (slot, entries, joint) => entries.map((e) => attemptName(slot, e)).join(joint);
 
 /** Said whenever more than one sending could be the one saved: kind and figures do not tell them apart. */
@@ -126,7 +126,7 @@ export function attemptMessage(slot, { state, entry, saved }, note) {
   }
   const what = names(slot, tried, ' or ');
   if (slot === 'refund') {
-    const lead = 'Do not send the money again.';
+    const lead = 'Do not send the refund again.';
     return state === 'absent'
       ? { kind: 'warning', lead, text: `Not recorded so far: ${what}. Check whether the money really went before entering it. It can be recorded only once.` }
       : { kind: 'warning', lead, text: `Not recorded: ${what}. ${past} Check the list, and whether the money really went, before entering it.` };

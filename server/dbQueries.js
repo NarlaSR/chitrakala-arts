@@ -4,6 +4,7 @@ const { classifyAvailability } = require('./inventoryAvailability');
 const { normalizeSizesArray, labelKey } = require('./artworkSizes');
 const { toDateOnly: dateOnly } = require('./shipmentDates');
 const manifestLock = require('./invoicing/manifestLock');
+const { statusWords, statusLabel } = require('./statusWords');
 
 // ─── Schema capability detection (migrate_arch_inv10_customer_pricing.sql) ───────────────────────
 // The customer-pricing migration is additive and may be applied before or after the code is deployed, so the
@@ -1350,7 +1351,7 @@ async function fulfillOrderRequest(orderId, username) {
 
       if (pi.status !== 'RESERVED') {
         const err = new Error(
-          `Physical inventory unit #${piId} linked to item #${item.id} is not in RESERVED status (status: ${pi.status})`
+          `Physical inventory unit #${piId} linked to item #${item.id} is not reserved: it is ${statusWords(pi.status)}`
         );
         err.code = 'FULFILLMENT_INTEGRITY_ERROR';
         throw err;
@@ -1603,7 +1604,7 @@ async function reservePhysicalInventoryForOrderItem(orderId, itemId, physicalInv
     }
     const pi = piRes.rows[0];
     if (pi.status !== 'AVAILABLE') {
-      const err = new Error(`Physical inventory unit is not available (status: ${pi.status})`);
+      const err = new Error(`This physical unit is not available: it is ${statusWords(pi.status)}.`);
       err.code = 'PI_NOT_AVAILABLE';
       throw err;
     }
@@ -1708,7 +1709,7 @@ async function releasePhysicalInventoryForOrderItem(orderId, itemId, username) {
     }
     const pi = piRes.rows[0];
     if (pi.status !== 'RESERVED') {
-      const err = new Error(`Physical inventory unit is not in RESERVED status (status: ${pi.status})`);
+      const err = new Error(`This physical unit is not reserved: it is ${statusWords(pi.status)}.`);
       err.code = 'PI_NOT_RESERVED';
       throw err;
     }
@@ -1912,7 +1913,7 @@ async function updateShipmentAdmin(id, fields, username, currentStatus) {
         await client.query('ROLLBACK');
         const err = new Error(
           `This shipment cannot be cancelled automatically: ${progressed.rows.length} unit(s) are no longer pending ` +
-          `(${progressed.rows.map(r => `#${r.id} ${r.status}`).join(', ')}). Review those units first.`
+          `(${progressed.rows.map(r => `#${r.id} ${statusWords(r.status)}`).join(', ')}). Review those units first.`
         );
         err.code = 'SHIPMENT_UNITS_PROGRESSED';
         throw err;
@@ -2321,7 +2322,7 @@ async function updatePhysicalInventoryStatusAdmin(piId, newStatus, username, con
 
     const allowed = PI_TRANSITION_MAP[pi.status];
     if (!allowed || !allowed.has(newStatus)) {
-      const err = new Error(`Cannot transition physical inventory from ${pi.status} to ${newStatus}`);
+      const err = new Error(`A physical unit cannot be changed from “${statusLabel(pi.status)}” to “${statusLabel(newStatus)}”.`);
       err.code = 'INVALID_PI_TRANSITION';
       await client.query('ROLLBACK');
       throw err;

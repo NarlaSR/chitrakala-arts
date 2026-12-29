@@ -324,7 +324,7 @@ function checkInvoice({ invoice, lines, shipment, manifest, costing, expenses, t
 
   const customs = invoice.intended_use === 'CUSTOMS';
   if (customs && invoice.issuer_type !== 'SUPPLIER_AUTHORIZED') block('CUSTOMS_NEEDS_SUPPLIER_AUTHORIZATION', "An invoice for customs use must be issued with the supplier's authorization. A buyer-prepared record is for internal use only.");
-  if (!invoice.revision && invoice.issuer_type === 'SUPPLIER_AUTHORIZED' && !invoice.supplier_approval_reference) block('MISSING_SUPPLIER_AUTHORIZATION', "Enter the reference of the supplier's authorization (for example their signed invoice or approval e-mail).");
+  if (!invoice.revision && invoice.issuer_type === 'SUPPLIER_AUTHORIZED' && !invoice.supplier_approval_reference) block('MISSING_SUPPLIER_AUTHORIZATION', "Enter the reference of the supplier's authorization (for example their signed invoice or approval email).");
   // B2: one customs invoice lifecycle per shipment. A series that has issued a customs version owns it for good, so a second
   // customs invoice cannot be started with an "additional invoice" reason; the first is corrected by revision.
   if (customs && customsElsewhere) {

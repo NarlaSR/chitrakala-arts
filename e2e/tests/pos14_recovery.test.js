@@ -31,6 +31,8 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
   const shipments = [];
 
   const call = async (method, url, body) => {
+    const terms = method === 'POST' && /^\/api\/sales\/(\d+)\/deposit-terms$/.exec(url);
+    if (terms) body = { entries_seen: (await call('GET', `/api/sales/${terms[1]}`)).entry_count, ...body };
     const r = await fetch(`${BACK}${url}`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     const json = await r.json();
     assert.ok(r.status === 200 || r.status === 201, `${method} ${url} ${r.status} ${JSON.stringify(json)}`);
@@ -134,7 +136,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
   const lostRequest = (route) => route.abort('connectionfailed');
   const lostReply = async (route) => { await route.fetch(); await route.abort('connectionfailed'); };
   const take = (page) => page.getByRole('form', { name: 'Take payment' });
-  const press = (page) => take(page).getByRole('button', { name: 'Cash received' }).click();
+  const press = (page) => take(page).getByRole('button', { name: 'Record cash payment' }).click();
 
   const rows = (saleId, kind) => count('SELECT count(*)::int AS n FROM payments WHERE sale_id = $1 AND kind = $2', [saleId, kind]);
   const refundUrl = '**/api/payments/*/refund';
@@ -142,14 +144,14 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
   async function returnOne(page) {
     await page.getByLabel(/How many come back/).first().fill('1');
     await page.getByLabel(/^Why \(kept in the record/).fill('Synthetic: changed their mind');
-    await page.getByRole('button', { name: 'See what this comes to' }).click();
+    await page.getByRole('button', { name: 'Preview refund' }).click();
     await page.getByText('This comes to').waitFor();
     await page.getByRole('button', { name: 'Record the return' }).click();
   }
   async function refundAll(page) {
     await page.getByLabel(/^Note about this refund/).fill('Synthetic: handed back in cash');
     await page.getByLabel('I have sent this money to the customer').check();
-    await page.getByRole('button', { name: /^Record \$107\.00 returned/ }).click();
+    await page.getByRole('button', { name: /^Record refund of \$107\.00/ }).click();
   }
 
   // ── Refunds, returns and kept deposits that got no answer are remembered on the device ─────────────────────────
@@ -193,7 +195,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
   const returnCheck = (saleId) => `**/api/sales/${saleId}/returns/outcome*`;
   async function returnedSale() {
     const saleId = await completed('100.00', '100.00');
-    await post(`/api/sales/${saleId}/returns`, { client_request_id: id(), kind: 'RETURN', returned_on: today, reason: 'Synthetic: changed their mind', entries_seen: 1,
+    await post(`/api/sales/${saleId}/returns`, { client_request_id: id(), kind: 'RETURN', returned_on: today, reason: 'Synthetic: changed their mind', entries_seen: 2,
       items: [{ line_id: (await call('GET', `/api/sales/${saleId}`)).lines[0].id, quantity: 1 }] });
     return saleId;
   }
@@ -212,9 +214,9 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
 
       await page.reload({ waitUntil: 'networkidle' });
       let unknown = page.getByRole('region', { name: 'Refund not confirmed' });
-      await unknown.getByText(/the refund of \$107\.00 by Cash may or may not have been saved/).waitFor();
-      await inView(page, unknown.getByText('Do not send the money again.'), 'the warning after a reload');
-      assert.equal(await page.getByRole('form', { name: 'Record money returned' }).count(), 0, 'it is not offered again while unknown');
+      await unknown.getByText(/whether the refund of \$107\.00 by Cash was saved/).waitFor();
+      await inView(page, unknown.getByText('Do not send the refund again.'), 'the warning after a reload');
+      assert.equal(await page.getByRole('form', { name: 'Record a refund' }).count(), 0, 'it is not offered again while unknown');
       await shot(page, 'POS14', `${PHONE}-refund-unknown-after-reload`);
 
       made = await reopened(made, route);
@@ -247,7 +249,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
         const { page } = made;
         const result = page.getByRole('region', { name: 'Returns result' });
         await result.getByText(/Not recorded so far: \$107\.00 by Cash/).waitFor();
-        await inView(page, result.getByText('Do not send the money again.'), 'the warning after the browser was closed');
+        await inView(page, result.getByText('Do not send the refund again.'), 'the warning after the browser was closed');
         await shot(page, 'POS14', `${PHONE}-refund-absent-after-closing`);
         if (order === 'the retry first') {
           await refundAll(page);
@@ -259,8 +261,8 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
           if (order === 'other figures after it landed') await page.getByLabel(/^Amount returned/).fill('50.00');
           await page.getByLabel(/^Note about this refund/).fill('Synthetic: handed back in cash');
           await page.getByLabel('I have sent this money to the customer').check();
-          await page.getByRole('button', { name: /^Record \$(107|50)\.00 returned/ }).click();
-          await result.getByText(order === 'other figures after it landed' ? /The earlier attempt had arrived after all, so what you just entered was not recorded/ : /Refund recorded and verified: \$107\.00|already on record/).waitFor();
+          await page.getByRole('button', { name: /^Record refund of \$(107|50)\.00/ }).click();
+          await result.getByText(order === 'other figures after it landed' ? /An earlier submission was recorded\. This entry was not added/ : /Refund recorded and verified: \$107\.00|already on record/).waitFor();
         }
         assert.equal(await rows(saleId, 'REFUND'), 1, order);
         assert.equal((await call('GET', `/api/sales/${saleId}`)).money.refunded_for_returns, '107.00', order);
@@ -321,11 +323,11 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
     const route = `${POS}/sales/${sale.id}`;
     let made = await session(PHONE, { route });
     const giveBack = async (page) => {
-      await page.getByRole('button', { name: 'Return money' }).first().click();
-      const form = page.locator('form', { has: page.getByRole('button', { name: 'Record money returned' }) });
+      await page.getByRole('button', { name: /^Record refund: / }).first().click();
+      const form = page.locator('form', { has: page.getByRole('button', { name: 'Record this refund' }) });
       await form.getByLabel('Amount').fill('10.00');
       await form.getByLabel('Why is it being returned? (kept in the record)').fill('Synthetic: part given back');
-      await form.getByRole('button', { name: 'Record money returned' }).click();
+      await form.getByRole('button', { name: 'Record this refund' }).click();
     };
     try {
       await made.page.route(refundUrl, onPost(lostReply));
@@ -335,8 +337,8 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
       await onlyWhatIsNeeded(made.page, 'Synthetic', 'part given back');
       await made.page.reload({ waitUntil: 'networkidle' });
       let unknown = made.page.getByRole('region', { name: 'Refund not confirmed' });
-      await unknown.getByText(/\$10\.00 by Cash may or may not/).waitFor();
-      assert.equal(await made.page.getByRole('button', { name: 'Return money' }).count(), 0, 'no other refund while unknown');
+      await unknown.getByText(/whether the refund of \$10\.00 by Cash was saved/).waitFor();
+      assert.equal(await made.page.getByRole('button', { name: /^Record refund: / }).count(), 0, 'no other refund while unknown');
       made = await reopened(made, route);
       const { page } = made;
       await page.getByRole('region', { name: 'Payments result' }).getByText(/The refund was saved: \$10\.00 by Cash/).waitFor();
@@ -351,7 +353,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
   it('a kept deposit with no answer is remembered too, and kept once', async () => {
     const { sale } = await unitSale();
     await post(`/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: told before paying' });
-    const paid = await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount: '30.00', entries_seen: 0 });
+    const paid = await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount: '30.00', entries_seen: 1 });
     await post(`/api/payments/${paid.payments[0].id}/verify`, {});
     const route = `${POS}/sales/${sale.id}`;
     const kept = () => count('SELECT count(*)::int AS n FROM deposit_forfeitures WHERE sale_id = $1', [sale.id]);
@@ -359,15 +361,15 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
     try {
       await made.page.route(`**/api/sales/${sale.id}/forfeit`, onPost(lostReply));
       await made.page.route(returnCheck(sale.id), lostRequest);
-      await made.page.getByRole('button', { name: 'Keep the deposit' }).click();
-      await made.page.getByLabel(/^Amount kept/).fill('10.00');
-      await made.page.getByLabel('Why it is being kept').fill('Synthetic: customer did not return');
-      await made.page.getByLabel('I am keeping this money').check();
-      await made.page.getByRole('button', { name: 'Keep $10.00' }).click();
+      await made.page.getByRole('button', { name: 'Retain the deposit' }).click();
+      await made.page.getByLabel(/^Amount retained/).fill('10.00');
+      await made.page.getByLabel('Reason for retaining the deposit').fill('Synthetic: customer did not return');
+      await made.page.getByLabel('I am retaining this money').check();
+      await made.page.getByRole('button', { name: 'Retain $10.00' }).click();
       await made.page.getByRole('region', { name: 'Deposit not confirmed' }).waitFor();
       await onlyWhatIsNeeded(made.page, 'Synthetic', 'did not return');
       made = await reopened(made, route);
-      await made.page.getByRole('region', { name: 'Deposit result' }).getByText(/It was saved: keeping \$10\.00 of the deposit/).waitFor();
+      await made.page.getByRole('region', { name: 'Deposit result' }).getByText(/It was saved: retaining \$10\.00 of the deposit/).waitFor();
       assert.equal(await kept(), 1);
       assert.deepEqual(await storedAttempts(made.page), {});
     } finally { await made.context.close(); }
@@ -394,7 +396,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
     await page.getByLabel(/^Amount returned/).fill(amount);
     await page.getByLabel(/^Note about this refund/).fill('Synthetic: handed back in cash');
     await page.getByLabel('I have sent this money to the customer').check();
-    await page.getByRole('button', { name: `Record $${amount} returned` }).click();
+    await page.getByRole('button', { name: `Record refund of $${amount}` }).click();
   };
   const sendCash = async (page, amount) => {
     await take(page).getByLabel(/^Amount \(to collect/).fill(amount);
@@ -446,7 +448,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
     const made = await session(PHONE, { route });
     const { page: stale, context } = made;
     try {
-      await stale.getByRole('form', { name: 'Record money returned' }).waitFor();
+      await stale.getByRole('form', { name: 'Record a refund' }).waitFor();
       // The sale moves on after that tab read it.
       const now = await call('GET', `/api/sales/${saleId}`);
       await post(`/api/payments/${now.payments[0].id}/refund`, { client_request_id: id(), entries_seen: now.entry_count, amount: '7.00', method: 'CASH', reason: 'Synthetic: handed over elsewhere', confirm_sent: true });
@@ -512,18 +514,18 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
   it('a kept deposit still unaccounted for is spoken of even when the sale no longer has a deposit panel to offer', async () => {
     const { sale } = await unitSale();
     await post(`/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: told before paying' });
-    const paid = await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount: '30.00', entries_seen: 0 });
+    const paid = await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount: '30.00', entries_seen: 1 });
     await post(`/api/payments/${paid.payments[0].id}/verify`, {});
     const made = await session(PHONE, { route: `${POS}/sales/${sale.id}` });
     const { page, context } = made;
     try {
       await delayed(page, `**/api/sales/${sale.id}/forfeit`);
       await page.route(returnCheck(sale.id), lostRequest);
-      await page.getByRole('button', { name: 'Keep the deposit' }).click();
-      await page.getByLabel(/^Amount kept/).fill('10.00');
-      await page.getByLabel('Why it is being kept').fill('Synthetic: customer did not return');
-      await page.getByLabel('I am keeping this money').check();
-      await page.getByRole('button', { name: 'Keep $10.00' }).click();
+      await page.getByRole('button', { name: 'Retain the deposit' }).click();
+      await page.getByLabel(/^Amount retained/).fill('10.00');
+      await page.getByLabel('Reason for retaining the deposit').fill('Synthetic: customer did not return');
+      await page.getByLabel('I am retaining this money').check();
+      await page.getByRole('button', { name: 'Retain $10.00' }).click();
       await page.getByRole('region', { name: 'Deposit not confirmed' }).waitFor();
       // Meanwhile the money went back and the sale was cancelled: there is no deposit left to show.
       const now = await call('GET', `/api/sales/${sale.id}`);
@@ -531,7 +533,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
       await post(`/api/sales/${sale.id}/cancel`, { reason: 'Synthetic: the customer is not going ahead' });
       await page.unroute(returnCheck(sale.id));
       await page.reload({ waitUntil: 'networkidle' });
-      await page.getByRole('region', { name: 'Deposit result' }).getByText(/Not recorded: keeping \$10\.00 of the deposit\. .*can no longer arrive/).waitFor();
+      await page.getByRole('region', { name: 'Deposit result' }).getByText(/Not recorded: retaining \$10\.00 of the deposit\. .*can no longer arrive/).waitFor();
       assert.deepEqual(await storedAttempts(page), {});
     } finally { await context.close(); }
   });
@@ -549,7 +551,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
       // The other piece of work this time.
       await page.getByLabel(/How many come back/).nth(0).fill('');
       await page.getByLabel(/How many come back/).nth(1).fill('1');
-      await page.getByRole('button', { name: 'See what this comes to' }).click();
+      await page.getByRole('button', { name: 'Preview refund' }).click();
       await page.getByRole('button', { name: 'Record the return' }).click();
       await result.getByText(/only one was saved: compare the list with what you last entered/).waitFor();
       await result.getByText('Check the list before entering anything.').waitFor();
@@ -575,7 +577,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
         await route.fallback();
       }));
       await sendRefund(page, '50.00');
-      await result.getByText(/The earlier attempt had arrived after all, so what you just entered was not recorded\. .*Saved: \$107\.00 by Cash/).waitFor();
+      await result.getByText(/An earlier submission was recorded\. This entry was not added\. .*Saved: \$107\.00 by Cash/).waitFor();
       assert.equal(await rows(saleId, 'REFUND'), 1);
       assert.deepEqual(await storedAttempts(page), {});
     } finally { await context.close(); }

@@ -86,6 +86,8 @@ async function cancelledCosts(q, from, to) {
     // A rupee amount with no rate has no dollar figure: unknown, never zero.
     if (usd === null) {
       at.without_rate += 1;
+      // Which side it is on, so that the screen does not show $0.00 for a side that only has amounts without a rate.
+      at[`${side}_without_rate`] = (at[`${side}_without_rate`] || 0) + 1;
       result[`${side}_without_rate`] += 1;
       return;
     }

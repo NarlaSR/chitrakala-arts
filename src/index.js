@@ -19,6 +19,7 @@ markRelease(document, {
 // (request cart, last confirmation, remembered country, geo override) before the app starts, then continues normally.
 if (shouldResetTestState(window.location.search)) {
   clearTestState(window.sessionStorage);
+  try { window.localStorage.removeItem('pricingCountry'); } catch { /* storage unavailable */ }
   window.history.replaceState({}, '', window.location.pathname + withoutResetParam(window.location.search) + window.location.hash);
 }
 

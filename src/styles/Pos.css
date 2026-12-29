@@ -369,3 +369,5 @@
 .pos-page :focus-visible { outline: 3px solid var(--primary-color); outline-offset: 2px; }
 .pos-page summary::before { content: '▸'; content: '▸' / ''; margin-right: 0.4rem; }
 .pos-page details[open] > summary::before { content: '▾'; content: '▾' / ''; }
+
+.pos-field-error { display: block; color: #991b1b; font-size: 0.9rem; margin: 0.25rem 0; }

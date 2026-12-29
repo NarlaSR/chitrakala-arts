@@ -1,5 +1,5 @@
 'use strict';
-// ARCH-POS-01 (POS-7) on the screens: receipts on a phone and on a desktop. The e-mail service is a mock this test runs
+// ARCH-POS-01 (POS-7) on the screens: receipts on a phone and on a desktop. The email service is a mock this test runs
 // on the loopback port the backend was given (run-ci.js), so nothing is delivered. Every person and figure is invented.
 // Disposable environment only: receipts can never be deleted.
 const { describe, it, before, after } = require('node:test');
@@ -129,13 +129,13 @@ describe('POS-7 screens', () => {
     }
   });
 
-  it('on a phone: a completed sale has its receipt already; download, share, print and e-mail it', async () => {
+  it('on a phone: a completed sale has its receipt already; download, share, print and email it', async () => {
     const id = await sale([custom('POS7 synthetic peacock painting', '200.00', { discount_amount: '20.00', discount_reason: 'synthetic-reason' }),
       custom('POS7 synthetic lotus panel', '80.00')], { customer: { name: 'Synthetic Visitor', email: 'visitor@example.invalid' } });
     const made = await open(PHONE, `${POS}/sales/${id}`);
     const { page, context } = made;
     try {
-      const link = page.getByRole('link', { name: 'Give the receipt: print, share or e-mail' });
+      const link = page.getByRole('link', { name: 'Give the receipt: print, share or email' });
       await link.waitFor();
       assert.equal(await page.getByRole('button', { name: /Issue/ }).count(), 0, 'nothing to press: it was issued on completion');
       const box = await link.boundingBox();
@@ -164,7 +164,7 @@ describe('POS-7 screens', () => {
       await page.getByRole('button', { name: 'Print' }).click();
       assert.equal(await page.evaluate(() => window.__printed), 1);
       await page.emulateMedia({ media: 'print' });
-      for (const hidden of ['.pos-nav', '.pos-page > h1', '.pos-actionbar', 'section[aria-label="Receipt actions"]', 'section[aria-label="E-mail receipt"]']) {
+      for (const hidden of ['.pos-nav', '.pos-page > h1', '.pos-actionbar', 'section[aria-label="Receipt actions"]', 'section[aria-label="Email receipt"]']) {
         assert.equal(await page.locator(hidden).isVisible(), false, `not printed: ${hidden}`);
       }
       assert.equal(await preview.isVisible(), true);
@@ -174,34 +174,34 @@ describe('POS-7 screens', () => {
       assert.match(printed, /\/MediaBox \[0 0 612 792\]/, 'printing from the screen asks for US Letter');
       assert.equal((printed.match(/\/Type \/Page\b/g) || []).length, 1, 'on one sheet');
 
-      await page.getByRole('button', { name: 'E-mail' }).click();
-      assert.equal(await page.evaluate(() => document.activeElement.type), 'email', 'E-mail takes you to the address');
+      await page.getByRole('button', { name: 'Email' }).click();
+      assert.equal(await page.evaluate(() => document.activeElement.type), 'email', 'Email takes you to the address');
 
-      assert.equal(await page.getByLabel('Customer’s e-mail address').inputValue(), 'visitor@example.invalid');
+      assert.equal(await page.getByLabel('Customer’s email address').inputValue(), 'visitor@example.invalid');
       const before = sent.length;
       await send(page).dblclick();
-      await page.getByText('The e-mail service accepted it for visitor@example.invalid. That does not confirm it arrived', { exact: false }).waitFor();
+      await page.getByText('The email service accepted the receipt. Delivery is unconfirmed. Ask the recipient at visitor@example.invalid', { exact: false }).waitFor();
       assert.equal(sent.length, before + 1, 'a double tap sends once');
       assert.equal(sent[before].attachments[0].filename, `${number}.pdf`);
       await send(page).click();
-      await page.getByRole('region', { name: 'E-mail receipt' }).getByRole('alert').filter({ hasText: 'less than a minute ago' }).waitFor();
-      await barIsSmall(page, 'refused e-mail');
+      await page.getByRole('region', { name: 'Email receipt' }).getByRole('alert').filter({ hasText: 'less than a minute ago' }).waitFor();
+      await barIsSmall(page, 'refused email');
       await page.getByText('ask the owner to send it', { exact: false }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Send anyway' }).count(), 0, 'a seller cannot pass the safeguard');
       assert.equal(sent.length, before + 1);
 
       mode = 'refuse';
-      await page.getByLabel('Customer’s e-mail address').fill('refused@example.invalid');
+      await page.getByLabel('Customer’s email address').fill('refused@example.invalid');
       await send(page).click();
-      await page.getByText('The e-mail was not sent. The sale is not affected.', { exact: false }).waitFor();
-      await page.getByRole('list', { name: 'Sending history' }).getByText('Not accepted by the e-mail service', { exact: false }).waitFor();
+      await page.getByText('The email was not sent. The sale is not affected.', { exact: false }).waitFor();
+      await page.getByRole('list', { name: 'Sending history' }).getByText('Not accepted by the email service', { exact: false }).waitFor();
       mode = 'drop';
-      await page.getByLabel('Customer’s e-mail address').fill('lost@example.invalid');
+      await page.getByLabel('Customer’s email address').fill('lost@example.invalid');
       await send(page).click();
       await page.getByText('may or may not have gone', { exact: false }).waitFor();
       mode = 'ok';
       const history = await page.getByRole('list', { name: 'Sending history' }).innerText();
-      assert.match(history, /Not known whether the e-mail service accepted it[\s\S]*Not accepted by the e-mail service[\s\S]*Accepted by the e-mail service, delivery not confirmed/);
+      assert.match(history, /Not known whether the email service accepted it[\s\S]*Not accepted by the email service[\s\S]*Accepted by the email service, delivery unconfirmed/);
       assert.doesNotMatch(history, /\bSent\b/, 'nothing claims it arrived');
       await picture(page, 'phone-4-email-history');
 
@@ -229,7 +229,7 @@ describe('POS-7 screens', () => {
       await page.getByRole('article', { name: 'Receipt preview' }).waitFor();
       const before = sent.length;
       await send(page).click();
-      await page.getByText('accepted it for again@example.invalid', { exact: false }).waitFor();
+      await page.getByText('Ask the recipient at again@example.invalid', { exact: false }).waitFor();
       await send(page).click();
       const anyway = page.getByRole('form', { name: 'Send anyway' });
       await barIsSmall(page, 'owner override');
@@ -251,32 +251,32 @@ describe('POS-7 screens', () => {
       const { page, context } = made;
       try {
         if (label === 'phone') {
-          await page.getByRole('button', { name: 'Issue part payment receipt' }).click();
+          await page.getByRole('button', { name: 'Issue partial payment receipt' }).click();
         } else {
           await page.getByRole('region', { name: 'Receipts' }).getByRole('link').first().click();
         }
         const preview = page.getByRole('article', { name: 'Receipt preview' });
         await preview.waitFor();
         const text = await preview.innerText();
-        for (const expected of ['Part payment receipt', 'Partial payment — not paid in full', 'Balance due $442.00', '$200.00', 'has not been paid']) {
+        for (const expected of ['Partial payment receipt', 'Partial payment — not paid in full', 'Balance due $442.00', '$200.00', 'has not been paid', 'No deposit terms were recorded.']) {
           assert.ok(text.toLowerCase().includes(expected.toLowerCase()), `preview says ${expected}: ${text}`);
         }
         assert.doesNotMatch(text, /^Paid in full/m);
-        assert.equal(await page.getByLabel('Customer’s e-mail address').inputValue(), '');
+        assert.equal(await page.getByLabel('Customer’s email address').inputValue(), '');
         await picture(page, `${label}-6-part-payment`);
         clean(made);
       } finally { await context.close(); }
     }
 
     // A second instalment, in cash with change.
-    await post(`/api/sales/${id}/payments`, { client_request_id: `pos7e2e-pay-${RUN}-${n++}`, method: 'CASH', amount: '150.00', cash_tendered: '160.00', entries_seen: 1 }, staffToken)
+    await post(`/api/sales/${id}/payments`, { client_request_id: `pos7e2e-pay-${RUN}-${n++}`, method: 'CASH', amount: '150.00', cash_tendered: '160.00', entries_seen: 2 }, staffToken)
       .then((s) => post(`/api/payments/${s.payments[1].id}/verify`, {}, staffToken));
     for (const [width, label] of [[PHONE, 'phone'], [DESKTOP, 'desktop']]) {
       const made = await open(width, `${POS}/sales/${id}`);
       const { page, context } = made;
       try {
         const card = page.getByRole('region', { name: 'Receipts' });
-        if (label === 'phone') await page.getByRole('button', { name: 'Issue part payment receipt' }).click();
+        if (label === 'phone') await page.getByRole('button', { name: 'Issue partial payment receipt' }).click();
         else {
           await card.getByText('new $150.00, paid to date $350.00, balance due $292.00', { exact: false }).waitFor();
           await card.getByRole('link').first().click();
@@ -284,7 +284,7 @@ describe('POS-7 screens', () => {
         const preview = page.getByRole('article', { name: 'Receipt preview' });
         await preview.waitFor();
         const text = await preview.innerText();
-        for (const expected of [/Paid on earlier receipts \(latest SCV-\d{4}-\d{5}\)\s+\$200\.00/, /New on this receipt\s+\$150\.00/, /Total paid to date\s+\$350\.00/,
+        for (const expected of [/Amount paid on earlier receipts \(latest SCV-\d{4}-\d{5}\)\s+\$200\.00/, /New on this receipt\s+\$150\.00/, /Amount paid to date\s+\$350\.00/,
           /Balance due\s+\$292\.00/, /Cash tendered \$160\.00 · Change given \$10\.00 · Net payment \$150\.00/, /On an earlier receipt/]) {
           assert.match(text, expected);
         }
@@ -307,7 +307,7 @@ describe('POS-7 screens', () => {
       try {
         const form = page.getByRole('form', { name: 'English wording' });
         await form.waitFor();
-        assert.equal(await page.getByRole('button', { name: /Download|Share|Print|Send|E-mail/ }).count(), 0, 'nothing gives it out yet');
+        assert.equal(await page.getByRole('button', { name: /Download|Share|Print|Send|Email/ }).count(), 0, 'nothing gives it out yet');
         await picture(page, `${label}-10-wording-needed`);
         await page.emulateMedia({ media: 'print' });
         assert.equal(await page.getByRole('article', { name: 'Receipt preview' }).isVisible(), false);

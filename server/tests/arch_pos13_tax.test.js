@@ -70,7 +70,7 @@ async function send(method, url, body, token) {
 }
 // Money actions carry what the screen showed; a test sends it unless it says otherwise.
 async function api(method, url, body, token = ownerToken) {
-  const sale = /^\/api\/sales\/(\d+)\/(payments|returns|forfeit)$/.exec(url);
+  const sale = /^\/api\/sales\/(\d+)\/(payments|returns|forfeit|deposit-terms)$/.exec(url);
   const payment = /^\/api\/payments\/(\d+)\/refund$/.exec(url);
   if (method === 'POST' && (sale || payment)) {
     const id = sale ? sale[1] : (await one('SELECT sale_id FROM payments WHERE id = $1', [payment[1]])).sale_id;
@@ -288,7 +288,7 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     let r = await report(m);
     assert.deepEqual([r.summary.tax_collected, r.summary.total_sales, r.deposits.refundable, r.deposits.non_refundable], ['0.00', '0.00', '30.00', '50.00']);
     assert.equal(r.status, 'PROVISIONAL');
-    assert.match(r.reasons.join(' '), /2 deposit\(s\) on sales not completed are held/);
+    assert.match(r.reasons.join(' '), /2 deposits on sales not completed are held/);
 
     // The rest is paid and the sale completed in the following month: all of its tax is counted there, once.
     const second = await pay(open, '77.00');
@@ -366,7 +366,7 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     await movePayment(p.id, m.day(2));
     await ok('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', confirm: true, override_terms: true, reason: 'Synthetic: customer did not return', forfeited_on: m.day(3),
       // The time travel leaves the agreement day at today, so these are terms agreed after payment.
-      evidence: 'Synthetic: the customer’s message agreeing', confirm_customer_agreed: true }, 201);
+      customer_agreement: { agreed_on: today, channel: 'EMAIL', amount: '40.00', words: 'Synthetic: I agree that you keep this amount' } }, 201);
     let r = await report(m);
     assert.deepEqual([r.summary.kept_deposit_tax, r.deposits.kept.length, r.status], ['0.00', 1, 'PROVISIONAL']);
     assert.match(r.reasons.join(' '), /waiting for your tax review/);
@@ -787,13 +787,13 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     assert.equal((await ok('GET', `${F}/tax/periods`)).elected_basis, 'ACCRUAL');
   });
 
-  it('exports remove e-mail addresses and telephone numbers from free text, and add up what counts', async () => {
+  it('exports remove email addresses and telephone numbers from free text, and add up what counts', async () => {
     await ok('POST', `${F}/expenses`, { client_request_id: requestId(), nature: 'OPERATING', category: 'GENERAL', currency: 'USD', amount: '2.22', expense_date: today,
       description: 'Synthetic narrative kept in the application', vendor: 'Ask someone@example.invalid or (404) 555-0123 or +91 98765 43210' }, 201);
     const range = `from=${month(0).from}&to=${month(0).to}&basis=ACCRUAL`;
     const text = (await download(`/export/expenses?${range}`)).text;
     assert.doesNotMatch(text, /someone@example|555-0123|98765|kept in the application/);
-    assert.match(text, /\[e-mail removed\].*\[phone removed\].*\[phone removed\]/);
+    assert.match(text, /\[email removed\].*\[phone removed\].*\[phone removed\]/);
     const rows = csvRows((await download(`/export/payments?${range}`)).text);
     const raw = await one("SELECT coalesce(sum(amount), 0) AS a FROM payments WHERE kind <> 'REFUND' AND status <> 'VOID' AND (received_at AT TIME ZONE 'America/New_York')::date BETWEEN $1 AND $2", [month(0).from, month(0).to]);
     assert.equal(total(rows, (x) => x.amount_counted), money(cents(raw.a)));
@@ -963,8 +963,8 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     const line = seen.suggestions.find((x) => x.date === today);
     assert.ok(line && line.suggested, JSON.stringify(seen.suggestions));
     assert.equal((await report(a)).unconfirmed_bank_lines.length, 1);
-    assert.match(bk.reasons.join(' '), /not confirmed against a recorded tax payment/);
-    assert.match(bk.reasons.join(' '), /not confirmed against a statement line/);
+    assert.match(bk.reasons.join(' '), /statement line classified as a tax payment is not matched to a recorded tax payment/);
+    assert.match(bk.reasons.join(' '), /recorded tax payments? (is|are) not matched to a statement line/);
 
     const confirm = { client_request_id: requestId(), payment_id: seen.id, line_id: line.line_id };
     const made = await ok('POST', `${F}/tax/bank-confirmations`, confirm, 201);
@@ -1044,7 +1044,7 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     await refund(x.payment, '10.70', m.day(15));
     const r = await report(m);
     assert.match(r.reasons.join(' '), /price allowance.*not been verified/);
-    assert.match(r.reasons.join(' '), /kept deposit\(s\) carry your own tax review.*not been verified/);
+    assert.match(r.reasons.join(' '), /retained deposit carries your own tax review.*not been verified/);
     assert.equal(r.status, 'PROVISIONAL');
   });
 
@@ -1129,7 +1129,7 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     const sellers = [['Z. Vantrell', '[name removed]'], ['zoevantrell', '[name removed]'], ['Vantrell Frames', '[name removed] Frames'],
       ['Zoe Vantrell Framing Co', '[name removed] Framing Co'], ['Mrs Vantrell', 'Mrs [name removed]'], ['Ravi Vantrell', 'Ravi [name removed]'],
       ['VANTRELL-1042 Supplies', '[name removed]-1042 Supplies'], ['VantrellFraming', '[name removed]Framing'], ['zoevee1987', '[name removed]'],
-      ['Studio @vantrell', 'Studio [e-mail removed]'], ['Vantrellby Traders', 'Vantrellby Traders'], ['Synthetic Canvas Co', 'Synthetic Canvas Co'],
+      ['Studio @vantrell', 'Studio [email removed]'], ['Vantrellby Traders', 'Vantrellby Traders'], ['Synthetic Canvas Co', 'Synthetic Canvas Co'],
       ['The Vantrells', 'The [name removed]'], ['Vantrells', '[name removed]'], ['zvantrell', '[name removed]'], ['Li Wei', '[name removed]'],
       // Short words and initials of a name stay where nothing else of the name is beside them.
       ['J & J Paint Supply', 'J & J Paint Supply'],
@@ -1143,10 +1143,10 @@ describe('POS-12: sales and use tax, filings and exports', () => {
       // "Michaels" is also how Michael S. gets typed (first name and initial), so it goes: the accepted cost.
       ['Michaels', '[name removed]'],
       // Addresses recorded with numbers in them.
-      ['sunny@1and1.invalid', '[e-mail removed]'], ['4045550187@vtext.invalid', '[e-mail removed]'], ['Invoice from lucky.dragon88@163.invalid', 'Invoice from [e-mail removed]']];
+      ['sunny@1and1.invalid', '[email removed]'], ['4045550187@vtext.invalid', '[email removed]'], ['Invoice from lucky.dragon88@163.invalid', 'Invoice from [email removed]']];
     const references = [['Vantrell1042', '[name removed]1042'], ['ZVantrell1042', '[name removed]1042'], ['vantrell_2024', '[name removed]_2024'],
-      ['zoevee1987', '[name removed]'], ['555-0188', '[phone removed]'], ['ZelleVantrell1042', 'Zelle[name removed]1042'], ['Bo-Ng-1042', '[name removed]-1042'], ['to-Bo-Ng-1042', 'to-[name removed]-1042'], ['88123456@qq.invalid', '[e-mail removed]'],
-      ['ZoeVantrellZelle1042', '[name removed]Zelle1042'], ['zoe@upi', '[e-mail removed]'], ['@zoevantrell', '[e-mail removed]'],
+      ['zoevee1987', '[name removed]'], ['555-0188', '[phone removed]'], ['ZelleVantrell1042', 'Zelle[name removed]1042'], ['Bo-Ng-1042', '[name removed]-1042'], ['to-Bo-Ng-1042', 'to-[name removed]-1042'], ['88123456@qq.invalid', '[email removed]'],
+      ['ZoeVantrellZelle1042', '[name removed]Zelle1042'], ['zoe@upi', '[email removed]'], ['@zoevantrell', '[email removed]'],
       // Transaction identities, unchanged: codes, traces, words of a payment, and a short word of a name standing inside a code.
       ...['BAC8JKX2P1Q', 'JPM99XQ2L7', 'BAC8ZOE2X1Q', 'Ref#12345', 'Wire 20261105-00123', 'Confirmation: WF1042', 'GTC-2026-0001', '124000098765432',
         'QuickPay 4412', 'Online Pmt 88', '5550188', 'Ck 1042', 'ART-2026-001', 'INV@1042'].map((r) => [r, r])];

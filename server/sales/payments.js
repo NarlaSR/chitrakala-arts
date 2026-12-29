@@ -83,12 +83,12 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, pai
     const { method, amountMinor, reference, received_date, note, changeMinor } = input;
     const channel = input.chase_channel || null;
     const m = await money(c, s.id);
-    if (m.forfeited > 0) refuse(409, 'DEPOSIT_KEPT', 'A deposit was kept on this sale, so it takes no more money. It can only be cancelled (the owner can reverse the kept deposit if it was a mistake).');
+    if (m.forfeited > 0) refuse(409, 'DEPOSIT_KEPT', 'A deposit was retained on this sale, so it takes no more money. It can only be cancelled (the owner can reverse the retained deposit if it was a mistake).');
     const toCollect = s.status === 'OPEN' ? Math.max(toMinor(s.total) - (m.recorded - m.returned), 0) : 0;
     const excess = Math.max(amountMinor - toCollect, 0);
     if (excess && !input.recordExcess) {
       const change = method === 'CASH' ? ' If change was handed back, set the amount to what was kept and enter what was received under “Cash handed over”.' : '';
-      refuse(409, 'AMOUNT_EXCEEDS_BALANCE', `This is more than is still to be collected. Confirm to record the excess as money owed back to the customer.${change}`,
+      refuse(409, 'AMOUNT_EXCEEDS_BALANCE', `This is more than is still to be collected. Confirm to record the excess as a refund due to the customer.${change}`,
         { to_collect: fromMinor(toCollect), excess: fromMinor(excess) });
     }
     const day = received_date || (await first(c, `SELECT (coalesce($1::timestamptz, now()) AT TIME ZONE '${timeZone}')::date::text AS day`, [receivedAt])).day;
@@ -146,7 +146,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, pai
 
       const matches = await lookAlikes(c, saleId, input);
       if (matches.length && !input.evidence) {
-        refuse(409, 'POSSIBLE_DUPLICATE', 'The same amount by the same method is already on this sale. If it is a second payment, say what shows it (duplicate_evidence); the owner approves it.', { matches });
+        refuse(409, 'POSSIBLE_DUPLICATE', 'The same amount by the same method is already on this sale. If it is a second payment, enter what shows this; the owner approves it.', { matches });
       }
       if (matches.length && !isOwner(actor)) {
         const id = await ask(c, saleId, input, hash, matches, actor);
@@ -285,13 +285,13 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, pai
       if (refunds.length || received) {
         if (!confirmedNoMoneyMoved) {
           refuse(400, 'CONFIRM_NO_MONEY_MOVED', received
-            ? `${heldPaid ? 'This sale was paid in full. ' : ''}Confirm that no money was actually received for this payment. A payment that really arrived is not voided: it stays recorded${heldPaid ? ', and money given back to the customer is entered with Return money' : ''}.`
+            ? `${heldPaid ? 'This sale was paid in full. ' : ''}Confirm that no money was actually received for this payment. A payment that really arrived is not voided: it stays recorded${heldPaid ? ', and money given back to the customer is entered with Record refund' : ''}.`
             : 'Confirm that no money actually moved. Money that was really sent back is not voided: it stays recorded.');
         }
         if (!evidence || evidence.length < 10) {
           refuse(400, 'EVIDENCE_REQUIRED', received
-            ? 'Say what shows that no money was received (for example: the Zelle or bank statement was checked and shows nothing from this customer).'
-            : 'Say what shows that no money moved (for example: the Zelle or bank statement was checked and shows nothing sent).');
+            ? 'Enter what shows that no money was received (for example: the Zelle or bank statement was checked and shows nothing from this customer).'
+            : 'Enter what shows that no money moved (for example: the Zelle or bank statement was checked and shows nothing sent).');
         }
         if (refunds.some((x) => x.bank_transaction_id)) refuse(409, 'REFUND_RECONCILED', 'This refund is matched to a bank transaction, so money did move. It cannot be voided.');
       }
@@ -306,14 +306,14 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, pai
       // count as never made when deposit terms are judged; staff cannot say it.
       const declared = isOwner(actor) && confirmedNoMoneyMoved;
       if (declared && !evidence) {
-        refuse(400, 'EVIDENCE_REQUIRED', 'Say what shows that no money was received (for example: the Zelle or bank statement was checked and shows nothing from this customer).');
+        refuse(400, 'EVIDENCE_REQUIRED', 'Enter what shows that no money was received (for example: the Zelle or bank statement was checked and shows nothing from this customer).');
       }
       // A kept deposit rests on verified money: that money is not voided from under it.
       const taken = live.filter((x) => x.kind === 'PAYMENT' && x.status === 'VERIFIED').reduce((a, x) => a + toMinor(x.amount), 0);
       if (taken) {
         const m = await money(c, s.id);
         if (m.forfeited && m.verified - taken - m.refunded < m.forfeited) {
-          refuse(409, 'DEPOSIT_KEPT_FROM_IT', 'A deposit was kept from this money. If keeping it was a mistake, reverse the kept deposit first; then the payment can be voided.');
+          refuse(409, 'DEPOSIT_KEPT_FROM_IT', 'A deposit was retained from this money. If retaining it was a mistake, reverse the retained deposit first; then the payment can be voided.');
         }
       }
       const ids = live.map((x) => x.id);
@@ -390,7 +390,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, pai
         refuse(409, 'PAYMENTS_CHANGED', 'This sale changed while the refund was being entered, so nothing was recorded. Look at the entries again: do not send the money twice without checking.');
       }
       if (p.kind === 'REFUND') refuse(409, 'NOT_REFUNDABLE', 'That entry is itself money returned.');
-      if (p.status !== 'VERIFIED') refuse(409, 'NOT_VERIFIED', 'Verify the payment first, or void it if the money never arrived.');
+      if (p.status !== 'VERIFIED') refuse(409, 'NOT_VERIFIED', 'Confirm that the payment was received first, or void it if the money never arrived.');
       const m = await money(c, s.id);
       let tax = 0;
       let forReturn = false;
@@ -408,7 +408,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, pai
           if (amountMinor > owing) refuse(409, 'REFUND_EXCEEDS_RETURNS', `The returns recorded on this sale owe ${fromMinor(owing)} more, so that is the most that can be refunded.`, { owing: fromMinor(owing) });
           tax = refundTax({ amount: amountMinor, due: m.due, back: m.back, tax: m.tax_due, taxPaid: m.tax_back });
         } else if (m.forfeited && amountMinor > m.verified - m.refunded - m.forfeited) {
-          refuse(409, 'REFUND_TOO_LARGE', 'Part of this money was kept as a deposit and cannot be returned.');
+          refuse(409, 'REFUND_TOO_LARGE', 'Part of this money was retained as a deposit and cannot be returned.');
         }
       }
       const { sum } = await first(c, "SELECT coalesce(sum(amount), 0) AS sum FROM payments WHERE refunds_payment_id = $1 AND status <> 'VOID'", [p.id]);
@@ -458,7 +458,7 @@ function createPaymentRepository({ pool, transaction, view, lockSale, money, pai
         const held = await first(c, 'SELECT fee_after FROM bank_fee_adjustments WHERE payment_id = $1 AND reversed_at IS NULL', [p.id]);
         // A typed fee is never negative, so a credit on the statement (negative) cannot be typed over as a charge.
         if (held && signed(held.fee_after) !== signed(actual)) {
-          refuse(409, 'FEE_FROM_STATEMENT', 'The actual fee comes from the matched card statement. Unmatch it before typing another figure.');
+          refuse(409, 'FEE_FROM_STATEMENT', 'The actual fee comes from the matched card statement. Undo the match before typing another figure.');
         }
       }
       const after = await first(c,

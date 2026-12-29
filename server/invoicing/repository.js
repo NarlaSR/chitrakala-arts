@@ -289,7 +289,7 @@ function createRepository(pool) {
       inr_per_usd: V.rate(body.inr_per_usd),
       payment_date: V.date(body.payment_date, 'Payment date'),
       paid_by: V.text(body.paid_by, 'Paid by', 255),
-      reference: V.text(body.reference, 'Receipt / reference', 255),
+      reference: V.text(body.reference, 'Expense invoice or payment reference', 255),
     };
     if (category === 'OTHER' && !next.description) throw V.invalid('Describe what this other expense is.', 'description');
     return next;
@@ -311,7 +311,7 @@ function createRepository(pool) {
   // POS-9: the owner's exception for money already owed when the shipment was cancelled.
   async function lateCost(q, shipmentId, input, expense) {
     if (!input || typeof input !== 'object') {
-      throw new InvError(409, 'SHIPMENT_CANCELLED', 'This shipment is cancelled, so no new cost can be added to it. If the money was already owed when it was cancelled, record it as a late cost, with the date it was incurred, the reason and the reference.');
+      throw new InvError(409, 'SHIPMENT_CANCELLED', 'This shipment is cancelled, so no new cost can be added to it. If the money was already owed when it was cancelled, record it as a late expense, with the date it was incurred, the reason and the reference.');
     }
     const { on } = await cancellationOf(q, shipmentId);
     const incurred_on = V.date(input.incurred_on, 'Date the cost was incurred', { required: true });
@@ -333,13 +333,13 @@ function createRepository(pool) {
     const found = await many(q, "SELECT id, amount, currency, treatment FROM shipment_expenses WHERE shipment_id = $1 AND status = 'ACTIVE'", [shipmentId]);
     return found.filter((e) => !(paid && e.treatment === 'INCLUDED_IN_SUPPLIER_PRICE'));
   }
-  // Money got back stays against a cost that is counted, or more could be taken off than was lost.
+  // A recovery stays against a cost that is counted, or more could be taken off than was lost.
   async function assertRecoveriesCounted(q, shipmentId) {
     const counted = new Set((await countedCosts(q, shipmentId)).map((e) => e.id));
     const inside = (await many(q, "SELECT id FROM shipment_expenses WHERE shipment_id = $1 AND status = 'ACTIVE'", [shipmentId]))
       .map((e) => e.id).filter((id) => !counted.has(id));
     if ((await liveRecoveries(q, inside)).length) {
-      throw new InvError(409, 'RECOVERY_INSIDE_SUPPLIER', 'Money got back is recorded against a cost that would now be inside the payment to the supplier. Cancel that entry first, then record it against the payment to the supplier.');
+      throw new InvError(409, 'RECOVERY_INSIDE_SUPPLIER', 'A recovery is recorded against a cost that would now be inside the payment to the supplier. Use “Reverse recovery” first, then record it against the payment to the supplier.');
     }
   }
 
@@ -384,7 +384,7 @@ function createRepository(pool) {
       }
       const back = await liveRecoveries(q, [expenseId]);
       if (back.length && (next.currency !== before.currency || back.reduce((a, r) => a + toMinor(r.in_expense_currency), 0) > toMinor(next.amount))) {
-        throw new InvError(409, 'RECOVERY_EXCEEDS_COST', 'Money got back is recorded against this cost, and it would be more than the corrected amount, or in another currency. Cancel that entry first.');
+        throw new InvError(409, 'RECOVERY_EXCEEDS_COST', 'A recovery is recorded against this cost, and it would be more than the corrected amount, or in another currency. Use “Reverse recovery” first.');
       }
       await assertNotDuplicate(q, before.shipment_id, next, expenseId, body.confirm_duplicate);
       // What the allocation was calculated from. Changing it silently would leave artworks carrying amounts in the wrong
@@ -431,7 +431,7 @@ function createRepository(pool) {
       V.assertVersion(body.version, before.version);
       const reason = V.text(body.reason, 'Reason', 1000, { required: true });
       if ((await liveRecoveries(q, [expenseId])).length) {
-        throw new InvError(409, 'RECOVERY_RECORDED', 'Money got back is recorded against this cost. Cancel that entry first.');
+        throw new InvError(409, 'RECOVERY_RECORDED', 'A recovery is recorded against this cost. Use “Reverse recovery” first.');
       }
       const after = await one(q, `UPDATE shipment_expenses SET status='VOID', void_reason=$1, voided_by=$2, voided_at=now(),
                                     updated_by=$2, updated_at=now(), version=version+1 WHERE id=$3 RETURNING *`, [reason, actor, expenseId]);
@@ -440,18 +440,18 @@ function createRepository(pool) {
     });
   }
 
-  // ---- money got back on a cancelled shipment ------------------------------------------------------------------
-  // POS-9: a refund or a claim paid. The cost stays as it was paid; what came back is its own entry.
+  // ---- recoveries on a cancelled shipment -----------------------------------------------------------------------
+  // POS-9: a refund or a claim paid. The cost stays as it was paid; a recovery is its own entry.
   async function recordRecovery(expenseId, body, actor) {
     return tx(async (q) => {
       const expense = await lockExpense(q, expenseId);
       const request_id = V.text(body.client_request_id, 'Request id', 64, { required: true });
       const sent = {
-        amount: V.amount(body.amount, 'Amount got back', { required: true, positive: true }),
+        amount: V.amount(body.amount, 'Amount recovered', { required: true, positive: true }),
         currency: V.currency(body.currency),
         inr_per_usd: V.rate(body.inr_per_usd),
         received_on: V.date(body.received_on, 'Date received', { required: true }),
-        reference: V.text(body.reference, 'Receipt / reference', 255, { required: true }),
+        reference: V.text(body.reference, 'Recovery reference', 255, { required: true }),
         note: V.text(body.note, 'Note', 500),
       };
       const hash = crypto.createHash('sha256').update(JSON.stringify(sent)).digest('hex');
@@ -464,16 +464,16 @@ function createRepository(pool) {
       assertActive(expense);
       await shipmentLock(q, expense.shipment_id);
       if (!(await isCancelled(q, expense.shipment_id))) {
-        throw new InvError(409, 'SHIPMENT_NOT_CANCELLED', 'Money got back is recorded here only for a cancelled shipment.');
+        throw new InvError(409, 'SHIPMENT_NOT_CANCELLED', 'A recovery is recorded here only for a cancelled shipment.');
       }
       if (expense.treatment === 'INCLUDED_IN_SUPPLIER_PRICE' && await hasSupplierPayment(q, expense.shipment_id)) {
-        throw new InvError(409, 'INSIDE_SUPPLIER_PAYMENT', 'This amount is inside the payment to the supplier. Record what came back against that payment.');
+        throw new InvError(409, 'INSIDE_SUPPLIER_PAYMENT', 'This amount is inside the payment to the supplier. Record the recovery against that payment.');
       }
       if (sent.received_on > businessDay()) throw V.invalid('The date received cannot be in the future.', 'received_on');
       // The amount in the currency of the cost, so that no more comes back than was paid.
       let equivalent = toMinor(sent.amount);
       if (sent.currency !== expense.currency) {
-        if (!sent.inr_per_usd) throw V.invalid('The money came back in another currency than it was paid in: give the exchange rate.', 'inr_per_usd');
+        if (!sent.inr_per_usd) throw V.invalid('The recovery is in another currency than the cost was paid in: give the exchange rate.', 'inr_per_usd');
         equivalent = sent.currency === 'INR' ? toUsdMinor(equivalent, 'INR', sent.inr_per_usd)
           : Number((BigInt(equivalent) * toRate(sent.inr_per_usd) + 500000n) / 1000000n);
       }
@@ -481,11 +481,11 @@ function createRepository(pool) {
       // One refund or claim is recorded once, as one refund reference is on a sale.
       const plain = (text) => String(text).trim().replace(/\s+/g, ' ').toLowerCase();
       if (entered.some((r) => plain(r.reference) === plain(sent.reference) && r.currency === sent.currency && toMinor(r.amount) === toMinor(sent.amount))) {
-        throw new InvError(409, 'RECOVERY_ALREADY_RECORDED', 'This amount is already recorded as got back with that reference. If a second payment of the same amount really came in, give it its own reference.');
+        throw new InvError(409, 'RECOVERY_ALREADY_RECORDED', 'A recovery of this amount with that reference is already recorded. If a second payment of the same amount really came in, give it its own reference.');
       }
       const already = entered.reduce((a, r) => a + toMinor(r.in_expense_currency), 0);
       if (already + equivalent > toMinor(expense.amount)) {
-        throw new InvError(409, 'RECOVERY_EXCEEDS_COST', `That is more than was paid: ${expense.currency} ${fromMinor(toMinor(expense.amount) - already)} of this cost has not come back. Record only up to that, and ask your accountant about anything more.`);
+        throw new InvError(409, 'RECOVERY_EXCEEDS_COST', `That is more than was paid: the unrecovered amount of this cost is ${expense.currency} ${fromMinor(toMinor(expense.amount) - already)}. Record only up to that, and ask your accountant about anything more.`);
       }
       const { id } = await one(q, `INSERT INTO shipment_invoicing_audit (shipment_id, expense_id, action, actor, details)
                                      VALUES ($1, $2, 'RECOVERY_RECORDED', $3, $4) RETURNING id`,
@@ -497,7 +497,7 @@ function createRepository(pool) {
   async function reverseRecovery(recoveryId, body, actor) {
     return tx(async (q) => {
       const found = await one(q, "SELECT expense_id, shipment_id FROM shipment_invoicing_audit WHERE id = $1 AND action = 'RECOVERY_RECORDED'", [recoveryId]);
-      if (!found) throw new InvError(404, 'RECOVERY_NOT_FOUND', 'That entry was not found.');
+      if (!found) throw new InvError(404, 'RECOVERY_NOT_FOUND', 'That recovery was not found.');
       await lockExpense(q, found.expense_id);
       const reason = V.text(body.reason, 'Reason', 1000, { required: true });
       if (await one(q, "SELECT 1 FROM shipment_invoicing_audit WHERE action = 'RECOVERY_REVERSED' AND (details->>'recovery_id')::int = $1", [recoveryId])) {

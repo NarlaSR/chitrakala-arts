@@ -20,6 +20,8 @@ describe('POS-12 screens', () => {
   const made = {};
 
   const call = async (method, url, body, expect) => {
+    const terms = method === 'POST' && /^\/api\/sales\/(\d+)\/deposit-terms$/.exec(url);
+    if (terms) body = { entries_seen: (await call('GET', `/api/sales/${terms[1]}`)).entry_count, ...body };
     const r = await fetch(`${BACK}${url}`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     const json = await r.json();
     if (expect !== 'any') assert.ok(r.status === 200 || r.status === 201, `${method} ${url} ${r.status} ${JSON.stringify(json)}`);
@@ -189,7 +191,7 @@ describe('POS-12 screens', () => {
       await filing.getByLabel('Amount due on the return ($)').fill(before0.summary.estimated_due);
       await filing.getByLabel('Filing confirmation number').fill(`SYN-RETURN-${RUN}`);
       assert.equal(await filing.getByRole('button', { name: 'Record the filing' }).isDisabled(), true);
-      await filing.getByLabel(/I filed this return myself/).check();
+      await filing.getByLabel(/I confirm this return has been filed/).check();
       await picture(page, 'desktop-04-recording-the-return');
       await filing.getByRole('button', { name: 'Record the filing' }).click();
       await filing.getByText('The filing is recorded').waitFor();
@@ -211,15 +213,15 @@ describe('POS-12 screens', () => {
       const shown = await post('/api/admin/finance/bank/matches/preview', aside);
       await post('/api/admin/finance/bank/matches', { ...aside, client_request_id: id(), expected_hash: shown.hash });
       await page.getByRole('button', { name: 'Show', exact: true }).click();
-      await filing.getByText('Suggested by amount and date').waitFor();
+      await filing.getByText('Possible tax payment match, by amount and date').waitFor();
       await picture(page, 'desktop-05b-statement-line-suggested');
-      await filing.getByRole('button', { name: 'Confirm this is the payment' }).click();
-      await filing.getByText(/Confirmed with the statement line of/).waitFor();
+      await filing.getByRole('button', { name: 'Confirm payment match' }).click();
+      await filing.getByText(/Matched to the bank transaction of/).waitFor();
       await picture(page, 'desktop-05c-statement-line-confirmed');
-      await filing.getByRole('button', { name: 'Wrong statement line' }).click();
-      await filing.getByLabel('Why is this the wrong line?').fill('Synthetic: taken back to check');
-      await filing.getByRole('button', { name: 'Take the confirmation back' }).click();
-      await filing.getByText('Suggested by amount and date').waitFor();
+      await filing.getByRole('button', { name: 'Undo bank match' }).click();
+      await filing.getByLabel('Reason for undoing the bank match').fill('Synthetic: taken back to check');
+      await filing.getByRole('button', { name: 'Undo bank match' }).click();
+      await filing.getByText('Possible tax payment match, by amount and date').waitFor();
       await post(`/api/admin/finance/bank/matches/${(await pool.query('SELECT m.id FROM bank_matches m JOIN bank_match_items i ON i.match_id = m.id WHERE i.bank_transaction_id = $1 AND m.reversed_at IS NULL', [line.id])).rows[0].id}/reverse`, { reason: 'Synthetic: unmarked again' });
 
       // A sale of that month turns out to have been entered wrongly: allowed, flagged, the filing unchanged. The 107.00 it
@@ -228,7 +230,7 @@ describe('POS-12 screens', () => {
         entries_seen: (await call('GET', `/api/sales/${made.first.id}`)).entry_count,
         items: (await call('GET', `/api/sales/${made.first.id}`)).lines.map((l) => ({ line_id: l.id, quantity: 1 })) });
       await page.getByRole('button', { name: 'Show', exact: true }).click();
-      await filing.getByText(/change\(s\) since the return was recorded/).waitFor();
+      await filing.getByText(/\d+ changes? since the return was recorded/).waitFor();
       await picture(page, 'desktop-06-changed-since-filed');
       const after0 = await workedReport();
       assert.equal(after0.summary.estimated_due, before0.summary.estimated_due, 'tax that was collected is not removed by reversing the record');
@@ -238,14 +240,14 @@ describe('POS-12 screens', () => {
       const owedBack = sheet.getByTestId('tax-owed-back');
       assert.match(await owedBack.innerText(), new RegExp(`Sale #${made.first.id}[^\\n]*\\$107\\.00[^\\n]*\\$7\\.00 of it sales tax still counted as due`));
       assert.match(await sheet.innerText(), /should go back to the customer/);
-      assert.match(await filing.innerText(), /Not confirmed: no statement line set aside as a tax payment fits it/);
+      assert.match(await filing.innerText(), /No matching bank transaction found\. Classify the bank transaction as a tax payment first\./);
       assert.equal(after0.filings[0].reported_amount, before0.summary.estimated_due, 'the filing still says what was filed');
 
       await filing.getByRole('button', { name: 'Record an amended return' }).click();
       await filing.getByLabel('Amount due on the return ($)').fill(after0.summary.estimated_due);
       await filing.getByLabel('Filing confirmation number').fill(`SYN-AMEND-${RUN}`);
       await filing.getByLabel('Why the return was amended').fill('Synthetic: a sale had been rung up twice');
-      await filing.getByLabel(/I filed this return myself/).check();
+      await filing.getByLabel(/I confirm this return has been filed/).check();
       await filing.getByRole('button', { name: 'Record the filing' }).click();
       await filing.getByText('Amended return (revision 2)').waitFor();
       await picture(page, 'desktop-07-amended-return');
@@ -255,7 +257,7 @@ describe('POS-12 screens', () => {
       assert.equal(await filing.getByRole('button', { name: 'Withdraw the record' }).isDisabled(), true);
       await filing.getByText('It does not amend or cancel anything at the Department of Revenue.').waitFor();
       await picture(page, 'desktop-07b-withdrawing-a-record');
-      await filing.getByRole('button', { name: 'Keep it' }).click();
+      await filing.getByRole('button', { name: 'Cancel' }).click();
 
       // An adjustment names what supports it and where it belongs; a mistaken one is reversed.
       await entries.getByLabel('Raises or lowers').selectOption('RAISE');
@@ -288,7 +290,7 @@ describe('POS-12 screens', () => {
       const useFile = await download(page, page.getByRole('button', { name: 'Use tax purchases', exact: true }));
       assert.match(useFile.name, /^chitrakala-use-tax-/);
       assert.match((await download(page, page.getByRole('button', { name: 'Tax adjustments', exact: true }))).text, new RegExp(`SYN-NOTICE-${RUN}`));
-      assert.match((await download(page, page.getByRole('button', { name: 'Kept deposit tax', exact: true }))).name, /^chitrakala-deposit-tax-/);
+      assert.match((await download(page, page.getByRole('button', { name: 'Retained deposit tax', exact: true }))).name, /^chitrakala-deposit-tax-/);
 
       // Files: the live worksheet and the figures as first filed.
       const byCounty = await download(page, page.getByRole('button', { name: 'Tax by county', exact: true }));
@@ -305,18 +307,18 @@ describe('POS-12 screens', () => {
       await tab(page, 'Books');
       const tie = page.getByTestId('books-tie');
       await tie.waitFor();
-      assert.match(await tie.innerText(), /Not explained\s*\$0\.00/);
+      assert.match(await tie.innerText(), /Unexplained difference\s*\$0\.00/);
       const books = await call('GET', `/api/admin/finance/books?from=${today.slice(0, 4)}-01-01&to=${new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).toISOString().slice(0, 10)}&basis=ACCRUAL`);
       const profit = await page.getByTestId('books-profit').innerText();
       for (const figure of [books.profit.net_sales, books.profit.use_tax, books.profit.operating_profit, books.profit.overall_profit]) assert.ok(profit.includes(usd(figure)), `the books show ${figure}`);
       const tax = await page.getByTestId('books-tax').innerText();
       for (const figure of [books.tax.collected, books.tax.estimated_due, books.tax.filed_outstanding, books.tax.outstanding_total]) assert.ok(tax.includes(usd(figure)), `the books show ${figure}`);
-      assert.match(await tie.innerText(), /Sales tax not explained\s*\$0\.00/);
+      assert.match(await tie.innerText(), /Unexplained sales tax difference\s*\$0\.00/);
       await page.getByTestId('books-events').getByText('Returns and allowances').waitFor();
       const money = await page.getByTestId('books-money').innerText();
       assert.match(money, /Tax payments to check/);
-      assert.match(money, new RegExp(`SYN-PAY-${RUN}: not confirmed against a statement line`));
-      assert.match(money, new RegExp(`Sale #${made.first.id}: holds \\$107\\.00`));
+      assert.match(money, new RegExp(`SYN-PAY-${RUN}: not matched to a bank transaction`));
+      assert.match(money, new RegExp(`Sale #${made.first.id}: recorded \\$107\\.00, expected \\$`));
       await picture(page, 'desktop-08-books');
 
       await tab(page, 'Profit');

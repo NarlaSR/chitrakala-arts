@@ -101,7 +101,7 @@ const waitPort = async (port, ms) => { const end = Date.now() + ms; while (Date.
   const startWrites = Object.keys(afterStart.counts).filter((t) => afterStart.counts[t] !== base.counts[t]);
   const startChanged = Object.keys(TABLES).filter((t) => JSON.stringify(afterStart.rows[t]) !== JSON.stringify(base.rows[t]));
   if (startWrites.length || startChanged.length) stop(`unexpected database writes during startup: ${startWrites.concat(startChanged).join(', ')}`);
-  log(`[OK] backend started on :${BACK} (health=${health.status}); startup wrote nothing (all table counts and 12 business tables identical); SKIP_DB_INIT active; no e-mail key; contact form dry-run`);
+  log(`[OK] backend started on :${BACK} (health=${health.status}); startup wrote nothing (all table counts and 12 business tables identical); SKIP_DB_INIT active; no email key; contact form dry-run`);
 
   const fe = spawn('npm.cmd', ['start'], { cwd: REPO, env: { ...process.env, BROWSER: 'none', PORT: String(FRONT), REACT_APP_API_URL: `http://localhost:${BACK}`, DATABASE_URL: '' }, shell: true, stdio: 'ignore', windowsHide: true }); procs.push(fe);
   if (!(await waitPort(FRONT, 240000))) stop('the frontend did not start.');

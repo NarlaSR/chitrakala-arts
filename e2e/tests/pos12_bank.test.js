@@ -67,7 +67,7 @@ describe('POS-11 screens', () => {
   const confirm = async (scope) => {
     await scope.getByRole('button', { name: 'Check this match' }).click();
     await scope.getByTestId('match-preview').waitFor();
-    await scope.getByRole('button', { name: 'Confirm this match' }).click();
+    await scope.getByRole('button', { name: /^Confirm (match|classification)$/ }).click();
   };
   const read = async (page, { source, account, last4, content, name }) => {
     const form = page.getByTestId('import-file');
@@ -80,7 +80,7 @@ describe('POS-11 screens', () => {
       await form.getByLabel(/Last 4 digits/).fill(last4);
     }
     await form.getByLabel('CSV file').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(content, 'utf8') });
-    await form.getByRole('button', { name: 'Read the file' }).click();
+    await form.getByRole('button', { name: 'Load CSV file' }).click();
     await page.getByTestId('import-columns').waitFor();
   };
 
@@ -88,7 +88,7 @@ describe('POS-11 screens', () => {
   const nameColumns = async (page) => {
     const form = page.getByTestId('import-columns');
     for (const [label, column] of [['Date', 'When'], ['Description', 'What'], ['Reference or transaction id', 'Txn']]) await form.getByLabel(label, { exact: true }).selectOption(column);
-    await form.getByLabel('How dates are written', { exact: true }).selectOption('YMD');
+    await form.getByLabel('Date format', { exact: true }).selectOption('YMD');
   };
 
   before(async () => {
@@ -155,11 +155,11 @@ describe('POS-11 screens', () => {
       assert.equal(await approve.isDisabled(), true, 'an unreadable row is not skipped silently');
       await picture(page, 'desktop-03-bank-preview-with-unreadable-row');
       assert.equal((await pool.query('SELECT count(*)::int n FROM bank_transactions WHERE account_ref = $1', [ACCOUNT])).rows[0].n, 0, 'a preview records nothing');
-      await preview.getByLabel(/Leave out the 1 row/).check();
+      await preview.getByLabel(/Exclude the 1 row/).check();
       assert.equal(await approve.isDisabled(), true, 'leaving a row out is explained first');
-      await preview.getByLabel(/Why are they left out/).fill('Synthetic: a broken row in the test file');
+      await preview.getByLabel(/Reason for excluding them/).fill('Synthetic: a broken row in the test file');
       await approve.click();
-      await page.getByText('Recorded 7 statement line(s)').waitFor();
+      await page.getByText('Recorded 7 statement lines').waitFor();
 
       await read(page, { source: 'CHASE', account: CARD_ACCOUNT, last4: CARD_LAST4, content: cardCsv, name: 'synthetic-card.csv' });
       await nameColumns(page);
@@ -168,7 +168,7 @@ describe('POS-11 screens', () => {
       await preview.waitFor();
       await picture(page, 'desktop-05-card-preview');
       await preview.getByRole('button', { name: /Approve: record 2 line/ }).click();
-      await page.getByText('Recorded 2 statement line(s)').waitFor();
+      await page.getByText('Recorded 2 statement lines').waitFor();
 
       // The same bank file again: everything is known, and nothing can be approved.
       await read(page, { source: 'BANK', account: ACCOUNT, last4: BANK_LAST4, content: bankCsv, name: 'synthetic-bank.csv' });
@@ -187,15 +187,15 @@ describe('POS-11 screens', () => {
       assert.equal((await pool.query("SELECT count(*)::int n FROM bank_transactions WHERE raw::text LIKE '%000123456789%' OR description LIKE '%000123456789%'")).rows[0].n, 0, 'no account number is kept');
 
       await tab(page, 'To match');
-      await line(page, `Synthetic dispute ${RUN}`).getByText('Chargeback: check it').waitFor();
+      await line(page, `Synthetic dispute ${RUN}`).getByText('Chargeback: review').waitFor();
       await picture(page, 'desktop-07-to-match-with-suggestions');
 
       const zelle = line(page, `synthetic buyer ${made.zelleRef}`);
-      await zelle.getByRole('button', { name: /Strong:/ }).click();
+      await zelle.getByRole('button', { name: /Strong match suggested:/ }).click();
       await zelle.getByRole('button', { name: 'Check this match' }).click();
       await zelle.getByTestId('match-preview').waitFor();
       await picture(page, 'desktop-08-suggestion-checked-before-confirming');
-      await zelle.getByRole('button', { name: 'Confirm this match' }).click();
+      await zelle.getByRole('button', { name: 'Confirm match' }).click();
       await page.getByText('Matched. It can be undone').waitFor();
       await zelle.waitFor({ state: 'detached' });
 
@@ -209,12 +209,12 @@ describe('POS-11 screens', () => {
       await payout.getByRole('button', { name: 'Check this match' }).click();
       await payout.getByText('(net of fee)').waitFor();
       await picture(page, 'desktop-09-card-deposit-with-its-transactions');
-      await payout.getByRole('button', { name: 'Confirm this match' }).click();
+      await payout.getByRole('button', { name: 'Confirm match' }).click();
       await payout.waitFor({ state: 'detached' });
 
       // Cash put in the bank with a little extra: the difference is shown before and after.
       const cash = line(page, `Synthetic cash deposit ${RUN}`);
-      await cash.getByRole('button', { name: 'Match it myself' }).click();
+      await cash.getByRole('button', { name: 'Match manually' }).click();
       // A bare sale number also matches dates, amounts and references: that sale is listed first all the same.
       await cash.getByLabel(/Find \(sale number/).fill(String(made.cashSale));
       assert.match(await cash.getByRole('checkbox').first().evaluate((box) => box.closest('label').innerText), new RegExp(`sale #${made.cashSale}(?!\\d)`));
@@ -222,28 +222,28 @@ describe('POS-11 screens', () => {
       await cash.getByRole('button', { name: 'Check this match' }).click();
       await cash.getByText('Still unresolved afterwards').waitFor();
       await picture(page, 'desktop-10-partial-match-difference-shown');
-      await cash.getByRole('button', { name: 'Confirm this match' }).click();
+      await cash.getByRole('button', { name: 'Confirm match' }).click();
       await line(page, `Synthetic cash deposit ${RUN}`).getByText('Unresolved: $2.69').waitFor();
 
       // A wrong choice is refused in words, then the transfer is explained.
       const transfer = line(page, `Synthetic transfer to savings ${RUN}`);
-      await transfer.getByRole('button', { name: 'Match it myself' }).click();
-      await transfer.getByRole('button', { name: 'No record needed' }).click();
-      await transfer.getByLabel('What the money is').selectOption('OWNER_FUNDING');
-      await transfer.getByLabel('Say what it was').fill('Synthetic: moved to savings');
+      await transfer.getByRole('button', { name: 'Match manually' }).click();
+      await transfer.getByRole('button', { name: 'Classify other transaction' }).click();
+      await transfer.getByRole('combobox', { name: /^Classification/ }).selectOption('OWNER_FUNDING');
+      await transfer.getByLabel('Reason for classification').fill('Synthetic: moved to savings');
       await transfer.getByRole('button', { name: 'Check this match' }).click();
       await transfer.getByRole('alert').getByText('money coming in').waitFor();
       await picture(page, 'desktop-11-wrong-direction-refused');
-      await transfer.getByLabel('What the money is').selectOption('INTERNAL_TRANSFER');
+      await transfer.getByRole('combobox', { name: /^Classification/ }).selectOption('INTERNAL_TRANSFER');
       await confirm(transfer);
       await transfer.waitFor({ state: 'detached' });
 
       await tab(page, 'Matched');
       const row = page.getByTestId('match-row').filter({ hasText: `Synthetic card payout ${RUN}` });
-      await row.getByRole('button', { name: 'This is wrong: unmatch' }).click();
-      await row.getByLabel('Why is it unmatched?').fill('Synthetic: checking it again');
-      await row.getByRole('button', { name: 'Unmatch', exact: true }).click();
-      await page.getByText('Unmatched. The money records are unchanged').waitFor();
+      await row.getByRole('button', { name: 'Undo match' }).click();
+      await row.getByLabel('Reason for undoing the match').fill('Synthetic: checking it again');
+      await row.getByRole('button', { name: 'Undo match', exact: true }).click();
+      await page.getByText('Match undone. The money records are unchanged').waitFor();
       await picture(page, 'desktop-12-matched-and-unmatched');
 
       await tab(page, 'Summary');
@@ -259,8 +259,8 @@ describe('POS-11 screens', () => {
       const atm = page.getByTestId('statement-line').filter({ hasText: `Synthetic ATM deposit ${RUN}` }).first();
       await atm.getByRole('button', { name: 'Recorded by mistake' }).click();
       await atm.getByLabel('Why is this line wrong?').fill('Synthetic: shown twice by mistake');
-      await atm.getByRole('button', { name: 'Set it aside' }).click();
-      await page.getByText('Set aside. It stays in the records.').waitFor();
+      await atm.getByRole('button', { name: 'Exclude line' }).click();
+      await page.getByText('Excluded. It stays in the records.').waitFor();
       await page.getByLabel('Show').selectOption('EXCLUDED');
       await picture(page, 'desktop-14-line-set-aside');
 
@@ -269,15 +269,15 @@ describe('POS-11 screens', () => {
       const stall = page.getByTestId('statement-line').filter({ hasText: `Synthetic stall payment ${RUN}` });
       await stall.getByRole('button', { name: 'Recorded by mistake' }).click();
       await stall.getByLabel(/Why is this money not to be counted/).fill('Synthetic: too short');
-      assert.equal(await stall.getByRole('button', { name: 'Set it aside' }).isDisabled(), true);
+      assert.equal(await stall.getByRole('button', { name: 'Exclude line' }).isDisabled(), true);
       await stall.getByLabel(/Why is this money not to be counted/).fill('Synthetic: paid for the stall from the wrong account');
-      assert.equal(await stall.getByRole('button', { name: 'Set it aside' }).isDisabled(), true, 'the amount is confirmed too');
+      assert.equal(await stall.getByRole('button', { name: 'Exclude line' }).isDisabled(), true, 'the amount is confirmed too');
       await picture(page, 'desktop-14b-money-out-needs-a-reason');
-      await stall.getByRole('button', { name: 'Keep it' }).click();
+      await stall.getByRole('button', { name: 'Cancel' }).click();
 
       await tab(page, 'Profit');
       await page.getByTestId('statement-open').waitFor();
-      await page.getByText(/chargeback\(s\) on the card statement await your review/).waitFor();
+      await page.getByText(/chargebacks? on the card statement awaits? your review/).waitFor();
       await picture(page, 'desktop-15-profit-says-what-statements-show');
 
       // Money left out of a card file is explained, and setting that file aside is confirmed.
@@ -291,18 +291,18 @@ describe('POS-11 screens', () => {
       await page.getByTestId('import-columns').getByLabel(/.Refund. is/).selectOption('IGNORE');
       await page.getByTestId('import-columns').getByRole('button', { name: 'Preview' }).click();
       const second = page.getByTestId('import-preview');
-      await second.getByText('are not a payout or total').waitFor();
+      await second.getByText(/you chose to exclude (is|are) not a payout or total/).waitFor();
       const approveSecond = second.getByRole('button', { name: /Approve: record 1 line/ });
       assert.equal(await approveSecond.isDisabled(), true, 'money left out is explained first');
       await picture(page, 'desktop-16-leaving-money-out-needs-a-reason');
-      await second.getByLabel(/Why are they left out/).fill('Synthetic: that refund was entered by hand');
+      await second.getByLabel(/Reason for excluding them/).fill('Synthetic: that refund was entered by hand');
       await approveSecond.click();
       const file = page.locator('li', { hasText: 'synthetic-left-out.csv' });
-      await file.getByRole('button', { name: 'Brought in by mistake' }).click();
+      await file.getByRole('button', { name: 'Reverse import' }).click();
       await file.getByLabel(/Why is this money not to be counted/).fill('Synthetic: a test export, not a real one');
-      assert.equal(await file.getByRole('button', { name: 'Set its lines aside' }).isDisabled(), true, 'the rows left out are confirmed too');
+      assert.equal(await file.getByRole('button', { name: 'Exclude unmatched lines' }).isDisabled(), true, 'the rows left out are confirmed too');
       await picture(page, 'desktop-17-setting-aside-a-file-with-rows-left-out');
-      await file.getByRole('button', { name: 'Keep it' }).click();
+      await file.getByRole('button', { name: 'Cancel' }).click();
       clean(session);
     } finally { await context.close(); }
   });
@@ -322,7 +322,7 @@ describe('POS-11 screens', () => {
       await picture(page, 'phone-02-deposit-before-confirming');
       await payout.getByRole('button', { name: 'Close' }).click();
       const dispute = line(page, `Synthetic dispute ${RUN}`);
-      await dispute.getByRole('button', { name: 'Match it myself' }).click();
+      await dispute.getByRole('button', { name: 'Match manually' }).click();
       await picture(page, 'phone-03-choosing-what-a-chargeback-is');
       await dispute.getByRole('button', { name: 'Close' }).click();
 

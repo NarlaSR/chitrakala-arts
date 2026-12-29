@@ -5,12 +5,12 @@ import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import { POS, Notice, failure, money, useAction, requestIdFor } from './posShared';
-import { signedMoney, Field } from './financeShared';
+import { signedMoney, Field, counted, taxAmount, withoutUseTax } from './financeShared';
 import { TaxBadge, periodName, saveFile } from './taxShared';
 
-const changeName = { ADDED: 'New', CHANGED: 'Changed', REMOVED: 'No longer counted', RESOLVED: 'Since decided or removed' };
-const entryName = { SALE: 'sale', CORRECTION: 'reversed sale', REFUND: 'refund', TAX_HELD: 'tax collected on a reversed sale', REVERSED_SALE_REFUND: 'refund of a reversed sale', KEPT_DEPOSIT: 'tax on a kept deposit', ADJUSTMENT: 'adjustment', USE_TAX: 'use tax',
-  UNDECIDED_PURCHASE: 'purchase waiting for your use tax decision', DEPOSIT_TO_REVIEW: 'kept deposit waiting for tax review' };
+const changeName = { ADDED: 'New', CHANGED: 'Changed', REMOVED: 'No longer counted', RESOLVED: 'Resolved or removed' };
+const entryName = { SALE: 'sale', CORRECTION: 'reversed sale', REFUND: 'refund', TAX_HELD: 'tax collected on a reversed sale', REVERSED_SALE_REFUND: 'refund of a reversed sale', KEPT_DEPOSIT: 'tax on a retained deposit', ADJUSTMENT: 'adjustment', USE_TAX: 'use tax',
+  UNDECIDED_PURCHASE: 'purchase waiting for your use tax decision', DEPOSIT_TO_REVIEW: 'retained deposit waiting for tax review' };
 const words = (value) => value.toLowerCase();
 
 const blankReturn = (today) => ({ filed_on: today, reported_amount: '', confirmation_reference: '', vendor_compensation: '', penalty_interest: '', amendment_reason: '', basis_change_reference: '', frequency_reference: '', note: '', confirm: false });
@@ -70,11 +70,11 @@ export default function FinanceTaxFiling({ report, reload }) {
   };
   const confirmLine = (payment, line) => {
     const sent = { payment_id: payment.id, line_id: line.line_id };
-    act(() => financeAPI.confirmTaxBankLine({ ...sent, client_request_id: requestIdFor(ids, sent) }), 'Confirmed: that statement line is this payment.');
+    act(() => financeAPI.confirmTaxBankLine({ ...sent, client_request_id: requestIdFor(ids, sent) }), `Bank transaction matched to the ${money(payment.total_paid)} tax payment.`);
   };
   const unconfirm = (confirmation) => {
     const sent = { reason: undo.reason };
-    act(() => financeAPI.removeTaxBankConfirmation(confirmation.id, { ...sent, client_request_id: requestIdFor(ids, { confirmation: confirmation.id, ...sent }) }), 'The confirmation is taken back.')
+    act(() => financeAPI.removeTaxBankConfirmation(confirmation.id, { ...sent, client_request_id: requestIdFor(ids, { confirmation: confirmation.id, ...sent }) }), 'Bank match undone. The tax payment record is unchanged.')
       .then((ok) => { if (ok) setUndo({ id: null, reason: '' }); });
   };
   const withdraw = (id) => {
@@ -84,7 +84,7 @@ export default function FinanceTaxFiling({ report, reload }) {
   };
   const reverse = (id) => {
     const sent = { reason: undo.reason };
-    act(() => financeAPI.reverseTaxPayment(id, { ...sent, client_request_id: requestIdFor(ids, { id, ...sent }) }), 'The payment entry is reversed.')
+    act(() => financeAPI.reverseTaxPayment(id, { ...sent, client_request_id: requestIdFor(ids, { id, ...sent }) }), 'Tax payment record reversed. No money has moved.')
       .then((ok) => { if (ok) setUndo({ id: null, reason: '' }); });
   };
 
@@ -98,7 +98,7 @@ export default function FinanceTaxFiling({ report, reload }) {
       {report.changes.length > 0 && (
         <Notice kind={report.standing.changed_since_filing ? 'warning' : 'info'}>
           {report.standing.changed_since_filing ? (
-            <><strong>{report.standing.changed_since_filing} change(s) since the return was recorded.</strong> The recorded filing is unchanged. The estimate is now {signedMoney(report.standing.estimate_now)} ({signedMoney(report.standing.estimate_change)}). Check whether an amended return is needed.</>
+            <><strong>{counted(report.standing.changed_since_filing, 'change')} since the return was recorded.</strong> The recorded filing is unchanged. The estimate is now {taxAmount(report.standing.estimate_now, report.standing.undecided_now)}{report.standing.undecided_now ? `. ${withoutUseTax(report.standing.undecided_now)}` : ` (${signedMoney(report.standing.estimate_change)})`}. Check whether an amended return is needed.</>
           ) : <>Settled since the return was recorded, with no change to its figures:</>}
           <ul>
             {report.changes.map((c) => (
@@ -114,7 +114,7 @@ export default function FinanceTaxFiling({ report, reload }) {
             <li key={f.id}>
               <div className="pos-line-head">
                 <span>{f.revision > 1 ? `Amended return (revision ${f.revision})` : 'Return'} filed {f.filed_on}
-                  <small>Confirmation {f.confirmation_reference} · {f.basis.toLowerCase()} basis · worksheet then {signedMoney(f.estimate_when_filed)}{f.status_when_filed === 'PROVISIONAL' ? ' (provisional)' : ''} · recorded by {f.created_by}</small>
+                  <small>Confirmation {f.confirmation_reference} · {f.basis.toLowerCase()} basis · worksheet then {taxAmount(f.estimate_when_filed, f.undecided_when_filed)}{f.status_when_filed === 'PROVISIONAL' ? ' (provisional)' : ''} · recorded by {f.created_by}</small>
                   {(Number(f.vendor_compensation) > 0 || Number(f.penalty_interest) > 0) && <small>Vendor’s compensation {money(f.vendor_compensation)} · penalty and interest {money(f.penalty_interest)}</small>}
                   {f.amendment_reason && <small>Why amended: {f.amendment_reason}</small>}
                   {f.note && <small>{f.note}</small>}</span>
@@ -125,9 +125,9 @@ export default function FinanceTaxFiling({ report, reload }) {
               <button type="button" className="pos-link" onClick={() => saveFile(() => financeAPI.filingFile(f.id, 'sales'), (text) => setNotice({ kind: 'error', text }))}>Download entries as filed (revision {f.revision})</button>
               {latest && f.id === latest.id && (undo.id === `filing-${f.id}` ? (
                 <div className="pos-row">
-                  <Field label="What is wrong with this record?"><input maxLength={500} value={undo.reason} onChange={(e) => setUndo({ ...undo, reason: e.target.value })} /></Field>
+                  <Field label="Reason for withdrawing this record"><input maxLength={500} value={undo.reason} onChange={(e) => setUndo({ ...undo, reason: e.target.value })} /></Field>
                   <button type="button" className="pos-button primary" disabled={busy || undo.reason.trim().length < 10} onClick={() => withdraw(f.id)}>Withdraw the record</button>
-                  <button type="button" className="pos-link" onClick={() => setUndo({ id: null, reason: '' })}>Keep it</button>
+                  <button type="button" className="pos-link" onClick={() => setUndo({ id: null, reason: '' })}>Cancel</button>
                   <p className="pos-muted">This only corrects your own record here. It does not amend or cancel anything at the Department of Revenue.</p>
                 </div>
               ) : <> <button type="button" className="pos-link danger" onClick={() => setUndo({ id: `filing-${f.id}`, reason: '' })}>This record is a mistake (revision {f.revision})</button></>)}
@@ -162,7 +162,7 @@ export default function FinanceTaxFiling({ report, reload }) {
           {report.period.months > 1 && <Field label="Department of Revenue approval to file less often than monthly (its reference)"><input required maxLength={100} value={form.frequency_reference} onChange={set('frequency_reference')} /></Field>}
           <Field label="Note (optional)"><input maxLength={500} value={form.note} onChange={set('note')} /></Field>
           {report.status === 'PROVISIONAL' && <Notice kind="warning">The worksheet is provisional. The filing is kept with that mark.</Notice>}
-          <label className="pos-check"><input type="checkbox" checked={form.confirm} onChange={set('confirm')} /> I filed this return myself; record it</label>
+          <label className="pos-check"><input type="checkbox" checked={form.confirm} onChange={set('confirm')} /> I confirm this return has been filed</label>
           <div className="pos-row">
             <button type="submit" className="pos-button primary" disabled={busy || !form.confirm}>Record the filing</button>
             <button type="button" className="pos-link" onClick={() => setFiling(false)}>Cancel</button>
@@ -172,9 +172,9 @@ export default function FinanceTaxFiling({ report, reload }) {
 
       {report.unconfirmed_bank_lines.length > 0 && (
         <Notice kind="warning">
-          <strong>Statement lines set aside as tax payments and not confirmed:</strong>
-          <ul>{report.unconfirmed_bank_lines.map((l) => <li key={l.line_id}>{l.date} · {money(l.amount)} · {l.suggested ? 'a recorded payment may be it' : 'no recorded payment fits it'}</li>)}</ul>
-          Confirm each against its payment, under the period it paid. Record a payment that is missing, or take back the statement mark. Nothing is added to expenses or to what you owe.
+          <strong>Bank transactions classified as tax payments and not matched:</strong>
+          <ul>{report.unconfirmed_bank_lines.map((l) => <li key={l.line_id}>{l.date} · {money(l.amount)} · {l.suggested ? 'possible tax payment match' : 'no matching tax payment found'}</li>)}</ul>
+          Confirm each match under the period the payment was for. Record a missing payment, or undo the classification. Nothing is added to expenses or to what you owe.
         </Notice>
       )}
 
@@ -189,31 +189,33 @@ export default function FinanceTaxFiling({ report, reload }) {
                   <span>{p.paid_on} · confirmation {p.reference}{p.note && <small>{p.note}</small>}
                     {!p.reversed_at && Number(p.total_paid) !== Number(p.amount) && <small>This period’s part of a payment of {money(p.total_paid)}</small>}
                     {!p.reversed_at && Number(p.unallocated) !== 0 && <small>{money(p.unallocated)} of that payment is recorded against no period</small>}
-                    {!p.reversed_at && <small>{p.confirmation ? `Confirmed with the statement line of ${p.confirmation.date}: ${p.confirmation.description}`
-                      : p.suggestions.length ? 'Not confirmed against a statement line. Suggested by amount and date:' : 'Not confirmed: no statement line set aside as a tax payment fits it'}</small>}
+                    {!p.reversed_at && <small>{p.confirmation ? `Matched to the bank transaction of ${p.confirmation.date}: ${p.confirmation.description}`
+                      : p.suggestions.length ? 'Possible tax payment match, by amount and date:' : 'No matching bank transaction found. Classify the bank transaction as a tax payment first.'}</small>}
                     {p.reversed_at && <small>Reversed: {p.reversal_reason}</small>}</span>
                   <strong>{p.reversed_at ? <s>{money(p.amount)}</s> : money(p.amount)}</strong>
                 </div>
                 {!p.reversed_at && !p.confirmation && p.suggestions.slice(0, 3).map((s) => (
                   <div className="pos-row" key={s.line_id}>
                     <span>{s.date} · {money(p.total_paid)} · {s.description}</span>
-                    <button type="button" className="pos-button" disabled={busy} onClick={() => confirmLine(p, s)}>Confirm this is the payment</button>
+                    <button type="button" className="pos-button" disabled={busy} onClick={() => confirmLine(p, s)}>Confirm payment match</button>
                   </div>
                 ))}
                 {!p.reversed_at && p.confirmation && (undo.id === `confirmation-${p.id}` ? (
                   <div className="pos-row">
-                    <Field label="Why is this the wrong line?"><input maxLength={500} value={undo.reason} onChange={(e) => setUndo({ ...undo, reason: e.target.value })} /></Field>
-                    <button type="button" className="pos-button primary" disabled={busy || undo.reason.trim().length < 5} onClick={() => unconfirm(p.confirmation)}>Take the confirmation back</button>
-                    <button type="button" className="pos-link" onClick={() => setUndo({ id: null, reason: '' })}>Keep it</button>
+                    <Field label="Reason for undoing the bank match"><input maxLength={500} value={undo.reason} onChange={(e) => setUndo({ ...undo, reason: e.target.value })} /></Field>
+                    <button type="button" className="pos-button primary" disabled={busy || undo.reason.trim().length < 5} onClick={() => unconfirm(p.confirmation)}>Undo bank match</button>
+                    <p className="pos-muted">Only the link to the bank transaction is removed. The tax payment record stays.</p>
+                    <button type="button" className="pos-link" onClick={() => setUndo({ id: null, reason: '' })}>Cancel</button>
                   </div>
-                ) : <><button type="button" className="pos-link" onClick={() => setUndo({ id: `confirmation-${p.id}`, reason: '' })}>Wrong statement line</button>{' '}</>)}
+                ) : <><button type="button" className="pos-link" onClick={() => setUndo({ id: `confirmation-${p.id}`, reason: '' })}>Undo bank match</button>{' '}</>)}
                 {!p.reversed_at && (undo.id === p.id ? (
                   <div className="pos-row">
-                    <Field label="Why is this entry wrong?"><input maxLength={500} value={undo.reason} onChange={(e) => setUndo({ ...undo, reason: e.target.value })} /></Field>
-                    <button type="button" className="pos-button primary" disabled={busy || undo.reason.trim().length < 5} onClick={() => reverse(p.id)}>Reverse the entry</button>
-                    <button type="button" className="pos-link" onClick={() => setUndo({ id: null, reason: '' })}>Keep it</button>
+                    <Field label="Reason for reversing the payment record"><input maxLength={500} value={undo.reason} onChange={(e) => setUndo({ ...undo, reason: e.target.value })} /></Field>
+                    <button type="button" className="pos-button primary" disabled={busy || undo.reason.trim().length < 5} onClick={() => reverse(p.id)}>Reverse payment record</button>
+                    <p className="pos-muted">The record stays in the history and no longer counts as paid. No money moves.</p>
+                    <button type="button" className="pos-link" onClick={() => setUndo({ id: null, reason: '' })}>Cancel</button>
                   </div>
-                ) : <button type="button" className="pos-link danger" onClick={() => setUndo({ id: p.id, reason: '' })}>Recorded by mistake</button>)}
+                ) : <button type="button" className="pos-link danger" onClick={() => setUndo({ id: p.id, reason: '' })}>Reverse payment record</button>)}
               </li>
             ))}
           </ul>
@@ -228,7 +230,7 @@ export default function FinanceTaxFiling({ report, reload }) {
               <Field label="Whole payment, if larger ($)" small><input inputMode="decimal" value={pay.total_paid} onChange={(e) => setPay({ ...pay, total_paid: e.target.value })} /></Field>
               <Field label="Note (optional)"><input maxLength={500} value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} /></Field>
             </div>
-            <p className="pos-muted">Pay the state yourself; this only records it. It is not an expense. Give the whole payment when the same one also paid other periods.</p>
+            <p className="pos-muted">This records a payment already made; no money is sent. It is not an expense. Give the whole payment when the same one also paid other periods.</p>
           </form>}
         </>
       )}

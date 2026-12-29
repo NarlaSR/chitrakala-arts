@@ -365,6 +365,7 @@ const AdminOrderRequests = () => {
                   <th>Email</th>
                   <th>Status</th>
                   <th>Items</th>
+                  <th title="The subtotal shown to the customer when the request was submitted, before sales tax and delivery">Price shown to customer</th>
                   <th>Submitted</th>
                   <th>Actions</th>
                 </tr>
@@ -388,16 +389,16 @@ const AdminOrderRequests = () => {
                               Availability request
                             </span>
                           )}
-                          {request.quote_total != null && (
-                            <span className="or-quote-total" title="Subtotal quoted to the customer when the request was confirmed: before sales tax and delivery">
-                              Quoted subtotal {formatPrice(Number(request.quote_total), request.quote_currency)}
-                            </span>
-                          )}
                           {request.sale && (
                             <Link className="or-sale-link" to={`${POS}/sales/${request.sale.id}`}>Sale #{request.sale.id} ({SALE_STATUS[request.sale.status]})</Link>
                           )}
                         </td>
                         <td className="or-td-center">{request.item_count}</td>
+                        <td className="or-td-quote" data-testid="list-price-shown">
+                          {request.quote_total != null
+                            ? formatPrice(Number(request.quote_total), request.quote_currency)
+                            : <span className="or-quote-none">Not recorded</span>}
+                        </td>
                         <td className="or-td-date">
                           {request.created_at ? new Date(request.created_at).toLocaleString() : '—'}
                         </td>
@@ -410,7 +411,7 @@ const AdminOrderRequests = () => {
 
                       {isExpanded && (
                         <tr className="or-detail-row">
-                          <td colSpan={7}>
+                          <td colSpan={8}>
                             <div className="or-detail-panel">
                               {detailLoading && !detail ? (
                                 <div className="or-detail-loading">Loading details…</div>

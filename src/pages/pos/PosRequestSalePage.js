@@ -189,9 +189,9 @@ export default function PosRequestSalePage() {
         : `Only ${open.sold} of ${item.quantity} ${item.title} can be given now. Tick “Leave ${open.notSold} out” to sell without the rest.`;
     }
     const noReason = chosen.find((c) => c.notSold > 0 && c.choice.leaveOut && c.choice.reason.trim().length < 5);
-    if (noReason) return `Say why ${noReason.notSold} ${noReason.notSold === 1 ? 'is' : 'are'} left out of ${noReason.item.title}.`;
+    if (noReason) return `Enter the reason ${noReason.notSold} ${noReason.notSold === 1 ? 'is' : 'are'} left out of ${noReason.item.title}.`;
     const undecided = chosen.find((c) => c.item.reserved_unit && c.item.reserved_unit.usable && !c.choice.reserved && !c.choice.decision);
-    if (undecided) return `Say what happens to piece #${undecided.item.reserved_unit.id}: release it or keep it reserved.`;
+    if (undecided) return `Choose what happens to piece #${undecided.item.reserved_unit.id}: release it or keep it reserved.`;
     if (!soldTotal) return 'Choose at least one piece. If the customer is buying nothing, cancel the request instead.';
     const unpriced = chosen.find((c) => c.sold > 0 && c.item.quoted_price === null && !(Number(c.choice.price) > 0));
     if (unpriced) return `Enter the US dollar price for ${unpriced.item.title}.`;

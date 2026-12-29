@@ -15,7 +15,7 @@ import { pendingStore, beginAttempt, askAfter, attemptMessage, attemptName, repl
 const METHODS = ['CASH', 'ZELLE', 'CHASE'];
 const when = (value) => (value ? new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const paymentState = {
-  UNPAID: 'Not paid', PARTIALLY_PAID: 'Part paid', AWAITING_VERIFICATION: 'Waiting to be verified', PAID: 'Paid in full',
+  UNPAID: 'Not paid', PARTIALLY_PAID: 'Partial payment', AWAITING_VERIFICATION: 'Waiting to be verified', PAID: 'Paid in full',
 };
 const flagName = {
   MISSING_LOCATION: 'No tax location recorded', MISSING_COUNTY: 'No county recorded',
@@ -57,10 +57,10 @@ function notThere({ state, sent }, held, kept, toCollect) {
 }
 // The returns panel asks about its own unanswered refunds; a sale without it is asked about from the payments list.
 const hasReturnsPanel = (sale) => sale.status === 'COMPLETED' || sale.returns.length > 0;
-const EARLIER = 'The earlier attempt had arrived after all, so what you just entered was not recorded. Check the list.';
+const EARLIER = 'An earlier submission was recorded. This entry was not added. Review the payment list.';
 const STOP = 'Do not charge the customer again.';
 const OUTCOME = {
-  RECORDED: 'The payment was saved. Do not take it again; check it in the list below and verify it.',
+  RECORDED: 'The payment was saved. Do not take it again. Check it in the list below and confirm it was received.',
   WAITING_FOR_OWNER: 'It was sent to the owner to decide. Do not take it again.',
   REJECTED: 'The owner decided this was not a separate payment. Nothing more was recorded.',
 };
@@ -132,7 +132,7 @@ function PaymentForm({ sale, busy, onRecord, request }) {
           <input type="number" min="0.01" step="0.01" inputMode="decimal" required value={amount} onChange={(e) => { setAmount(e.target.value); setProblem(null); }} />
         </label>
         {cash ? (
-          <label className="pos-field">Cash handed over (optional)
+          <label className="pos-field">Cash tendered (optional)
             <input type="number" min="0" step="0.01" inputMode="decimal" value={tendered} onChange={(e) => setTendered(e.target.value)} />
           </label>
         ) : (
@@ -141,8 +141,8 @@ function PaymentForm({ sale, busy, onRecord, request }) {
           </label>
         )}
       </div>
-      {change > 0 && <p className="pos-change">Change to give back: <strong>{money(centsToText(change))}</strong></p>}
-      {change < 0 && <p className="pos-muted">Less cash than the amount. For a part payment, change the amount to what you were given.</p>}
+      {change > 0 && <p className="pos-change">Change due: <strong>{money(centsToText(change))}</strong></p>}
+      {change < 0 && <p className="pos-muted">Less cash than the amount. For a partial payment, change the amount to what you were given.</p>}
       {!cash && <label className="pos-check"><input type="checkbox" checked={seen} onChange={(e) => setSeen(e.target.checked)} /> I have seen this money in the {methodName[method]} account</label>}
       <Notice kind={excess ? 'warning' : 'error'}>{problem && problem.message}</Notice>
       {duplicate && (
@@ -152,12 +152,12 @@ function PaymentForm({ sale, busy, onRecord, request }) {
       )}
       {excess && (
         <button type="button" className="pos-button wide" disabled={busy} onClick={() => submit({ ...extra, record_excess_as_overpayment: true })}>
-          Record all of it: {money(problem.excess)} is owed to the customer
+          Record full amount: {money(problem.excess)} is owed to the customer
         </button>
       )}
       {card && !channel && <p className="pos-muted">Choose how the card was taken.</p>}
       <button type="submit" className="pos-button primary wide" disabled={busy || change < 0 || (card && !channel)}>
-        {busy ? 'Working…' : duplicate ? 'Send with this evidence' : cash ? 'Cash received' : `Record ${methodName[method]} payment`}
+        {busy ? 'Working…' : duplicate ? 'Record with this evidence' : cash ? 'Record cash payment' : `Record ${methodName[method]} payment`}
       </button>
     </form>
   );
@@ -165,7 +165,7 @@ function PaymentForm({ sale, busy, onRecord, request }) {
 
 // A small form that opens under a button, for actions that need a reason or a figure.
 // `row` names which entry the opening button belongs to, for someone who hears it out of its row.
-function Ask({ label, row, confirm, fields = [{ name: 'reason', label: 'Reason' }], onDone, busy, kind = '' }) {
+function Ask({ label, row, confirm, note, fields = [{ name: 'reason', label: 'Reason' }], onDone, busy, kind = '' }) {
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState({});
   if (!open) {
@@ -173,6 +173,7 @@ function Ask({ label, row, confirm, fields = [{ name: 'reason', label: 'Reason' 
   }
   return (
     <form className="pos-ask" onSubmit={async (e) => { e.preventDefault(); if (await onDone(values)) setOpen(false); }}>
+      {note && <p className="pos-muted">{note}</p>}
       {fields.filter((f) => !f.showIf || f.showIf(values)).map((f) => (f.type === 'checkbox' ? (
         <label className="pos-check" key={f.name}>
           <input type="checkbox" required={!!f.required} checked={!!values[f.name]} onChange={(e) => setValues({ ...values, [f.name]: e.target.checked })} /> {f.label}
@@ -262,18 +263,18 @@ function Payment({ p, sale, owner, user, busy, act, held }) {
         </span>
         <strong>{returned ? '−' : ''}{money(p.amount)}</strong>
       </div>
-      {keptDone && live && <small className="pos-muted">This money was kept as a deposit. If that was a mistake, reverse the kept deposit above.</small>}
+      {keptDone && live && <small className="pos-muted">This money was retained as a deposit. If that was a mistake, reverse the retained deposit above.</small>}
       {canVoid && live && returned && <small className="pos-muted">Void is only for a refund entered by mistake, when no money was sent. The money is then owed again{sale.status === 'REFUNDED' ? ', and the sale is completed again' : ''}.</small>}
       {canVoid && live && reopens && <small className="pos-muted">Void is only for a payment entered by mistake, when no money was received. The sale is then held again and unpaid, and its piece is held for it until it is paid. The receipt it was printed on is kept for the record but is not to be given to the customer.</small>}
       {(canVoid || canReturn) && live && !returned && !onCompleted && (
         <small className="pos-muted">
           {canVoid && 'Void is only for an entry made by mistake: no money moved. '}
-          {canReturn && 'If money was given back to the customer, use Return money.'}
+          {canReturn && 'If money was given back to the customer, use Record refund.'}
           {canVoid && heldPaid && ' This sale was paid in full, so a void also needs what shows that no money arrived.'}
         </small>
       )}
       <div className="pos-row">
-        {p.status === 'RECORDED' && <button type="button" className="pos-button" disabled={busy} aria-label={`Verify: I have the money: ${row}`} onClick={() => act(() => salesAPI.verify(p.id), { done: `Verified: ${money(p.amount)} ${methodLabel(p)}.` })}>Verify: I have the money</button>}
+        {p.status === 'RECORDED' && <button type="button" className="pos-button" disabled={busy} aria-label={`Confirm payment received: ${row}`} onClick={() => act(() => salesAPI.verify(p.id), { done: `Verified: ${money(p.amount)} ${methodLabel(p)}.` })}>Confirm payment received</button>}
         {canVoid && (evidenceNeeded
           ? <Ask row={row} label={returned ? 'Void: no money was sent' : 'Void: no money was received'} confirm={returned ? 'Void this refund' : reopens ? 'Void this payment and hold the sale again' : 'Void this payment'} busy={busy}
               fields={[
@@ -282,7 +283,7 @@ function Payment({ p, sale, owner, user, busy, act, held }) {
                 { name: 'confirm', type: 'checkbox', required: true, label: returned ? 'I confirm that no money was actually sent for this refund' : 'I confirm that no money was actually received for this payment' },
               ]}
               onDone={({ reason, evidence, confirm }) => act(() => salesAPI.voidPayment(p.id, reason, { evidence, confirm_no_money_moved: !!confirm }), { done: `Voided: the entry of ${money(p.amount)} ${methodLabel(p)}. No money moved.` })} />
-          : <Ask row={row} label="Void" confirm="Void this entry" busy={busy}
+          : <Ask row={row} label={returned ? 'Void refund' : 'Void payment'} confirm="Void this entry" busy={busy}
               fields={[
                 { name: 'reason', label: 'What was wrong with this entry?' },
                 // Without these two the entry still counts as money paid when deposit terms are judged.
@@ -293,7 +294,8 @@ function Payment({ p, sale, owner, user, busy, act, held }) {
               ]}
               onDone={({ reason, evidence, confirm }) => act(() => salesAPI.voidPayment(p.id, reason, { ...(evidence ? { evidence } : {}), ...(confirm ? { confirm_no_money_moved: true } : {}) }), { done: `Voided: the entry of ${money(p.amount)} ${methodLabel(p)}. No money moved.` })} />)}
         {canReturn && (
-          <Ask row={row} label="Return money" confirm="Record money returned" busy={busy}
+          <Ask row={row} label="Record refund" confirm="Record this refund" busy={busy}
+            note="Record a refund only after you have paid the customer. This action does not send money."
             fields={[
               { name: 'method', label: `Returned by (it came by ${methodName[p.method] || p.method}, and goes back the same way)`, options: METHODS, value: p.method },
               { name: 'method_exception', label: 'Why is it being returned another way than it came? (your exception, kept in the record)', showIf: (v) => v.method !== p.method },
@@ -521,7 +523,7 @@ export default function PosSalePage() {
         if (!unsureStore.read(sale.id)) unsureStore.write(sale.id, sent);
         setOutcome(null);
         setUnsure(sent);
-        await check(sent, problem.code === 'IDEMPOTENCY_CONFLICT' ? { RECORDED: 'The earlier attempt had arrived after all, so what you just entered was not recorded. Check the list below.' } : {});
+        await check(sent, problem.code === 'IDEMPOTENCY_CONFLICT' ? { RECORDED: 'An earlier submission was recorded. This entry was not added. Review the payment list below.' } : {});
         return { unanswered: true };
       }
       // Refused outright: this sending left nothing. An earlier one may still be on its way, so it is kept as it was.
@@ -653,10 +655,10 @@ export default function PosSalePage() {
             <dt>Sales tax{sale.tax_exempt ? ' (exempt)' : ''}</dt>
             <dd>{sale.tax_status === 'NOT_CONFIGURED' ? '—' : money(sale.tax_total)}</dd>
             <dt className="total">{held || status === 'DRAFT' ? 'Total to pay' : 'Total'}</dt><dd className="total">{money(sale.total)}</dd>
-            {(held || toCents(m.recorded) > 0) && <><dt>Money recorded</dt><dd>{money(m.recorded)}</dd><dt>Money verified</dt><dd>{money(m.verified)}</dd></>}
+            {(held || toCents(m.recorded) > 0) && <><dt>Payments recorded</dt><dd>{money(m.recorded)}</dd><dt>Payments verified</dt><dd>{money(m.verified)}</dd></>}
             {held && !kept && <><dt className="due">Still to collect</dt><dd className="due">{money(m.to_collect)}</dd></>}
-            {kept && <><dt>Deposit kept by you</dt><dd>{money(sale.forfeitures.filter((f) => !f.reversal_id).reduce((a, f) => centsToText(toCents(a) + toCents(f.amount)), '0.00'))}</dd></>}
-            {kept && <><dt className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>Still to return to the customer</dt><dd className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>{money(m.kept_to_return)}</dd></>}
+            {kept && <><dt>Deposit retained</dt><dd>{money(sale.forfeitures.filter((f) => !f.reversal_id).reduce((a, f) => centsToText(toCents(a) + toCents(f.amount)), '0.00'))}</dd></>}
+            {kept && <><dt className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>Refund due to customer</dt><dd className={toCents(m.kept_to_return) > 0 ? 'due' : ''}>{money(m.kept_to_return)}</dd></>}
           </dl>
           {taxNote && <p className="pos-muted">Sales tax is {taxNote}.</p>}
           {sale.customer_name || sale.customer_phone || sale.customer_email
@@ -744,7 +746,7 @@ export default function PosSalePage() {
                 : <p className="pos-muted pos-hint">Completing marks website request #{sale.order_request_id} fulfilled. Complete it when the customer has the artwork.</p>)}
               {canComplete && sale.fulfilment_needed && !handedOver && <p className="pos-muted pos-hint">Confirm the hand-over above first.</p>}
               {!canComplete && <p className="pos-muted pos-hint">
-                {unsure ? 'Check the unconfirmed payment first.' : toCents(m.to_collect) > 0 ? `${money(m.to_collect)} is still to be collected.` : sale.pending_approvals.length ? 'Waiting for the owner’s decision.' : 'Verify the payments first.'}
+                {unsure ? 'Check the unconfirmed payment first.' : toCents(m.to_collect) > 0 ? `${money(m.to_collect)} is still to be collected.` : sale.pending_approvals.length ? 'Waiting for the owner’s decision.' : 'Confirm first that the payments were received.'}
               </p>}
             </section>
           )}
@@ -757,9 +759,9 @@ export default function PosSalePage() {
             <section className="pos-card" aria-label="Payments">
               <h2>Payments</h2>
               {listPending && (
-                <Outcome kind="warning" label="Refund not confirmed" lead="Do not send the money again." watch={listPending}>
-                  <p>Not known yet: the refund of {attemptName('refund', listPending)} may or may not have been saved.</p>
-                  <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(async () => { await settleRefund(); await refresh(); })}>Check what was recorded</button>
+                <Outcome kind="warning" label="Refund not confirmed" lead="Do not send the refund again." watch={listPending}>
+                  <p>We couldn’t confirm whether the refund of {attemptName('refund', listPending)} was saved.</p>
+                  <button type="button" className="pos-button primary wide" disabled={busy} onClick={() => run(async () => { await settleRefund(); await refresh(); })}>Check refund status</button>
                 </Outcome>
               )}
               {listNote && <Outcome kind={listNote.kind || 'success'} label="Payments result" lead={listNote.lead} watch={listNote}><p>{listNote.text}</p></Outcome>}
@@ -774,7 +776,7 @@ export default function PosSalePage() {
           {(status === 'COMPLETED' || status === 'CANCELLED' || status === 'REFUNDED') && <Link className="pos-button primary wide" to={POS}>New sale</Link>}
 
           {held && toCents(m.recorded) > toCents(m.forfeited) && (
-            <p className="pos-muted pos-hint">To cancel, the money recorded must first be dealt with: the owner uses Return money for money given back to the customer,{toCents(m.to_collect) > 0 && (!m.paid_in_full_once || sale.deposit_terms === 'NON_REFUNDABLE') ? ' Keep the deposit if it is being kept,' : ''} or Void for an entry made by mistake.</p>
+            <p className="pos-muted pos-hint">To cancel, the money recorded must first be dealt with: the owner uses Record refund for money given back to the customer,{toCents(m.to_collect) > 0 && (!m.paid_in_full_once || sale.deposit_terms === 'NON_REFUNDABLE') ? ' Retain the deposit if you are keeping it under the terms or the customer’s agreement,' : ''} or Void for an entry made by mistake.</p>
           )}
           <div className="pos-row spread">
             {!unsure && (status === 'DRAFT' || held) && !(sale.reopened_at && sale.lines.some((l) => l.physical_inventory_id)) && <Ask kind="danger" label="Cancel sale" confirm="Cancel this sale" busy={busy} onDone={({ reason }) => act(() => salesAPI.cancel(sale.id, reason))} />}

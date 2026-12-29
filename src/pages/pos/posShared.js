@@ -13,7 +13,7 @@ export const money = (value) => `$${Number(value || 0).toLocaleString('en-US', {
 export const centsToText = (cents) => (cents / 100).toFixed(2);
 export const methodName = { CASH: 'Cash', ZELLE: 'Zelle', CHASE: 'Chase' };
 // How Chase takes a card. Each has its own processing fee rate.
-export const chaseChannelName = { TAP_TO_PAY: 'Tap to Pay', CARD_READER: 'Card reader', PAYMENT_LINK: 'Payment link', MANUAL_ENTRY: 'Manual entry' };
+export const chaseChannelName = { TAP_TO_PAY: 'Tap to Pay', CARD_READER: 'Card reader', PAYMENT_LINK: 'Payment link', MANUAL_ENTRY: 'Manually keyed' };
 export const methodLabel = (entry) => [methodName[entry.method], chaseChannelName[entry.chase_channel]].filter(Boolean).join(' · ');
 export const statusName = { DRAFT: 'Draft', OPEN: 'Held', COMPLETED: 'Completed', CANCELLED: 'Cancelled', REFUNDED: 'Refunded' };
 export const nextStepName = {
@@ -21,10 +21,10 @@ export const nextStepName = {
   OWNER_TAX_DECISION: 'Waiting for the owner: the tax rate changed',
   HOLD_OR_CANCEL: 'Not reserved yet: open it to hold the pieces, or cancel',
   COLLECT_PAYMENT: 'Collect the rest',
-  VERIFY_PAYMENT: 'Verify the payment',
+  VERIFY_PAYMENT: 'Confirm the payment was received',
   COMPLETE: 'Complete the sale',
   RETURN_MONEY: 'Money to return (owner)',
-  CANCEL_KEPT_DEPOSIT: 'Deposit kept: cancel the sale',
+  CANCEL_KEPT_DEPOSIT: 'Deposit retained: cancel the sale',
 };
 
 // Unique per action, so a repeated tap or a retry after a lost connection is recognised by the server.

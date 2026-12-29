@@ -5,6 +5,7 @@ import OwnerScreens from './components/OwnerScreens';
 import VerifiedAdmin, { AdminNotFound } from './components/AdminAccess';
 import Header from './components/Header';
 import Footer from './components/Footer';
+import PricingCountryBar from './components/PricingCountry';
 import Home from './pages/Home';
 import CategoryPage from './pages/CategoryPage';
 import ArtDetails from './pages/ArtDetails';
@@ -34,7 +35,6 @@ import AdminCreateShipment from './pages/AdminCreateShipment';
 import AdminShipmentDetail from './pages/AdminShipmentDetail';
 import AdminPhysicalInventory from './pages/AdminPhysicalInventory';
 import AdminInventoryMovements from './pages/AdminInventoryMovements';
-import DebugEnv from './pages/DebugEnv';
 import Maintenance from './pages/Maintenance';
 import useMaintenanceMode from './hooks/useMaintenanceMode';
 import GeoSync from './components/GeoSync';
@@ -53,6 +53,7 @@ function PublicSite() {
     <>
       <Header />
       <main className="main-content">
+        <PricingCountryBar />
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/category/:categoryId" element={<CategoryPage />} />
@@ -103,8 +104,6 @@ function App() {
               </Route>
               <Route path="/ckk-secure-admin/*" element={<AdminNotFound />} />
             </Route>
-            <Route path="/debug-env" element={<DebugEnv />} />
-
             {/* Public Routes - gated by maintenance mode */}
             <Route path="/*" element={<PublicSite />} />
           </Routes>

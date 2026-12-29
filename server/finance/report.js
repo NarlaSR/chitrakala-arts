@@ -4,7 +4,7 @@
 //   net sales        = gross sales − discounts − returns and allowances − corrections   (sales tax never included)
 //   gross profit     = net sales − cost of goods sold
 //   operating profit = gross profit − operating expenses − processing fees − inventory written off − use tax
-//                      − cancelled-shipment costs not got back (POS-9)
+//                      − net loss on cancelled shipments (POS-9; a net recovery adds)
 //                      − tax penalties and interest + vendor's compensation (POS-12, as recorded on filed returns)
 //   overall profit   = operating profit + kept deposits whose tax has been reviewed, less the tax noted on them
 //
@@ -22,6 +22,7 @@ const { doubleCounts } = require('./expenses');
 const returnedWork = require('./returnedWork');
 const { cancelledCosts, countedShipment, hasShipmentMoney } = require('./cancelled');
 const { statementOpenItems } = require('./bankViews');
+const { plural, waitingForTaxReview, reversedWaitingForReview, useTaxUndecided, reopenedNotCompleted } = require('./sharedReasons');
 
 const rowsOf = async (q, sql, params) => (await q.query(sql, params)).rows;
 const EARNED = "s.status IN ('COMPLETED', 'REFUNDED')";
@@ -121,6 +122,7 @@ function totals(lines) {
   const cogs = sum(figured, (l) => l.cogs);
   const missing = figured.filter((l) => l.missing);
   const costedNet = net - sum(missing, (l) => l.net);
+  const estimatedLines = figured.filter((l) => l.pieces !== 0 && l.cost_status === 'ESTIMATED').length;
   return {
     gross_sales: out(sum(figured, (l) => l.gross)),
     discounts: out(sum(figured, (l) => l.discount)),
@@ -129,6 +131,7 @@ function totals(lines) {
     net_sales: out(net),
     cogs_actual: out(sum(figured, (l) => l.actual)),
     cogs_estimated: out(sum(figured, (l) => l.estimated)),
+    estimated_cost_lines: estimatedLines,
     cogs: out(cogs),
     // Sold in the period and still carrying a cost. A return of an earlier sale takes a cost back out; it is not a costed sale.
     costed_lines: figured.filter((l) => l.sold && l.pieces !== 0 && !l.missing && l.line_type !== 'DELIVERY').length,
@@ -141,7 +144,7 @@ function totals(lines) {
     costed_net_sales: out(costedNet),
     costed_gross_profit: out(costedNet - cogs),
     costed_margin_percent: percent(costedNet - cogs, costedNet),
-    minor: { net, cogs, missing: missing.length, estimated: sum(figured, (l) => Math.abs(l.estimated)) },
+    minor: { net, cogs, missing: missing.length, estimated: estimatedLines },
   };
 }
 
@@ -201,8 +204,11 @@ async function feesOf(q, f) {
     && !(p.method === 'CHASE' && p.kind === 'REFUND') && !partOfAnother(p));
   return {
     actual, estimated, total: actual + estimated, estimated_payments: estimatedRows.length,
-    known_payments: rows.filter((p) => p.fee_amount !== null || knownFree(p)).length,
-    unknown: unknown.map((p) => ({ payment_id: p.id, sale_id: p.sale_id, amount: p.amount, method: p.method, paid_on: p.paid_on })),
+    // Payments and refunds of the period, a transfer above the balance counted once. None at all is not the same as no fees.
+    charged: rows.some((p) => (p.fee_amount !== null && signed(p.fee_amount) !== 0)) || estimatedRows.some((p) => signed(p.fee_estimated) !== 0),
+    entries: rows.filter((p) => p.fee_amount !== null || !partOfAnother(p)).length,
+    known_payments: rows.filter((p) => p.fee_amount !== null || (knownFree(p) && !partOfAnother(p))).length,
+    unknown: unknown.map((p) => ({ payment_id: p.id, sale_id: p.sale_id, amount: p.amount, method: p.method, kind: p.kind, paid_on: p.paid_on })),
     received: sum(rows.filter((p) => p.kind !== 'REFUND'), (p) => signed(p.amount)),
     returned: sum(rows.filter((p) => p.kind === 'REFUND'), (p) => signed(p.amount)),
   };
@@ -232,12 +238,13 @@ async function lossesOf(q, f) {
   const known = events.filter((e) => e.amount !== null);
   return {
     total: sum(known, (e) => e.sign * signed(e.amount)),
-    estimated: sum(known.filter((e) => e.cost_status === 'ESTIMATED'), (e) => signed(e.amount)),
+    estimated: known.filter((e) => e.cost_status === 'ESTIMATED').length,
     posted_after: sum(known, (e) => e.sign * (signed(e.amount) - (signed(e.amount_at_period_end) || 0))),
     pieces: events.map((e) => ({ unit_id: e.unit_id, title: e.title, on: e.on, recovered: e.sign < 0,
       amount: e.amount === null ? null : out(e.sign * signed(e.amount)), cost_status: e.cost_status || 'INCOMPLETE' })),
     known: known.length,
     missing: events.length - known.length,
+    missing_pieces: new Set(events.filter((e) => e.amount === null).map((e) => e.unit_id)).size,
   };
 }
 
@@ -263,14 +270,15 @@ async function depositsOf(q, f) {
             coalesce(sum(amount) FILTER (WHERE tax_review = 'REVIEWED'), 0) AS reviewed,
             coalesce(sum(tax_adjustment) FILTER (WHERE tax_review = 'REVIEWED'), 0) AS tax,
             coalesce(sum(amount) FILTER (WHERE tax_review = 'PENDING'), 0) AS pending_total,
-            count(*) FILTER (WHERE tax_review = 'PENDING')::int AS pending
+            count(*) FILTER (WHERE tax_review = 'PENDING')::int AS pending,
+            coalesce(array_agg(sale_id) FILTER (WHERE tax_review = 'PENDING'), '{}') AS pending_sales
        FROM deposit_forfeitures_live WHERE forfeited_on BETWEEN $1 AND $2`, [f.from, f.to]);
   // A reversed kept deposit whose tax had been reviewed waits for the owner to review the adjustment again.
   const [again] = await rowsOf(q,
-    `SELECT count(*)::int AS n FROM deposit_forfeiture_reversals v JOIN deposit_forfeitures d ON d.id = v.forfeiture_id
+    `SELECT coalesce(array_agg(d.sale_id), '{}') AS sales FROM deposit_forfeiture_reversals v JOIN deposit_forfeitures d ON d.id = v.forfeiture_id
       WHERE v.tax_review_at_reversal = 'REVIEWED' AND NOT EXISTS (SELECT 1 FROM deposit_reversal_tax_reviews t WHERE t.reversal_id = v.id)
         AND d.forfeited_on BETWEEN $1 AND $2`, [f.from, f.to]);
-  return { ...row, eligible: signed(row.reviewed) - signed(row.tax), reversal_reviews: again.n };
+  return { ...row, eligible: signed(row.reviewed) - signed(row.tax), reversal_reviews: again.sales };
 }
 
 // Things that are not in the figures, or could still change them.
@@ -305,7 +313,7 @@ async function build(q, f) {
   const lines = await salesLines(q, f);
   const sales = totals(lines);
   const reasons = [];
-  if (sales.minor.missing) reasons.push(`${sales.minor.missing} sold line(s) have no known cost.`);
+  if (sales.minor.missing) reasons.push(`${plural(sales.minor.missing, 'sold item has', 'sold items have')} no known cost.`);
   if (sales.minor.estimated) reasons.push('Some costs of goods sold are estimates.');
   const open = await openItems(q, f);
   const report = {
@@ -323,11 +331,13 @@ async function build(q, f) {
     open_items: open,
     operating: null,
   };
-  if (open.reopened_sales.some((s) => s.status === 'OPEN')) reasons.push('A sale in this period was reopened and is not completed again. It is left out.');
+  const notCompleted = open.reopened_sales.filter((s) => s.status === 'OPEN').map((s) => s.sale_id);
+  if (notCompleted.length) reasons.push(reopenedNotCompleted(notCompleted));
   if (open.returns_to_reconcile) reasons.push('A reversed return left a piece to be reconciled.');
   const counted = new Set(lines.map((l) => l.line_id));
   report.possible_resales = (await returnedWork.suspects(q, f.from, f.to)).filter((s) => counted.has(s.line_id));
-  if (report.possible_resales.length) reasons.push(`${report.possible_resales.length} sold work(s) look like returned work sold again, so its cost may be counted twice.`);
+  const resales = report.possible_resales.length;
+  if (resales) reasons.push(`${plural(resales, 'sold item looks', 'sold items look')} like returned work sold again, so ${resales === 1 ? 'its cost' : 'their cost'} may be counted twice.`);
   // A confirmed cost that its shipment no longer supports, on anything this period counts.
   const stale = await staleCosts(q);
   const staleUsed = new Set(lines.filter((l) => l.pieces !== 0 && stale.has(l.unit_id)).map((l) => l.unit_id));
@@ -342,34 +352,48 @@ async function build(q, f) {
     const taxes = await taxCostsOf(q, f);
     for (const piece of losses.pieces) if (stale.has(piece.unit_id)) staleUsed.add(piece.unit_id);
     report.possible_double_counts = await doubleCounts(q, f.from, f.to);
-    if (report.possible_double_counts.length) reasons.push(`${report.possible_double_counts.length} operating expense(s) look like a cost counted elsewhere (a shipment, a payment fee or tax paid to the state), so they may be counted twice.`);
+    const doubled = report.possible_double_counts.length;
+    if (doubled) reasons.push(`${plural(doubled, 'operating expense looks', 'operating expenses look')} like a cost counted elsewhere (a shipment, a payment fee or tax paid to the state), so ${doubled === 1 ? 'it' : 'they'} may be counted twice.`);
     const profit = sales.minor.net - sales.minor.cogs - expenses.total - fees.total - losses.total - cancelled.total - taxes.use - taxes.penalties + taxes.compensation;
-    if (taxes.undecided) reasons.push(`${taxes.undecided} purchase(s) are waiting for your use tax decision, so that tax is not counted.`);
+    if (taxes.undecided) reasons.push(useTaxUndecided(taxes.undecided));
     if (expenses.unknown.some((e) => e.nature === 'OPERATING')) reasons.push('An operating expense in rupees has no exchange rate yet, so it is not counted.');
     const cards = fees.unknown.filter((p) => p.method === 'CHASE').length;
-    if (cards) reasons.push(`${cards} card payment(s) have no processing fee recorded or estimated.`);
-    if (fees.unknown.length > cards) reasons.push(`${fees.unknown.length - cards} cash or Zelle payment(s) are not known to be free of fees.`);
+    if (cards) reasons.push(`${plural(cards, 'card payment has', 'card payments have')} no processing fee recorded or estimated.`);
+    const others = fees.unknown.filter((p) => p.method !== 'CHASE');
+    if (others.length) {
+      const refunds = others.filter((p) => p.kind === 'REFUND').length;
+      const paid = others.length - refunds;
+      const what = [paid ? plural(paid, 'cash or Zelle payment') : null, refunds ? plural(refunds, paid ? 'refund' : 'cash or Zelle refund') : null].filter(Boolean).join(' and ');
+      reasons.push(`${others.length === 1 ? 'The processing fee is' : 'Processing fees are'} unknown for ${what}.`);
+    }
     if (fees.estimated_payments) reasons.push('Some processing fees are estimates.');
-    if (losses.missing) reasons.push(`${losses.missing} written-off piece(s) have no known cost.`);
+    if (losses.missing) reasons.push(`${plural(losses.missing_pieces, 'written-off piece has', 'written-off pieces have')} no known cost.`);
     if (losses.estimated) reasons.push('Some written-off costs are estimates.');
-    if (cancelled.paid_without_rate) reasons.push(`${cancelled.paid_without_rate} cost(s) of cancelled shipments are in rupees with no exchange rate, so they are not counted.`);
-    if (cancelled.recovered_without_rate) reasons.push(`${cancelled.recovered_without_rate} amount(s) got back on cancelled shipments are not taken off, because they or their cost are in rupees with no exchange rate.`);
-    if (cancelled.unconfirmed) reasons.push(`${cancelled.unconfirmed} cost(s) of cancelled shipments are not confirmed as paid apart from the supplier’s price, so they may be counted twice.`);
-    if (cancelled.exchange_gain) reasons.push(`An exchange gain of $${out(cancelled.exchange_gain)} on money got back for cancelled shipments is not counted: how to account for it is not yet decided.`);
-    if (deposits.pending) reasons.push('A kept deposit is waiting for its tax review. It is not counted in overall profit.');
-    if (deposits.reversal_reviews) reasons.push('A reversed kept deposit is waiting for its tax adjustment review.');
+    if (cancelled.paid_without_rate) {
+      reasons.push(`${plural(cancelled.paid_without_rate, 'cost of cancelled shipments is', 'costs of cancelled shipments are')} in rupees with no exchange rate, so ${cancelled.paid_without_rate === 1 ? 'it is' : 'they are'} not counted.`);
+    }
+    if (cancelled.recovered_without_rate) {
+      reasons.push(`${plural(cancelled.recovered_without_rate, 'recovery on cancelled shipments is', 'recoveries on cancelled shipments are')} not taken off, because ${cancelled.recovered_without_rate === 1 ? 'it or its cost is' : 'they or their cost are'} in rupees with no exchange rate.`);
+    }
+    if (cancelled.unconfirmed) {
+      reasons.push(`${plural(cancelled.unconfirmed, 'cost of cancelled shipments is', 'costs of cancelled shipments are')} not confirmed as paid apart from the supplier’s price, so ${cancelled.unconfirmed === 1 ? 'it' : 'they'} may be counted twice.`);
+    }
+    if (cancelled.exchange_gain) reasons.push(`A foreign exchange gain of $${out(cancelled.exchange_gain)} on recoveries for cancelled shipments is excluded: how to account for it is not yet decided.`);
+    if (deposits.pending) reasons.push(waitingForTaxReview(deposits.pending_sales));
+    if (deposits.reversal_reviews.length) reasons.push(reversedWaitingForReview(deposits.reversal_reviews));
     report.costs_recorded_after_period = out(signed(report.costs_recorded_after_period) + losses.posted_after + cancelled.posted_after);
     report.operating = {
       expenses: out(expenses.total), expenses_by_category: expenses.by_category, expenses_without_rate: expenses.unknown,
       processing_fees: out(fees.total), processing_fees_actual: out(fees.actual), processing_fees_estimated: out(fees.estimated),
-      payments_with_known_fee: fees.known_payments + fees.estimated_payments,
-      payments_without_fee: fees.unknown,
+      fee_entries: fees.entries, payments_with_known_fee: fees.known_payments + fees.estimated_payments,
+      payments_without_fee: fees.unknown, payments_with_estimated_fee: fees.estimated_payments, fees_charged: fees.charged,
       inventory_losses: out(losses.total), written_off: losses.pieces, losses_with_cost: losses.known, losses_without_cost: losses.missing,
+      pieces_without_cost: losses.missing_pieces,
       cancelled_shipment_costs: out(cancelled.total),
       cancelled_shipments: { paid: out(cancelled.paid), recovered: out(cancelled.recovered), paid_without_rate: cancelled.paid_without_rate,
         recovered_without_rate: cancelled.recovered_without_rate, unconfirmed: cancelled.unconfirmed, exchange_gain_not_counted: out(cancelled.exchange_gain),
         shipments: cancelled.shipments, late_changes: cancelled.late_changes },
-      use_tax: out(taxes.use), tax_penalties: out(taxes.penalties), vendor_compensation: out(taxes.compensation),
+      use_tax: out(taxes.use), use_tax_undecided: taxes.undecided, tax_penalties: out(taxes.penalties), vendor_compensation: out(taxes.compensation),
       operating_profit: out(profit),
       eligible_kept_deposits: out(deposits.eligible),
       overall_profit: out(profit + deposits.eligible),
@@ -384,17 +408,17 @@ async function build(q, f) {
     const chargebacks = statements.review.filter((x) => x.review === 'CHARGEBACK').length;
     const deductions = statements.review.filter((x) => x.review === 'UNEXPLAINED_DEDUCTION').length;
     const feeRows = statements.review.filter((x) => x.review === 'FEE_NOT_RECORDED').length;
-    if (chargebacks) reasons.push(`${chargebacks} chargeback(s) on the card statement await your review.`);
-    if (deductions) reasons.push(`${deductions} unexplained card deduction(s) await your review.`);
-    if (feeRows) reasons.push(`${feeRows} card fee row(s) are not recorded as a cost, so they are not counted.`);
+    if (chargebacks) reasons.push(`${plural(chargebacks, 'chargeback on the card statement awaits', 'chargebacks on the card statement await')} your review.`);
+    if (deductions) reasons.push(`${plural(deductions, 'unexplained card deduction awaits', 'unexplained card deductions await')} your review.`);
+    if (feeRows) reasons.push(`${plural(feeRows, 'card fee row is', 'card fee rows are')} not recorded as a cost, so ${feeRows === 1 ? 'it is' : 'they are'} not counted.`);
     // Any other line not yet explained may be a sale or a cost that is missing here. No amount is too small to count: none
     // has been approved.
     const { unexplained } = statements;
     if (unexplained.lines) {
-      reasons.push(`${unexplained.lines} statement line(s) are not matched or explained ($${unexplained.money_in} in, $${unexplained.money_out} out), so sales or costs may be missing.`);
+      reasons.push(`${plural(unexplained.lines, 'statement line is', 'statement lines are')} not matched or explained ($${unexplained.money_in} in, $${unexplained.money_out} out), so sales or costs may be missing.`);
     }
     if (statements.left_out_unexplained) {
-      reasons.push(`${statements.left_out_unexplained} row(s) left out of a statement file could not be read, so sales or costs may be missing. Set that file aside and import a corrected one.`);
+      reasons.push(`${plural(statements.left_out_unexplained, 'row left out of a statement file', 'rows left out of a statement file')} could not be read, so sales or costs may be missing. Reverse that import and import a corrected file.`);
     }
     report.cash = { received: out(fees.received), returned: out(fees.returned), note: 'Money in and out as recorded, by date, including entries not yet verified. This is not revenue.' };
   }
@@ -405,7 +429,7 @@ async function build(q, f) {
     changed.get(from.shipment_id).units.push(unit);
   }
   report.changed_shipment_costs = [...changed.values()];
-  if (staleUsed.size) reasons.push(`The shipment figures behind ${staleUsed.size} counted cost(s) changed after they were confirmed. Preview and confirm the shipment costs again.`);
+  if (staleUsed.size) reasons.push(`The shipment figures behind ${plural(staleUsed.size, 'counted cost')} changed after they were confirmed. Preview and confirm the shipment costs again.`);
   report.status = reasons.length ? 'PROVISIONAL' : 'FINAL';
   report.reasons = reasons;
   return report;

@@ -13,16 +13,41 @@ const gap = (a, b) => Math.abs(Date.parse(a) - Date.parse(b));
 const nearest = (line) => (a, b) => (Number(b.unmatched === line.unmatched) - Number(a.unmatched === line.unmatched)) || (gap(a.date, line.date) - gap(b.date, line.date)) || a.id - b.id;
 
 const waysFor = (line) => (line.source === 'CHASE'
-  ? { RECORDS: 'Payments or expenses', ...(['CHARGEBACK', 'ADJUSTMENT'].includes(line.type) ? { OFFSET: 'Cancels another line' } : {}), NO_RECORD: 'No record needed' }
-  : { RECORDS: 'Payments or expenses', SETTLEMENT: 'A card deposit', OFFSET: 'Cancels another line', NO_RECORD: 'No record needed' });
+  ? { RECORDS: 'Match a payment or expense', ...(['CHARGEBACK', 'ADJUSTMENT'].includes(line.type) ? { OFFSET: 'Match a reversal' } : {}), NO_RECORD: 'Classify other transaction' }
+  : { RECORDS: 'Match a payment or expense', SETTLEMENT: 'Match a card settlement', OFFSET: 'Match a reversal', NO_RECORD: 'Classify other transaction' });
 
 function fromSuggestion(line, s) {
-  const picked = (list) => Object.fromEntries(list.map((id) => [id, { amount: '', fee: '' }]));
+  const picked = (list) => Object.fromEntries(list.map((id) => [id, { amount: null, fee: '' }]));
   return { kind: s.kind, lines: s.lines.filter((id) => id !== line.id), payments: picked(s.payments), expenses: picked(s.expenses), classification: '', note: '', search: '' };
 }
 const emptyChoice = () => ({ kind: 'RECORDS', lines: [], payments: {}, expenses: {}, classification: '', note: '', search: '' });
 
-function Picks({ title, items, chosen, onToggle, onField, label, detail, search, fee }) {
+// How much of a record is matched. Untouched (null), it is all that is left of it, and the field shows that figure.
+const whole = (x) => String(x.unmatched).replace(/^-/, '');
+// Commas are accepted only as thousands separators: "12,50" is not read as 1250.
+const GROUPED = /^\d{1,3}(,\d{3})+(\.\d{1,2})?$/;
+const typedAmount = (value) => {
+  const text = value.trim().replace(/^-/, '');
+  return GROUPED.test(text) ? text.replace(/,/g, '') : text;
+};
+const amountProblem = (typed, x) => {
+  if (typed === null || typed === undefined) return null;
+  const value = typedAmount(typed);
+  if (!value) return 'Enter the amount to match, or untick this record.';
+  if (!/^\d+(\.\d{1,2})?$/.test(value)) return 'Enter the amount in numbers, for example 25.00.';
+  if (Number(value) === 0) return 'The amount must be more than 0.';
+  if (Number(value) > Number(whole(x))) return `No more than ${signedMoney(whole(x))} of this record is left to match.`;
+  return null;
+};
+
+function Picks({ title, items, chosen, onToggle, onField, label, detail, search, fee, used }) {
+  // After a check: the amount that would really be matched, when it is less than the amount on the screen.
+  const lessThanShown = (x) => {
+    const row = used?.find((r) => r.id === x.id);
+    if (!row) return null;
+    const would = String(row.used_now).replace(/^-/, '');
+    return Math.round(Number(would) * 100) < Math.round(Number(typedAmount(chosen[x.id].amount ?? whole(x))) * 100) ? would : null;
+  };
   const wanted = search.trim().toLowerCase();
   // A sale number typed by itself (12, #12, sale 12) puts that sale first, ahead of amounts and references containing it.
   const number = /^(?:sale\s*)?#?\s*(\d+)$/.exec(wanted);
@@ -34,7 +59,7 @@ function Picks({ title, items, chosen, onToggle, onField, label, detail, search,
   return (
     <>
       <h3>{title}</h3>
-      {!shown.length && <p className="pos-muted">Nothing open that fits.</p>}
+      {!shown.length && <p className="pos-muted">No matching records.</p>}
       <ul className="pos-lines">
         {first.map((x) => (
           <li key={x.id}>
@@ -44,10 +69,16 @@ function Picks({ title, items, chosen, onToggle, onField, label, detail, search,
             </label>
             {chosen[x.id] && (
               <div className="pos-row">
-                <Field label="Only part of it" small><input inputMode="decimal" value={chosen[x.id].amount} onChange={(e) => onField(x.id, 'amount', e.target.value)} placeholder="All" /></Field>
+                <Field label="Amount to match" small>
+                  <input inputMode="decimal" aria-invalid={!!amountProblem(chosen[x.id].amount, x)} value={chosen[x.id].amount ?? whole(x)} onChange={(e) => onField(x.id, 'amount', e.target.value)} />
+                </Field>
                 {fee && fee(x) && <Field label="Card fee taken" small><input inputMode="decimal" value={chosen[x.id].fee} onChange={(e) => onField(x.id, 'fee', e.target.value)} /></Field>}
               </div>
             )}
+            {chosen[x.id] && (amountProblem(chosen[x.id].amount, x)
+              ? <small className="pos-field-error" role="alert">{amountProblem(chosen[x.id].amount, x)}</small>
+              : <small className="pos-muted">To match only part of it, enter a smaller amount.</small>)}
+            {chosen[x.id] && lessThanShown(x) && <small className="pos-field-error" role="alert">Only {signedMoney(lessThanShown(x))} of this record would be matched.</small>}
           </li>
         ))}
       </ul>
@@ -81,7 +112,7 @@ function Builder({ line, space, start, onDone, onClose }) {
   const change = (next) => { setChoice((c) => ({ ...c, ...next })); setSeen(null); setNotice(null); };
   const toggle = (key) => (id, on) => {
     const all = { ...choice[key] };
-    if (on) all[id] = { amount: '', fee: '' }; else delete all[id];
+    if (on) all[id] = { amount: null, fee: '' }; else delete all[id];
     change({ [key]: all });
   };
   const field = (key) => (id, name, value) => change({ [key]: { ...choice[key], [id]: { ...choice[key][id], [name]: value } } });
@@ -105,9 +136,11 @@ function Builder({ line, space, start, onDone, onClose }) {
   const body = () => {
     const records = choice.kind === 'RECORDS';
     const source = (list, id) => list.find((x) => x.id === Number(id));
+    // All of a record is asked for by sending no amount, so a figure equal to what is left is the same as not typing one.
+    const partOf = (v, x) => v.amount !== null && !(x && Number(typedAmount(v.amount)) === Number(whole(x)));
     const pickedRecords = (key, list) => Object.entries(choice[key]).map(([id, v]) => ({
       id: Number(id),
-      ...(v.amount.trim() ? { amount: signLike(v.amount, source(list, id)?.unmatched ?? line.unmatched) } : {}),
+      ...(partOf(v, source(list, id)) ? { amount: signLike(typedAmount(v.amount), source(list, id)?.unmatched ?? line.unmatched) } : {}),
       ...(key === 'payments' && v.fee.trim() ? { fee: signLike(v.fee, source(list, id)?.unmatched ?? line.unmatched) } : {}),
     }));
     return {
@@ -119,6 +152,9 @@ function Builder({ line, space, start, onDone, onClose }) {
       note: choice.note,
     };
   };
+
+  const amountsWrong = choice.kind === 'RECORDS' && [['payments', space.payments], ['expenses', space.expenses]]
+    .some(([key, list]) => Object.entries(choice[key]).some(([id, v]) => { const x = list.find((r) => r.id === Number(id)); return x && amountProblem(v.amount, x); }));
 
   const check = () => run(async () => {
     setNotice(null);
@@ -139,7 +175,7 @@ function Builder({ line, space, start, onDone, onClose }) {
 
   return (
     <div className="bank-builder" data-testid="match-builder">
-      <div className="pos-methods" role="group" aria-label="What this line is">
+      <div className="pos-methods" role="group" aria-label="Transaction type">
         {Object.entries(waysFor(line)).map(([key, label]) => (
           <button key={key} type="button" aria-pressed={choice.kind === key} className={`pos-button${choice.kind === key ? ' selected' : ''}`}
             onClick={() => change({ kind: key, lines: [], payments: {}, expenses: {} })}>{label}</button>
@@ -150,17 +186,17 @@ function Builder({ line, space, start, onDone, onClose }) {
         <>
           <Field label="Find (sale number, name, reference, amount)"><input value={choice.search} onChange={(e) => setChoice({ ...choice, search: e.target.value })} /></Field>
           <Picks title="Payments and refunds" items={payments} chosen={choice.payments} search={choice.search} onToggle={toggle('payments')} onField={field('payments')}
-            label={paymentName} detail={(p) => `${p.date}${p.customer ? ` · ${p.customer}` : ''}${p.reference ? ` · ref ${p.reference}` : ''}${p.partly ? ' · partly matched' : ''}`}
+            used={seen?.payments} label={paymentName} detail={(p) => `${p.date}${p.customer ? ` · ${p.customer}` : ''}${p.reference ? ` · ref ${p.reference}` : ''}${p.partly ? ' · partly matched' : ''}`}
             fee={(p) => !card && p.method === 'CHASE'} />
           <Picks title="Expenses and other records" items={expenses} chosen={choice.expenses} search={choice.search} onToggle={toggle('expenses')} onField={field('expenses')}
-            label={(e) => e.description} detail={(e) => `${e.date} · ${natureName[e.nature]}${e.reference ? ` · ref ${e.reference}` : ''}${e.partly ? ' · partly matched' : ''}`} />
+            used={seen?.expenses} label={(e) => e.description} detail={(e) => `${e.date} · ${natureName[e.nature]}${e.reference ? ` · ref ${e.reference}` : ''}${e.partly ? ' · partly matched' : ''}`} />
         </>
       )}
       {choice.kind === 'SETTLEMENT' && <p className="pos-muted">Choose the card transactions this deposit paid out. Their net (amount less fee) is matched to it.</p>}
       {choice.kind === 'OFFSET' && <p className="pos-muted">Choose the lines that cancel this one, such as the other side of a transfer. It is not income or spending.</p>}
       {choice.kind === 'NO_RECORD' && (
         <>
-          <Field label="What the money is">
+          <Field label="Classification">
             <select value={choice.classification} onChange={(e) => change({ classification: e.target.value })}>
               <option value="">Choose…</option>
               {Object.entries(classificationName).filter(([k]) => !card || k === 'OTHER').map(([k, l]) => <option key={k} value={k}>{l}</option>)}
@@ -197,13 +233,13 @@ function Builder({ line, space, start, onDone, onClose }) {
         </details>
       )}
 
-      <Field label={choice.kind === 'NO_RECORD' ? 'Say what it was (money out: 20 characters or more)' : choice.kind === 'OFFSET' ? 'Why do these cancel each other? (20 characters or more)' : 'Note (optional)'}><input maxLength={500} value={choice.note} onChange={(e) => change({ note: e.target.value })} /></Field>
+      <Field label={choice.kind === 'NO_RECORD' ? 'Reason for classification (at least 20 characters for money out)' : choice.kind === 'OFFSET' ? 'Reason these lines cancel each other (at least 20 characters)' : 'Note (optional)'}><input maxLength={500} value={choice.note} onChange={(e) => change({ note: e.target.value })} /></Field>
       {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
       {seen && <Preview seen={seen} />}
       <div className="pos-row">
         {seen
-          ? <button type="button" className="pos-button primary" disabled={busy} onClick={confirm}>Confirm this match</button>
-          : <button type="button" className="pos-button" disabled={busy} onClick={check}>Check this match</button>}
+          ? <button type="button" className="pos-button primary" disabled={busy || amountsWrong} onClick={confirm}>{choice.kind === 'NO_RECORD' ? 'Confirm classification' : 'Confirm match'}</button>
+          : <button type="button" className="pos-button" disabled={busy || amountsWrong} onClick={check}>Check this match</button>}
         <button type="button" className="pos-link" onClick={onClose}>Close</button>
       </div>
     </div>
@@ -237,12 +273,12 @@ export default function FinanceBankMatch({ onImport }) {
         {!space.open_lines && space.statement_lines === 0 && (
           <>
             <p><strong>No statement has been imported.</strong> Nothing has been checked against the bank yet.</p>
-            {onImport && <button type="button" className="pos-button primary" onClick={onImport}>Import a statement</button>}
+            {onImport && <button type="button" className="pos-button primary" onClick={onImport}>Import bank statement</button>}
           </>
         )}
         {!space.open_lines && space.statement_lines !== 0 && (
           <p className="pos-muted">No imported line is waiting to be matched.
-            {space.set_aside_lines > 0 ? ` ${space.set_aside_lines} ${space.set_aside_lines === 1 ? 'line was' : 'lines were'} set aside, not matched: see Summary.` : ''}
+            {space.set_aside_lines > 0 ? ` ${space.set_aside_lines} ${space.set_aside_lines === 1 ? 'line was' : 'lines were'} classified without a record, not matched: see Summary.` : ''}
             {space.payments.length || space.expenses.length ? ' Money recorded below is still not on a statement.' : ''}
           </p>
         )}
@@ -273,15 +309,16 @@ export default function FinanceBankMatch({ onImport }) {
                       {line.ambiguous && <small>More than one record fits equally well. Check which one it is.</small>}
                       {line.suggestions.map((s) => (
                         <button key={`${s.kind}:${s.lines.join()}:${s.payments.join()}:${s.expenses.join()}`} type="button" className="pos-button bank-suggestion" onClick={() => start(line, fromSuggestion(line, s))}>
-                          <strong>{s.strength === 'STRONG' ? 'Strong' : s.strength === 'LIKELY' ? 'Likely' : 'Possible'}:</strong>
+                          <strong>{s.strength === 'STRONG' ? 'Strong' : s.strength === 'LIKELY' ? 'Likely' : 'Possible'} match suggested:</strong>
                           <span>{s.why}</span>
                           <small>{[...s.payments.map((id) => space.payments.find((p) => p.id === id)).filter(Boolean).map((p) => `sale #${p.sale_id} ${methodName[p.method]} ${p.date}`),
                             ...s.expenses.map((id) => space.expenses.find((e) => e.id === id)).filter(Boolean).map((e) => e.description)].slice(0, 6).join(' · ')}</small>
+                          <span className="pos-link">Review suggested match</span>
                         </button>
                       ))}
                     </div>
                   )}
-                  <button type="button" className="pos-link" onClick={() => start(line, emptyChoice())}>Match it myself</button>
+                  <button type="button" className="pos-link" onClick={() => start(line, emptyChoice())}>Match manually</button>
                 </>
               )}
             </li>

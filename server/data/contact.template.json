@@ -1,14 +1,11 @@
 {
-  "emails": [
-    "snarla369@gmail.com",
-    "supraja_narla@yahoo.com"
-  ],
-  "phone": "+1 (555) 123-4567",
+  "emails": ["inquiries@example.invalid", "studio@example.invalid"],
+  "phone": "+1 (555) 010-0000",
   "address": {
-    "street": "123 Art Street",
-    "city": "Your City",
-    "state": "State",
-    "zip": "12345"
+    "street": "100 Example Street",
+    "city": "Example City",
+    "state": "Example State",
+    "zip": "00000"
   },
   "hours": {
     "weekdays": "Monday - Friday: 9:00 AM - 6:00 PM",

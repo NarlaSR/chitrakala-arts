@@ -39,6 +39,22 @@ Full-page screenshots are written to `<artifact root>\ARCH-INV-10\Evidence\Gate3
 * The throwaway admin password is read from the state folder and exchanged for a token once per run; it is never printed or logged.
 * The backend suites (`server/tests`) cover the API-level scenarios; see `docs/inventory-operations/ARCH-INV-10-gate3a-final-report.md` for the full matrix.
 
+## Cross-report reconciliation (ARCH-POS-14, mandatory)
+
+Passing suites one by one does not show that the money agrees between them. `tests/pos14_reconciliation.test.js` does:
+
+* one synthetic scenario in a database and backend of its own (`chitrakala_scratch_recon`), dropped afterwards;
+* figures worked out from the tables by `lib/reconcileSource.js`, which shares no code with `server/finance`;
+* compared in cents with the Profit, Books and Tax screens as rendered, the API answers those screens received and the
+  CSV files their own buttons save, including record IDs, unknown values and estimate flags;
+* every capture names its build, a hash of the source tables, its dates and its basis. A different one is a capture
+  error, reported apart from a product difference, and either fails the run;
+* it proves it still catches differences: an export captured too early, a missing row, one cent, an unknown shown as
+  $0.00, a wrong period and a missing screen. `server/tests/arch_pos14_reconcile.test.js` does the same without a browser.
+
+A new money figure, report or export is added to it in the same change. Never change an expected value only to match
+what the application shows.
+
 ## In CI (ARCH-CICD-01 Phase 3)
 
 The `browser` job in `.github/workflows/ci.yml` runs `node e2e/ci/run-ci.js --report-dir <folder>`. The script needs

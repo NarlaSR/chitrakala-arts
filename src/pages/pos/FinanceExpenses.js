@@ -131,7 +131,7 @@ export default function FinanceExpenses() {
         <div className="pos-row">
           <Field label={putIn ? 'Who put it in' : 'Paid to'}><input maxLength={255} value={form.vendor} onChange={set('vendor')} /></Field>
           <Field label="Receipt or reference"><input maxLength={255} value={form.reference} onChange={set('reference')} /></Field>
-          {!putIn && <Field label="Paid from" wide><select value={form.paid_from} onChange={set('paid_from')}><option value="BUSINESS">Business money</option><option value="OWNER_PERSONAL">My own money</option></select></Field>}
+          {!putIn && <Field label="Paid from" wide><select value={form.paid_from} onChange={set('paid_from')}><option value="BUSINESS">Business money</option><option value="OWNER_PERSONAL">Owner’s personal funds</option></select></Field>}
         </div>
         {form.category === 'PAYMENT_PROCESSING' && form.nature === 'OPERATING' && (
           <label className="pos-check"><input type="checkbox" checked={form.not_on_a_payment} onChange={set('not_on_a_payment')} /> This charge is not on any payment (fees on payments are already counted)</label>
@@ -141,7 +141,7 @@ export default function FinanceExpenses() {
         {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
         <div className="pos-row">
           <button type="submit" className="pos-button primary" disabled={busy}>{fixing ? 'Save the correction' : 'Record'}</button>
-          {fixing && <button type="button" className="pos-link" onClick={() => { setFixing(null); setForm(blankExpense(today)); setDuplicate(false); }}>Keep it as it was</button>}
+          {fixing && <button type="button" className="pos-link" onClick={() => { setFixing(null); setForm(blankExpense(today)); setDuplicate(false); }}>Cancel</button>}
         </div>
       </form>
 
@@ -177,7 +177,7 @@ export default function FinanceExpenses() {
                   <div className="pos-row">
                     <Field label="Why is it being reversed?"><input maxLength={1000} value={reversing.reason} onChange={(x) => setReversing({ id: e.id, reason: x.target.value })} /></Field>
                     <button type="button" className="pos-button primary" disabled={busy || reversing.reason.trim().length < 5} onClick={() => reverse(e)}>Reverse it</button>
-                    <button type="button" className="pos-link" onClick={() => setReversing({ id: null, reason: '' })}>Keep it</button>
+                    <button type="button" className="pos-link" onClick={() => setReversing({ id: null, reason: '' })}>Cancel</button>
                   </div>
                 )
                 : (

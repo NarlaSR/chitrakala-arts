@@ -150,7 +150,7 @@ const Home = () => {
             <>
               <h2>About Our Craft</h2>
               <p>
-                At Chitrakala Arts, we celebrate the beauty of traditional Indian art forms
+                At Chitrakala Sanskriti, we celebrate the beauty of traditional Indian art forms
                 through contemporary expression. Each piece is meticulously handcrafted with
                 passion, precision, and a deep respect for artistic heritage.
               </p>

@@ -6,9 +6,9 @@ import '../styles/Footer.css';
 
 const Footer = () => {
   const [settings, setSettings] = useState({
-    siteName: 'Chitrakala Arts',
+    siteName: 'Chitrakala Sanskriti',
     tagline: 'Showcasing the beauty of handcrafted art',
-    copyright: '© {year} Chitrakala Arts. All rights reserved.',
+    copyright: '© {year} Chitrakala Sanskriti. All rights reserved.',
     social: {
       facebook: '',
       instagram: '',
@@ -34,7 +34,8 @@ const Footer = () => {
 
   const { countryCode } = useCurrency();
 
-  const displayName = countryCode === 'IN' ? settings.siteName : 'Sainar Chitrakala Ventures';
+  // The storefront names are fixed (D-3), as in the header.
+  const displayName = countryCode === 'IN' ? 'Chitrakala Sanskriti' : 'Sainar Chitrakala Ventures';
   const displayCopyright = countryCode === 'IN'
     ? '© {year} Chitrakala Sanskriti. All rights reserved.'
     : '© {year} Sainar Chitrakala Ventures. All rights reserved.';

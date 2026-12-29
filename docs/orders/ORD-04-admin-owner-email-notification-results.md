@@ -73,7 +73,7 @@ This **already exists** from ORD-02 and is **already wired into** the request-cr
 | Requirement from ORD-04 | Current behavior | Gap? |
 |---|---|---|
 | Attempt notification after successful creation | ✅ Called at `server.js:2035`, after `db.createOrderRequest()` resolves | None |
-| Recipient from environment/config | Partial — `envEmail \|\| adminEmails[0] \|\| 'chitrakala.sanskriti@gmail.com'` (`server.js:1887-1888`) | **Gap: hardcoded fallback email address** as the last resort |
+| Recipient from environment/config | Partial — `envEmail \|\| adminEmails[0] \|\| '<personal address removed>'` (`server.js:1887-1888`) | **Gap: hardcoded fallback email address** as the last resort |
 | Missing config → clear warning logged | `if (!process.env.RESEND_API_KEY) return;` (`server.js:1883`) — **silently returns, no log at all** | **Gap: no warning logged when config is missing** |
 | Missing config must not fail request creation | ✅ True — the early return happens inside the notifier, which is already called after creation and wrapped so it can never throw into the response path | None |
 | Send failure must not fail request creation | ✅ True — `try/catch` wraps the whole function body (`server.js:1882-1930`); the outer `POST` handler already returned/will return `201` regardless | None |
@@ -109,7 +109,7 @@ Reused as-is, not modified by this investigation. Confirmed: `getMaintenanceMode
 
 ### Risks / open questions
 
-1. **Hardcoded fallback removal is a behavior change to already-deployed code.** Today, if `INQUIRY_EMAIL` is unset AND the DB contact record has no emails, the notifier silently sends to `chitrakala.sanskriti@gmail.com`. Removing this means that specific edge case would instead log a warning and send nothing. This is *more* correct per ORD-04's explicit "do not hard-code business email addresses" instruction, but it is a real behavior change worth confirming before implementing, since email is a live, production-facing path.
+1. **Hardcoded fallback removal is a behavior change to already-deployed code.** Today, if `INQUIRY_EMAIL` is unset AND the DB contact record has no emails, the notifier silently sends to `<personal address removed>`. Removing this means that specific edge case would instead log a warning and send nothing. This is *more* correct per ORD-04's explicit "do not hard-code business email addresses" instruction, but it is a real behavior change worth confirming before implementing, since email is a live, production-facing path.
 2. **Whether to implement the optional notification-status DB migration now, or defer it to a future ticket.** Recommend deferring (documented as a reviewed-but-not-implemented proposal) to keep this change to the smallest safe diff, per the ticket's own preference for minimal scope — but flagging it explicitly for a decision rather than assuming.
 3. **No `.env.example` exists**, so there's no single place documenting required email env vars for a new environment setup. Out of scope to create one here (not requested), but worth noting.
 
@@ -151,7 +151,7 @@ Two decisions were confirmed before writing any code:
 Changes made, in order of the function:
 
 1. **`RESEND_API_KEY` missing** → previously a silent `return`; now logs `` `Order request #<id>: admin notification not sent — RESEND_API_KEY is not configured.` `` and returns. Still never throws, still never affects the `201` response.
-2. **Recipient resolution** → previously `envEmail || adminEmails[0] || 'chitrakala.sanskriti@gmail.com'` (hardcoded literal fallback); now `process.env.INQUIRY_EMAIL || dbEmail` with **no literal fallback**. If both are empty, logs `` `Order request #<id>: admin notification not sent — no recipient configured (set INQUIRY_EMAIL or a contact email in admin settings).` `` and returns.
+2. **Recipient resolution** → previously `envEmail || adminEmails[0] || '<personal address removed>'` (hardcoded literal fallback); now `process.env.INQUIRY_EMAIL || dbEmail` with **no literal fallback**. If both are empty, logs `` `Order request #<id>: admin notification not sent — no recipient configured (set INQUIRY_EMAIL or a contact email in admin settings).` `` and returns.
 3. **Email content** → added a `Status: <status>` line to the HTML body (the one previously-missing required field from the ticket's content list; everything else — request ID, name, email, phone/message if present, per-item qty/title/size/SKU/price-or-request/availability, and the "review in admin dashboard" instruction — was already present from ORD-02 and is unchanged).
 4. **Send failure logging** → messages now include the request ID (`` `Order request #<id>: admin notification failed (order request was still saved): ...` ``) for easier log correlation; the logged value is still only the Resend response/error object, never the API key.
 5. **`to:` field** → changed from a raw string/array-of-one built earlier (`recipientEmail` was already an array) to `[recipientEmail]` explicitly, since `recipientEmail` is now a single string rather than a pre-built array — behavior-equivalent, required by the resolution logic change.

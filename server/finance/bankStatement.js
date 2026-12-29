@@ -210,7 +210,7 @@ function readRow(r, mapping, source, today, own = []) {
     const value = at('type');
     if (!value) return fail('The kind of row is blank.');
     type = mapping.types[value];
-    if (!type) return fail(`Say what the kind "${value}" means.`);
+    if (!type) return fail(`Choose what the row type “${value}” means.`);
     if (type === 'IGNORE') return { row: r.row, raw, kind: value, ignored: R.maskEvery(`Left out: "${value}" rows are not transactions.`) };
   }
 

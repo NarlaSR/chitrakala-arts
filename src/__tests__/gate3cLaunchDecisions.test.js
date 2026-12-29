@@ -81,7 +81,7 @@ describe('D1 / D1-Q — one price rule, identical to the server', () => {
 
   test('the displayed-price payload and the stored quote helpers', () => {
     expect(getDisplayedPricePayload({ price_inr: 4000, price_usd: 84 }, 'GB')).toEqual({ displayed_unit_price: 96.6, displayed_currency: 'USD' });
-    expect(getDisplayedPricePayload({ price_inr: 4000, price_usd: null }, 'US')).toEqual({});
+    expect(getDisplayedPricePayload({ price_inr: 4000, price_usd: null }, 'US')).toEqual({ displayed_unit_price: null }); // shown as “Price on request”
     const stored = { quoted_currency: 'USD', quoted_unit_price: '96.60', quoted_line_total: '193.20', quantity: 2, quote_country_code: 'GB', quote_basis: 'USD_INTL_15' };
     expect(getStoredQuote(stored)).toMatchObject({ currency: 'USD', unitPrice: 96.6, lineTotal: 193.2, quantity: 2, countryCode: 'GB' });
     expect(getStoredQuoteLabel(stored)).toBe('$96.60 × 2 = $193.20');

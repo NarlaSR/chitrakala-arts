@@ -5,7 +5,14 @@
   border: none;
   cursor: pointer;
   margin-left: 0.5rem;
-  font-size: 1.3rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: inherit;
+  white-space: nowrap;
+  min-height: 40px;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid currentColor;
+  border-radius: 6px;
   display: flex;
   align-items: center;
 }

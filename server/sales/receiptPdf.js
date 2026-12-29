@@ -56,14 +56,22 @@ const day = (value) => {
   return `${MONTHS[m - 1]} ${d}, ${y}`;
 };
 const METHOD = { CASH: 'Cash', ZELLE: 'Zelle', CHASE: 'Card (Chase)' };
-const CHANNEL = { TAP_TO_PAY: 'Tap to Pay', CARD_READER: 'Card reader', PAYMENT_LINK: 'Payment link', MANUAL_ENTRY: 'Keyed in' };
+const CHANNEL = { TAP_TO_PAY: 'Tap to Pay', CARD_READER: 'Card reader', PAYMENT_LINK: 'Payment link', MANUAL_ENTRY: 'Manually keyed' };
+
+// ARCH-POS-14 (D-9): receipts issued from now print in this wording (version 3). One issued earlier keeps its own, also
+// when its PDF is drawn later.
+const RECEIPT_WORDING = 3;
+const currentWording = (s) => s.version >= RECEIPT_WORDING;
+const depositWords = ({ terms, agreed_on: agreed }) => (terms
+  ? `Deposit terms recorded: ${terms === 'REFUNDABLE' ? 'Refundable' : 'Non-refundable'}${agreed ? `, agreed ${day(agreed)}` : ''}.`
+  : 'No deposit terms were recorded.');
 
 // The text on a receipt that a person or the catalogue supplied, each field passed through "change".
 const eachText = (s, change) => {
   const at = (value, what) => (value ? change(value, what) : value);
   return {
     ...s,
-    customer: { name: at(s.customer.name, 'Customer’s name'), email: at(s.customer.email, 'Customer’s e-mail'), phone: at(s.customer.phone, 'Customer’s telephone') },
+    customer: { name: at(s.customer.name, 'Customer’s name'), email: at(s.customer.email, 'Customer’s email'), phone: at(s.customer.phone, 'Customer’s telephone') },
     delivery: at(s.delivery, 'Delivery'),
     sale: { ...s.sale, location: at(s.sale.location, 'Sold at') },
     lines: s.lines.map((l) => ({ ...l, title: at(l.title, 'Item'), size: at(l.size, 'Size'), sku: at(l.sku, 'SKU') })),
@@ -112,7 +120,8 @@ function renderReceiptPdf(snapshot) {
 function draw(s) {
   if (s.kind === 'REFUND') return drawRefund(s);
   const part = s.kind === 'DEPOSIT';
-  const title = part ? 'PART PAYMENT RECEIPT' : 'SALES RECEIPT';
+  const now = currentWording(s);
+  const title = part ? (now ? 'PARTIAL PAYMENT RECEIPT' : 'PART PAYMENT RECEIPT') : 'SALES RECEIPT';
   const doc = createDocument({ watermark: null, sheet: SHEET });
   const { left, right } = PAGE;
   const need = (space, onNew) => {
@@ -148,7 +157,7 @@ function draw(s) {
 
   doc.fill(left, doc.y - 20, right - left, 28, PALE);
   doc.text(part ? 'PARTIAL PAYMENT — NOT PAID IN FULL' : 'PAID IN FULL', left + 10, doc.y - 10, { size: 11, bold: true });
-  doc.text(part ? `Balance due ${dollars(s.money.balance)}` : `Total paid ${dollars(s.money.paid)}`, right - 10, doc.y - 10, { size: 11, bold: true, align: 'right' });
+  doc.text(part ? `Balance due ${dollars(s.money.balance)}` : `${now ? 'Amount' : 'Total'} paid ${dollars(s.money.paid)}`, right - 10, doc.y - 10, { size: 11, bold: true, align: 'right' });
   doc.y -= 38;
 
   const customer = [s.customer.name, s.customer.email, s.customer.phone, s.delivery ? `Delivery to ${s.delivery}` : null].filter(Boolean)
@@ -221,7 +230,7 @@ function draw(s) {
   paymentHeader();
   for (const p of s.payments) {
     const returned = p.kind === 'REFUND';
-    const what = [returned ? 'Money returned' : p.kind === 'OVERPAYMENT' ? 'Paid above the total' : null, METHOD[p.method], CHANNEL[p.channel]].filter(Boolean).join('  ·  ');
+    const what = [returned ? (now ? 'Refund' : 'Money returned') : p.kind === 'OVERPAYMENT' ? 'Paid above the total' : null, METHOD[p.method], CHANNEL[p.channel]].filter(Boolean).join('  ·  ');
     const facts = [
       s.money.earlier ? (p.new ? 'New on this receipt' : 'On an earlier receipt') : null,
       p.reference ? `Reference ${p.reference}` : null,
@@ -242,12 +251,12 @@ function draw(s) {
   const returnedSince = s.money.received.startsWith('-');
   const settled = [
     ...(earlier ? [
-      [`Paid on earlier receipts (latest ${earlier.number})`, dollars(earlier.paid), false],
-      [returnedSince ? 'Returned since then' : 'New on this receipt', dollars(s.money.received), true],
-      ['Total paid to date', dollars(s.money.paid), false],
-    ] : [['Paid toward this sale', dollars(s.money.paid), false]]),
+      [`${now ? 'Amount paid' : 'Paid'} on earlier receipts (latest ${earlier.number})`, dollars(earlier.paid), false],
+      [returnedSince ? (now ? 'Refunded since then' : 'Returned since then') : 'New on this receipt', dollars(s.money.received), true],
+      [now ? 'Amount paid to date' : 'Total paid to date', dollars(s.money.paid), false],
+    ] : [[now ? 'Amount paid' : 'Paid toward this sale', dollars(s.money.paid), false]]),
     ['Balance due', dollars(s.money.balance), true],
-    ...(Number(s.money.held) ? [['Held above the total, to be returned to you', dollars(s.money.held), false]] : [])];
+    ...(Number(s.money.held) ? [[now ? 'Refund due to customer (paid above the total)' : 'Held above the total, to be returned to you', dollars(s.money.held), false]] : [])];
   const removed = earlier && Number(earlier.paid) < Number(earlier.shown);
   need(settled.length * 16 + 26 + (removed ? 14 : 0)); // the balance and the closing words stay together
   for (const [k, v, strong] of settled) {
@@ -260,7 +269,16 @@ function draw(s) {
     doc.y -= 14;
   }
   doc.y -= 10;
-  doc.text(part ? 'This receipt is for part of the price only. The balance shown above has not been paid.' : 'Thank you for your purchase.', left, doc.y, { size: 9, gray: GRAY });
+  if (!now) {
+    doc.text(part ? 'This receipt is for part of the price only. The balance shown above has not been paid.' : 'Thank you for your purchase.', left, doc.y, { size: 9, gray: GRAY });
+  } else {
+    const words = [...(part ? ['This is a partial payment. The balance due shown above has not been paid.', ...(s.deposit ? [depositWords(s.deposit)] : [])] : []), 'Thank you.'];
+    need(words.length * 13);
+    for (const line of words) {
+      doc.text(line, left, doc.y, { size: 9, gray: GRAY });
+      doc.y -= 13;
+    }
+  }
 
   doc.footer((page, count) => {
     doc.text(`${s.business.name}  ·  Receipt ${s.number}`, left, 30, { size: 8, gray: GRAY });
@@ -276,6 +294,7 @@ function drawRefund(s) {
   const doc = createDocument({ watermark: null, sheet: SHEET });
   const { left, right } = PAGE;
   const { refund } = s;
+  const now = currentWording(s);
   const need = (space, onNew) => {
     if (doc.y - space >= PAGE.bottom) return;
     doc.newPage();
@@ -308,7 +327,7 @@ function drawRefund(s) {
   doc.y = top - meta.length * 13 - 4;
 
   doc.fill(left, doc.y - 20, right - left, 28, PALE);
-  doc.text('MONEY RETURNED TO YOU', left + 10, doc.y - 10, { size: 11, bold: true });
+  doc.text(now ? 'REFUND AMOUNT' : 'MONEY RETURNED TO YOU', left + 10, doc.y - 10, { size: 11, bold: true });
   doc.text(dollars(refund.amount), right - 10, doc.y - 10, { size: 11, bold: true, align: 'right' });
   doc.y -= 38;
 
@@ -355,9 +374,10 @@ function drawRefund(s) {
   const allowanceOnly = s.lines.length > 0 && s.lines.every((l) => l.allowance);
   const mixed = s.lines.some((l) => l.allowance) && !allowanceOnly;
   // What is recorded as owed is kept apart from the money that has actually been returned.
-  const owedLabel = allowanceOnly ? 'Refund owed for the price adjustment, to date' : mixed ? 'Refund owed for returns and price adjustments, to date' : 'Refund owed for goods returned, to date';
+  const owedFor = allowanceOnly ? 'the price adjustment' : mixed ? 'returns and price adjustments' : 'goods returned';
+  const owedLabel = now ? `Total refund for ${owedFor}, to date` : `Refund owed for ${owedFor}, to date`;
   const rows = [
-    ...(refund.purpose === 'RETURN' ? [[owedLabel, dollars(refund.owed_to_date)], ['Money actually returned to you, to date (including this refund)', dollars(refund.refunded_to_date)]] : []),
+    ...(refund.purpose === 'RETURN' ? [[owedLabel, dollars(refund.owed_to_date)], [now ? 'Refunds recorded to date (including this one)' : 'Money actually returned to you, to date (including this refund)', dollars(refund.refunded_to_date)]] : []),
     ...(refund.purpose === 'RETURN' ? [[allowanceOnly ? 'Price refunded in this refund (nothing was returned)' : 'Price in this refund', dollars(refund.goods)],
       ['Sales tax in this refund', dollars(refund.tax)]] : []),
   ];
@@ -368,24 +388,24 @@ function drawRefund(s) {
     doc.y -= 14;
   }
   doc.rule(316, doc.y + 8, right, 1);
-  doc.text('Total refunded', label, doc.y - 6, { size: 12, bold: true, align: 'right' });
+  doc.text(now ? 'Refund amount' : 'Total refunded', label, doc.y - 6, { size: 12, bold: true, align: 'right' });
   doc.text(dollars(refund.amount), right, doc.y - 6, { size: 12, bold: true, align: 'right' });
   doc.y -= 30;
   if (refund.purpose === 'RETURN' && Number(refund.still_to_return) > 0) {
-    doc.text('Still to be returned to you', label, doc.y, { size: 10, bold: true, align: 'right' });
+    doc.text(now ? 'Refund due to customer' : 'Still to be returned to you', label, doc.y, { size: 10, bold: true, align: 'right' });
     doc.text(dollars(refund.still_to_return), right, doc.y, { size: 10, bold: true, align: 'right' });
     doc.y -= 20;
   }
 
   // How it was returned.
   need(70);
-  doc.text('HOW THE MONEY WAS RETURNED', left, doc.y, { size: 8, bold: true, gray: GRAY });
+  doc.text(now ? 'HOW THE REFUND WAS PAID' : 'HOW THE MONEY WAS RETURNED', left, doc.y, { size: 8, bold: true, gray: GRAY });
   doc.y -= 6;
   doc.rule(left, doc.y, right, 0.8);
   doc.y -= 14;
   const way = [['Date', day(refund.date)], ['Method', METHOD[refund.method] || refund.method],
     ...(refund.reference ? [['Reference', refund.reference]] : []),
-    ['For', refund.purpose === 'RETURN' ? (allowanceOnly ? 'Price adjustment (nothing was returned)' : mixed ? 'Goods returned and a price adjustment' : 'Goods returned') : refund.purpose === 'OVERPAYMENT' ? 'Money paid above the total' : refund.sale_cancelled ? 'A deposit, the sale having been cancelled' : 'A deposit']];
+    ['For', refund.purpose === 'RETURN' ? (allowanceOnly ? 'Price adjustment (nothing was returned)' : mixed ? 'Goods returned and a price adjustment' : 'Goods returned') : refund.purpose === 'OVERPAYMENT' ? 'Money paid above the total' : now ? (refund.sale_cancelled ? 'Money paid on a sale that was cancelled' : 'Money paid toward the sale') : refund.sale_cancelled ? 'A deposit, the sale having been cancelled' : 'A deposit']];
   for (const [k, v] of way) {
     doc.text(k, left, doc.y, { size: 9, gray: GRAY });
     wrap(v, 9, 380).forEach((line, i) => doc.text(line, left + 90, doc.y - i * 11, { size: 9 }));
@@ -393,6 +413,7 @@ function drawRefund(s) {
   }
   doc.y -= 6;
   doc.text('This receipt records a refund. It does not change the receipt it refers to.', left, doc.y, { size: 9, gray: GRAY });
+  if (now) doc.text('Thank you.', left, doc.y - 13, { size: 9, gray: GRAY });
 
   doc.footer((page, count) => {
     doc.text(`${s.business.name}  ·  Receipt ${s.number}`, left, 30, { size: 8, gray: GRAY });
@@ -401,4 +422,4 @@ function drawRefund(s) {
   return doc.build(`Receipt ${s.number}`);
 }
 
-module.exports = { renderReceiptPdf, wordingNeeded, withWording, isEnglishWording, readable };
+module.exports = { renderReceiptPdf, wordingNeeded, withWording, isEnglishWording, readable, dollars, depositWords, RECEIPT_WORDING };

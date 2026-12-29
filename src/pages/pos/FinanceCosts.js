@@ -62,7 +62,7 @@ function CostEntry({ title, version, save, allowWithdraw, onDone, onDirty, works
       </div>
       )}
       {!again && !withdraw && form.currency === 'INR' && <RateFields value={form.fx} today={today} onChange={(fx) => setForm({ ...form, fx })} />}
-      {differs.asked && !again && <Field label="If it is different work, say why"><input maxLength={500} value={differs.reason} onChange={(e) => setDiffers({ asked: true, reason: e.target.value })} /></Field>}
+      {differs.asked && !again && <Field label="Reason it is different work"><input maxLength={500} value={differs.reason} onChange={(e) => setDiffers({ asked: true, reason: e.target.value })} /></Field>}
       <Field label="What it is based on"><input required minLength={10} maxLength={1000} value={form.reason} onChange={set('reason')} placeholder="Supplier receipt, artist invoice…" /></Field>
       <Notice>{error}</Notice>
       <button type="submit" className="pos-button primary" disabled={busy}>Record cost</button>

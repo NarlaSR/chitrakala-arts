@@ -109,7 +109,7 @@ function RefundReport() {
   return (
     <section aria-label="Refunds report">
       <h2>Refunds and returns report</h2>
-      <p className="pos-muted">Money actually returned, by the day it was sent, with the sales tax in it. Voided refunds are not money returned: they are listed apart, below. Returns and kept deposits that were reversed are marked and no longer count.</p>
+      <p className="pos-muted">Refunds paid, by the day each was sent, with the sales tax in it. Voided refunds were not paid: they are listed separately below. Returns and retained deposits that were reversed are marked and no longer count.</p>
       <form data-filter className="pos-row" onSubmit={show}>
         <label className="pos-field">From<input type="date" required value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="pos-field">To<input type="date" required value={to} onChange={(e) => setTo(e.target.value)} /></label>
@@ -119,11 +119,11 @@ function RefundReport() {
       {report && (
         <>
           <dl className="pos-totals">
-            <dt>Money returned</dt><dd>{money(report.totals.refunded)}</dd>
+            <dt>Refunds paid</dt><dd>{money(report.totals.refunded)}</dd>
             <dt>of which sales tax</dt><dd>{money(report.totals.tax_refunded)}</dd>
             <dt>of which price</dt><dd>{money(report.totals.goods_refunded)}</dd>
             {Object.entries(report.totals.by_method).map(([k, v]) => <React.Fragment key={k}><dt>{methodName[k] || k}</dt><dd>{money(v)}</dd></React.Fragment>)}
-            <dt>Deposits kept (standing)</dt><dd>{money(report.totals.kept)}</dd>
+            <dt>Deposits retained (not reversed)</dt><dd>{money(report.totals.kept)}</dd>
           </dl>
           <h3>Bank matching</h3>
           <dl className="pos-totals" aria-label="Bank matching">
@@ -136,15 +136,15 @@ function RefundReport() {
           <h3>Net of refunds, for these dates</h3>
           <dl className="pos-totals" aria-label="Net of refunds">
             <dt>Money received (verified)</dt><dd>{money(report.net.money_received)}</dd>
-            <dt>Money returned</dt><dd>−{money(report.net.money_returned)}</dd>
-            <dt className="total">Net money kept</dt><dd className="total">{money(report.net.net_money)}</dd>
+            <dt>Refunds paid</dt><dd>−{money(report.net.money_returned)}</dd>
+            <dt className="total">Net receipts</dt><dd className="total">{money(report.net.net_money)}</dd>
             <dt>Sales completed</dt><dd>{report.net.sales} · {money(report.net.sales_total)}</dd>
             <dt>Sales tax charged</dt><dd>{money(report.net.sales_tax_charged)}</dd>
             <dt>Sales tax returned with refunds</dt><dd>−{money(report.net.sales_tax_refunded)}</dd>
             <dt className="total">Net sales tax charged</dt><dd className="total">{money(report.net.net_sales_tax)}</dd>
           </dl>
-          <p className="pos-muted">These are the shop’s own records of the dates chosen, not a tax return. The basis on which sales tax is reported, and the tax on deposits that are kept, are still to be confirmed with the Georgia Department of Revenue.</p>
-          {report.totals.tax_reviews_pending > 0 && <Notice kind="warning">{report.totals.tax_reviews_pending} kept {report.totals.tax_reviews_pending === 1 ? 'deposit has' : 'deposits have'} no sales tax review yet.</Notice>}
+          <p className="pos-muted">These are the shop’s own records of the dates chosen, not a tax return. The basis on which sales tax is reported, and the tax on deposits that are retained, are still to be confirmed with the Georgia Department of Revenue.</p>
+          {report.totals.tax_reviews_pending > 0 && <Notice kind="warning">{report.totals.tax_reviews_pending} retained {report.totals.tax_reviews_pending === 1 ? 'deposit has' : 'deposits have'} no sales tax review yet.</Notice>}
           {report.reopened_sales.some((x) => x.status !== 'COMPLETED' && x.status !== 'REFUNDED') && (
             <Notice kind="warning">
               Sales dated in these days that were reopened and are not completed again, so they are not in the figures above:{' '}
@@ -177,14 +177,14 @@ function RefundReport() {
             {report.kept.map((k) => (
               <li key={`kept-${k.id}`} className={`pos-card${k.reversed ? ' pos-void' : ''}`}>
                 <div className="pos-line-head">
-                  <span>{k.forfeited_on} · <Link to={`${POS}/sales/${k.sale_id}`}>Sale #{k.sale_id}</Link> · deposit kept{k.reversed ? ' · reversed' : ''}
+                  <span>{k.forfeited_on} · <Link to={`${POS}/sales/${k.sale_id}`}>Sale #{k.sale_id}</Link> · deposit retained{k.reversed ? ' · reversed' : ''}
                     <small>{k.reason} · approved by {k.approved_by} · tax review {k.tax_review === 'PENDING' ? 'not done' : 'done'}{k.tax_adjustment_review === 'PENDING' ? ' · reversed: tax adjustment to be reviewed again' : ''}</small></span>
                   <strong>{money(k.amount)}</strong>
                 </div>
               </li>
             ))}
           </ul>
-          {!report.refunds.length && !report.kept.length && !report.voided_refunds.length && <p className="pos-muted">No money was returned or kept in these dates.</p>}
+          {!report.refunds.length && !report.kept.length && !report.voided_refunds.length && <p className="pos-muted">No money was returned or retained in these dates.</p>}
         </>
       )}
     </section>
@@ -200,8 +200,8 @@ function Activation({ state, busy, act, said }) {
   const where = <Notice kind={into.live ? 'error' : 'warning'}><strong>{into.text}</strong> Server: {into.host}</Notice>;
   if (state.active) {
     return (
-      <section className="pos-card" aria-label="Sales recording">
-        <h2>Sales recording is on</h2>
+      <section className="pos-card" aria-label="Point of Sale activation">
+        <h2>Point of Sale is active</h2>
         {where}
         {said}
         <p>Turned on by {state.activated_by}, {when(state.activated_at)}: “{state.note}”.</p>
@@ -210,8 +210,8 @@ function Activation({ state, busy, act, said }) {
     );
   }
   return (
-    <section className="pos-card" aria-label="Sales recording">
-      <h2>Sales recording is not on yet</h2>
+    <section className="pos-card" aria-label="Point of Sale activation">
+      <h2>Point of Sale is not active yet</h2>
       {where}
       <p>Until you turn it on, website requests are fulfilled the older way, without a sale. Turn it on when you are ready to write every US sale and payment down here.</p>
       <p>Once on, a confirmed US website request can be fulfilled only by recording its sale.</p>
@@ -223,7 +223,7 @@ function Activation({ state, busy, act, said }) {
       </label>
       <label className="pos-check"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I understand this cannot be switched off</label>
       <button type="button" className="pos-button primary" disabled={busy || !state.tax_ready || !sure || note.trim().length < 10}
-        onClick={() => act(() => salesAPI.activate({ confirm: true, note: note.trim() }), 'Turned on just now. It cannot be switched off.', 'activation')}>Turn on sales recording</button>
+        onClick={() => act(() => salesAPI.activate({ confirm: true, note: note.trim() }), 'Point of Sale activated. It cannot be switched off.', 'activation')}>Activate Point of Sale</button>
       {said}
     </section>
   );

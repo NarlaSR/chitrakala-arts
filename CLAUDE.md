@@ -2,11 +2,32 @@
 
 ## Engineering standards (mandatory from ARCH-POS-11)
 
-**Before every implementation task, read and apply all three:**
+**Before every implementation task, read and apply all four:**
 
 1. `docs/CHITRAKALA_ENGINEERING_GUARDRAILS.md` — safeguards G1–G8 for every change.
 2. `docs/CHITRAKALA_DEVELOPMENT_WORKFLOW.md` — preflight, scenario matrix, verification, acceptance and release gate.
-3. `docs/CHITRAKALA_DEFINITION_OF_DONE.md` — D01–D14 before asking for acceptance, in its compact submission format.
+3. `docs/CHITRAKALA_DEFINITION_OF_DONE.md` — D01–D15 before asking for acceptance, in its compact submission format.
+4. `docs/CHITRAKALA_PROFESSIONAL_QUALITY_STANDARD.md` — wording, usability and review standard for the whole application (owner directive 2026-12-24).
+
+## Professional quality (owner directive, standing)
+
+- Use professional, consistent business and accounting wording that a non-technical owner understands, on every screen, report, document, e-mail and message.
+- Challenge poor requirements, wording or design before implementing them, whoever proposed them (ChatGPT and owner drafts included). Give the reason and a better option; the owner decides.
+- Passing tests is not proof of quality: read the actual screens and documents, desktop and phone, before calling a feature complete.
+
+## Standing instructions (owner, 2026-12-25)
+
+**Judgment.** Treat suggestions from ChatGPT, Claude and other contributors as proposals to verify. Challenge errors, unclear requirements and unsafe assumptions: explain the impact and propose a concrete correction. Resolve routine wording and design issues within the authorized scope; escalate anything that changes business policy.
+
+**Before declaring a feature complete**, review the full user journey, including empty, pending, error, retry and success states. Check business rules, permissions, privacy, accessibility, mobile layout, maintainability, financial accuracy, audit history and regression risk. Check what users see as well as the automated results. Report what was verified, what failed and what remains untested.
+
+**Wording.**
+- Use clear professional English. Name the action, the object and, where relevant, the amount.
+- Distinguish recording a transaction from moving money.
+- Keep unknown, pending, zero and confirmed distinct.
+- Use the same vocabulary in labels, validation messages, accessible names, receipts, e-mail, print, exports and reports.
+- In instructions to a user, quote the current button or field label exactly.
+- Keep proposed wording separate from current wording until it is deployed.
 
 The rules below are repository specifics that apply as well. Where two rules differ, follow the stricter one and tell the owner; `docs/BUSINESS_DECISIONS.md` remains the authority for business policy. The POS living documents are `CHITRAKALA_POS_TECHNICAL_DESIGN_AND_TESTING_JOURNAL.md` and `CHITRAKALA_POS_STAKEHOLDER_SUMMARY.md` in `C:\Development\Testing\Chitrakala Arts\Claude-Testing\ARCH-POS\`.
 

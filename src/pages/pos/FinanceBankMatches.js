@@ -35,7 +35,7 @@ export default function FinanceBankMatches() {
     setNotice(null);
     try {
       await financeAPI.reverseMatch(m.id, { reason: undo.reason });
-      setNotice({ kind: 'success', text: 'Unmatched. The money records are unchanged; any fee taken from the statement went back to what it was.' });
+      setNotice({ kind: 'success', text: 'Match undone. The money records are unchanged; any fee taken from the statement went back to what it was.' });
       setUndo({ id: null, reason: '' });
       await load();
     } catch (e) {
@@ -60,14 +60,14 @@ export default function FinanceBankMatches() {
               <small key={`p${p.id}`}><Link to={`${POS}/sales/${p.sale_id}`}>{paymentName(p)}</Link> of {p.date} · {signedMoney(p.amount)}{p.fee !== null ? ` · fee ${signedMoney(p.fee)}` : ''}</small>
             ))}
             {m.expenses.map((e) => <small key={`e${e.id}`}>{e.description} of {e.date} · {signedMoney(e.amount)}</small>)}
-            {m.reversed_at && <small>Unmatched {m.reversed_at.slice(0, 10)} by {m.reversed_by}: {m.reversal_reason}</small>}
+            {m.reversed_at && <small>Match undone {m.reversed_at.slice(0, 10)} by {m.reversed_by}: {m.reversal_reason}</small>}
             {!m.reversed_at && (undo.id === m.id ? (
               <div className="pos-row">
-                <Field label="Why is it unmatched?"><input maxLength={1000} value={undo.reason} onChange={(e) => setUndo({ id: m.id, reason: e.target.value })} /></Field>
-                <button type="button" className="pos-button primary" disabled={busy || undo.reason.trim().length < 5} onClick={() => unmatch(m)}>Unmatch</button>
-                <button type="button" className="pos-link" onClick={() => setUndo({ id: null, reason: '' })}>Keep it</button>
+                <Field label="Reason for undoing the match"><input maxLength={1000} value={undo.reason} onChange={(e) => setUndo({ id: m.id, reason: e.target.value })} /></Field>
+                <button type="button" className="pos-button primary" disabled={busy || undo.reason.trim().length < 5} onClick={() => unmatch(m)}>Undo match</button>
+                <button type="button" className="pos-link" onClick={() => setUndo({ id: null, reason: '' })}>Cancel</button>
               </div>
-            ) : <button type="button" className="pos-link danger" onClick={() => setUndo({ id: m.id, reason: '' })}>This is wrong: unmatch</button>)}
+            ) : <button type="button" className="pos-link danger" onClick={() => setUndo({ id: m.id, reason: '' })}>Undo match</button>)}
           </li>
         ))}
       </ul>

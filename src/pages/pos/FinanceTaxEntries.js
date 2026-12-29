@@ -82,7 +82,7 @@ export default function FinanceTaxEntries({ from, to, reload }) {
     <div className="pos-row">
       <Field label="Why is this entry wrong?"><input maxLength={500} value={undo.reason} onChange={(e) => setUndo({ ...undo, reason: e.target.value })} /></Field>
       <button type="button" className="pos-button primary" disabled={busy || undo.reason.trim().length < 5} onClick={() => reverse(key, call)}>Reverse the entry</button>
-      <button type="button" className="pos-link" onClick={() => setUndo({ key: null, reason: '' })}>Keep it</button>
+      <button type="button" className="pos-link" onClick={() => setUndo({ key: null, reason: '' })}>Cancel</button>
     </div>
   ) : <button type="button" className="pos-link danger" onClick={() => setUndo({ key, reason: '' })}>Recorded by mistake</button>);
 

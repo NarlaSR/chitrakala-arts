@@ -60,7 +60,7 @@ async function startServer() {
 async function seenFor(url, body) {
   if (body && 'entries_seen' in body) return body;
   let saleId = null;
-  const m = /^\/api\/sales\/(\d+)\/(payments|returns|forfeit)$/.exec(url);
+  const m = /^\/api\/sales\/(\d+)\/(payments|returns|forfeit|deposit-terms)$/.exec(url);
   if (m) saleId = Number(m[1]);
   const r = /^\/api\/payments\/(\d+)\/refund$/.exec(url);
   if (r) saleId = ((await one('SELECT sale_id FROM payments WHERE id = $1', [Number(r[1])])) || {}).sale_id;
@@ -136,7 +136,8 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
   before(async () => {
     const built = runBuilder(['--profile', PROFILE]);
     assert.equal(built.status, 0, built.stderr);
-    db = new Pool({ connectionString: URL_, max: 12 });
+    // The test's own SQL dates rows with current_date: it has to be the business day, whatever zone the database is in.
+    db = new Pool({ connectionString: URL_, max: 12, options: '-c timezone=America/New_York' });
     db.on('error', () => {});
     quoting = await count('information_schema.columns', "table_name = 'order_request_items' AND column_name = 'quoted_unit_price'") === 1;
     await q("DELETE FROM pricing_settings WHERE key IN ('fx_rate', 'usd_multiplier')");
@@ -482,8 +483,9 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: said later' }), 409, 'AGREEMENT_REQUIRED');
     is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: said later', agreed_on: today, confirm_customer_agreed: true, evidence: 'Synthetic: the customer’s message' }), 200);
     const ask = (extra) => ({ client_request_id: requestId(), amount: '30.00', reason: 'Synthetic: the customer withdrew', confirm: true, ...extra });
+    is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({ override_terms: true })), 409, 'CUSTOMER_AGREEMENT_REQUIRED');
     is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({})), 409, 'TERMS_NOT_NON_REFUNDABLE');
-    const kept = is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({ override_terms: true })), 201);
+    const kept = is(await owner('POST', `/api/sales/${late.id}/forfeit`, ask({ override_terms: true, customer_agreement: { agreed_on: today, channel: 'EMAIL', amount: '30.00', words: 'Synthetic: I agree that you keep this amount' } })), 201);
     assert.equal(kept.forfeitures[0].overrides_terms, true);
     // Once a deposit is kept the terms are fixed.
     is(await owner('POST', `/api/sales/${late.id}/deposit-terms`, { terms: 'REFUNDABLE', note: 'Synthetic: change', agreed_on: today, confirm_customer_agreed: true }), 409, 'DEPOSIT_KEPT');
@@ -920,7 +922,7 @@ describe('POS-9 finalisation: reversals, refund controls, deposit terms and supe
     const slip = is(await api('POST', `/api/sales/${sale.id}/receipts`, {}), 201);
     assert.equal(slip.kind, 'DEPOSIT');
     // While a deposit is kept from that money, in the application and in the database, it cannot be voided.
-    const kept = is(await owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true, override_terms: true, evidence: 'Synthetic: the customer’s message saying to keep it' }), 201);
+    const kept = is(await owner('POST', `/api/sales/${sale.id}/forfeit`, { client_request_id: requestId(), amount: '40.00', reason: 'Synthetic: the customer withdrew', confirm: true, override_terms: true, customer_agreement: { agreed_on: today, channel: 'EMAIL', amount: '40.00', words: 'Synthetic: I agree that you keep this amount' } }), 201);
     is(await voidIt(money_, proof), 409, 'DEPOSIT_KEPT_FROM_IT');
     await assert.rejects(q("UPDATE payments SET status = 'VOID', voided_by = 'direct', voided_at = now(), void_reason = 'Synthetic', void_evidence = 'Synthetic' WHERE id = $1", [money_.id]), /kept from this money/);
     const reversal = { client_request_id: requestId(), entries_seen: (await read(sale)).entry_count, reason: 'Synthetic: kept by mistake', evidence: 'Synthetic: the customer is still buying', confirm: true };

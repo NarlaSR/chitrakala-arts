@@ -93,7 +93,7 @@ function applyInput(body) {
   for (const item of include) {
     const row = V.whole(item && item.row, 'Row', 2, S.MAX_ROWS + 1, { required: true });
     const reason = V.text(item.reason, `Why row ${row} is a separate transaction`, 500, { required: true });
-    if (reason.length < 5) throw invalid(`Say why row ${row} is a separate transaction (at least 5 characters).`, 'include');
+    if (reason.length < 5) throw invalid(`Enter the reason row ${row} is a separate transaction (at least 5 characters).`, 'include');
     chosen.set(rowKey(row, item.fee_part === true), R.maskNote(reason));
   }
   return {
@@ -161,7 +161,7 @@ async function assess(q, input, today) {
     if (!match) return { ...base, state: 'NEW' };
     claimed.add(match.id);
     if (match.excluded) {
-      return { ...base, state: 'ALREADY', existing: match, why: 'Recorded before, and set aside. Restore that line, or, if it was recorded wrongly, record this row in its place.' };
+      return { ...base, state: 'ALREADY', existing: match, why: 'Recorded before, and excluded. Restore that line, or, if it was recorded wrongly, record this row in its place.' };
     }
     if (t.fee !== null && match.fee !== t.fee && !(match.fee === null && t.fee === 0)) {
       const was = match.fee === null ? 'without a fee' : `with a fee of $${fromMinor(match.fee)}`;
@@ -438,7 +438,7 @@ function createImportRepository(core) {
         `SELECT DISTINCT i.bank_transaction_id AS id FROM bank_match_items i JOIN bank_matches m ON m.id = i.match_id
           WHERE m.reversed_at IS NULL AND i.bank_transaction_id = ANY($1)`, [lines.map((l) => l.id)]);
       const busy = new Set(matched.map((x) => x.id));
-      if (entity === 'bank_line' && busy.size) refuse(409, 'LINE_MATCHED', 'This line is matched. Unmatch it before setting it aside.');
+      if (entity === 'bank_line' && busy.size) refuse(409, 'LINE_MATCHED', 'This line is matched. Undo the match before excluding it.');
       const changed = lines.filter((l) => !busy.has(l.id) && (reason ? l.status !== 'EXCLUDED' : l.status === 'EXCLUDED')).map((l) => l.id);
       const deductions = reason ? lines.filter((l) => changed.includes(l.id) && signed(l.amount) < 0) : [];
       // Setting a whole file aside also withdraws the rows it left out, so it takes the same care.
@@ -458,7 +458,7 @@ function createImportRepository(core) {
                OR (n.amount = o.amount AND n.raw = o.raw)
                OR (n.amount = o.amount AND coalesce(o.external_reference, '') <> '' AND upper(n.external_reference) = upper(o.external_reference)))
             WHERE o.id = ANY($1) LIMIT 1`, [changed]);
-        if (twin) refuse(409, 'REPLACED_SINCE', `A line in force looks like the same transaction (${twin.date}, $${twin.amount}). Set that one aside first, or say why both are real.`);
+        if (twin) refuse(409, 'REPLACED_SINCE', `A line in force looks like the same transaction (${twin.date}, $${twin.amount}). Exclude that one first, or say why both are real.`);
       }
       if (leftRows) await audit(c, 'STATEMENT_FILE_WITHDRAWN', entity, id, actor, { reason, left_out: leftRows, confirmed: true });
       if (changed.length) {
@@ -478,7 +478,7 @@ function createImportRepository(core) {
   const exclude = (id, reason, actor, confirmed) => setExcluded('id = $1', [id], R.maskNote(reason), actor, { entity: 'bank_line', id, confirmed });
   const restore = (id, body, actor) => {
     const separate = R.maskNote(V.text(body && body.reason, 'Why both are real', 500));
-    if (separate && separate.length < 5) throw invalid('Say why both are real (at least 5 characters).', 'reason');
+    if (separate && separate.length < 5) throw invalid('Enter the reason both are real (at least 5 characters).', 'reason');
     return setExcluded('id = $1', [id], null, actor, { entity: 'bank_line', id, separate });
   };
   const excludeImport = (id, reason, actor, confirmed) => setExcluded('import_id = $1', [id], R.maskNote(reason), actor, { entity: 'bank_import', id, confirmed });

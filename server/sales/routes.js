@@ -84,7 +84,7 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   app.post('/api/sales/activation', authenticateToken, handle(async (req, res, { actor, body }) => {
     if (body.confirm !== true) throw V.invalid('Confirm that you understand this cannot be switched off.', 'confirm');
     const note = V.text(body.note, 'Note', 1000, { required: true });
-    if (note.length < 10) throw V.invalid('Say what you checked before activating (at least 10 characters).', 'note');
+    if (note.length < 10) throw V.invalid('Enter what you checked before activating (at least 10 characters).', 'note');
     const { created, ...state } = await activation.activate({ note }, actor);
     return res.status(created ? 201 : 200).json(state);
   }));
@@ -158,13 +158,13 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   app.post('/api/returns/:id/reverse', authenticateToken, handle(async (req, res, { actor, body }) =>
     answered(res, actor, await returns.reverseReturn(V.id(req.params.id, 'return'), input.reversal(body), actor))));
   app.post('/api/forfeitures/:id/reverse', authenticateToken, handle(async (req, res, { actor, body }) =>
-    answered(res, actor, await returns.reverseForfeiture(V.id(req.params.id, 'kept deposit'), input.reversal(body), actor))));
+    answered(res, actor, await returns.reverseForfeiture(V.id(req.params.id, 'retained deposit'), input.reversal(body), actor))));
   app.post('/api/sales/:id/forfeit', authenticateToken, handle(async (req, res, { actor, body }) =>
     answered(res, actor, await returns.forfeit(saleId(req), input.forfeiture(body), actor))));
   app.post('/api/sales/:id/deposit-terms', authenticateToken, handle(async (req, res, { actor, body }) =>
     send(res, actor, await returns.setTerms(saleId(req), input.depositTerms(body), actor))));
   app.post('/api/admin/forfeitures/:id/tax-review', authenticateToken, handle(async (req, res, { actor, body }) =>
-    send(res, actor, await returns.reviewTax(V.id(req.params.id, 'kept deposit'), input.taxReview(body), actor))));
+    send(res, actor, await returns.reviewTax(V.id(req.params.id, 'retained deposit'), input.taxReview(body), actor))));
   // A reversed kept deposit whose tax had been reviewed needs the owner's review of that tax again.
   app.post('/api/admin/forfeiture-reversals/:id/tax-review', authenticateToken, handle(async (req, res, { actor, body }) =>
     send(res, actor, await returns.reviewReversalTax(V.id(req.params.id, 'reversal'), input.taxReview(body), actor))));
@@ -222,7 +222,7 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
     res.json(await receipts.confirmWording(receiptId(req), body, actor))));
   app.post('/api/receipts/:id/email', authenticateAccount, handle(async (req, res, { actor, body }) => {
     const overrideReason = V.text(body.override_reason, 'Reason', 500) || null;
-    if (overrideReason && overrideReason.length < 5) throw V.invalid('Say why it is being sent again.', 'override_reason');
+    if (overrideReason && overrideReason.length < 5) throw V.invalid('Enter the reason for sending it again.', 'override_reason');
     res.json(await receipts.email(receiptId(req),
       { requestId: input.clientRequestId(body.client_request_id), to: emailAddress(body.to), overrideReason }, actor));
   }));

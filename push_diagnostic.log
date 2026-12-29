@@ -46,7 +46,7 @@ f2ab47f Trigger Vercel deployment - Frontend and database fixes
  
 === Last Commit Details === 
 commit a1bafdc72e012b8d982fe9b3d8182ed74eba0e00
-Author: NarlaSR <snarla369@gmail.com>
+Author: NarlaSR <removed@example.invalid>
 Date:   Sat Feb 7 14:52:29 2026 -0500
 
     Fix ESLint errors for Vercel build

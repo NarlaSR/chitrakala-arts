@@ -108,11 +108,11 @@ describe('P0 shipment creation through completed sale', () => {
   it('3. invalid transitions and bad input are refused and leave every record exactly as it was', async () => {
     const before = await snapshot();
     const bad = [
-      [{ status: 'DELIVERED' }, 400, /Cannot transition shipment from DRAFT to DELIVERED/],
+      [{ status: 'DELIVERED' }, 400, /A shipment cannot be changed from “Draft” to “Delivered”/],
       [{ status: 'SHIPPED' }, 400, /carrier is required/],
       [{ status: 'CANCELLED' }, 400, /cancellation_reason is required/],
       [{ status: 'SHIPPED', carrier: 'X', shipped_date: '2026-02-31' }, 400, /valid date/],
-      [{ status: 'NOT_A_STATUS' }, 400, /Cannot transition/],
+      [{ status: 'NOT_A_STATUS' }, 400, /A shipment cannot be changed from “Draft” to “Not a status”/],
     ];
     for (const [body, status, re] of bad) {
       const r = await patch(S.shipmentId, body);

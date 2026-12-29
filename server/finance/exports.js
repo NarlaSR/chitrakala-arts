@@ -49,7 +49,7 @@ const letters = (text) => (String(text || '').match(WORD) || []).map(fold);
 const EMAIL = /(?:[^\s@,;<>"']+@[^\s@,;<>"']*\.\p{L}{2,}|[^\s@,;<>"']*\p{L}[^\s@,;<>"']*@\p{L}[^\s@,;<>"']*)/gu;
 const HANDLE = /(?<![^\s(:])@\p{Ll}[\p{L}\p{N}._-]+/gu;
 const PHONE = /(\+\d[\d ().-]{7,}\d)|((\(\d{3}\)\s?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b)/g;
-const contactless = (value) => value.replace(EMAIL, '[e-mail removed]').replace(HANDLE, '[e-mail removed]').replace(PHONE, '[phone removed]');
+const contactless = (value) => value.replace(EMAIL, '[email removed]').replace(HANDLE, '[email removed]').replace(PHONE, '[phone removed]');
 const PLACEHOLDER = /(\[[a-z -]+ removed\])/;
 const outsidePlaceholders = (text, change) => text.split(PLACEHOLDER).map((part, i) => (i % 2 ? part : change(part))).join('');
 // Addresses a business shares: their first part says nothing about a person.
@@ -243,7 +243,9 @@ const SHEETS = {
         'other_state_credit_claimed', 'state_tax', 'local_tax', 'state_tax_counted', 'local_tax_counted', 'currency', 'counted_in_tax', 'reversed_on'],
       rows: found.map((r) => {
         const counted = !r.reversed_on && r.determination === 'TAXABLE';
-        return { ...r, vendor: say.seller(r.vendor), invoice_reference: say.ref(r.invoice_reference),
+        // Not yet decided is unknown, not nothing.
+        const open = !r.reversed_on && r.determination === 'UNDECIDED';
+        return { ...r, ...(open ? { state_tax: 'UNKNOWN', local_tax: 'UNKNOWN' } : {}), vendor: say.seller(r.vendor), invoice_reference: say.ref(r.invoice_reference),
           state_tax_counted: counted ? r.state_tax : '0.00', local_tax_counted: counted ? r.local_tax : '0.00', currency: 'USD',
           counted_in_tax: counted ? 'YES' : r.reversed_on ? 'NO: reversed' : r.determination === 'UNDECIDED' ? 'NO: not decided' : 'NO: no use tax due' };
       }),
@@ -322,13 +324,13 @@ const SHEETS = {
       columns: ['entry_id', 'sale_id', 'date', 'sale_date', 'returned_on', 'movement', 'line_type', 'title', 'sku', 'cost_status', 'cogs', 'currency',
         'cost_adjustments', 'last_adjusted_on'],
       rows,
-      status: report.sales.missing_cost_lines || Number(report.sales.cogs_estimated) ? 'PROVISIONAL' : 'COMPLETE',
+      status: report.sales.missing_cost_lines || report.sales.estimated_cost_lines ? 'PROVISIONAL' : 'COMPLETE',
     };
   },
 
   async 'tax-liabilities'(q, x, say) {
     const figures = tax.compute(await tax.load(q), x);
-    return { ...liabilityRows(figures, say), status: figures.status };
+    return { ...liabilityRows(figures, say, { live: true }), status: figures.status };
   },
 
   async filings(q, x, say) {
@@ -364,14 +366,30 @@ const SHEETS = {
     const rows = [];
     const add = (section, item, amount) => rows.push({ section, item, amount: amount === null ? 'UNKNOWN' : amount, currency: 'USD' });
     // As on the screen: when not one sold work has a cost, the cost of goods and the profit are unknown, not zero.
-    const noProfit = b.profit.missing_cost_lines > 0 && !b.profit_scope.costed_lines;
+    const scope = b.profit_scope;
+    const noProfit = b.profit.missing_cost_lines > 0 && !scope.costed_lines;
+    // The same for a figure none of which is known. Where part is known, that part is given and the reasons say what is not.
+    const noFees = b.profit.payments_without_fee > 0 && !scope.payments_with_known_fee;
+    const noLosses = scope.losses_without_cost > 0 && !scope.losses_with_cost;
+    // F-20, F-22: operating expenses that are all in rupees without a rate, and use tax on purchases not yet decided.
+    const noExpenses = scope.operating_without_rate > 0 && !scope.operating_categories;
+    const noUseTax = (amount) => scope.use_tax_undecided > 0 && !Number(amount);
+    const noCancelled = b.cancelled_shipments.some((s) => s.without_rate > 0) && b.cancelled_shipments.every((s) => !Number(s.paid) && !Number(s.recovered));
+    const unknown = (k) => (noProfit && /^(cogs|cogs_estimated|(gross|operating|overall)_profit)$/.test(k))
+      || (noFees && /^processing_fees(_estimated)?$/.test(k)) || (noLosses && k === 'inventory_losses') || (noCancelled && k === 'cancelled_shipment_costs')
+      || (noExpenses && k === 'expenses') || (k === 'use_tax' && noUseTax(b.profit.use_tax));
     for (const [k, v] of Object.entries(b.profit)) {
-      rows.push({ section: 'PROFIT', item: k, amount: noProfit && /^(cogs|cogs_estimated|(gross|operating|overall)_profit)$/.test(k) ? 'UNKNOWN' : v, currency: /lines|payments_without_fee/.test(k) ? '' : 'USD' });
+      rows.push({ section: 'PROFIT', item: k, amount: unknown(k) ? 'UNKNOWN' : v, currency: /lines|payments_without_fee/.test(k) ? '' : 'USD' });
     }
     // open_month is for the screen; the file keeps its rows. A number of months is not an amount of money.
     for (const [k, v] of Object.entries(b.tax)) {
-      if (k === 'filed' || k === 'open_month') continue;
-      if (k === 'unfiled_months') rows.push({ section: 'TAX', item: k, amount: v, currency: '' }); else add('TAX', k, v);
+      if (k === 'filed' || k === 'open_month' || k === 'unfiled_undecided') continue;
+      if (k === 'unfiled_months') rows.push({ section: 'TAX', item: k, amount: v, currency: '' });
+      else {
+        // A zero that leaves out an undecided purchase is unknown; a non-zero figure is the known part and is kept.
+        const waiting = (k === 'unfiled_estimate' || k === 'outstanding_total') && b.tax.unfiled_undecided && !Number(v);
+        add('TAX', k, waiting || ((k === 'use_tax' || k === 'estimated_due') && noUseTax(v)) ? null : v);
+      }
     }
     for (const k of ['received', 'returned', 'tax_paid']) add('MONEY', k, b.money[k]);
     for (const r of b.money.not_expenses) add('NOT_AN_EXPENSE', r.nature, r.amount);
@@ -385,15 +403,19 @@ const SHEETS = {
     add('IN_THE_PERIOD', 'chargebacks_recorded', e.chargebacks_recorded.total);
     add('IN_THE_PERIOD', 'kept_deposits', e.kept_deposits.amount);
     add('IN_THE_PERIOD', 'costs_recorded_after_period', e.costs_recorded_after_period);
-    for (const s of b.cancelled_shipments) add('CANCELLED_SHIPMENT', `shipment #${s.shipment_id} ${say.ref(s.reference) || ''}, cancelled ${s.cancelled_on}, not got back`, s.without_rate ? null : s.not_recovered);
+    for (const s of b.cancelled_shipments) {
+      const none = s.without_rate > 0 && !Number(s.paid) && !Number(s.recovered);
+      const net = `${Number(s.not_recovered) < 0 ? 'net recovery (negative amount)' : none && s.recovered_without_rate && !s.paid_without_rate ? 'net recovery' : 'net loss'}${s.without_rate > 0 && !none ? ' (known amounts only)' : ''}`;
+      add('CANCELLED_SHIPMENT', `shipment #${s.shipment_id} ${say.ref(s.reference) || ''}, cancelled ${s.cancelled_on}, ${net}`, none ? null : s.not_recovered);
+    }
     for (const s of b.cancelled_shipments) {
       if (Number(s.exchange_gain)) add('CANCELLED_SHIPMENT', `shipment #${s.shipment_id}: exchange gain, not counted (accounting not decided)`, s.exchange_gain);
     }
     for (const s of b.cancelled_shipment_changes) rows.push({ section: 'CANCELLED_SHIPMENT', item: `shipment #${s.shipment_id}: ${s.changes} cost entry(ies) made or changed after these dates, last on ${s.last_changed_on}`, amount: '', currency: '' });
     for (const s of e.reopened_sales) add('IN_THE_PERIOD', `reopened sale ${s.sale_id} (${s.status}), left out`, s.total);
     for (const r of b.money_differences) add('MONEY_DIFFERENCE', `sale ${r.sale_id}`, r.difference);
-    for (const l of b.tax_bank.unconfirmed_lines) add('TAX_BANK_DIFFERENCE', `statement line of ${l.date} not confirmed against a tax payment`, l.amount);
-    for (const p of b.tax_bank.unconfirmed_payments) add('TAX_BANK_DIFFERENCE', `tax payment of ${p.paid_on} not confirmed against a statement line`, p.amount);
+    for (const l of b.tax_bank.unconfirmed_lines) add('TAX_BANK_DIFFERENCE', `statement line of ${l.date} not matched to a tax payment`, l.amount);
+    for (const p of b.tax_bank.unconfirmed_payments) add('TAX_BANK_DIFFERENCE', `tax payment of ${p.paid_on} not matched to a statement line`, p.amount);
     for (const p of b.tax_bank.unallocated) add('TAX_NOT_ALLOCATED', `part of the tax payment of ${p.paid_on} recorded against no period`, p.unallocated);
     for (const reason of b.reasons) rows.push({ section: 'UNRESOLVED', item: reason, amount: '', currency: '' });
     return { columns: ['section', 'item', 'amount', 'currency'], rows, status: b.status === 'FINAL' ? 'COMPLETE' : 'PROVISIONAL' };
@@ -401,14 +423,18 @@ const SHEETS = {
 };
 
 // The worksheet as rows: one per county and rate, the use tax lines, then the totals.
-function liabilityRows(figures, say) {
+function liabilityRows(figures, say, { live = false } = {}) {
   const rows = figures.jurisdictions.map((j) => ({ row_type: j.scope === 'OUTSIDE' ? 'OUTSIDE_GEORGIA' : 'COUNTY', state: j.state, county_code: j.county_code,
     state_rate: j.state_rate, local_rate: j.local_rate, locations: j.locations.map(say.place).join('; '), exempt_sales: j.exempt_sales, taxable_sales: j.taxable_sales,
     tax_charged: j.tax_charged, tax_deducted: j.tax_deducted, tax_collected: j.tax_collected, local_tax_computed: j.local_tax_computed }));
   for (const u of figures.use_tax_lines) {
     rows.push({ row_type: `USE_TAX_${u.reason_code}`, county_code: u.county_code, state_tax: u.state_tax, local_tax: u.local_tax });
   }
-  for (const [item, amount] of Object.entries(figures.summary)) rows.push({ row_type: 'TOTAL', item, amount });
+  // In the worksheet as it stands now, use tax that is only waiting for a decision is unknown, not 0.00. A filed
+  // worksheet is given as it was filed.
+  const waiting = live && (figures.unresolved || []).some((u) => u.type === 'UNDECIDED_PURCHASE');
+  const open = (item) => waiting && ['use_tax_state', 'use_tax_local', 'estimated_due'].includes(item);
+  for (const [item, amount] of Object.entries(figures.summary)) rows.push({ row_type: 'TOTAL', item, amount: open(item) && !Number(amount) ? 'UNKNOWN' : amount });
   return {
     columns: ['row_type', 'item', 'amount', 'state', 'county_code', 'state_rate', 'local_rate', 'locations', 'exempt_sales', 'taxable_sales', 'tax_charged',
       'tax_deducted', 'tax_collected', 'local_tax_computed', 'state_tax', 'local_tax'],

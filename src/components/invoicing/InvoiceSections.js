@@ -291,7 +291,7 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, costing, 
           <Field label="Reason (required)" wide><input className="asd-input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           <div className="sinv-actions">
             <button type="button" className="btn-primary" onClick={doVoid} disabled={action.busy || !reason.trim()}>Void invoice</button>
-            <button type="button" className="btn-secondary" onClick={() => { setPanel(null); setReason(''); }}>Keep it</button>
+            <button type="button" className="btn-secondary" onClick={() => { setPanel(null); setReason(''); }}>Cancel</button>
           </div>
         </div>
       )}
@@ -356,9 +356,9 @@ const ACTION_LABELS = {
   EXPENSE_ADDED: 'Expense recorded',
   EXPENSE_CHANGED: 'Expense changed',
   EXPENSE_VOIDED: 'Expense voided',
-  EXPENSE_ADDED_AFTER_CANCELLATION: 'Late cost recorded on the cancelled shipment',
-  RECOVERY_RECORDED: 'Money got back recorded',
-  RECOVERY_REVERSED: 'Entry of money got back cancelled',
+  EXPENSE_ADDED_AFTER_CANCELLATION: 'Late expense recorded on the cancelled shipment',
+  RECOVERY_RECORDED: 'Recovery recorded',
+  RECOVERY_REVERSED: 'Recovery reversed',
   ALLOCATION_SAVED: 'Allocation saved',
   RECEIPT_ATTACHED: 'Receipt attached',
   DRAFT_CREATED: 'Invoice draft created',

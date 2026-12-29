@@ -121,16 +121,16 @@ describe('POS-8 screens', () => {
     const made = await open('owner', DESKTOP, `${POS}/owner`);
     const { page, context } = made;
     try {
-      await page.getByRole('heading', { name: 'Sales recording is not on yet' }).waitFor();
-      const turnOn = page.getByRole('button', { name: 'Turn on sales recording' });
+      await page.getByRole('heading', { name: 'Point of Sale is not active yet' }).waitFor();
+      const turnOn = page.getByRole('button', { name: 'Activate Point of Sale' });
       assert.equal(await turnOn.isDisabled(), true, 'nothing happens without a note and a confirmation');
       await picture(page, 'desktop-0a-activation-off');
       await page.getByLabel('What you checked before turning it on').fill('Invented: rates and payment methods checked for the test');
       assert.equal(await turnOn.isDisabled(), true, 'the confirmation is still needed');
       await page.getByLabel('I understand this cannot be switched off').check();
       await turnOn.click();
-      await page.getByRole('heading', { name: 'Sales recording is on' }).waitFor();
-      assert.equal(await page.getByRole('button', { name: 'Turn on sales recording' }).count(), 0, 'no way back');
+      await page.getByRole('heading', { name: 'Point of Sale is active' }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Activate Point of Sale' }).count(), 0, 'no way back');
       await picture(page, 'desktop-0b-activation-on');
       assert.equal((await one('SELECT count(*)::int AS n FROM pos_activation')).n, 1);
       clean(made);
@@ -148,7 +148,8 @@ describe('POS-8 screens', () => {
       await row.getByRole('button', { name: 'View' }).click();
       await page.getByRole('heading', { name: 'Sale and payment' }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Fulfill Order' }).count(), 0, 'no fulfilment without a sale');
-      await row.getByText('Quoted subtotal $410.00').waitFor();
+      await page.getByRole('columnheader', { name: 'Price shown to customer' }).waitFor();
+      assert.equal((await row.getByTestId('list-price-shown').innerText()).trim(), '$410.00');
       assert.equal(await page.locator('.or-quote-meta').filter({ hasText: /^\s*[—·]|[—·]\s*$|undefined/ }).count(), 0, 'no empty separators on the quote lines');
       await picture(page, 'desktop-1-order-request', { wide: true });
       await page.getByRole('link', { name: 'Record the sale' }).click();
@@ -168,8 +169,8 @@ describe('POS-8 screens', () => {
       await page.getByText('For a deposit, change the amount').waitFor();
       assert.equal((await unitsOf(PEACOCK))[0].status, 'RESERVED');
       await page.getByLabel(/Amount \(to collect/).fill('100');
-      await page.getByRole('button', { name: 'Cash received' }).click();
-      await page.getByText('Part paid').waitFor();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
+      await page.getByText('Partial payment', { exact: true }).waitFor();
       await picture(page, 'desktop-3-deposit-taken');
 
       // Order Requests while the sale is open: nothing there can pull the request apart from its sale.
@@ -184,7 +185,7 @@ describe('POS-8 screens', () => {
       await page.getByRole('link', { name: `Open sale #${sale.id}` }).click();
       await page.getByRole('form', { name: 'Take payment' }).waitFor();
 
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       const finish = page.getByRole('button', { name: 'Complete sale' });
       const handOver = page.getByLabel('The made-to-order artwork is finished and the customer has it');
       await handOver.waitFor();
@@ -235,21 +236,21 @@ describe('POS-8 screens', () => {
       await page.getByRole('form', { name: 'Take payment' }).waitFor();
       assert.match(await page.locator('.pos-totals').innerText(), /Total to pay\s+\$85\.60/);
       await page.getByLabel(/Amount \(to collect/).fill('20');
-      await page.getByRole('button', { name: 'Cash received' }).click();
-      await page.getByText('Part paid').waitFor();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
+      await page.getByText('Partial payment', { exact: true }).waitFor();
       await picture(page, 'phone-4-deposit');
 
       const sale = await saleFor(r.id);
       // The deposit was handed back to the customer: that is money returned, not an entry made by mistake.
       const owner = await open('owner', PHONE, `${POS}/sales/${sale.id}`);
       try {
-        await owner.page.getByText('If money was given back to the customer, use Return money.').waitFor();
+        await owner.page.getByText('If money was given back to the customer, use Record refund.').waitFor();
         await owner.page.getByText('Void is only for an entry made by mistake: no money moved.').waitFor();
-        await owner.page.getByRole('button', { name: 'Return money' }).click();
+        await owner.page.getByRole('button', { name: /^Record refund: / }).click();
         // POS-9: a refund states why it is made; the date it was sent is today.
         await owner.page.getByLabel(/^Why is it being returned/).fill('synthetic: the customer changed their mind');
         await picture(owner.page, 'phone-4b-owner-returns-the-deposit');
-        await owner.page.getByRole('button', { name: 'Record money returned' }).click();
+        await owner.page.getByRole('button', { name: 'Record this refund' }).click();
         await owner.page.getByText(/Money returned · Cash/).first().waitFor();
         assert.equal((await one("SELECT count(*)::int AS n FROM payments WHERE sale_id = $1 AND kind = 'REFUND'", [sale.id])).n, 1);
         assert.equal((await one("SELECT count(*)::int AS n FROM payments WHERE sale_id = $1 AND status = 'VOID'", [sale.id])).n, 0, 'returned money is not a void');
@@ -384,7 +385,7 @@ describe('POS-8 screens', () => {
       await picture(page, 'desktop-8-leave-out-and-keep');
       await page.getByRole('button', { name: reserve }).click();
       await page.getByRole('form', { name: 'Take payment' }).waitFor();
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       await page.getByRole('button', { name: 'Complete sale' }).and(page.locator(':enabled')).click();
       await page.getByText('Sale completed.').waitFor();
       await page.getByRole('region', { name: 'Website request outcome' }).waitFor();
@@ -424,7 +425,7 @@ describe('POS-8 screens', () => {
       // Before completing, the screen says this sale will not fulfil the request.
       await page.getByText(`Completing this sale does not fulfil website request #${r.id}`, { exact: false }).waitFor();
       await picture(page, 'desktop-12-before-completing-part-sale');
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       await page.getByRole('button', { name: 'Complete sale' }).and(page.locator(':enabled')).click();
       await page.getByText(`Website request #${r.id} is not fulfilled yet`, { exact: false }).waitFor();
       await page.getByRole('link', { name: 'Sell the kept piece to this customer' }).waitFor();
@@ -455,7 +456,7 @@ describe('POS-8 screens', () => {
       await page.getByRole('form', { name: 'Take payment' }).waitFor();
       await page.getByText('buys the piece kept reserved from', { exact: false }).waitFor();
       assert.equal((await unitsOf(EGRET))[0].status, 'RESERVED', 'still reserved until the sale is completed');
-      await page.getByRole('button', { name: 'Cash received' }).click();
+      await page.getByRole('button', { name: 'Record cash payment' }).click();
       await page.getByRole('button', { name: 'Complete sale' }).and(page.locator(':enabled')).click();
       await page.getByText(`Website request #${r.id} is fulfilled.`, { exact: false }).waitFor();
       assert.deepEqual([(await unitsOf(GULL))[0].status, (await unitsOf(EGRET))[0].status, await orderStatus(r.id)], ['SOLD', 'SOLD', 'FULFILLED']);

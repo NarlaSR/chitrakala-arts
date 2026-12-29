@@ -16,6 +16,7 @@ const crypto = require('node:crypto');
 const { BUSINESS_TIME_ZONE } = require('../sales/repository');
 const { signed, out, sum } = require('./amounts');
 const { stable } = require('./capture');
+const { plural, waitingForTaxReview, reversedWaitingForReview, useTaxUndecided, reopenedNotCompleted, named } = require('./sharedReasons');
 
 const rowsOf = async (q, sql, params) => (await q.query(sql, params)).rows;
 const LOCAL = (column) => `(${column} AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date::text`;
@@ -392,56 +393,61 @@ function compute(data, { from, to, basis }) {
 
   const held = deposits(data, to);
   const open = data.sales.filter((s) => s.reopened_at && (s.status === 'OPEN' || s.status === 'CANCELLED') && s.sale_date && within(s.sale_date));
-  const count = (n, text) => { if (n) reasons.push(`${n} ${text}`); };
+  const count = (n, one, many) => { if (n) reasons.push(`${n} ${n === 1 ? one : many}`); };
   if (to >= data.today) reasons.push('The period has not ended yet, so more can still be recorded in it.');
-  count(new Set(georgia.filter((i) => i.place.scope === 'UNKNOWN').map((i) => i.sale_id)).size, 'sale(s) have no county recorded, so the county they belong to is unknown.');
-  count(open.filter((s) => s.status === 'OPEN').length, 'sale(s) of this period were reopened and are not completed again. They are left out.');
-  count(kept.filter((k) => k.tax_review === 'PENDING').length, 'kept deposit(s) are waiting for your tax review.');
-  count(used.filter((u) => u.determination === 'UNDECIDED').length, 'purchase(s) are waiting for your use tax decision.');
-  count(held.length, 'deposit(s) on sales not completed are held. Whether tax is due on a deposit before the sale has not been verified, so none is counted.');
-  count(kept.filter((k) => k.tax_review === 'REVIEWED').length, 'kept deposit(s) carry your own tax review. How tax applies to a kept deposit has not been verified.');
-  count(new Set(refunds.filter((i) => i.allowance).map((i) => i.sale_id)).size, 'sale(s) had a price allowance, and tax is taken off as for a return. That treatment has not been verified.');
+  count(new Set(georgia.filter((i) => i.place.scope === 'UNKNOWN').map((i) => i.sale_id)).size, 'sale has no county recorded, so its county is unknown.', 'sales have no county recorded, so their county is unknown.');
+  const notCompleted = open.filter((s) => s.status === 'OPEN').map((s) => s.id);
+  if (notCompleted.length) reasons.push(reopenedNotCompleted(notCompleted));
+  const pendingKept = kept.filter((k) => k.tax_review === 'PENDING').map((k) => k.sale_id);
+  if (pendingKept.length) reasons.push(waitingForTaxReview(pendingKept));
+  const undecided = used.filter((u) => u.determination === 'UNDECIDED').length;
+  if (undecided) reasons.push(useTaxUndecided(undecided));
+  count(held.length, 'deposit on a sale not completed is held. Whether tax is due on a deposit before the sale has not been verified, so none is counted.', 'deposits on sales not completed are held. Whether tax is due on a deposit before the sale has not been verified, so none is counted.');
+  count(kept.filter((k) => k.tax_review === 'REVIEWED').length, 'retained deposit carries your own tax review. How tax applies to a retained deposit has not been verified.', 'retained deposits carry your own tax review. How tax applies to a retained deposit has not been verified.');
+  count(new Set(refunds.filter((i) => i.allowance).map((i) => i.sale_id)).size, 'sale had a price allowance, and tax is taken off as for a return. That treatment has not been verified.', 'sales had a price allowance, and tax is taken off as for a return. That treatment has not been verified.');
   // Money that should go back, and the tax in it that is still counted as due.
   const owed = owedBack(data, refunded);
   const owedHere = owed.filter((o) => within(o.day));
   if (owedHere.length) {
     const taxIn = sum(owedHere, (o) => o.tax_in_it);
     const taxElsewhere = sum(owedHere, (o) => o.tax_not_counted);
-    reasons.push(`${owedHere.length} sale(s) of this period hold $${out(sum(owedHere, (o) => o.amount))} that should go back to the customer, or whose payment was recorded wrongly.${taxIn
+    reasons.push(`${plural(owedHere.length, 'sale of this period holds', 'sales of this period hold')} $${out(sum(owedHere, (o) => o.amount))} that should go back to the customer, or whose payment was recorded wrongly (${named(owedHere.map((o) => o.sale_id))}).${taxIn
       ? ` $${out(taxIn)} of it was collected as sales tax on reversed sales and stays in the amount due until it is returned.` : ''}${taxElsewhere
       ? ` $${out(taxElsewhere)} of it was collected as tax on reversed sales that this worksheet does not count (already reported, or delivered outside Georgia). Check what was sent to the state before returning it.` : ''}`);
   }
   const owedEarlier = owed.filter((o) => o.day < from);
-  if (owedEarlier.length) notes.push(`${owedEarlier.length} sale(s) of earlier periods still hold $${out(sum(owedEarlier, (o) => o.amount))} that should go back to the customer.`);
-  count(refunds.filter((i) => i.unverified).length, 'refund(s) counted here are not verified yet.');
+  if (owedEarlier.length) notes.push(`${plural(owedEarlier.length, 'sale of an earlier period still holds', 'sales of earlier periods still hold')} $${out(sum(owedEarlier, (o) => o.amount))} that should go back to the customer.`);
+  count(refunds.filter((i) => i.unverified).length, 'refund counted here is not verified yet.', 'refunds counted here are not verified yet.');
   if (rows.some((r) => r.scope === 'GA' && r.sales.taxable + r.deducted.taxable < 0)) reasons.push('A county shows more refunded than sold. Ask the Department of Revenue how to report it.');
   // Tax typed in for a past sale with no rate kept is taken as entered, and that is said: it may be short or missing.
   const unchecked = georgia.filter((i) => i.type === 'SALE' && i.place.state_rate === null && i.taxable !== 0);
   const uncheckedTaxable = sum(unchecked, (i) => i.taxable);
   if (unchecked.length) {
-    reasons.push(`${new Set(unchecked.map((i) => i.sale_id)).size} past sale(s) with $${out(uncheckedTaxable)} of taxable sales have no rate recorded. Their tax is what was entered ($${out(sum(unchecked, (i) => i.tax))}) and has not been checked against a rate.`);
+    const past = new Set(unchecked.map((i) => i.sale_id)).size;
+    reasons.push(`${plural(past, 'past sale', 'past sales')} with $${out(uncheckedTaxable)} of taxable sales ${past === 1 ? 'has' : 'have'} no rate recorded. ${past === 1 ? 'Its' : 'Their'} tax is what was entered ($${out(sum(unchecked, (i) => i.tax))}) and has not been checked against a rate.`);
   }
-  count(used.filter((u) => u.expense_reversed).length, 'use tax entry(ies) are linked to an expense that was cancelled. Reverse the entry and record the purchase again as it really is.');
+  count(used.filter((u) => u.expense_reversed).length, 'use tax entry is linked to an expense that was reversed. Reverse the entry and record the purchase again as it really is.', 'use tax entries are linked to expenses that were reversed. Reverse each entry and record the purchase again as it really is.');
   const reversedHere = data.reversed.filter((v) => within(v.forfeited_on));
-  count(reversedHere.filter((v) => !v.review_id).length, 'reversed kept deposit(s) are waiting for your tax adjustment review.');
+  const unreviewedReversals = reversedHere.filter((v) => !v.review_id).map((v) => v.sale_id);
+  if (unreviewedReversals.length) reasons.push(reversedWaitingForReview(unreviewedReversals));
   const noted = reversedHere.filter((v) => v.review_id && v.tax_adjustment !== null && signed(v.tax_adjustment) !== 0);
-  if (noted.length) notes.push(`${noted.length} reversed kept deposit(s) have a tax adjustment figure noted on their review. It is not added by itself: record it under your adjustments if the return needs it.`);
+  if (noted.length) notes.push(`${plural(noted.length, 'reversed retained deposit has', 'reversed retained deposits have')} a tax adjustment figure noted on ${noted.length === 1 ? 'its' : 'their'} review. It is not added by itself: record it under your adjustments if the return needs it.`);
   if (basis === 'CASH') {
     // A reopened sale whose money came in another month than its sale: both months carry the open legal point.
     const moved = new Set(every.filter((i) => i.type === 'SALE' && data.byId.get(i.sale_id).reopened_at && i.on.slice(0, 7) !== i.sale_date.slice(0, 7)
       && (within(i.on) || within(i.sale_date))).map((i) => i.sale_id));
     if (moved.size) {
-      reasons.push(`${moved.size} sale(s) were completed again with a replacement payment received in another month (sale ${[...moved].map((id) => `#${id}`).join(', ')}). On the cash basis the money counts when it was received; how Georgia treats a payment that replaces one recorded in error is not settled. Confirm with the Department of Revenue or your accountant before filing.`);
+      reasons.push(`${plural(moved.size, 'sale was', 'sales were')} completed again with a replacement payment received in another month (${moved.size === 1 ? 'sale' : 'sales'} ${[...moved].map((id) => `#${id}`).join(', ')}). On the cash basis the money counts when it was received; how Georgia treats a payment that replaces one recorded in error is not settled. Confirm with the Department of Revenue or your accountant before filing.`);
     }
   }
   if (monthsIn(from, to) > 1) notes.push('Returns are monthly unless the Department of Revenue approved another frequency in writing. Recording a longer period needs the reference of that approval.');
   if (due < 0) reasons.push('The deductions are larger than the tax of the period. Ask the Department of Revenue how to report it.');
 
-  if (late.length) notes.push(`${late.length} refund(s) are for goods returned more than ${RETURN_DAYS} days after the sale. They are not deducted: the rule requires a credit memorandum from the Department of Revenue first.`);
-  if (reported.length) notes.push(`${new Set(reported.map((i) => i.sale_id)).size} past sale(s) marked as already reported are left out.`);
+  if (late.length) notes.push(`${plural(late.length, 'refund is', 'refunds are')} for goods returned more than ${RETURN_DAYS} days after the sale. ${late.length === 1 ? 'It is' : 'They are'} not deducted: the rule requires a credit memorandum from the Department of Revenue first.`);
+  if (reported.length) { const n = new Set(reported.map((i) => i.sale_id)).size; notes.push(`${plural(n, 'past sale marked as already reported is', 'past sales marked as already reported are')} left out.`); }
   if (counted.length !== georgia.length) notes.push('Sales delivered outside Georgia are listed by state and left out of the Georgia figures.');
   const charged_back = data.chargebacks.filter((c) => within(c.day));
-  if (charged_back.length) notes.push(`${charged_back.length} lost chargeback(s) are recorded in the period. No sales tax is taken off for them: the treatment has not been verified.`);
+  if (charged_back.length) notes.push(`${plural(charged_back.length, 'lost chargeback is', 'lost chargebacks are')} recorded in the period. No sales tax is taken off for ${charged_back.length === 1 ? 'it' : 'them'}: the treatment has not been verified.`);
 
   const money = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, out(v)]));
   const items = counted.concat(keptItems, adjustmentItems, useItems)
@@ -527,6 +533,9 @@ function compute(data, { from, to, basis }) {
   };
 }
 
+// Purchases whose use tax is not decided: their tax is in no figure, so a zero beside them is not a confirmed zero.
+const undecidedPurchases = (figures) => (figures?.unresolved || []).filter((u) => u.type === 'UNDECIDED_PURCHASE').length;
+
 const figuresHash = (figures) => crypto.createHash('sha256').update(stable(figures)).digest('hex');
 
 // ─── what changed since a filing ────────────────────────────────────────
@@ -573,4 +582,4 @@ async function whenRemoved(q, changes) {
   return changes;
 }
 
-module.exports = { load, compute, difference, whenRemoved, figuresHash, monthEnd, dueDate, weekendRoll, monthsIn, placeOf, owedBack };
+module.exports = { load, compute, difference, whenRemoved, figuresHash, monthEnd, dueDate, weekendRoll, monthsIn, placeOf, owedBack, undecidedPurchases };

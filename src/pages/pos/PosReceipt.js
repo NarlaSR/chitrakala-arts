@@ -8,7 +8,7 @@ import {
 } from './posShared';
 
 const LOGO = `${process.env.PUBLIC_URL || ''}/assets/images/sainar-receipt-logo.jpg`;
-const kindName = (kind) => (kind === 'DEPOSIT' ? 'Part payment receipt' : kind === 'REFUND' ? 'Refund receipt' : 'Sales receipt');
+const kindName = (kind) => (kind === 'DEPOSIT' ? 'Partial payment receipt' : kind === 'REFUND' ? 'Refund receipt' : 'Sales receipt');
 const when = (value) => (value ? new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '');
 // A calendar date as it is; a moment as the business's day.
 const day = (value) => {
@@ -18,10 +18,15 @@ const day = (value) => {
 };
 // The e-mail service taking a message is not the same as it arriving, and nothing here learns whether it arrived.
 const sentName = {
-  ACCEPTED: 'Accepted by the e-mail service, delivery not confirmed', FAILED: 'Not accepted by the e-mail service',
-  UNKNOWN: 'Not known whether the e-mail service accepted it', SENDING: 'Not known whether the e-mail service accepted it',
+  ACCEPTED: 'Accepted by the email service, delivery unconfirmed', FAILED: 'Not accepted by the email service',
+  UNKNOWN: 'Not known whether the email service accepted it', SENDING: 'Not known whether the email service accepted it',
 };
-const sentShort = { ACCEPTED: 'accepted, delivery not confirmed', FAILED: 'not sent', UNKNOWN: 'not known if sent', SENDING: 'not known if sent' };
+const sentShort = { ACCEPTED: 'accepted, delivery unconfirmed', FAILED: 'not sent', UNKNOWN: 'not known if sent', SENDING: 'not known if sent' };
+// D-9: receipts issued from version 3 use the approved wording; one issued earlier reads as it was issued.
+const currentWording = (s) => s.version >= 3;
+const depositWords = ({ terms, agreed_on: agreed }) => (terms
+  ? `Deposit terms recorded: ${terms === 'REFUNDABLE' ? 'Refundable' : 'Non-refundable'}${agreed ? `, agreed ${day(agreed)}` : ''}.`
+  : 'No deposit terms were recorded.');
 const signed = (value) => (String(value).startsWith('-') ? `−${money(String(value).slice(1))}` : money(value));
 
 /** On the sale page: the receipts issued, and the button that issues one. */
@@ -63,7 +68,7 @@ export function SaleReceipts({ sale }) {
       <h2>Receipts</h2>
       <Notice>{error}</Notice>
       {completed && latest && (
-        <Link className="pos-button primary wide" to={`${POS}/receipts/${latest.id}`}>Give the receipt: print, share or e-mail</Link>
+        <Link className="pos-button primary wide" to={`${POS}/receipts/${latest.id}`}>Give the receipt: print, share or email</Link>
       )}
       {receipts && receipts.length > 0 && (
         <ul className="pos-lines">
@@ -74,8 +79,8 @@ export function SaleReceipts({ sale }) {
                   <small>
                     {r.not_current && <strong>{r.not_current.reason === 'REPLACED' ? 'Not current: do not give it out. ' : r.not_current.reason === 'PAYMENT_VOIDED' ? 'Payment voided: do not give it out. ' : 'Refund voided: do not give it out. '}</strong>}
                     {r.replaced_by ? `Replaced by ${r.replaced_by.number} · ` : ''}
-                    {day(r.issued_at)} · {r.kind === 'REFUND' ? `${money(r.refunded)} returned to the customer` : <>{r.received !== null ? `new ${signed(r.received)}, ` : ''}paid to date {money(r.paid)}{toCents(r.balance) > 0 ? `, balance due ${money(r.balance)}` : ''}</>}
-                    {r.deliveries[0] ? ` · e-mail: ${sentShort[r.deliveries[0].status]}` : ''}
+                    {day(r.issued_at)} · {r.kind === 'REFUND' ? `refund amount ${money(r.refunded)}` : <>{r.received !== null ? `new ${signed(r.received)}, ` : ''}paid to date {money(r.paid)}{toCents(r.balance) > 0 ? `, balance due ${money(r.balance)}` : ''}</>}
+                    {r.deliveries[0] ? ` · email: ${sentShort[r.deliveries[0].status]}` : ''}
                     {r.needs_wording ? ' · needs English wording before it can be given out' : ''}
                   </small>
                 </span>
@@ -87,16 +92,17 @@ export function SaleReceipts({ sale }) {
       )}
       {((status === 'COMPLETED' && receipts && !haveFinal) || part) && (
         <button type="button" className="pos-button primary wide" disabled={busy || waiting} onClick={issue}>
-          {completed ? 'Issue receipt' : 'Issue part payment receipt'}
+          {completed ? 'Issue receipt' : 'Issue partial payment receipt'}
         </button>
       )}
-      {waiting && <p className="pos-muted">Verify the payments first: a receipt lists only money that has been seen.</p>}
+      {waiting && <p className="pos-muted">Confirm first that the payments were received: a receipt lists only money confirmed as received.</p>}
       {status === 'COMPLETED' && receipts && !haveFinal && <p className="pos-muted">No receipt has been issued for this sale yet. The sale is saved either way.</p>}
     </section>
   );
 }
 
 function RefundPreview({ s }) {
+  const now = currentWording(s);
   const r = s.refund;
   const row = (label, value, className = '') => (<><dt className={className}>{label}</dt><dd className={className}>{value}</dd></>);
   const allowanceOnly = s.lines.length > 0 && s.lines.every((l) => l.allowance);
@@ -115,7 +121,7 @@ function RefundPreview({ s }) {
       {s.correction && <p className="pos-paper-band part"><span>Corrected receipt</span><span>Replaces {s.correction.replaces.number}, issued {day(s.correction.replaces.issued_at)}</span></p>}
       <p className="pos-muted">Issued {day(s.issued_at)} · Sale #{s.sale.id}{s.sale.date ? `, ${day(s.sale.date)}` : ''}{s.sale.location ? ` · ${s.sale.location}` : ''}
         {s.originals.length > 0 ? ` · Original receipt ${s.originals.map((o) => o.number).join(', ')}` : ''}</p>
-      <p className="pos-paper-band"><span>Money returned to you</span><span>{money(r.amount)}</span></p>
+      <p className="pos-paper-band"><span>{now ? 'Refund amount' : 'Money returned to you'}</span><span>{money(r.amount)}</span></p>
       {(s.customer.name || s.customer.email || s.customer.phone) && <p>{[s.customer.name, s.customer.email, s.customer.phone].filter(Boolean).join(' · ')}</p>}
       {s.lines.length > 0 && (
         <ul className="pos-lines">
@@ -133,17 +139,18 @@ function RefundPreview({ s }) {
         </ul>
       )}
       <dl className="pos-totals">
-        {r.purpose === 'RETURN' && row('Owed to you for returns, to date', money(r.owed_to_date))}
-        {r.purpose === 'RETURN' && row('Returned to you, to date', money(r.refunded_to_date))}
+        {r.purpose === 'RETURN' && row(now ? 'Total refund for returns, to date' : 'Owed to you for returns, to date', money(r.owed_to_date))}
+        {r.purpose === 'RETURN' && row(now ? 'Refunds recorded to date' : 'Returned to you, to date', money(r.refunded_to_date))}
         {r.purpose === 'RETURN' && row(allowanceOnly ? 'Price refunded in this refund' : 'Price returned in this refund', money(r.goods))}
-        {r.purpose === 'RETURN' && row('Sales tax returned in this refund', money(r.tax))}
-        {row('Total refunded', money(r.amount), 'total')}
-        {r.purpose === 'RETURN' && toCents(r.still_to_return) > 0 && row('Still to be returned to you', money(r.still_to_return), 'due')}
+        {r.purpose === 'RETURN' && row(now ? 'Sales tax in this refund' : 'Sales tax returned in this refund', money(r.tax))}
+        {row(now ? 'Refund amount' : 'Total refunded', money(r.amount), 'total')}
+        {r.purpose === 'RETURN' && toCents(r.still_to_return) > 0 && row(now ? 'Refund due to customer' : 'Still to be returned to you', money(r.still_to_return), 'due')}
       </dl>
-      <h3 className="pos-paper-payments"><span>How the money was returned</span></h3>
+      <h3 className="pos-paper-payments"><span>{now ? 'How the refund was paid' : 'How the money was returned'}</span></h3>
       <p>{day(r.date)} · {methodName[r.method]}{r.reference ? ` · Reference ${r.reference}` : ''}
-        <small>{r.purpose === 'RETURN' ? (allowanceOnly ? 'Part of the price refunded' : 'Goods returned') : r.purpose === 'OVERPAYMENT' ? 'Money paid above the total' : r.sale_cancelled ? 'A deposit, the sale having been cancelled' : 'A deposit'}</small></p>
+        <small>{r.purpose === 'RETURN' ? (allowanceOnly ? 'Part of the price refunded' : 'Goods returned') : r.purpose === 'OVERPAYMENT' ? 'Money paid above the total' : now ? (r.sale_cancelled ? 'Money paid on a sale that was cancelled' : 'Money paid toward the sale') : r.sale_cancelled ? 'A deposit, the sale having been cancelled' : 'A deposit'}</small></p>
       <p className="pos-muted">This receipt records a refund. It does not change the receipt it refers to.</p>
+      {now && <p className="pos-muted">Thank you.</p>}
     </article>
   );
 }
@@ -152,6 +159,7 @@ function Preview({ s }) {
   if (s.kind === 'REFUND') return <RefundPreview s={s} />;
   const t = s.totals;
   const part = s.kind === 'DEPOSIT';
+  const now = currentWording(s);
   const row = (label, value, className = '') => (<><dt className={className}>{label}</dt><dd className={className}>{value}</dd></>);
   return (
     <article className="pos-card pos-paper" aria-label="Receipt preview">
@@ -169,7 +177,7 @@ function Preview({ s }) {
       <p className="pos-muted">Issued {day(s.issued_at)} · Sale #{s.sale.id}{s.sale.date ? `, ${day(s.sale.date)}` : ''}{s.sale.location ? ` · ${s.sale.location}` : ''}</p>
       <p className={`pos-paper-band${part ? ' part' : ''}`}>
         <span>{part ? 'Partial payment — not paid in full' : 'Paid in full'}</span>
-        <span>{part ? `Balance due ${money(s.money.balance)}` : `Total paid ${money(s.money.paid)}`}</span>
+        <span>{part ? `Balance due ${money(s.money.balance)}` : `${now ? 'Amount' : 'Total'} paid ${money(s.money.paid)}`}</span>
       </p>
       {(s.customer.name || s.customer.email || s.customer.phone || s.delivery) && (
         <p>{[s.customer.name, s.customer.email, s.customer.phone].filter(Boolean).join(' · ')}{s.delivery ? <small>Delivery to {s.delivery}</small> : null}</p>
@@ -200,7 +208,7 @@ function Preview({ s }) {
         {s.payments.map((p, i) => (
           <li key={i}>
             <div className="pos-line-head">
-              <span>{p.kind === 'REFUND' ? 'Money returned · ' : p.kind === 'OVERPAYMENT' ? 'Paid above the total · ' : ''}{methodName[p.method]}{p.channel ? ` · ${chaseChannelName[p.channel]}` : ''}
+              <span>{p.kind === 'REFUND' ? (now ? 'Refund · ' : 'Money returned · ') : p.kind === 'OVERPAYMENT' ? 'Paid above the total · ' : ''}{methodName[p.method]}{p.channel ? ` · ${chaseChannelName[p.channel]}` : ''}
                 <small>{[day(p.date), s.money.earlier && (p.new ? 'New on this receipt' : 'On an earlier receipt'), p.reference && `Reference ${p.reference}`].filter(Boolean).join(' · ')}</small>
                 {p.tendered && <small>Cash tendered {money(p.tendered)} · Change given {money(p.change_given)} · Net payment {money(p.amount)}</small>}
               </span>
@@ -212,18 +220,24 @@ function Preview({ s }) {
       <dl className="pos-totals">
         {s.money.earlier ? (
           <>
-            {row(`Paid on earlier receipts (latest ${s.money.earlier.number})`, money(s.money.earlier.paid))}
-            {row(String(s.money.received).startsWith('-') ? 'Returned since then' : 'New on this receipt', signed(s.money.received), 'due')}
-            {row('Total paid to date', money(s.money.paid))}
+            {row(`${now ? 'Amount paid' : 'Paid'} on earlier receipts (latest ${s.money.earlier.number})`, money(s.money.earlier.paid))}
+            {row(String(s.money.received).startsWith('-') ? (now ? 'Refunded since then' : 'Returned since then') : 'New on this receipt', signed(s.money.received), 'due')}
+            {row(now ? 'Amount paid to date' : 'Total paid to date', money(s.money.paid))}
           </>
-        ) : row('Paid toward this sale', money(s.money.paid))}
+        ) : row(now ? 'Amount paid' : 'Paid toward this sale', money(s.money.paid))}
         {row('Balance due', money(s.money.balance), 'due')}
-        {toCents(s.money.held) > 0 && row('Held above the total, to be returned to you', money(s.money.held))}
+        {toCents(s.money.held) > 0 && row(now ? 'Refund due to customer (paid above the total)' : 'Held above the total, to be returned to you', money(s.money.held))}
       </dl>
       {s.money.earlier && toCents(s.money.earlier.paid) < toCents(s.money.earlier.shown) && (
         <p className="pos-muted">An amount shown on receipt {s.money.earlier.number} is no longer counted.</p>
       )}
-      <p className="pos-muted">{part ? 'This receipt is for part of the price only. The balance shown above has not been paid.' : 'Thank you for your purchase.'}</p>
+      {now ? (
+        <>
+          {part && <p className="pos-muted">This is a partial payment. The balance due shown above has not been paid.</p>}
+          {part && s.deposit && <p className="pos-muted">{depositWords(s.deposit)}</p>}
+          <p className="pos-muted">Thank you.</p>
+        </>
+      ) : <p className="pos-muted">{part ? 'This receipt is for part of the price only. The balance shown above has not been paid.' : 'Thank you for your purchase.'}</p>}
     </article>
   );
 }
@@ -423,9 +437,9 @@ export default function PosReceiptPage() {
         sendRequest.current = null; // answered: the next tap is a new send
         setReceipt(answer.receipt);
         const { status } = answer.delivery;
-        setResult(status === 'ACCEPTED' ? { kind: 'info', text: `The e-mail service accepted it for ${address}. That does not confirm it arrived: ask the customer to check, including spam.` }
-          : status === 'FAILED' ? { kind: 'error', text: 'The e-mail was not sent. The sale is not affected. Check the address and try again, or download the PDF and send it yourself.' }
-            : { kind: 'warning', text: 'No answer from the e-mail service, so it may or may not have gone. Ask the customer before sending it again.' });
+        setResult(status === 'ACCEPTED' ? { kind: 'info', text: `The email service accepted the receipt. Delivery is unconfirmed. Ask the recipient at ${address} to check their inbox and spam folder.` }
+          : status === 'FAILED' ? { kind: 'error', text: 'The email was not sent. The sale is not affected. Check the address and try again, or download the PDF and send it yourself.' }
+            : { kind: 'warning', text: 'No answer from the email service, so it may or may not have gone. Ask the customer before sending it again.' });
       } catch (err) {
         const problem = failure(err);
         setLimited(['RECENTLY_SENT', 'SEND_LIMIT'].includes(problem.code));
@@ -455,10 +469,10 @@ export default function PosReceiptPage() {
       <p className="pos-noprint pos-back"><Link to={`${POS}/sales/${receipt.sale_id}`}>Back to sale #{receipt.sale_id}</Link></p>
       <div className="pos-noprint">
         {cancelled && <Notice kind="warning">This sale was cancelled after the receipt was issued.</Notice>}
-        {retired && <Notice kind="warning"><strong>Not for the customer.</strong> This receipt is {voided ? 'for a refund that was voided' : receipt.not_current && receipt.not_current.reason === 'PAYMENT_VOIDED' ? 'for a sale whose payment was entered by mistake and voided: no money was received for it' : 'no longer current'} and is kept unchanged for the record. It cannot be downloaded, shared, printed or e-mailed as a customer copy.</Notice>}
+        {retired && <Notice kind="warning"><strong>Not for the customer.</strong> This receipt is {voided ? 'for a refund that was voided' : receipt.not_current && receipt.not_current.reason === 'PAYMENT_VOIDED' ? 'for a sale whose payment was entered by mistake and voided: no money was received for it' : 'no longer current'} and is kept unchanged for the record. It cannot be downloaded, shared, printed or emailed as a customer copy.</Notice>}
         {replaced && <Notice kind="warning">This receipt was replaced by corrected receipt <Link to={`${POS}/receipts/${replaced.id}`}>{replaced.number}</Link>. Give the customer that one. This one is kept unchanged as a record.</Notice>}
         {receipt.corrects && <Notice kind="info">This corrected receipt replaces <Link to={`${POS}/receipts/${receipt.corrects.id}`}>{receipt.corrects.number}</Link>. Reason: {receipt.corrects.reason}</Notice>}
-        {superseded && <Notice kind="info">This is an earlier part payment receipt. The sale has since been completed: the final receipt is issued from the sale.</Notice>}
+        {superseded && <Notice kind="info">This is an earlier partial payment receipt. The sale has since been completed: the final receipt is issued from the sale.</Notice>}
         {confirmed && (
           <Notice kind="info">
             English wording confirmed by {confirmed.by}, {when(confirmed.at)}: {confirmed.entries.map((w) => `“${w.original}” is printed as “${w.english}”`).join('; ')}.
@@ -487,17 +501,17 @@ export default function PosReceiptPage() {
         </div>}
         {!blocked && !retired && <div className="pos-noprint">
           <section className="pos-card pos-handover" aria-label="Receipt actions">
-            <h2>Give it to the customer</h2>
+            <h2>Print, share or email receipt</h2>
             <Notice>{error}</Notice>
             {handOver}
           </section>
-          <section className="pos-card" aria-label="E-mail receipt">
-            <h2>E-mail it</h2>
+          <section className="pos-card" aria-label="Email receipt">
+            <h2>Email it</h2>
             <Notice>{sendError}</Notice>
             {result && <Notice kind={result.kind}>{result.text}</Notice>}
-            {noMail ? <p className="pos-muted">{replaced ? 'This receipt was replaced, so it is not e-mailed. Send the corrected one.' : voided ? 'The refund was voided, so this receipt is not e-mailed.' : 'The sale was cancelled, so this receipt is not e-mailed.'}</p> : (
+            {noMail ? <p className="pos-muted">{replaced ? 'This receipt was replaced, so it is not emailed. Send the corrected one.' : voided ? 'The refund was voided, so this receipt is not emailed.' : 'The sale was cancelled, so this receipt is not emailed.'}</p> : (
               <form onSubmit={send}>
-                <label className="pos-field">Customer’s e-mail address
+                <label className="pos-field">Customer’s email address
                   <input ref={addressField} type="email" required maxLength={254} autoCapitalize="none" value={to} onChange={(e) => { setTo(e.target.value); setLimited(false); }} />
                 </label>
                 <button type="submit" className="pos-button primary wide" disabled={busy}>{busy ? 'Working…' : receipt.deliveries.length ? 'Send again' : 'Send receipt'}</button>
@@ -526,7 +540,7 @@ export default function PosReceiptPage() {
         <div className="pos-actionbar pos-noprint" role="group" aria-label="Give the receipt">
           <Notice>{error}</Notice>
           {handOver}
-          {!noMail && <button type="button" className="pos-button" onClick={goToEmail}>E-mail</button>}
+          {!noMail && <button type="button" className="pos-button" onClick={goToEmail}>Email</button>}
         </div>
       )}
     </PosShell>

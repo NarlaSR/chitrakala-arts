@@ -94,7 +94,7 @@ describe('CurrencyProvider with ?geo= (the reported failure)', () => {
   }
 
   test('a page opened with ?geo=GB is GB from the very first render — never US — even with US remembered from before', async () => {
-    window.sessionStorage.setItem('userCountry', 'US');
+    window.localStorage.setItem('pricingCountry', 'US');
     const seen = [];
     const { container, unmount } = await mount(<MemoryRouter><CurrencyProvider><Probe log={seen} /></CurrencyProvider></MemoryRouter>, '/art/G3R-01?geo=GB');
     await settle();
@@ -147,7 +147,7 @@ describe('CurrencyProvider with ?geo= (the reported failure)', () => {
       ],
     });
     categoriesAPI.getById.mockResolvedValue({ id: 'dot-mandala', name: 'Dot Mandala' });
-    window.sessionStorage.setItem('userCountry', 'US');
+    window.localStorage.setItem('pricingCountry', 'US');
     const { container, unmount } = await mount(
       <MemoryRouter initialEntries={['/art/G3R-01?geo=GB']}>
         <CurrencyProvider><RequestCartProvider><GeoSync />
@@ -160,7 +160,8 @@ describe('CurrencyProvider with ?geo= (the reported failure)', () => {
     expect(rows[1]).toBe('Size: Medium | Price: $56.35');
     expect(rows[2]).toMatch(/^Size: Large \| Price: \$83\.95/);
     expect(rows[3]).toMatch(/^Size: XL \| Price: \$112\.69/);
-    expect(container.textContent).toMatch(/Prices include 15% international markup/);
+    // D-4: the percentage is not stated on the artwork page (the development-only test-mode pill is not part of it).
+    expect(container.querySelector('.art-details').textContent).not.toMatch(/15%|markup/i);
     await unmount();
   });
 });

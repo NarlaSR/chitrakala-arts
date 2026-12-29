@@ -3,14 +3,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { financeAPI } from '../../services/api';
 import { Notice, failure, useAction, requestIdFor, Outcome, reveal } from './posShared';
-import { signedMoney, Field } from './financeShared';
+import { signedMoney, Field, counted } from './financeShared';
 import { sourceName } from './bankShared';
 
 const dateFormats = { MDY: 'Month/day/year', YMD: 'Year-month-day', DMY: 'Day/month/year' };
-const kinds = { SALE: 'Card sale', REFUND: 'Card refund', CHARGEBACK: 'Chargeback', FEE: 'A fee', ADJUSTMENT: 'Adjustment', IGNORE: 'Not a transaction (leave out)' };
+const kinds = { SALE: 'Card sale', REFUND: 'Card refund', CHARGEBACK: 'Chargeback', FEE: 'A fee', ADJUSTMENT: 'Adjustment', IGNORE: 'Not a transaction (exclude)' };
 const rowState = {
   NEW: 'New', ALREADY: 'Already recorded', REPEATED: 'Repeated in the file', POSSIBLE_DUPLICATE: 'Possible duplicate', CONFLICT: 'Conflicts',
-  OTHER_ACCOUNT: 'On another account', ERROR: 'Cannot be read', IGNORED: 'Left out',
+  OTHER_ACCOUNT: 'On another account', ERROR: 'Cannot be read', IGNORED: 'Excluded',
 };
 const HELD = ['ALREADY', 'REPEATED', 'POSSIBLE_DUPLICATE', 'CONFLICT', 'OTHER_ACCOUNT'];
 const blank = { source: 'BANK', account: '', account_last4: '', picked: '', content: '', file_name: '' };
@@ -45,7 +45,7 @@ function Row({ row, chosen, choose }) {
       {HELD.includes(row.state) && !row.follows && (
         <>
           <label className="pos-check">
-            <input type="checkbox" checked={chosen !== undefined} onChange={(e) => choose(keyOf(row), e.target.checked ? '' : undefined)} /> {row.existing?.excluded ? 'The set-aside line was wrong: record this row' : 'It is a separate transaction: record it'}
+            <input type="checkbox" checked={chosen !== undefined} onChange={(e) => choose(keyOf(row), e.target.checked ? '' : undefined)} /> {row.existing?.excluded ? 'The excluded line was wrong: record this row' : 'It is a separate transaction: record it'}
           </label>
           {chosen !== undefined && <Field label={`Why row ${row.row} is recorded`}><input maxLength={500} value={chosen} onChange={(e) => choose(keyOf(row), e.target.value)} /></Field>}
         </>
@@ -160,7 +160,7 @@ export default function FinanceBankImport() {
     try {
       const done = await financeAPI.bankImport({ ...sent, client_request_id: requestIdFor(ids, sent) });
       ids.current = null;
-      setNotice({ kind: 'success', text: done.created === false ? 'This file was already approved; nothing was added twice.' : done.import.lines ? `Recorded ${done.import.lines} statement line(s). Match them on the To match tab.` : 'Recorded the rows that cannot be read. Profit for their period stays provisional.' });
+      setNotice({ kind: 'success', text: done.created === false ? 'This file was already approved; nothing was added twice.' : done.import.lines ? `Recorded ${counted(done.import.lines, 'statement line')}. Match them on the To match tab.` : 'Recorded the rows that cannot be read. Profit for their period stays provisional.' });
       restart(blank);
       if (picker.current) picker.current.value = '';
       await load();
@@ -175,7 +175,7 @@ export default function FinanceBankImport() {
     setNotice(null);
     try {
       const done = await financeAPI.excludeImport(entry.id, { reason: setting.reason, confirm_deduction: confirmOut });
-      setNotice({ kind: 'success', text: `Set aside ${done.changed} line(s).${done.left_matched ? ` ${done.left_matched} matched line(s) were left: unmatch them first.` : ''}` });
+      setNotice({ kind: 'success', text: `Excluded ${counted(done.changed, 'line')}.${done.left_matched ? ` ${counted(done.left_matched, 'matched line was', 'matched lines were')} left: undo the match first.` : ''}` });
       setSetting({ id: null, reason: '', money: false });
       await load();
     } catch (e) {
@@ -206,7 +206,7 @@ export default function FinanceBankImport() {
   return (
     <>
       <form className="pos-card" onSubmit={read} data-testid="import-file">
-        <h2>Bring in a statement</h2>
+        <h2>Import bank statement</h2>
         <p className="pos-muted">Export a CSV file from your bank or from Chase and choose it here. Check the preview against the statement: the columns are not assumed.</p>
         <div className="pos-row">
           <Field label="Statement from" wide><select value={file.source} onChange={(e) => restart({ ...file, source: e.target.value })}><option value="BANK">A bank account</option><option value="CHASE">Chase card processing</option></select></Field>
@@ -230,22 +230,22 @@ export default function FinanceBankImport() {
         </div>
         <p className="pos-muted">The last 4 digits tell accounts apart, so that overlapping statements are recognised whatever the name. Do not type a full account number.</p>
         <Field label="CSV file"><input ref={picker} type="file" accept=".csv,text/csv" onChange={pick} /></Field>
-        <button type="submit" className="pos-button" disabled={busy || !file.content}>Read the file</button>
+        <button type="submit" className="pos-button" disabled={busy || !file.content}>Load CSV file</button>
       </form>
 
       {columns && (
         <form className="pos-card" onSubmit={preview} data-testid="import-columns">
-          <h2>Which column is which</h2>
-          <p className="pos-muted">{columns.rows} row(s). Check every choice; the suggestions come from the column names only.</p>
+          <h2>Map CSV columns</h2>
+          <p className="pos-muted">{counted(columns.rows, 'row')}. Check every choice; the suggestions come from the column names only.</p>
           <div className="pos-row">
             {column('date', 'Date')}
-            <Field label="How dates are written"><select aria-label="How dates are written" value={mapping.date_format} onChange={(e) => map('date_format')(e.target.value)}>{Object.entries(dateFormats).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+            <Field label="Date format"><select aria-label="Date format" value={mapping.date_format} onChange={(e) => map('date_format')(e.target.value)}>{Object.entries(dateFormats).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
             {column('description', 'Description')}
           </div>
           <div className="pos-row">
             {column('amount', card ? 'Gross amount' : 'Amount', !card)}
-            {!card && column('debit', 'Money out, if in its own column', true)}
-            {!card && column('credit', 'Money in, if in its own column', true)}
+            {!card && column('debit', 'Debit column (optional)', true)}
+            {!card && column('credit', 'Credit column (optional)', true)}
             {column('reference', 'Reference or transaction id', true)}
           </div>
           {card && (
@@ -312,16 +312,16 @@ export default function FinanceBankImport() {
             <dt>Money out (new)</dt><dd>{signedMoney(seen.summary.money_out)}</dd>
             {card && <><dt>Fees (new)</dt><dd>{signedMoney(seen.summary.fees)}</dd></>}
             <dt>Already recorded</dt><dd>{seen.summary.already}</dd>
-            <dt>Held back for you to check</dt><dd>{seen.summary.held}</dd>
+            <dt>Needs review</dt><dd>{seen.summary.held}</dd>
             <dt>Cannot be read</dt><dd>{seen.summary.errors}</dd>
-            {seen.summary.ignored > 0 && <><dt>Left out (not transactions)</dt><dd>{seen.summary.ignored}</dd></>}
+            {seen.summary.ignored > 0 && <><dt>Excluded (not transactions)</dt><dd>{seen.summary.ignored}</dd></>}
           </dl>
           {attention.length > 0 && (
             <>
               <h3>Rows to check</h3>
               {replaceable.length > 1 && (
                 <div className="pos-row">
-                  <Field label={`One reason for all ${replaceable.length} rows whose recorded line was set aside`}><input maxLength={500} value={allReason} onChange={(e) => setAllReason(e.target.value)} /></Field>
+                  <Field label={`One reason for all ${replaceable.length} rows whose recorded line was excluded`}><input maxLength={500} value={allReason} onChange={(e) => setAllReason(e.target.value)} /></Field>
                   <button type="button" className="pos-button" disabled={allReason.trim().length < 5} onClick={replaceAll}>Record them all</button>
                 </div>
               )}
@@ -337,12 +337,12 @@ export default function FinanceBankImport() {
             </details>
           )}
           {seen.summary.errors > 0 && (
-            <label className="pos-check"><input type="checkbox" checked={leaveOut} onChange={(e) => setLeaveOut(e.target.checked)} /> Leave out the {seen.summary.errors} row(s) that cannot be read</label>
+            <label className="pos-check"><input type="checkbox" checked={leaveOut} onChange={(e) => setLeaveOut(e.target.checked)} /> Exclude the {counted(seen.summary.errors, 'row')} that cannot be read</label>
           )}
-          {passedOver > 0 && <p className="pos-muted">{passedOver} held-back row(s) you have not chosen are not recorded.</p>}
+          {passedOver > 0 && <p className="pos-muted">{counted(passedOver, 'row that needs review and is not chosen is', 'rows that need review and are not chosen are')} not recorded.</p>}
           {seen.summary.errors > 0 && <p className="pos-muted">Rows that cannot be read keep their period’s profit provisional. Correct the file instead where you can.</p>}
-          {seen.summary.to_explain > 0 && <p className="pos-muted">{seen.summary.to_explain} row(s) you chose to leave out are not a payout or total. Any money in them is not recorded.</p>}
-          {toExplain > 0 && (seen.summary.errors === 0 || leaveOut) && <Field label="Why are they left out? (20 characters or more) Any money in them is not recorded."><input maxLength={500} value={leftWhy} onChange={(e) => setLeftWhy(e.target.value)} /></Field>}
+          {seen.summary.to_explain > 0 && <p className="pos-muted">{counted(seen.summary.to_explain, 'row you chose to exclude is', 'rows you chose to exclude are')} not a payout or total. Any money in them is not recorded.</p>}
+          {toExplain > 0 && (seen.summary.errors === 0 || leaveOut) && <Field label="Reason for excluding them (20 characters or more). Any money in them is not recorded."><input maxLength={500} value={leftWhy} onChange={(e) => setLeftWhy(e.target.value)} /></Field>}
           <button type="button" className="pos-button primary wide" disabled={busy || (!count && !seen.summary.unread_new) || leftUnexplained || newUnconfirmed || added.some((a) => a.reason.trim().length < 5)} onClick={approve}>
             Approve: record {count} line(s)
           </button>
@@ -350,25 +350,26 @@ export default function FinanceBankImport() {
       )}
 
       <div className="pos-card">
-        <h2>Files brought in</h2>
+        <h2>Import history</h2>
         {imports && !imports.length && <p className="pos-muted">None yet.</p>}
         <ul className="pos-lines">
           {(imports || []).map((i) => (
             <li key={i.id}>
               <strong>{i.file_name || 'Unnamed file'}</strong>
-              <small>{sourceName[i.source]} · {i.account_ref} (ending {i.account_last4}) · {i.summary.from} to {i.summary.to} · {i.lines} line(s){i.excluded ? `, ${i.excluded} set aside` : ''} · approved {i.created_at.slice(0, 10)} by {i.created_by}</small>
+              <small>{sourceName[i.source]} · {i.account_ref} (ending {i.account_last4}) · {i.summary.from} to {i.summary.to} · {counted(i.lines, 'line')}{i.excluded ? `, ${i.excluded} excluded` : ''} · approved {i.created_at.slice(0, 10)} by {i.created_by}</small>
               {(i.excluded < i.lines || (!i.lines && !i.withdrawn && (i.summary.left_out || []).length > 0)) && (setting.id === i.id ? (
                 <div>
                   <div className="pos-row">
-                    <Field label={setting.money ? 'Why is this money not to be counted? (20 characters or more)' : 'Why is this file set aside?'}>
+                    <Field label={setting.money ? 'Why is this money not to be counted? (20 characters or more)' : 'Reason for reversing this import'}>
                       <input maxLength={500} value={setting.reason} onChange={(e) => setSetting({ ...setting, reason: e.target.value })} />
                     </Field>
-                    <button type="button" className="pos-button primary" disabled={busy || setting.reason.trim().length < (setting.money ? 20 : 5) || (setting.money && !confirmOut)} onClick={() => setAside(i)}>Set its lines aside</button>
-                    <button type="button" className="pos-link" onClick={() => setSetting({ id: null, reason: '', money: false })}>Keep it</button>
+                    <button type="button" className="pos-button primary" disabled={busy || setting.reason.trim().length < (setting.money ? 20 : 5) || (setting.money && !confirmOut)} onClick={() => setAside(i)}>Exclude unmatched lines</button>
+                    <button type="button" className="pos-link" onClick={() => setSetting({ id: null, reason: '', money: false })}>Cancel</button>
                   </div>
-                  {setting.money && <label className="pos-check"><input type="checkbox" checked={confirmOut} onChange={(e) => setConfirmOut(e.target.checked)} /> This file holds money out or rows left out. Do not count or list them.</label>}
+                  <p className="pos-muted">Lines of this file that are not matched are excluded and stay in the records. Matched lines stay as they are: undo the match first to exclude one.</p>
+                  {setting.money && <label className="pos-check"><input type="checkbox" checked={confirmOut} onChange={(e) => setConfirmOut(e.target.checked)} /> This file holds money out or excluded rows. Do not count or list them.</label>}
                 </div>
-              ) : <button type="button" className="pos-link danger" onClick={() => startSetting(i)}>Brought in by mistake</button>)}
+              ) : <button type="button" className="pos-link danger" onClick={() => startSetting(i)}>Reverse import</button>)}
             </li>
           ))}
         </ul>

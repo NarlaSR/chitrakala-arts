@@ -384,8 +384,9 @@ const AdminSettingsPage = () => {
               id="siteName"
               value={settings.siteName}
               onChange={(e) => handleInputChange('siteName', e.target.value)}
-              placeholder="Chitrakala Arts"
+              placeholder="Chitrakala Sanskriti"
             />
+            <small>Not shown on the public website. The storefront names are fixed: Sainar Chitrakala Ventures (US) and Chitrakala Sanskriti (India).</small>
           </div>
 
           <div className="form-group">
@@ -406,9 +407,9 @@ const AdminSettingsPage = () => {
               id="copyright"
               value={settings.copyright}
               onChange={(e) => handleInputChange('copyright', e.target.value)}
-              placeholder="© {year} Chitrakala Arts. All rights reserved."
+              placeholder="© {year} Chitrakala Sanskriti. All rights reserved."
             />
-            <small>Use {'{year}'} to display current year automatically</small>
+            <small>Not shown on the public website at present.</small>
           </div>
         </section>
 

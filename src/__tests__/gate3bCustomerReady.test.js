@@ -94,12 +94,12 @@ describe('D6 rendered artwork page', () => {
     const { container, unmount } = await page('US');
     await settle();
     const label = () => container.querySelector('[data-testid=artwork-availability]').textContent;
-    const button = () => [...container.querySelectorAll('button')].find((b) => /Add to Request|Request Availability|Added/.test(b.textContent));
+    const button = () => [...container.querySelectorAll('button')].find((b) => /Add to request list|Request Availability|Added/.test(b.textContent));
 
     // Small: in stock -> requestable
     expect(label()).toMatch(/In Stock/);
     expect(label()).toMatch(/Small/);
-    expect(button().textContent).toBe('Add to Request');
+    expect(button().textContent).toBe('Add to request list');
     expect(button().disabled).toBe(false);
     expect(container.querySelector('[data-testid=artwork-unavailable-note]')).toBeNull();
 
@@ -142,14 +142,14 @@ describe('D6 rendered artwork page', () => {
     const cart = JSON.parse(window.sessionStorage.getItem('orderRequestCart') || '[]');
     expect(cart).toHaveLength(1);
     expect(cart[0]).toMatchObject({ artwork_id: 'G3R-01', artwork_size_id: 12, availability: 'UNAVAILABLE', price_usd: 84 });
-    expect([...container.querySelectorAll('button')].some((x) => x.textContent === 'Added to Request' && x.disabled)).toBe(true);
+    expect([...container.querySelectorAll('button')].some((x) => x.textContent === 'Added to request list' && x.disabled)).toBe(true);
     await unmount();
   });
 
   test('adding an in-stock size stores the computed availability and the price in the customer currency', async () => {
     const { container, unmount } = await page('GB');
     await settle();
-    const add = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Add to Request');
+    const add = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Add to request list');
     await act(async () => { add.click(); });
     const cart = JSON.parse(window.sessionStorage.getItem('orderRequestCart'));
     expect(cart).toHaveLength(1);

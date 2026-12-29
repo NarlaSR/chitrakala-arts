@@ -66,7 +66,7 @@ function confirmation(body, today) {
 function costEntry(body, today, { allowWithdraw = false } = {}) {
   const status = V.oneOf(body.status, 'Actual or estimated', allowWithdraw ? [...STATUSES, 'INCOMPLETE'] : STATUSES);
   const reason = V.text(body.reason, 'What the cost is based on', 1000, { required: true });
-  if (reason.length < 10) throw invalid('Say what the cost is based on (at least 10 characters).', 'reason');
+  if (reason.length < 10) throw invalid('Enter what the cost is based on (at least 10 characters).', 'reason');
   const out = {
     client_request_id: clientRequestId(body.client_request_id),
     expected_version: V.whole(body.expected_version, 'version', 0, 999999999, { required: true }),
@@ -76,7 +76,7 @@ function costEntry(body, today, { allowWithdraw = false } = {}) {
   // Work that came back, sold again: its cost stays on the first sale, so none is typed here.
   out.resaleOf = V.whole(body.resale_of_line_id, 'Returned work', 1, 999999999);
   out.notResaleReason = V.text(body.not_resale_reason, 'Why it is different work', 500);
-  if (out.notResaleReason && out.notResaleReason.length < 5) throw invalid('Say why it is different work (at least 5 characters).', 'not_resale_reason');
+  if (out.notResaleReason && out.notResaleReason.length < 5) throw invalid('Enter the reason it is different work (at least 5 characters).', 'not_resale_reason');
   if (out.resaleOf) {
     if (!(body.amount === undefined || body.amount === null || body.amount === '')) throw invalid('Returned work sold again takes no new cost.', 'amount');
     return Object.assign(out, { status: 'COMPLETE', original: '0.00', currency: 'USD', fx: { rate: null, date: null, source: null }, minor: 0, notResaleReason: null });

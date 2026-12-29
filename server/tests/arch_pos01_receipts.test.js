@@ -1,5 +1,5 @@
 'use strict';
-// ARCH-POS-01 (POS-7): receipts, on the real server. E-mail goes to a mock of the e-mail service on this machine:
+// ARCH-POS-01 (POS-7): receipts, on the real server. Email goes to a mock of the email service on this machine:
 // nothing is ever delivered.
 //   DATABASE_URL=postgres://.../chitrakala_scratch_<name> CHITRAKALA_SCHEMA_PROFILE=current \
 //     node --test --test-concurrency=1 server/tests/arch_pos01_receipts.test.js
@@ -18,6 +18,7 @@ const { spawn, spawnSync } = require('node:child_process');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const BASE_DB = require('./helpers/dbTargetSafety').assertScratchDatabase();
 const { Pool } = require('pg');
+const { renderReceiptPdf, depositWords, RECEIPT_WORDING } = require('../sales/receiptPdf');
 const bcrypt = require('bcryptjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -42,7 +43,7 @@ const one = async (sql, params) => (await q(sql, params))[0];
 
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 
-// The e-mail service, mocked: what arrived, and how it answers (ok, refused, or the connection dropped).
+// The email service, mocked: what arrived, and how it answers (ok, refused, or the connection dropped).
 async function startMail() {
   const sent = [];
   const box = { sent, mode: 'ok' };
@@ -87,6 +88,8 @@ async function api(method, url, body, token = staffToken) {
     const seen = row ? await api('GET', `/api/sales/${row.sale_id}`, undefined, ownerToken) : null;
     body = { reason: 'Synthetic: money returned', ...(seen && seen.body && !('entries_seen' in body) ? { entries_seen: seen.body.entry_count } : {}), ...body };
   }
+  const terms = method === 'POST' && /^\/api\/sales\/(\d+)\/deposit-terms$/.exec(url);
+  if (terms && body && !('entries_seen' in body)) body = { ...body, entries_seen: (await api('GET', `/api/sales/${terms[1]}`, undefined, ownerToken)).body.entry_count };
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const r = await fetch(server.base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -209,7 +212,7 @@ describe('POS-7: receipts', () => {
     }
     assert.ok(file.buffer.toString('latin1').includes('/Subtype /Image'), 'the logo is on it');
     assert.equal(paper(file.buffer), '0 0 612 792', 'US Letter');
-    // Telephone and street of the site's contact page are not printed: only e-mail addresses are.
+    // Telephone and street of the site's contact page are not printed: only email addresses are.
     assert.ok(!/555 010 0199|Placeholder Road/.test(text));
   });
 
@@ -235,7 +238,10 @@ describe('POS-7: receipts', () => {
     const part = is(await issue(sale), 201);
     assert.deepEqual([part.kind, part.snapshot.money.paid, part.snapshot.money.balance], ['DEPOSIT', '40.00', '67.00']);
     const text = pdfText((await pdfOf(part)).buffer);
-    for (const expected of ['PART PAYMENT RECEIPT', 'PARTIAL PAYMENT — NOT PAID IN FULL', 'Balance due $67.00', 'The balance shown above has not been paid.']) assert.ok(text.includes(expected), expected);
+    for (const expected of ['PARTIAL PAYMENT RECEIPT', 'PARTIAL PAYMENT — NOT PAID IN FULL', 'Balance due $67.00', 'This is a partial payment. The balance due shown above has not been paid.', 'No deposit terms were recorded.', 'Thank you.']) {
+      assert.ok(text.includes(expected), `${expected}\n${text}`);
+    }
+    assert.ok(!/PART PAYMENT RECEIPT|delivered|printed/i.test(text), text);
     assert.ok(!/^PAID IN FULL$/m.test(text), 'never headed as paid in full');
     assert.equal(is(await issue(sale), 200).number, part.number, 'asked again: the same receipt');
 
@@ -246,7 +252,7 @@ describe('POS-7: receipts', () => {
     assert.deepEqual([m.received, m.earlier, m.paid, m.balance], ['30.00', { number: part.number, paid: '40.00', shown: '40.00' }, '70.00', '37.00']);
     assert.deepEqual(second.snapshot.payments.map((p) => p.new), [false, true]);
     const secondText = pdfText((await pdfOf(second)).buffer);
-    for (const expected of [`Paid on earlier receipts (latest ${part.number})`, '$40.00', 'New on this receipt', '$30.00', 'Total paid to date', '$70.00', 'Balance due', '$37.00', 'On an earlier receipt']) {
+    for (const expected of [`Amount paid on earlier receipts (latest ${part.number})`, '$40.00', 'New on this receipt', '$30.00', 'Amount paid to date', '$70.00', 'Balance due', '$37.00', 'On an earlier receipt']) {
       assert.ok(secondText.includes(expected), `${expected}\n${secondText}`);
     }
 
@@ -261,10 +267,33 @@ describe('POS-7: receipts', () => {
     assert.deepEqual(full.snapshot.payments.map((p) => [p.amount, p.new]), [['40.00', false], ['30.00', false], ['37.00', true]]);
     const final = pdfText((await pdfOf(full)).buffer);
     // Each label is followed by its own figure.
-    for (const [label, figure] of [[`Paid on earlier receipts (latest ${second.number})`, '$70.00'], ['New on this receipt', '$37.00'], ['Total paid to date', '$107.00'], ['Balance due', '$0.00']]) {
+    for (const [label, figure] of [[`Amount paid on earlier receipts (latest ${second.number})`, '$70.00'], ['New on this receipt', '$37.00'], ['Amount paid to date', '$107.00'], ['Balance due', '$0.00']]) {
       const at = final.lastIndexOf(label);
       assert.ok(at >= 0 && final.slice(at + label.length).trimStart().startsWith(figure), `${label} ${figure}\n${final}`);
     }
+  });
+
+  // D-9: the deposit terms are stated as recorded, and a reply is invited only where the email can be replied to.
+  it('a partial payment receipt states the recorded deposit terms; a receipt made before the new wording keeps its own words', async () => {
+    const sale = await held();
+    is(await owner('POST', `/api/sales/${sale.id}/deposit-terms`, { terms: 'NON_REFUNDABLE', note: 'Synthetic: custom work deposit' }), 200);
+    await pay(sale, { amount: '40.00' });
+    const part = is(await issue(sale), 201);
+    assert.equal(part.snapshot.version, RECEIPT_WORDING);
+    assert.deepEqual(part.snapshot.deposit.terms, 'NON_REFUNDABLE');
+    const words = depositWords(part.snapshot.deposit);
+    assert.match(words, /^Deposit terms recorded: Non-refundable(, agreed [^.]+)?\.$/);
+    assert.ok(pdfText((await pdfOf(part)).buffer).includes(words), words);
+    is(await send(part, 'visitor@example.invalid'), 200);
+    const sent = mail.sent.at(-1).body;
+    assert.equal(sent.subject, `Partial payment receipt ${part.number} from Sainar Chitrakala Ventures`);
+    for (const expected of [`Your partial payment receipt ${part.number} is attached.`, 'Amount paid: $40.00. Balance due: $67.00.', words,
+      'Thank you. If you have questions about this receipt, please reply to this email.']) assert.ok(sent.text.includes(expected), `${expected}\n${sent.text}`);
+    assert.equal(sent.reply_to, 'contact@example.invalid');
+    // The same figures as they were laid out before: the old words, so a receipt already given out is not rewritten.
+    const earlier = pdfText(renderReceiptPdf({ ...part.snapshot, version: RECEIPT_WORDING - 1, number: part.number }));
+    assert.ok(earlier.includes('PART PAYMENT RECEIPT') && earlier.includes('This receipt is for part of the price only. The balance shown above has not been paid.'), earlier);
+    assert.ok(!earlier.includes('Deposit terms recorded') && !earlier.includes('No deposit terms were recorded.'), earlier);
   });
 
   it('money voided or returned after a receipt is said so on the next one, and the figures still add up', async () => {
@@ -277,7 +306,7 @@ describe('POS-7: receipts', () => {
     assert.deepEqual([second.snapshot.money.earlier, second.snapshot.money.received, second.snapshot.money.paid],
       [{ number: first.number, paid: '0.00', shown: '40.00' }, '30.00', '30.00']);
     assert.ok(pdfText((await pdfOf(second)).buffer).includes(`An amount shown on receipt ${first.number} is no longer counted.`));
-    // The e-mail says it too, so the customer is not told "received 30" after a receipt that showed 40 with no explanation.
+    // The email says it too, so the customer is not told "received 30" after a receipt that showed 40 with no explanation.
     is(await send(second, 'visitor@example.invalid'), 200);
     assert.ok(mail.sent.at(-1).body.text.includes(`The amount of $40.00 shown on receipt ${first.number} is no longer counted`), mail.sent.at(-1).body.text);
 
@@ -286,7 +315,11 @@ describe('POS-7: receipts', () => {
     assert.deepEqual([third.snapshot.money.earlier.paid, third.snapshot.money.received, third.snapshot.money.paid, third.snapshot.money.balance],
       ['30.00', '-10.00', '20.00', '87.00']);
     const text = pdfText((await pdfOf(third)).buffer);
-    assert.ok(text.includes('Returned since then') && text.includes('-$10.00') && !text.includes('$-'), text);
+    assert.ok(text.includes('Refunded since then') && text.includes('-$10.00') && !text.includes('$-'), text);
+    // The email says a refund as a refund, never as a negative amount paid.
+    is(await send(third, 'visitor@example.invalid'), 200);
+    const said = mail.sent.at(-1).body.text;
+    assert.ok(said.includes('Refunded since your last receipt: $10.00.') && !said.includes('-$'), said);
   });
 
   it('a receipt is refused while the money is unsettled or the sale cannot have one', async () => {
@@ -378,7 +411,7 @@ describe('POS-7: receipts', () => {
     assert.equal((await read(sale)).status, 'COMPLETED');
   });
 
-  it('e-mail carries the stored PDF once per tap; a second tap or a quick second send does not send again', async () => {
+  it('email carries the stored PDF once per tap; a second tap or a quick second send does not send again', async () => {
     const sale = await completed(undefined, { customer: { name: 'Synthetic <Visitor>', email: 'visitor@example.invalid' } });
     const receipt = await issuedOf(sale);
     const before = mail.sent.length;
@@ -420,7 +453,7 @@ describe('POS-7: receipts', () => {
     is(await send(receipt, to), 200);
     const refused = await send(receipt, to);
     is(refused, 409, 'RECENTLY_SENT');
-    assert.ok(refused.text.includes('e-mail service accepted this receipt') && refused.text.includes('does not confirm it arrived') && !refused.text.includes('went to'), refused.text);
+    assert.ok(refused.text.includes('email service accepted this receipt') && refused.text.includes('does not confirm it arrived') && !refused.text.includes('went to'), refused.text);
     const before = mail.sent.length;
     is(await override('synthetic: customer did not get it', staffToken), 403, 'OWNER_ONLY');
     is(await override('no', ownerToken), 400, 'INVALID_INPUT');
@@ -440,7 +473,7 @@ describe('POS-7: receipts', () => {
     is(await override('synthetic: past the limit', ownerToken), 200);
   });
 
-  it('a refused or lost e-mail is reported as such, can be sent again, and never touches the sale', async () => {
+  it('a refused or lost email is reported as such, can be sent again, and never touches the sale', async () => {
     const sale = await completed();
     const receipt = await issuedOf(sale);
     const state = async () => JSON.stringify([await read(sale), await q('SELECT status FROM physical_inventory ORDER BY id')]);
@@ -457,7 +490,7 @@ describe('POS-7: receipts', () => {
     assert.equal(await receiptCount(sale), 1);
   });
 
-  it('a receipt of a cancelled sale can still be read, and is not e-mailed', async () => {
+  it('a receipt of a cancelled sale can still be read, and is not emailed', async () => {
     const sale = await held();
     const payment = await pay(sale, { amount: '40.00' });
     const receipt = is(await issue(sale), 201);
@@ -490,7 +523,7 @@ describe('POS-7: receipts', () => {
     const receipt = await issuedOf(sale);
     assert.deepEqual([receipt.snapshot.money.paid, receipt.snapshot.money.held, receipt.snapshot.money.balance], ['107.00', '13.00', '0.00']);
     const text = pdfText((await pdfOf(receipt)).buffer);
-    assert.ok(text.includes('Held above the total, to be returned to you') && text.includes('$13.00') && text.includes('Paid above the total'));
+    assert.ok(text.includes('Refund due to customer (paid above the total)') && text.includes('$13.00') && text.includes('Paid above the total'));
   });
 
   it('a long sale runs on to more pages, with the table heading and page numbers on each', async () => {
@@ -564,7 +597,7 @@ describe('POS-7: receipts', () => {
 
     is(await send(receipt, 'wording@example.invalid'), 200);
     const sent = JSON.stringify(mail.sent[mail.sent.length - 1]);
-    assert.ok(sent.includes('Hello Synthetic Tamil Name,') && !sent.includes(name), 'the e-mail uses the confirmed wording');
+    assert.ok(sent.includes('Hello Synthetic Tamil Name,') && !sent.includes(name), 'the email uses the confirmed wording');
 
     const plain = await issuedOf(await completed());
     is(await api('POST', `/api/receipts/${plain.id}/wording`, { wording: [], confirmed: true }), 409, 'NO_WORDING_NEEDED');

@@ -25,7 +25,7 @@ function locationInput(body) {
   if (body.delivery_taxable !== undefined && typeof body.delivery_taxable !== 'boolean') throw invalid('delivery_taxable must be true or false.', 'delivery_taxable');
   const taxable = body.delivery_taxable === undefined ? true : body.delivery_taxable;
   const exception = taxable ? null : V.text(body.delivery_exception_note, 'What you verified about delivery tax here', 500, { required: true });
-  if (exception && exception.length < 10) throw invalid('Say what you verified about delivery tax here (at least 10 characters).', 'delivery_exception_note');
+  if (exception && exception.length < 10) throw invalid('Enter what you verified about delivery tax here (at least 10 characters).', 'delivery_exception_note');
   if (body.active !== undefined && typeof body.active !== 'boolean') throw invalid('active must be true or false.', 'active');
   return {
     name: V.text(body.name, 'Name', 200, { required: true }),
