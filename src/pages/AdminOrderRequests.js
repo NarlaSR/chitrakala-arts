@@ -10,7 +10,7 @@ import { getRequestTimeAvailability, getCatalogStatusLabel } from '../utils/orde
 import { formatCalendarDate, formatRecordedDate } from '../utils/shipmentStatus';
 import '../styles/AdminOrderRequests.css';
 
-const QUOTE_BASIS_LABELS = { INR_BASE: 'India (INR)', USD_BASE: 'USA (USD)', USD_INTL_15: 'International (USD + 15%)' };
+const QUOTE_BASIS_LABELS = { INR_BASE: 'India (INR)', USD_BASE: 'United States price (USD)', USD_INTL_15: 'International (USD + 15%)' };
 
 const STATUS_OPTIONS = ['NEW', 'REVIEWING', 'QUOTE_SENT', 'CONFIRMED', 'CANCELLED', 'FULFILLED'];
 const FILTER_LABELS = {

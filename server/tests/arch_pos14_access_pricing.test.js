@@ -426,11 +426,12 @@ describe('requests', () => {
     assert.deepEqual([await count(), mail.sent.length], [before, 0]);
   });
 
-  for (const [country, unit] of [['US', USD_SMALL], ['GB', INTERNATIONAL(USD_SMALL)]]) {
+  for (const [country, unit] of [['US', USD_SMALL], ['GB', INTERNATIONAL(USD_SMALL)], ['CA', INTERNATIONAL(USD_SMALL)],
+    ...['PR', 'GU', 'VI', 'AS', 'MP', 'UM'].map((territory) => [territory, USD_SMALL])]) { // territories: the US price (D1-TERRITORY)
     it(`${country}: quoted at what was shown, whatever destination is claimed; no base price or pricing basis returned`, async () => {
       const hasSizeUsd = (await q(`SELECT 1 FROM information_schema.columns WHERE table_name = 'artwork_sizes' AND column_name = 'price_usd'`)).length === 1;
       const published = (await get(`/api/artworks/${artwork}`, fromNetwork(country))).body.sizes[0].price_usd;
-      const shown = hasSizeUsd ? unit : (country === 'US' ? published : INTERNATIONAL(published));
+      const shown = hasSizeUsd ? unit : (unit === USD_SMALL ? published : INTERNATIONAL(published));
       const r = await ask(`priced-${country}`, fromNetwork(country), { country_code: 'IN' }, { displayed_unit_price: shown, displayed_currency: 'USD' });
       assert.equal(r.status, 201, r.text);
       assert.ok(!/snapshot_price|quote_basis|USD_INTL|₹|"INR"/.test(r.text), r.text);

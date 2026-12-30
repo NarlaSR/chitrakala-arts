@@ -5,7 +5,11 @@ import { withholdAmounts } from './typedAmounts';
  * Matches backend pricing logic for consistency
  */
 
-/** International (non-IN, non-US) display markup, in percent over 100 (115 = +15%). Existing policy D1. */
+/** Country codes given the United States price (the US and its territories). Same list as server/quotePricing.js. */
+export const US_PRICED_COUNTRIES = ['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM'];
+const paysUsPrice = (countryCode) => US_PRICED_COUNTRIES.includes(countryCode);
+
+/** International display markup (every country except India, the US and its territories), in percent over 100 (115 = +15%). Existing policy D1. */
 export const INTERNATIONAL_MARKUP_PERCENT = 115;
 
 /**
@@ -48,12 +52,12 @@ export const getPriceForCountry = (artwork, countryCode) => {
   // rupee amount. In both cases there is no price to show.
   if (!countryCode || countryCode === 'IN') return { price: null, currency: null };
 
-  // United States USD, every other country USD + 15% (rounded to the cent once).
+  // United States and its territories USD, every other country USD + 15% (rounded to the cent once).
   // A price that does not exist is "Price on request" (null) — never another currency.
   const priceUsd = artwork.price_usd;
   const hasUsd = priceUsd !== null && priceUsd !== undefined && Number(priceUsd) > 0;
 
-  if (countryCode === 'US') return { price: hasUsd ? Number(priceUsd) : null, currency: 'USD' };
+  if (paysUsPrice(countryCode)) return { price: hasUsd ? Number(priceUsd) : null, currency: 'USD' };
   return { price: hasUsd ? internationalUsd(priceUsd) : null, currency: 'USD' };
 };
 
@@ -83,7 +87,7 @@ export const getStartingPriceForCountry = (artwork, countryCode) => {
   const usdPrices = sizes.map(s => Number(s.price_usd)).filter(p => !isNaN(p) && p > 0);
   if (!usdPrices.length) return null;
   const minUsd = Math.min(...usdPrices);
-  return { price: countryCode === 'US' ? minUsd : internationalUsd(minUsd), currency: 'USD' };
+  return { price: paysUsPrice(countryCode) ? minUsd : internationalUsd(minUsd), currency: 'USD' };
 };
 
 /**
@@ -143,7 +147,7 @@ const toNum = (v) => (v === null || v === undefined || v === '' ? null : Number(
  * and a currency — the single source of truth (decisions D1 / D1-Q) for the artwork page, size selector, request
  * modal, request total and confirmation, and it is exactly what the server quotes.
  *
- *   IN -> INR | US -> USD | otherwise -> USD + 15% rounded to the cent once. A missing price is null.
+ *   IN -> INR | US and its territories -> USD | otherwise -> USD + 15% rounded to the cent once. A missing price is null.
  *
  * @returns {{ amount: number, currency: 'INR'|'USD' } | null}
  */

@@ -1,3 +1,5 @@
+const { paysUsPrice } = require('./quotePricing');
+
 /**
  * Pricing Utilities
  * Functions for currency conversion, psychological rounding, and price calculations
@@ -97,7 +99,7 @@ function calculateLegacyUsdPrice(priceInr, fxRate, multiplier) {
  * 
  * @param {object} artwork - Artwork object with price_inr and price_usd
  * @param {string} countryCode - ISO country code (e.g., 'IN', 'US')
- * @param {number} markupMultiplier - Markup multiplier for non-IN/US countries (default: 1.15)
+ * @param {number} markupMultiplier - Markup multiplier for countries other than India, the US and its territories (default: 1.15)
  * @returns {object} - { value, symbol, code }
  */
 function getPriceForCountry(artwork, countryCode, markupMultiplier = 1.15) {
@@ -109,7 +111,7 @@ function getPriceForCountry(artwork, countryCode, markupMultiplier = 1.15) {
     };
   }
   
-  if (countryCode === 'US') {
+  if (paysUsPrice(countryCode)) {
     return {
       value: artwork.price_usd || 0,
       symbol: '$',
