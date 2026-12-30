@@ -7,7 +7,7 @@ const { launch, newPage, goto, shot, openRequestList, waitForConfirmation } = re
 const { adminLogin, api, publicApi } = require('../lib/env');
 const { connect, requireDisposable } = require('../lib/db');
 
-describe('Currency journeys (US / IN / GB)', () => {
+describe('Currency journeys (US / IN / GB / Puerto Rico)', () => {
   let browser; let token; let pool; let art;
   before(async () => { requireDisposable(); browser = await launch(); token = (await adminLogin()).token; pool = connect(); art = (await publicApi('/api/artworks/G3R-02')).body;
     art.price_inr = (await api('GET', '/api/admin/artworks', undefined, token)).body.find((a) => a.id === 'G3R-02').price_inr; });
@@ -18,6 +18,8 @@ describe('Currency journeys (US / IN / GB)', () => {
     { from: 'US', want: () => `$${Number(art.price_usd).toFixed(2)}`, forbid: /₹/, currency: 'USD' },
     { from: 'IN', want: () => 'Contact us for pricing', forbid: /[$₹]\s?\d/, currency: null }, // inquiry-only since 2026-12-27
     { from: 'GB', want: () => `$${gb(art.price_usd)}`, forbid: /₹/, currency: 'USD' },
+    // D1-TERRITORY: a US territory is given the United States price, with no international markup.
+    { from: 'PR', want: () => `$${Number(art.price_usd).toFixed(2)}`, forbid: /₹/, currency: 'USD' },
   ];
   for (const c of cases) {
     it(`${c.from}: page, cart, confirmation and stored quote agree`, async () => {
