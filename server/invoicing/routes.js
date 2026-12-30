@@ -58,6 +58,10 @@ function registerInvoicingRoutes(app, { authenticateToken, pool, multer }) {
         return res.status(409).json({ error: 'The change conflicts with the saved records. Reload and try again.', code: 'CONFLICT' });
       }
       if (error.code === '22003') return res.status(400).json({ error: 'A number is too large.', code: 'INVALID_INPUT' });
+      if (error.outcomeUnknown) {
+        console.error(`Invoicing outcome unknown on ${method.toUpperCase()} ${url}:`, error.code || error.message);
+        return res.status(503).json({ error: 'The connection to the database was lost while saving, so it is not known whether this was saved. Reload the page and check before trying again.', code: 'UNCONFIRMED' });
+      }
       console.error(`Invoicing error on ${method.toUpperCase()} ${url}:`, error);
       return res.status(500).json({ error: 'The invoicing request failed.', code: 'SERVER_ERROR' });
     }

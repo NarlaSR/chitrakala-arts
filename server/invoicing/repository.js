@@ -13,6 +13,7 @@ const { computeLandedCost, engineLines, componentsBasis, ALLOCATABLE } = require
 const { renderInvoicePdf, UnprintableTextError } = require('./pdf');
 const { COUNTRY_NAMES } = require('./countries');
 const { lockShipment, issuedCustomsInvoice, lockedMessage } = require('./manifestLock');
+const { commit } = require('../dbCommit');
 
 const CATEGORIES = ['SUPPLIER_PURCHASE', 'FREIGHT', 'PACKAGING', 'INSURANCE', 'CUSTOMS_DUTY', 'BROKERAGE', 'OTHER'];
 const TREATMENTS = ['SEPARATE', 'INCLUDED_IN_SUPPLIER_PRICE', 'UNCONFIRMED'];
@@ -29,7 +30,7 @@ function createRepository(pool) {
     try {
       await client.query('BEGIN');
       const out = await work(client);
-      await client.query('COMMIT');
+      await commit(client);
       return out;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});

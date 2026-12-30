@@ -9,8 +9,21 @@ types.setTypeParser(1082, (value) => value);
 const isProduction = process.env.NODE_ENV === 'production';
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ...(isProduction ? { ssl: { rejectUnauthorized: false } } : {})
+  ...(isProduction ? { ssl: { rejectUnauthorized: false } } : {}),
+  // A database that accepts a connection and never answers would otherwise hold every place in the pool for good. The
+  // limit is under the nine seconds after which the website gives up on a request.
+  connectionTimeoutMillis: 8000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000
 });
+
+// A connection that is lost, by a database restart or a network break, must not stop the server. node-postgres reports it
+// as an 'error' event: on the pool for an idle connection, and on the connection itself for one that is checked out and
+// between two queries. An event nobody listens to ends the process. The pool drops the broken connection and opens a new
+// one when next asked; a transaction that was open on it is rolled back by the database. The connection reports the loss;
+// the pool repeats it for an idle one, and only needs someone listening.
+pool.on('connect', (client) => client.on('error', (error) => console.error('Database connection lost:', error.code || error.message)));
+pool.on('error', () => {});
 
 // Check if database is configured
 const isDatabaseConfigured = () => {

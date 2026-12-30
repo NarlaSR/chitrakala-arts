@@ -1,4 +1,5 @@
 const { pool }  = require('./db');
+const { commit } = require('./dbCommit');
 const { calculateUsdPrice, calculateLegacyUsdPrice } = require('./priceUtils');
 const { classifyAvailability } = require('./inventoryAvailability');
 const { normalizeSizesArray, labelKey } = require('./artworkSizes');
@@ -1060,9 +1061,25 @@ async function getArtworkSizeForArtwork(sizeId, artworkId) {
 // customer (`item.quote`: currency, unit_price, line_total, basis, country_code), the request stores its total
 // (`quote`), and each line records its inquiry type (ORDER / AVAILABILITY). Without the migration only the
 // original snapshot columns are written, exactly as before.
+// Only "found" is an answer: not finding it, or not getting through in time, leaves the outcome unknown. The wait is short
+// because the website gives up on the whole request after a few seconds.
+const CONFIRM_WAIT_MS = 2500;
+async function orderRequestWasSaved(id, email) {
+  let timer;
+  const limit = new Promise((resolve) => { timer = setTimeout(resolve, CONFIRM_WAIT_MS, false); });
+  try {
+    return await Promise.race([pool.query('SELECT 1 FROM order_requests WHERE id = $1 AND customer_email = $2', [id, email]).then((r) => r.rowCount === 1), limit]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function createOrderRequest({ customer_name, customer_email, customer_phone, customer_message, items, quote, stated_country }) {
   const caps = await getSchemaCaps();
   const client = await pool.connect();
+  let released = false;
   try {
     await client.query('BEGIN');
 
@@ -1124,14 +1141,26 @@ async function createOrderRequest({ customer_name, customer_email, customer_phon
       insertedItems.push(itemResult.rows[0]);
     }
 
-    await client.query('COMMIT');
+    try {
+      await commit(client);
+    } catch (error) {
+      // The request may have been saved although the database never said so. Finding it on another connection settles the
+      // usual case, so that the business is told of it and the visitor is not asked to send it a second time.
+      if (!error.outcomeUnknown) throw error;
+      // The broken connection gives up its place first, so that the look is not left waiting for one.
+      client.release(error);
+      released = true;
+      if (!(await orderRequestWasSaved(orderRequest.id, customer_email))) throw error;
+      console.warn(`Order request #${orderRequest.id}: saved. The database's confirmation was lost and the record was found afterwards.`);
+    }
     orderRequest.items = insertedItems;
     return orderRequest;
   } catch (error) {
-    await client.query('ROLLBACK');
+    // On a lost connection this fails too, and must not hide why.
+    if (!released) await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally {
-    client.release();
+    if (!released) client.release();
   }
 }
 

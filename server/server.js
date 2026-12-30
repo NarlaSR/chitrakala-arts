@@ -10,6 +10,7 @@ const { Resend } = require('resend');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const sharp = require('sharp');
 const { initializeDatabase, isDatabaseConfigured, pool } = require('./db');
+const { commit } = require('./dbCommit');
 const { evaluateSkipDbInit } = require('./startupOptions');
 const { releaseInfo, createReadinessCheck, readinessResponse } = require('./deploymentInfo');
 const db = require('./dbQueries');
@@ -1793,14 +1794,23 @@ app.post(
       return res.status(400).json({ error: 'No workbook uploaded. Field name must be "file".' });
     }
 
-    // Build image map from optional image uploads — block on duplicate filenames
-    const { imageMap, errors: imageMapErrors } = buildImageMap(req.files);
-    if (imageMapErrors.length > 0) {
-      return res.status(400).json({ error: imageMapErrors.join('; ') });
-    }
+    // A damaged file is refused here. An error thrown in this handler outside a catch would end the server.
+    let imageMap;
+    let rows;
+    try {
+      // Build image map from optional image uploads — block on duplicate filenames
+      const built = buildImageMap(req.files);
+      if (built.errors.length > 0) {
+        return res.status(400).json({ error: built.errors.join('; ') });
+      }
+      imageMap = built.imageMap;
 
-    // 1. Parse workbook — always revalidate server-side (uses ISYNC-16 aligned parser)
-    const { rows } = parseInventoryBuffer(workbookFile.buffer, workbookFile.originalname);
+      // 1. Parse workbook — always revalidate server-side (uses ISYNC-16 aligned parser)
+      ({ rows } = parseInventoryBuffer(workbookFile.buffer, workbookFile.originalname));
+    } catch (err) {
+      console.error('Inventory apply — the file could not be read:', err.message);
+      return res.status(400).json({ error: 'The workbook or image file could not be read, so nothing was imported. Save the file again and preview it before importing.' });
+    }
 
     // 2. Apply-level category resolution.
     //    Try ARTWORK_CATEGORY_MAP[artWorkCode] first; fall back to row.category slug.
@@ -1893,10 +1903,11 @@ app.post(
     }
 
     // 7. Single transaction — all-or-nothing for row data
-    const client = await pool.connect();
+    let client;
     const created = [];
     const updated = [];
     try {
+      client = await pool.connect();
       await client.query('BEGIN');
 
       for (const { rowNumber, artworkId, payload } of toCreate) {
@@ -1909,13 +1920,18 @@ app.post(
         updated.push({ rowNumber, artworkId: patched?.id, sku: patched?.sku, title: patched?.title });
       }
 
-      await client.query('COMMIT');
+      await commit(client);
     } catch (err) {
-      await client.query('ROLLBACK');
+      // On a lost connection the rollback fails too; the database rolls back by itself, and the server must carry on.
+      if (client) await client.query('ROLLBACK').catch(() => {});
+      if (err.outcomeUnknown) {
+        console.error('Inventory apply — outcome unknown:', err.code || err.message);
+        return res.status(503).json({ error: 'The connection to the database was lost while the import was being saved, so it is not known whether it was saved. Check the Review Queue and the artwork list before importing the file again.', code: 'UNCONFIRMED' });
+      }
       console.error('Inventory apply error — rolled back:', err);
       return res.status(500).json({ error: 'Import failed — transaction rolled back. No data was changed.' });
     } finally {
-      client.release();
+      if (client) client.release();
     }
 
     // 8. Process matched images (outside the row-data transaction — images are best-effort).
@@ -2245,6 +2261,10 @@ app.post('/api/order-requests', refuseUnprovenRelay, orderRequestLimiter, async 
     });
   } catch (error) {
     console.error('Error creating order request:', describeError(error), error.code || '');
+    // The same words as the website's relay uses when it gets no answer: the request may have been saved.
+    if (error.outcomeUnknown) {
+      return res.status(503).json({ error: 'We could not confirm that your request was received. If you do not hear from us, please send it again later.', code: 'UNCONFIRMED' });
+    }
     res.status(500).json({ error: 'Failed to submit order request' });
   }
 });
