@@ -81,7 +81,7 @@ const CategoryPage = () => {
         <div className="category-content">
           <div className="category-header">
             <h2>Collection</h2>
-            <p>{artworks.length} artwork(s) available</p>
+            <p>{artworks.length} {artworks.length === 1 ? 'artwork' : 'artworks'} in this collection</p>
           </div>
 
           {artworks.length > 0 ? (

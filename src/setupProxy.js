@@ -2,7 +2,7 @@
 // It stands in for the website host: the same relay (edge/relay.js) answers /api/store/*, with a simulated network
 // country taken from SIM_ACCESS_COUNTRY or, for tests, the cookie ck_sim_country. With neither, the location is unknown
 // and no price is shown. Set PRICING_EDGE_SECRET to the backend's value to simulate a configured host.
-const { accessHandler, artworksHandler, orderRequestsHandler } = require('../edge/relay');
+const { accessHandler, artworksHandler, orderRequestsHandler, contactMessagesHandler } = require('../edge/relay');
 
 const env = {
   VERCEL: '1',
@@ -27,4 +27,5 @@ module.exports = (app) => {
   app.use('/api/store/access', asHost(accessHandler(env)));
   app.use('/api/store/artworks', asHost(artworksHandler(env)));
   app.use('/api/store/order-requests', asHost(orderRequestsHandler(env)));
+  app.use('/api/store/contact-messages', asHost(contactMessagesHandler(env)));
 };

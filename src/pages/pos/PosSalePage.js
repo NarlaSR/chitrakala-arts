@@ -8,7 +8,7 @@ import { SaleReceipts } from './PosReceipt';
 import { ReturnsPanel, DepositPanel } from './PosReturns';
 import {
   POS, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller,
-  methodName, methodLabel, chaseChannelName, statusName, uncertain, Outcome,
+  methodName, methodLabel, chaseChannelName, statusName, uncertain, Outcome, countryName,
 } from './posShared';
 import { pendingStore, beginAttempt, askAfter, attemptMessage, attemptName, replacedBy, referenceMark, ONE_SAVED } from './pendingMoney';
 
@@ -65,6 +65,15 @@ const OUTCOME = {
   REJECTED: 'The owner decided this was not a separate payment. Nothing more was recorded.',
 };
 const actionName = (a) => a.charAt(0) + a.slice(1).toLowerCase().replace(/_/g, ' ');
+// Each entry lists the discounts that applied after it; an entry without any, after one that had some, says they went.
+const discountNote = (history, i) => {
+  const given = history[i].details && history[i].details.discounts;
+  if (!given) return '';
+  if (given.length) return given.map((d) => ` · Discount ${money(d.amount)} on ${d.line}: ${d.reason}`).join('');
+  const before = history.slice(0, i).reverse().find((h) => h.details && h.details.discounts);
+  return before && before.details.discounts.length ? ' · Discount removed' : '';
+};
+const usConfirmed = (from) => (!from ? '' : ` · Confirmed as a United States sale (website connection: ${from === 'unknown' ? 'location not confirmed' : countryName(from)})`);
 
 function MethodPicker({ value, onChange }) {
   return (
@@ -798,7 +807,7 @@ export default function PosSalePage() {
               <h2>History</h2>
               <ul className="pos-lines">
                 {history.map((h, i) => (
-                  <li key={i}><span>{actionName(h.action)}<small>{h.by} · {when(h.at)}{h.details && h.details.reason ? ` · ${h.details.reason}` : ''}{h.details && (h.details.supporting_evidence || h.details.agreement_evidence) ? ` · Evidence: ${h.details.supporting_evidence || h.details.agreement_evidence}` : ''}</small></span></li>
+                  <li key={i}><span>{actionName(h.action)}<small>{h.by} · {when(h.at)}{h.details && h.details.reason ? ` · ${h.details.reason}` : ''}{h.details && (h.details.supporting_evidence || h.details.agreement_evidence) ? ` · Evidence: ${h.details.supporting_evidence || h.details.agreement_evidence}` : ''}{usConfirmed(h.details && h.details.us_sale_confirmed_for_connection_in)}{discountNote(history, i)}</small></span></li>
                 ))}
               </ul>
             </section>

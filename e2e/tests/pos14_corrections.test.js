@@ -117,11 +117,11 @@ describe('ARCH-POS-14 corrections', () => {
     await pool.query("INSERT INTO users (id, username, password, role) VALUES ($1, $2, 'not-used-here', 'staff')", [STAFF.id, STAFF.username]);
     staffToken = jwt.sign({ id: STAFF.id, username: STAFF.username, role: 'staff' }, state.jwt, { expiresIn: '1h' });
     ({ today } = (await pool.query("SELECT (now() AT TIME ZONE 'America/New_York')::date::text AS today")).rows[0]);
-    const place = await post('/api/admin/tax/locations', { name: `POS14 synthetic fair ${RUN}`, kind: 'VENUE', state: 'ZZ', county_code: '994', delivery_taxable: true });
+    const place = await post('/api/admin/tax/locations', { name: `POS14 synthetic fair ${RUN}`, kind: 'VENUE', state: 'WY', county_code: '994', delivery_taxable: true });
     await post(`/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '4', local_rate_percent: '3', effective_from: '2020-01-01', source_note: 'invented for testing' });
     placeId = place.id;
     // A second place, so that none is chosen for the seller.
-    await post('/api/admin/tax/locations', { name: `POS14 synthetic hall ${RUN}`, kind: 'VENUE', state: 'ZZ', county_code: '993', delivery_taxable: true });
+    await post('/api/admin/tax/locations', { name: `POS14 synthetic hall ${RUN}`, kind: 'VENUE', state: 'WY', county_code: '993', delivery_taxable: true });
     browser = await launch();
   });
 
@@ -484,7 +484,7 @@ describe('ARCH-POS-14 corrections', () => {
   it('a held sale whose tax rate has since changed: no one-tap completion, the two are compared, and today’s rate is applied with a reason', async () => {
     const day = (back) => new Date(Date.now() - back * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     const rate = (state, from) => ({ state_rate_percent: state, local_rate_percent: '3', effective_from: from, source_note: 'invented for testing' });
-    const place = await post('/api/admin/tax/locations', { name: `POS14 synthetic repriced ${RUN}`, kind: 'VENUE', state: 'ZZ', county_code: '993', delivery_taxable: true });
+    const place = await post('/api/admin/tax/locations', { name: `POS14 synthetic repriced ${RUN}`, kind: 'VENUE', state: 'WY', county_code: '993', delivery_taxable: true });
     const first = await post(`/api/admin/tax/locations/${place.id}/rates`, rate('4', '2020-01-01'));
     const draft = await post('/api/sales', { client_request_id: id(), channel: 'EXHIBITION', tax_location_id: place.id, lines: [{ line_type: 'CUSTOM', title: 'Synthetic repriced work', unit_price: '100.00' }] });
     // Held yesterday: the server clock cannot be moved, so the held state is written as the sales code writes it.

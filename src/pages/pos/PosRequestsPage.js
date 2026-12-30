@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { salesAPI } from '../../services/api';
 import { formatPrice } from '../../utils/priceUtils';
-import { POS, PosShell, Notice, failure, statusName, useRequireSeller } from './posShared';
+import { POS, PosShell, Notice, failure, statusName, useRequireSeller, countryName } from './posShared';
 
 export default function PosRequestsPage() {
   const { ready } = useRequireSeller();
@@ -33,6 +33,8 @@ export default function PosRequestsPage() {
                   #{r.id} · {r.customer_name}
                   <small>{r.items}</small>
                   <small>{r.pieces} {r.pieces === 1 ? 'piece' : 'pieces'} · asked {new Date(r.created_at).toLocaleDateString('en-US', { dateStyle: 'medium' })}</small>
+                  {r.outside_us && <small>From a connection {countryName(r.access_country) ? `in ${countryName(r.access_country)}` : 'outside the United States'}: record only a sale made in the United States</small>}
+                  {r.location_unknown && <small>Location not confirmed: record only a sale made in the United States</small>}
                 </span>
                 {r.quote_total != null && <strong>{formatPrice(Number(r.quote_total), r.quote_currency)}</strong>}
               </div>

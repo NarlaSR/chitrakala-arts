@@ -2,6 +2,7 @@
 // ARCH-POS-01 (POS-5): sales tax locations and effective-dated rates. Only the owner sets them; staff are told where
 // they can sell and today's rate. No rate or tax rule is built in: each rate is entered with where it came from.
 const V = require('../invoicing/validate');
+const { usState } = require('./usStates');
 
 const { InvError, invalid, blank } = V;
 const KINDS = ['VENUE', 'STORE', 'DELIVERY'];
@@ -100,6 +101,7 @@ function createTaxRepository(pool, { transaction, businessDate }) {
   }
 
   async function createLocation(input, actor) {
+    usState(input.state, 'State', 'state');
     return transaction(async (c) => {
       const made = { ...input, active: input.active !== false };
       const { id } = await first(c,
@@ -114,6 +116,8 @@ function createTaxRepository(pool, { transaction, businessDate }) {
     return transaction(async (c) => {
       const before = await lockLocation(c, id);
       const after = { ...input, active: input.active === undefined ? before.active : input.active };
+      // A code saved before this rule stays, so that the location can still be renamed or retired.
+      if (after.state !== before.state) usState(after.state, 'State', 'state');
       const used = await first(c, "SELECT 1 FROM sales WHERE tax_location_id = $1 AND status NOT IN ('DRAFT', 'CANCELLED') LIMIT 1", [id]);
       if (used && ['state', 'county_code', 'kind'].some((k) => before[k] !== after[k])) {
         refuse(409, 'LOCATION_IN_USE', 'Sales have taken place here, so its state, county and kind cannot change. Retire it and add a new location.');

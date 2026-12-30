@@ -101,9 +101,12 @@ const AdminInventorySync = () => {
         setErrorMessage(data?.error || 'Batch blocked — fix all errors before applying.');
         setApplyErrorRows(data?.errorRows || []);
       } else {
+        const answer = err.response?.data?.error;
         setErrorMessage(
-          err.response?.data?.error || 'Apply failed — transaction may have rolled back. No data was changed.'
+          answer || 'No answer from the server, so the import may or may not have been saved. Check the Review Queue and the artwork list, then preview the file again.'
         );
+        // With the outcome unknown, applying the same preview again could add the new artworks twice.
+        if (!answer || err.response.data.code === 'UNCONFIRMED') setPreviewResult(null);
       }
     } finally {
       setApplyLoading(false);

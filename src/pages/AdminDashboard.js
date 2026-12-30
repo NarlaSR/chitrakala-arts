@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { artworksAPI, categoriesAPI } from '../services/api';
 import InventoryAlertsPanel from '../components/InventoryAlertsPanel';
-import { previewUsdForSave, previewSizeUsd, describeUsdChange, formatUsdChange } from '../utils/priceUtils';
+import { previewUsdForSave, previewSizeUsd, describeUsdChange, formatUsdChange, getAdminListPrices } from '../utils/priceUtils';
 import '../styles/AdminDashboard.css';
 
 // MULTISIZE TEST: This is a trivial change to force a redeploy and confirm the latest code is deployed.
@@ -29,13 +29,14 @@ const AdminDashboard = () => {
         } else if (name === 'description') {
           if (!value || value.trim().length < 15) error = 'Description must be at least 15 characters.';
         } else if (name === 'price') {
-          if (!value || isNaN(value) || Number(value) < 0) error = 'Price must be a valid number.';
+          if (value !== '' && (isNaN(value) || Number(value) < 0)) error = 'Price must be a valid positive number (or leave blank for "Price on request").';
         } else if (name === 'materials') {
           if (value && value.length > 255) error = 'Materials must be less than 255 characters.';
         }
         setFormErrors(prev => ({ ...prev, [name]: error }));
       };
     const [formErrors, setFormErrors] = useState({});
+    const [saveRefused, setSaveRefused] = useState(false);
   const { logout, isAdmin, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [artworks, setArtworks] = useState([]);
@@ -171,6 +172,7 @@ const AdminDashboard = () => {
 
   // Handle size/price pair changes
   const handleSizeChange = (index, field, value) => {
+    setFormErrors(prev => (prev.sizes ? { ...prev, sizes: '' } : prev));
     setFormData(prev => {
       const sizes = prev.sizes.map((s, i) =>
         i === index ? { ...s, [field]: value } : s
@@ -230,7 +232,14 @@ const AdminDashboard = () => {
       errors.sizes = 'All sizes and prices must be filled.';
     }
     setFormErrors(errors);
-    if (Object.keys(errors).length > 0) return;
+    setSaveRefused(Object.keys(errors).length > 0);
+    if (Object.keys(errors).length > 0) {
+      // Take the person to the first field that stopped the save, in the order of the form.
+      const first = ['title', 'category', 'description', 'price', 'sizes', 'materials'].find((key) => errors[key]);
+      const field = e.target.querySelector(first === 'sizes' ? '.size-price-row input' : `#${first}`);
+      if (field) field.focus();
+      return;
+    }
 
     const data = new FormData();
     data.append('title', formData.title);
@@ -269,6 +278,8 @@ const AdminDashboard = () => {
   const handleEdit = (artwork) => {
     console.log('Editing artwork:', artwork);
     setEditingArtwork(artwork);
+    setFormErrors({});
+    setSaveRefused(false);
     let sizes = [];
     if (Array.isArray(artwork.sizes) && artwork.sizes.length > 0) {
       sizes = artwork.sizes.map(sp => ({
@@ -350,6 +361,8 @@ const AdminDashboard = () => {
     setImageFile(null);
     setImagePreview('');
     setEditingArtwork(null);
+    setFormErrors({});
+    setSaveRefused(false);
     setShowForm(false);
   };
 
@@ -473,7 +486,7 @@ const AdminDashboard = () => {
                       </td>
                       <td style={{ border: '1px solid #ddd', padding: '8px' }}>{artwork.title}</td>
                       <td style={{ border: '1px solid #ddd', padding: '8px' }}>{artwork.category}</td>
-                      <td style={{ border: '1px solid #ddd', padding: '8px' }}>₹{artwork.price.toLocaleString()}</td>
+                      <td style={{ border: '1px solid #ddd', padding: '8px' }}>{getAdminListPrices(artwork).inr}</td>
                       <td style={{ border: '1px solid #ddd', padding: '8px' }}>{Array.isArray(artwork.sizes) && artwork.sizes.length > 0 ? (artwork.sizes[0].size_label || artwork.sizes[0].size || '') : (artwork.dimensions || '')}</td>
                       <td style={{ border: '1px solid #ddd', padding: '8px' }}>{artwork.featured ? '⭐ Yes' : 'No'}</td>
                     </tr>
@@ -488,7 +501,7 @@ const AdminDashboard = () => {
         <div className="dashboard-toolbar">
           <h2>Manage Artworks</h2>
           <button
-            onClick={() => setShowForm(!showForm)}
+            onClick={() => { setFormErrors({}); setSaveRefused(false); setShowForm(!showForm); }}
             className="btn-primary"
           >
             {showForm ? 'Cancel' : '+ Add New Artwork'}
@@ -549,7 +562,8 @@ const AdminDashboard = () => {
                   <span className={getDescriptionValidationColor()}>
                     {formData.description.length} / 5000
                   </span>
-                  {formData.description.length > 0 && formData.description.length < 15 && (
+                  {((formData.description.length > 0 && formData.description.length < 15)
+                    || (formErrors.description && formData.description.trim().length < 15)) && (
                     <span className="form-error">Description must be at least 15 characters.</span>
                   )}
                   {formData.description.length > 5000 && (
@@ -744,6 +758,7 @@ const AdminDashboard = () => {
                   placeholder="e.g., Acrylic on canvas"
                   required
                 />
+                {formErrors.materials && <div className="form-error">{formErrors.materials}</div>}
               </div>
 
               <div className="form-group">
@@ -774,6 +789,11 @@ const AdminDashboard = () => {
                 </label>
               </div>
 
+              {Object.values(formErrors).some(Boolean) && saveRefused && (
+                <div className="form-error" role="alert">
+                  The artwork was not saved. Correct the fields marked above.
+                </div>
+              )}
               <div className="form-actions">
                 <button type="submit" className="btn-primary">
                   {editingArtwork ? 'Update Artwork' : 'Create Artwork'}
@@ -837,11 +857,11 @@ const AdminDashboard = () => {
                       )}
                     </td>
                     <td>{artwork.category}</td>
-                    <td>₹{(artwork.price_inr || artwork.price || 0).toLocaleString()}</td>
-                    <td>${artwork.price_usd ? Number(artwork.price_usd).toFixed(2) : '—'}</td>
+                    <td>{getAdminListPrices(artwork).inr}</td>
+                    <td>{getAdminListPrices(artwork).usd}</td>
                     <td>{
                       Array.isArray(artwork.sizes) && artwork.sizes.length > 0
-                        ? (artwork.sizes[0].size_label || artwork.sizes[0].size || '')
+                        ? artwork.sizes.map((s) => s.size_label || s.size).filter(Boolean).join(', ')
                         : (artwork.dimensions || '')
                     }</td>
                     <td>{artwork.featured ? '⭐ Yes' : 'No'}</td>

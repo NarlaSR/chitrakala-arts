@@ -66,7 +66,7 @@ async function startMail() {
 async function startServer() {
   const port = await freePort();
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', RESEND_API_KEY: 're_synthetic_mock_only', RESEND_BASE_URL: mail.url,
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', POS_RECORDING: 'on', RESEND_API_KEY: 're_synthetic_mock_only', RESEND_BASE_URL: mail.url,
     ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   let log = '';
@@ -163,7 +163,7 @@ describe('POS-7: receipts', () => {
     ownerToken = (await api('POST', '/api/auth/login', OWNER, null)).body.token;
     staffToken = (await api('POST', '/api/auth/login', STAFF, null)).body.token;
     assert.ok(ownerToken && staffToken);
-    const place = is(await owner('POST', '/api/admin/tax/locations', { name: 'Synthetic autumn fair', kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: true }), 201);
+    const place = is(await owner('POST', '/api/admin/tax/locations', { name: 'Synthetic autumn fair', kind: 'VENUE', state: 'WY', county_code: '999', delivery_taxable: true }), 201);
     venue = is(await owner('POST', `/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '4', local_rate_percent: '3', effective_from: '2020-01-01', source_note: 'invented for testing' }), 201);
   });
 
@@ -180,7 +180,7 @@ describe('POS-7: receipts', () => {
       custom('200.00', 'Synthetic peacock painting', { discount_amount: '20.00', discount_reason: 'secret-discount-reason' }),
       custom('80.00', 'Synthetic lotus panel'),
       { line_type: 'DELIVERY', unit_price: '10.00' },
-    ], { customer: { name: 'Synthetic Visitor', email: 'visitor@example.invalid', phone: '555-010-0100' }, ship_to: { state: 'ZZ', postal: '00000' } });
+    ], { customer: { name: 'Synthetic Visitor', email: 'visitor@example.invalid', phone: '555-010-0100' }, ship_to: { state: 'WY', postal: '00000' } });
     assert.equal(sale.total, '288.90');
     await pay(sale, { amount: '100.00', cash_tendered: '120.00' });
     await pay(sale, { method: 'ZELLE', amount: '100.00', reference: 'SYN-ZELLE-1' });
@@ -207,7 +207,7 @@ describe('POS-7: receipts', () => {
     const text = pdfText(file.buffer);
     for (const expected of ['Sainar Chitrakala Ventures', 'Operated by Sainar Ventures Group LLC', 'SALES RECEIPT', 'PAID IN FULL', receipt.number,
       'Synthetic peacock painting', '$200.00', '-$20.00', '$180.00', 'Delivery charge', '$270.00', 'Sales tax (state 4% + local 3%)', '$18.90', '$288.90',
-      'Cash', 'Zelle', 'Reference SYN-ZELLE-1', 'Card (Chase)  ·  Tap to Pay', 'Cash tendered $120.00 · Change given $20.00 · Net payment $100.00', 'Net payment', 'Balance due', '$0.00', 'Delivery to ZZ 00000', 'Page 1 of 1']) {
+      'Cash', 'Zelle', 'Reference SYN-ZELLE-1', 'Card (Chase)  ·  Tap to Pay', 'Cash tendered $120.00 · Change given $20.00 · Net payment $100.00', 'Net payment', 'Balance due', '$0.00', 'Delivery to WY 00000', 'Page 1 of 1']) {
       assert.ok(text.includes(expected), `the PDF says ${expected}\n${text}`);
     }
     assert.ok(file.buffer.toString('latin1').includes('/Subtype /Image'), 'the logo is on it');

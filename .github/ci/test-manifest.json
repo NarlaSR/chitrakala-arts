@@ -14,6 +14,7 @@
       "server/tests/arch_pos11_math.test.js",
       "server/tests/arch_pos12_statement.test.js",
       "server/tests/arch_pos14_location.test.js",
+      "server/tests/arch_pos14_release_guards.test.js",
       "server/tests/arch_pos14_reconcile.test.js"
     ],
     "db": {
@@ -60,7 +61,9 @@
         "server/tests/arch_pos14_cancelled.test.js",
         "server/tests/arch_pos14_contact.test.js",
         "server/tests/arch_pos14_reporting.test.js",
-        "server/tests/arch_pos14_access_pricing.test.js"
+        "server/tests/arch_pos14_access_pricing.test.js",
+        "server/tests/arch_pos14_recording_switch.test.js",
+        "server/tests/arch_pos14_db_disconnect.test.js"
       ]
     },
     "dbExcluded": {
@@ -91,7 +94,9 @@
       "src/__tests__/publicDiagnosticRoute.test.js",
       "src/__tests__/posFinanceWording.test.js",
       "src/__tests__/listingPrice.test.js",
-      "src/__tests__/accessPricing.test.js"
+      "src/__tests__/accessPricing.test.js",
+      "src/__tests__/dashboardArtworkForm.test.js",
+      "src/__tests__/inventoryImportOutcome.test.js"
     ]
   },
   "browser": {

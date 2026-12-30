@@ -50,9 +50,14 @@ function registerFinanceRoutes(app, { authenticateToken, pool, db }) {
       if (error.code === '23505' && /^uq_bank_transactions_row$/.test(String(error.constraint))) {
         return res.status(409).json({ error: 'A line of this file was recorded at the same moment. Preview the file again.', code: 'PREVIEW_CHANGED' });
       }
+      if (error.outcomeUnknown) {
+        console.error(`Finance outcome unknown on ${req.method} ${req.path}:`, error.code || 'no code');
+        return res.status(503).json({ error: 'The connection to the database was lost while saving, so this may or may not have been saved. Check what is recorded before trying again.', code: 'NO_ANSWER' });
+      }
       // A database message can quote the value it refused; no long number reaches the log.
       console.error(`Finance error on ${req.method} ${req.path}:`, maskEvery(error.message));
-      return res.status(500).json({ error: 'The request failed. Nothing was changed.', code: 'SERVER_ERROR' });
+      return res.status(500).json({ error: req.method === 'GET' ? 'The request failed. Nothing was changed.'
+        : 'The request failed, so this may or may not have been saved. Check what is recorded before trying again.', code: 'SERVER_ERROR' });
     }
   };
   const today = () => sales.businessDate(pool);

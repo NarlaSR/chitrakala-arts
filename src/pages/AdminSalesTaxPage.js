@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useRequireAdmin } from '../utils/useRequireAdmin';
 import { taxAPI } from '../services/api';
 import { useFieldErrors } from '../utils/fieldErrors';
+import { failure } from './pos/posShared';
 import '../styles/AdminSalesTax.css';
 
 // ARCH-POS-01 (POS-5): where sales take place and the tax rates in force there, for the owner. No rate is built in.
@@ -23,7 +24,7 @@ export const businessToday = (now = new Date()) => new Intl.DateTimeFormat('en-C
 }).format(now);
 const inForce = (rates, day) => rates.find((r) => r.effective_from <= day && (!r.effective_to || r.effective_to >= day));
 const total = (r) => String(Math.round((Number(r.state_rate_percent) + Number(r.local_rate_percent)) * 10000) / 10000);
-const messageOf = (error) => error.response?.data?.error || 'The request failed. Nothing was changed.';
+const messageOf = (error) => failure(error).message;
 
 const AdminSalesTaxPage = () => {
   const navigate = useNavigate();

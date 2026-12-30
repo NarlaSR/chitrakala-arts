@@ -447,6 +447,7 @@ export const salesAPI = {
   convertRequest: (id, body) => got(api.post(`/sales/requests/${id}`, body)),
   closeRequest: (id, body) => got(api.post(`/sales/requests/${id}/close`, body)),
   activation: () => got(api.get('/sales/activation')),
+  recording: () => got(api.get('/sales/recording')),
   activate: (body) => got(api.post('/sales/activation', body)),
   locations: () => got(api.get('/tax-locations')),
   list: (params) => got(api.get('/sales', { params })),

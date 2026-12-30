@@ -13,6 +13,7 @@ const { createFeeRates, feeRateInput } = require('./fees');
 const { createReceiptRepository, emailAddress } = require('./receipts');
 const { createRequestRepository } = require('./requests');
 const { createActivation } = require('./activation');
+const { recordingOn } = require('../recordingSwitch');
 
 const { InvError } = V;
 const STATUSES = ['DRAFT', 'OPEN', 'COMPLETED', 'CANCELLED', 'REFUNDED'];
@@ -50,8 +51,13 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
       if (String(error.message).startsWith('POS01:')) return res.status(409).json({ error: error.message.replace(/^POS01:\s*/, ''), code: 'RULE' });
       if (error.code === '40001' || error.code === '40P01') return res.status(409).json({ error: 'Another change happened at the same moment. Try again.', code: 'RETRY' });
       if (error.code === '22003') return res.status(400).json({ error: 'A number is too large.', code: 'INVALID_INPUT' });
+      if (error.outcomeUnknown) {
+        console.error(`Sales outcome unknown on ${req.method} ${req.path}:`, error.code || 'no code');
+        return res.status(503).json({ error: 'The connection to the database was lost while saving, so this may or may not have been saved. Check what is recorded before trying again.', code: 'NO_ANSWER' });
+      }
       console.error(`Sales error on ${req.method} ${req.path}:`, error.message);
-      return res.status(500).json({ error: 'The sales request failed. Nothing was changed.', code: 'SERVER_ERROR' });
+      return res.status(500).json({ error: req.method === 'GET' ? 'The sales request failed. Nothing was changed.'
+        : 'The sales request failed, so this may or may not have been saved. Check what is recorded before trying again.', code: 'SERVER_ERROR' });
     }
   };
   const saleId = (req) => V.id(req.params.id, 'sale id');
@@ -79,6 +85,8 @@ function registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool
   })));
   app.get('/api/sales/catalogue', authenticateAccount, handle(async (req, res) => res.json(await repo.offerings(V.text(req.query.q, 'Search', 100)))));
   app.get('/api/sales/unfinished', authenticateAccount, handle(async (req, res) => res.json(await pay.unfinished())));
+  // Whether this system accepts records at all (recordingSwitch.js). It reads no table. Registered before /api/sales/:id.
+  app.get('/api/sales/recording', authenticateAccount, (req, res) => res.json({ recording: recordingOn() ? 'on' : 'off' }));
   // POS-8: the owner's decision to record sales here. Registered before /api/sales/:id.
   app.get('/api/sales/activation', authenticateAccount, handle(async (req, res) => res.json(await activation.status())));
   app.post('/api/sales/activation', authenticateToken, handle(async (req, res, { actor, body }) => {

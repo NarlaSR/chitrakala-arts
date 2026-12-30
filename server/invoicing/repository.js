@@ -14,6 +14,8 @@ const { renderInvoicePdf, UnprintableTextError } = require('./pdf');
 const { COUNTRY_NAMES } = require('./countries');
 const { lockShipment, issuedCustomsInvoice, lockedMessage } = require('./manifestLock');
 const { businessDay, cancellationOf, liveRecoveries, lateCosts } = require('./cancellation');
+const { requireRecording } = require('../recordingSwitch');
+const { commit } = require('../dbCommit');
 
 const CATEGORIES = ['SUPPLIER_PURCHASE', 'FREIGHT', 'PACKAGING', 'INSURANCE', 'CUSTOMS_DUTY', 'BROKERAGE', 'OTHER'];
 const TREATMENTS = ['SEPARATE', 'INCLUDED_IN_SUPPLIER_PRICE', 'UNCONFIRMED'];
@@ -30,7 +32,7 @@ function createRepository(pool) {
     try {
       await client.query('BEGIN');
       const out = await work(client);
-      await client.query('COMMIT');
+      await commit(client);
       return out;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
@@ -310,6 +312,7 @@ function createRepository(pool) {
 
   // POS-9: the owner's exception for money already owed when the shipment was cancelled.
   async function lateCost(q, shipmentId, input, expense) {
+    requireRecording(); // a cost added after the cancellation is an accounts record (ARCH-POS-14)
     if (!input || typeof input !== 'object') {
       throw new InvError(409, 'SHIPMENT_CANCELLED', 'This shipment is cancelled, so no new cost can be added to it. If the money was already owed when it was cancelled, record it as a late expense, with the date it was incurred, the reason and the reference.');
     }

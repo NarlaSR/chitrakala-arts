@@ -13,10 +13,14 @@ const CurrencyContext = createContext();
 //   epoch         changes when a new answer differs from the last one: pages load their artworks again
 const CHECKING = { status: 'checking', showsAmounts: false, countryCode: null };
 const keyOf = (access) => `${access.showsAmounts}:${access.countryCode}`;
+// What a visitor sees: no price, the United States price, or the price for other countries.
+const tierOf = (access) => (!access.showsAmounts ? 'none' : access.countryCode === 'US' ? 'us' : 'international');
 
 export const CurrencyProvider = ({ children }) => {
   const [access, setAccess] = useState(CHECKING);
   const [epoch, setEpoch] = useState(0);
+  const [priceChange, setPriceChange] = useState(null); // said once the prices a visitor was looking at have changed
+  const lastTier = useRef(null);
   const current = useRef(CHECKING);
   current.current = access;
   const turn = useRef(0);
@@ -46,6 +50,11 @@ export const CurrencyProvider = ({ children }) => {
       const key = keyOf(next);
       if (lastKey.current !== null && lastKey.current !== key) setEpoch((n) => n + 1);
       lastKey.current = key;
+      const tier = tierOf(next);
+      if (lastTier.current !== null && lastTier.current !== tier) {
+        setPriceChange(tier === 'none' ? 'hidden' : lastTier.current === 'none' ? 'shown' : 'updated');
+      }
+      lastTier.current = tier;
       setAccess(next);
       return next;
     })();
@@ -95,6 +104,8 @@ export const CurrencyProvider = ({ children }) => {
     ...access,
     inquiryOnly: access.status === 'ready' && !access.showsAmounts,
     epoch,
+    priceChange,
+    dismissPriceChange: () => setPriceChange(null),
     recheck,
     observe,
   };

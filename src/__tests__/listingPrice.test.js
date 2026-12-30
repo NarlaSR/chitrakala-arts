@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import ArtCard from '../components/ArtCard';
 import { useCurrency } from '../context/CurrencyContext';
-import { getListingPrice, getLinePrice, getDisplayedPricePayload, formatPrice } from '../utils/priceUtils';
+import { getListingPrice, getLinePrice, getDisplayedPricePayload, formatPrice, US_PRICED_COUNTRIES } from '../utils/priceUtils';
 
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: jest.fn() }));
 const { computeUnitQuote } = require('../../server/quotePricing');
@@ -77,4 +77,22 @@ test('the staging example reads $76 on the card for a US visitor', () => {
 test('working out a listing price changes nothing stored', () => {
   [single, several, unsized, unpricedSize].forEach((a) => ['IN', ...COUNTRIES].forEach((c) => getListingPrice(a, c)));
   expect(JSON.stringify([single, several, unsized, unpricedSize])).toBe(frozen);
+});
+
+// D1-TERRITORY (2026-12-29): the US territories are given the United States price, with no international markup.
+const TERRITORIES = ['PR', 'GU', 'VI', 'AS', 'MP', 'UM'];
+
+test.each(TERRITORIES)('%s sees and is quoted the United States price', (country) => {
+  expect(card(single, country)).toBe('$76.00');
+  expect(card(several, country)).toBe(card(several, 'US'));
+  expect(getLinePrice({ usd: 76 }, country)).toEqual({ amount: 76, currency: 'USD' });
+  expect(computeUnitQuote(country, { priceUsd: 76 })).toEqual({ currency: 'USD', unit_price: 76, basis: 'USD_BASE', country_code: country });
+});
+
+test('the website and the server name the same countries, and no other country is added to them', () => {
+  const { US_PRICED_COUNTRIES: server } = require('../../server/quotePricing');
+  expect(US_PRICED_COUNTRIES).toEqual([...server]);
+  expect(US_PRICED_COUNTRIES).toEqual(['US', ...TERRITORIES]);
+  for (const country of ['CA', 'MX', 'GB', 'VG', 'DO', 'BS']) expect(getLinePrice({ usd: 100 }, country).amount).toBe(115);
+  expect(getLinePrice({ usd: 100, inr: 8000 }, 'IN')).toBeNull();
 });

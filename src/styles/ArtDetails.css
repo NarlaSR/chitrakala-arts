@@ -208,9 +208,21 @@
   border: 2px solid var(--primary-color);
 }
 
-.btn-secondary:hover {
+/* A phone keeps the hover style on a button after it is tapped. Once the artwork is in the request list the button is
+   disabled, so only a button that can be used takes that style. */
+.btn-secondary:hover:not(:disabled) {
   background-color: var(--primary-color);
   color: var(--white);
+}
+
+/* Named through its container: the admin screens' styles share the one stylesheet and fade a disabled button. This one
+   says what has been done, so it stays fully readable. */
+.art-actions .btn-secondary:disabled {
+  opacity: 1;
+  background-color: var(--bg-light);
+  color: var(--primary-color);
+  border: 2px dashed var(--primary-color);
+  cursor: default;
 }
 
 .art-note {

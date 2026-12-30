@@ -6,6 +6,7 @@ import axios from 'axios';
 // price, so the site stays usable as inquiry only. Nothing here states a country.
 const RELAY = '/api/store';
 const DIRECT = `${process.env.REACT_APP_API_URL || 'http://localhost:5000'}/api`;
+const CONTACT_PATH = 'contact/send-message';
 const READ_TIMEOUT_MS = 12000;
 const SEND_TIMEOUT_MS = 20000;
 const anyStatus = () => true;
@@ -65,6 +66,19 @@ export const fetchArtworks = async () => (await read('/artworks', '/artworks')).
 
 export const fetchArtwork = async (id) =>
   (await read(`/artworks?id=${encodeURIComponent(id)}`, `/artworks/${encodeURIComponent(id)}`)).data;
+
+/**
+ * Sends a contact message once, through the relay so that the business can see the sender's country. It goes to the
+ * backend directly only when the relay says it did not pass it on. Resolves to { status, data } for any answer; rejects
+ * when there is none, and then it is not sent again by itself.
+ */
+export async function sendContactMessage(payload) {
+  const options = { timeout: SEND_TIMEOUT_MS, validateStatus: anyStatus };
+  const relayed = await axios.post(`${RELAY}/contact-messages`, payload, options);
+  const code = relayed.data?.code;
+  const notForwarded = code === 'USE_DIRECT' || code === 'RELAY_REFUSED' || (!isJson(relayed) && [200, 404, 405].includes(relayed.status));
+  return notForwarded ? axios.post(`${DIRECT}/${CONTACT_PATH}`, payload, options) : relayed;
+}
 
 /**
  * Sends an artwork request once. It is sent a second way only when the relay says it did not pass the first one on.

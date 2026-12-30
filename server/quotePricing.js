@@ -4,7 +4,7 @@
 //
 //   India (IN)            -> no quote: India is inquiry-only (owner decision 2026-12-27). Earlier requests keep their
 //                            stored rupee quotes (basis INR_BASE).
-//   United States (US)    -> USD price
+//   United States (US) and its territories PR, GU, VI, AS, MP, UM (D1-TERRITORY, 2026-12-29) -> USD price
 //   every other country   -> USD price x 1.15, rounded to the nearest cent ONCE (no further psychological rounding)
 //
 // The quote is derived from the stored base price (the persisted-or-legacy USD price of the exact size);
@@ -14,6 +14,10 @@
 const INTERNATIONAL_MARKUP_PERCENT = 115; // 15% markup, in whole percent points over 100
 
 const QUOTE_BASIS = Object.freeze({ INR_BASE: 'INR_BASE', USD_BASE: 'USD_BASE', USD_INTL_15: 'USD_INTL_15' });
+
+// Country codes given the United States price. It changes prices only, not delivery or tax.
+const US_PRICED_COUNTRIES = Object.freeze(['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM']);
+const paysUsPrice = (countryCode) => US_PRICED_COUNTRIES.includes(countryCode);
 
 /** Two-letter upper-case country code, or null when it is missing/invalid. */
 function normalizeCountryCode(raw) {
@@ -32,7 +36,7 @@ function internationalUsd(usd) {
 
 function quoteBasisFor(countryCode) {
   if (countryCode === 'IN') return QUOTE_BASIS.INR_BASE;
-  if (countryCode === 'US') return QUOTE_BASIS.USD_BASE;
+  if (paysUsPrice(countryCode)) return QUOTE_BASIS.USD_BASE;
   return QUOTE_BASIS.USD_INTL_15;
 }
 
@@ -71,5 +75,5 @@ function requestQuote(lines) {
 
 module.exports = {
   INTERNATIONAL_MARKUP_PERCENT, QUOTE_BASIS, normalizeCountryCode, internationalUsd, quoteBasisFor,
-  computeUnitQuote, lineTotal, requestQuote,
+  computeUnitQuote, lineTotal, requestQuote, US_PRICED_COUNTRIES, paysUsPrice,
 };

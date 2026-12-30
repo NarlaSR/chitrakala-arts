@@ -43,6 +43,30 @@ function createRequestRepository(repo, db) {
   }
   const itemsOf = (executor, requestId, lock = '') => rows(executor, `SELECT * FROM order_request_items WHERE order_request_id = $1 ORDER BY id ${lock}`, [requestId]);
 
+  // ARCH-POS-14: Point of Sale records United States sales only. A request from a connection outside the United States (an
+  // India inquiry above all, which was given no price) is never turned into a sale by itself: whoever records it has to
+  // state that the sale is being made in the United States. The rule for "outside" is the database's own.
+  // Unknown is a request with no country, or ZZ: the visitor could have been anywhere, India included. XK counts as
+  // outside, although the database's list does not name it.
+  const originFrom = (country, outsideByRule) => {
+    const unknown = !country || country === 'ZZ';
+    return { outside_us: !unknown && (outsideByRule === true || country === 'XK'), location_unknown: unknown, access_country: unknown ? null : country };
+  };
+  async function origin(executor, requestId) {
+    const row = await first(executor,
+      `SELECT NOT pos01_request_is_us($1) AS outside_us,
+              (SELECT min(to_jsonb(i)->>'quote_country_code') FROM order_request_items i WHERE i.order_request_id = $1) AS country`, [requestId]);
+    return originFrom(row.country, row.outside_us);
+  }
+  async function confirmedForUs(executor, requestId, input) {
+    const from = await origin(executor, requestId);
+    if (!from.outside_us && !from.location_unknown) return {};
+    if (input.confirm_us_sale !== true) {
+      refuse(409, 'US_SALE_NOT_CONFIRMED', `${from.location_unknown ? 'The location this request came from is not confirmed.' : 'This request came from a connection outside the United States.'} Record it only if the sale is being made in the United States, and confirm that first.`);
+    }
+    return { us_sale_confirmed_for_connection_in: from.access_country || 'unknown' };
+  }
+
   async function found(executor, id, lock = '') {
     const request = await first(executor, `SELECT * FROM order_requests WHERE id = $1 ${lock}`, [id]);
     if (!request) refuse(404, 'REQUEST_NOT_FOUND', 'Website request not found.');
@@ -53,6 +77,8 @@ function createRequestRepository(repo, db) {
   async function list() {
     const found_ = await rows(pool,
       `SELECT o.id, o.customer_name, o.created_at, to_jsonb(o)->>'quote_total' AS quote_total, to_jsonb(o)->>'quote_currency' AS quote_currency,
+              NOT pos01_request_is_us(o.id) AS outside_us,
+              (SELECT min(to_jsonb(i)->>'quote_country_code') FROM order_request_items i WHERE i.order_request_id = o.id) AS access_country,
               s.id AS sale_id, s.status AS sale_status, (s.status = 'COMPLETED') AS part_sold,
               (SELECT coalesce(sum(i.quantity), 0)::int FROM order_request_items i WHERE i.order_request_id = o.id) AS pieces,
               (SELECT string_agg(i.snapshot_title, ', ' ORDER BY i.id) FROM order_request_items i WHERE i.order_request_id = o.id) AS items
@@ -61,7 +87,7 @@ function createRequestRepository(repo, db) {
                              ORDER BY (status IN ('DRAFT', 'OPEN')) DESC, id DESC LIMIT 1) s ON true
         WHERE o.status = 'CONFIRMED'
         ORDER BY (s.id IS NOT NULL), o.created_at, o.id LIMIT 200`);
-    return found_;
+    return found_.map((r) => ({ ...r, ...originFrom(r.access_country, r.outside_us) }));
   }
 
   // What the screen needs to turn one request into a sale: what was asked, what was quoted and what can be given.
@@ -109,6 +135,7 @@ function createRequestRepository(repo, db) {
       request: {
         id: request.id, status: request.status, created_at: request.created_at, customer_name: request.customer_name,
         customer_email: request.customer_email, customer_phone: request.customer_phone, customer_message: request.customer_message,
+        ...(await origin(pool, id)),
       },
       sale: sale ? { id: sale.id, status: sale.status } : (earlier && !followOn ? { id: earlier.id, status: earlier.status } : null),
       // The earlier sale a follow-on continues, and what it already dealt with (shown, not asked again).
@@ -244,6 +271,7 @@ function createRequestRepository(repo, db) {
         if (earlier && sameItems && input.items.some((x) => (x.unit_ids && x.unit_ids.length) || x.made_to_order > 0)) {
           refuse(400, 'KEPT_PIECES_ONLY', 'This sale can sell only the pieces kept reserved for the customer.');
         }
+        const usConfirmation = await confirmedForUs(c, requestId, input);
         const chosen = await linesFrom(c, items, input, actor);
         const { lines } = chosen;
         const { id } = await first(c, "INSERT INTO sales (client_request_id, channel, order_request_id, created_by) VALUES ($1, 'WEBSITE', $2, $3) RETURNING id",
@@ -252,7 +280,7 @@ function createRequestRepository(repo, db) {
           tax_location_id: input.tax_location_id, lines, ship_to: input.ship_to, exemption: input.exemption,
           customer: { name: request.customer_name, email: request.customer_email, phone: request.customer_phone },
         }, prices, 1, actor);
-        await audit(c, 'SALE_CREATED', id, actor, { request_hash: hash, order_request_id: requestId, ...made });
+        await audit(c, 'SALE_CREATED', id, actor, { request_hash: hash, order_request_id: requestId, ...usConfirmation, ...made });
         await holdIn(c, await first(c, 'SELECT * FROM sales WHERE id = $1 FOR UPDATE', [id]), null, actor);
         await audit(c, 'REQUEST_CONVERTED', id, actor, { order_request_id: requestId, ...(earlier ? { follow_on_of: earlier.id } : {}), ...converted(chosen, lines) });
         return view(c, id);
@@ -286,6 +314,7 @@ function createRequestRepository(repo, db) {
         refuse(409, 'REQUEST_NOT_CONFIRMED', `Only a confirmed request can be recorded. This one is ${request.status.toLowerCase().replace('_', ' ')}.`);
       }
       const items = await itemsOf(c, requestId, 'FOR UPDATE');
+      const usConfirmation = await confirmedForUs(c, requestId, input);
       const made = await linesFrom(c, items, input, actor);
       // Past made-to-order or delivered work is only recorded once the owner says the customer has it.
       const handedOver = made.lines.some((l) => l.line_type === 'MADE_TO_ORDER') || made.lines.some((l) => l.line_type === 'DELIVERY') || !!input.ship_to.state;
@@ -298,7 +327,7 @@ function createRequestRepository(repo, db) {
         tax_location_id: input.tax_location_id, stateTaxMinor: past.stateTaxMinor, localTaxMinor: past.localTaxMinor,
         customer: { name: request.customer_name, email: request.customer_email, phone: request.customer_phone },
         ship_to: input.ship_to, exemption: input.exemption, lines, payments: past.payments,
-      }, actor, hash, prices, { requestId, converted: { ...converted(made, lines), ...(handedOver ? { fulfilment_confirmed: true } : {}) } });
+      }, actor, hash, prices, { requestId, converted: { ...converted(made, lines), ...usConfirmation, ...(handedOver ? { fulfilment_confirmed: true } : {}) } });
     }));
   }
 

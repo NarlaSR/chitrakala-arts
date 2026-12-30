@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { sendContactMessage } from '../services/storefront';
 import { hasContactDetails, formatAddressLines } from '../utils/publicContent';
 import { buildFooterSocialLinks } from '../utils/footerContent';
 import '../styles/Contact.css';
@@ -16,6 +17,14 @@ const Contact = () => {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitStatus, setSubmitStatus] = useState(null);
+  const statusRef = useRef(null);
+
+  useEffect(() => {
+    const box = statusRef.current;
+    if (!submitStatus || !box) return;
+    box.scrollIntoView?.({ block: 'nearest' });
+    box.focus({ preventScroll: true });
+  }, [submitStatus]);
 
   useEffect(() => {
     fetchContactInfo();
@@ -56,17 +65,9 @@ const Contact = () => {
     setSubmitStatus(null);
 
     try {
-      const response = await fetch(`${process.env.REACT_APP_API_URL || 'http://localhost:5000'}/api/contact/send-message`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(formData)
-      });
+      const { status, data } = await sendContactMessage(formData);
 
-      const data = await response.json();
-
-      if (response.ok) {
+      if (status >= 200 && status < 300) {
         setSubmitStatus({ type: 'success', message: 'Thank you for your message! We will get back to you soon.' });
         setFormData({
           name: '',
@@ -77,7 +78,7 @@ const Contact = () => {
           timestamp: Date.now()
         });
       } else {
-        setSubmitStatus({ type: 'error', message: data.error || 'Failed to send message. Please try again.' });
+        setSubmitStatus({ type: 'error', message: data?.error || 'Failed to send message. Please try again.' });
       }
     } catch (error) {
       console.error('Error sending message:', error);
@@ -165,11 +166,6 @@ const Contact = () => {
           <div className="contact-form-container">
             <h2>Send Us a Message</h2>
             
-            {submitStatus && (
-              <div className={`submit-status ${submitStatus.type}`}>
-                {submitStatus.message}
-              </div>
-            )}
 
             <form className="contact-form" onSubmit={handleSubmit}>
               {/* Honeypot field - hidden from users, only bots fill this */}
@@ -245,6 +241,13 @@ const Contact = () => {
               >
                 {submitting ? 'Sending...' : 'Send Message'}
               </button>
+
+              {/* Said beside the button that was pressed, brought into view and read out. */}
+              {submitStatus && (
+                <div ref={statusRef} tabIndex={-1} className={`submit-status ${submitStatus.type}`} role={submitStatus.type === 'error' ? 'alert' : 'status'}>
+                  {submitStatus.message}
+                </div>
+              )}
             </form>
           </div>
         </div>

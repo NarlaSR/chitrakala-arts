@@ -10,10 +10,11 @@ const { Resend } = require('resend');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const sharp = require('sharp');
 const { initializeDatabase, isDatabaseConfigured, pool } = require('./db');
+const { commit } = require('./dbCommit');
 const { evaluateSkipDbInit } = require('./startupOptions');
 const { releaseInfo, createReadinessCheck, readinessResponse } = require('./deploymentInfo');
 const db = require('./dbQueries');
-const { statusWords, statusLabel } = require('./statusWords');
+const { statusWords, statusLabel, listingWords, quoteBasisWords, countryName, easternTime } = require('./statusWords');
 const { deliverContactMessage, resolveRecipient, mailSetupNotes, sendOnce, describeError } = require('./contactDelivery');
 const { locationRoute } = require('./geoCountry');
 const { parseShipmentItemInput } = require('./shipmentItemInput');
@@ -32,6 +33,7 @@ const { accessOf, accessNote } = require('./accessLocation');
 const { registerInvoicingRoutes } = require('./invoicing/routes');
 const { registerSalesRoutes } = require('./sales/routes');
 const { registerFinanceRoutes } = require('./finance/routes');
+const { recordingGuard, recordingNote, recordingOn } = require('./recordingSwitch');
 const { createAccessControl, isActiveRole, OWNER_ROLE } = require('./accessControl');
 const { isAllowedOrigin } = require('./corsPolicy');
 
@@ -81,6 +83,7 @@ app.use(cors({
     if (isAllowedOrigin(origin)) return callback(null, true);
     const refused = new Error('Not allowed by CORS');
     refused.status = 403;
+    refused.code = 'ORIGIN_NOT_ALLOWED';
     return callback(refused);
   },
   credentials: true,
@@ -299,8 +302,15 @@ const contactLimiter =
         message: { error: 'Too many messages sent. Please try again later.' },
         standardHeaders: true,
         legacyHeaders: false,
+        // Relayed messages arrive from the website host's addresses: count the visitor the relay reports.
+        keyGenerator: (req) => ipKeyGenerator(accessOf(req).clientIp || req.ip),
       })
     : (req, res, next) => next(); // Disable rate limit in development
+
+// A call that claims to come from the relay and cannot prove it is refused, never treated as a direct one.
+const refuseUnprovenRelay = (req, res, next) => (accessOf(req).rejected
+  ? res.status(503).json({ error: 'Your request could not be sent this way. Please try again.', code: 'RELAY_REFUSED' })
+  : next());
 
 // Rate limiter for login endpoint (prevent brute force attacks)
 const loginLimiter = rateLimit({
@@ -1212,7 +1222,7 @@ const Filter = require('bad-words').default || require('bad-words').Filter || re
 const profanityFilter = new Filter();
 
 // Send contact form message with spam prevention and profanity filter
-app.post('/api/contact/send-message', contactLimiter, async (req, res) => {
+app.post('/api/contact/send-message', refuseUnprovenRelay, contactLimiter, async (req, res) => {
   try {
     const { name, email, subject, message, honeypot, timestamp } = req.body;
 
@@ -1267,7 +1277,8 @@ app.post('/api/contact/send-message', contactLimiter, async (req, res) => {
           </div>
           <div style="margin-top: 20px; padding: 10px; background-color: #f9f9f9; border-radius: 5px; font-size: 12px; color: #666;">
             <p><strong>Submission Details:</strong></p>
-            <p>Time: ${new Date().toLocaleString()}</p>
+            <p>Received (US Eastern time): ${easternTime()}</p>
+            <p>Country of the sender's connection: ${sanitizeHTML(countryName(accessOf(req).country))} (not proof of where the sender is)</p>
           </div>
         </div>
       `;
@@ -1512,6 +1523,10 @@ app.post('/api/about/upload-image', authenticateToken, upload.single('image'), a
 
 // Global error handler - must be after all routes
 app.use((err, req, res, next) => {
+  if (err.code === 'ORIGIN_NOT_ALLOWED') {
+    console.warn(`Refused a call from another website on ${req.method} ${req.path}`);
+    return res.status(403).json({ error: 'Not allowed.' });
+  }
   // A request body that could not be read: the parser's error carries the whole body, which may hold a visitor's message
   // and address, or a password. Only the kind of failure is logged, and nothing of the body is sent back.
   if (typeof err.type === 'string' && err.status >= 400 && err.status < 500) {
@@ -1771,14 +1786,23 @@ app.post(
       return res.status(400).json({ error: 'No workbook uploaded. Field name must be "file".' });
     }
 
-    // Build image map from optional image uploads — block on duplicate filenames
-    const { imageMap, errors: imageMapErrors } = buildImageMap(req.files);
-    if (imageMapErrors.length > 0) {
-      return res.status(400).json({ error: imageMapErrors.join('; ') });
-    }
+    // A damaged file is refused here. An error thrown in this handler outside a catch would end the server.
+    let imageMap;
+    let rows;
+    try {
+      // Build image map from optional image uploads — block on duplicate filenames
+      const built = buildImageMap(req.files);
+      if (built.errors.length > 0) {
+        return res.status(400).json({ error: built.errors.join('; ') });
+      }
+      imageMap = built.imageMap;
 
-    // 1. Parse workbook — always revalidate server-side (uses ISYNC-16 aligned parser)
-    const { rows } = parseInventoryBuffer(workbookFile.buffer, workbookFile.originalname);
+      // 1. Parse workbook — always revalidate server-side (uses ISYNC-16 aligned parser)
+      ({ rows } = parseInventoryBuffer(workbookFile.buffer, workbookFile.originalname));
+    } catch (err) {
+      console.error('Inventory apply — the file could not be read:', err.message);
+      return res.status(400).json({ error: 'The workbook or image file could not be read, so nothing was imported. Save the file again and preview it before importing.' });
+    }
 
     // 2. Apply-level category resolution.
     //    Try ARTWORK_CATEGORY_MAP[artWorkCode] first; fall back to row.category slug.
@@ -1871,10 +1895,11 @@ app.post(
     }
 
     // 7. Single transaction — all-or-nothing for row data
-    const client = await pool.connect();
+    let client;
     const created = [];
     const updated = [];
     try {
+      client = await pool.connect();
       await client.query('BEGIN');
 
       for (const { rowNumber, artworkId, payload } of toCreate) {
@@ -1887,13 +1912,18 @@ app.post(
         updated.push({ rowNumber, artworkId: patched?.id, sku: patched?.sku, title: patched?.title });
       }
 
-      await client.query('COMMIT');
+      await commit(client);
     } catch (err) {
-      await client.query('ROLLBACK');
+      // On a lost connection the rollback fails too; the database rolls back by itself, and the server must carry on.
+      if (client) await client.query('ROLLBACK').catch(() => {});
+      if (err.outcomeUnknown) {
+        console.error('Inventory apply — outcome unknown:', err.code || err.message);
+        return res.status(503).json({ error: 'The connection to the database was lost while the import was being saved, so it is not known whether it was saved. Check the Review Queue and the artwork list before importing the file again.', code: 'UNCONFIRMED' });
+      }
       console.error('Inventory apply error — rolled back:', err);
       return res.status(500).json({ error: 'Import failed — transaction rolled back. No data was changed.' });
     } finally {
-      client.release();
+      if (client) client.release();
     }
 
     // 8. Process matched images (outside the row-data transaction — images are best-effort).
@@ -1980,7 +2010,7 @@ async function sendOrderRequestNotificationEmail(orderRequest, inquiryCountry) {
 
     // An inquiry-only request was given no price, and its notice carries no amount either.
     const inquiryFrom = inquiryCountry === 'IN' ? 'India inquiry'
-      : inquiryCountry === UNKNOWN_COUNTRY ? 'Inquiry (visitor location not confirmed)' : `Inquiry from ${sanitizeHTML(inquiryCountry || '')}`;
+      : inquiryCountry === UNKNOWN_COUNTRY ? 'Inquiry (visitor location not confirmed)' : `Inquiry from ${sanitizeHTML(countryName(inquiryCountry))}`;
     const inquiryHtml = inquiryCountry
       ? `<p><strong style="color:#8a2a1f;">${inquiryFrom}: no price was quoted to the customer. Send pricing.</strong></p>`
       : '';
@@ -1991,23 +2021,23 @@ async function sendOrderRequestNotificationEmail(orderRequest, inquiryCountry) {
         ${item.snapshot_size_label ? ` (${sanitizeHTML(item.snapshot_size_label)})` : ''}
         — ${item.snapshot_sku ? sanitizeHTML(item.snapshot_sku) : 'no SKU yet'} —
         ${inquiryCountry ? 'no quote' : item.snapshot_price_inr != null ? `₹${item.snapshot_price_inr}` : 'Price on request'}
-        [${sanitizeHTML(item.snapshot_availability || '')}]
+        — listing type: ${sanitizeHTML(listingWords(item.snapshot_availability))}
         ${item.quoted_unit_price != null
-          ? `<br/><strong>Quoted to customer:</strong> ${sanitizeHTML(item.quoted_currency)} ${sanitizeHTML(item.quoted_unit_price)} × ${item.quantity} = ${sanitizeHTML(item.quoted_line_total)} (${sanitizeHTML(item.quote_country_code || '')}, ${sanitizeHTML(item.quote_basis || '')})`
+          ? `<br/><strong>Quoted to customer:</strong> ${sanitizeHTML(item.quoted_currency)} ${sanitizeHTML(item.quoted_unit_price)} × ${item.quantity} = ${sanitizeHTML(item.quoted_line_total)} (${sanitizeHTML(quoteBasisWords(item.quote_basis))}; connection country: ${sanitizeHTML(countryName(item.quote_country_code))})`
           : !inquiryCountry && item.quoted_unit_price === null ? '<br/><strong>No price was quoted to the customer for this item.</strong>' : ''}
         ${item.inquiry_type === 'AVAILABILITY'
           ? '<br/><strong style="color:#8a2a1f;">AVAILABILITY REQUEST — currently unavailable; not a reservation.</strong>'
           : ''}
       </li>`).join('');
     const quoteTotalHtml = orderRequest.quote_total != null
-      ? `<p><strong>Quoted total:</strong> ${sanitizeHTML(orderRequest.quote_currency)} ${sanitizeHTML(orderRequest.quote_total)} (${sanitizeHTML(orderRequest.quote_country_code || '')})</p>`
+      ? `<p><strong>Quoted total:</strong> ${sanitizeHTML(orderRequest.quote_currency)} ${sanitizeHTML(orderRequest.quote_total)}</p>`
       : '';
 
     const html = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <h2 style="color: #8b5a3c;">New Artwork Order Request #${orderRequest.id}</h2>
         <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
-          <p><strong>Status:</strong> ${sanitizeHTML(orderRequest.status)}</p>
+          <p><strong>Status:</strong> ${sanitizeHTML(statusLabel(orderRequest.status))}</p>
           <p><strong>Name:</strong> ${sanitizeHTML(orderRequest.customer_name)}</p>
           <p><strong>Email:</strong> ${sanitizeHTML(orderRequest.customer_email)}</p>
           <p><strong>Phone:</strong> ${orderRequest.customer_phone ? sanitizeHTML(orderRequest.customer_phone) : '—'}</p>
@@ -2047,10 +2077,6 @@ async function sendOrderRequestNotificationEmail(orderRequest, inquiryCountry) {
 // orderable artwork state; nothing here mutates artworks.
 // A request that claims to come through the relay but cannot prove it is refused before anything is counted or saved;
 // the website then sends it directly, without a location.
-const refuseUnprovenRelay = (req, res, next) => (accessOf(req).rejected
-  ? res.status(503).json({ error: 'Your request could not be sent this way. Please try again.', code: 'RELAY_REFUSED' })
-  : next());
-
 const NOTICE_WAIT_MS = 4000; // how long an artwork request's answer waits for its staff notice
 
 app.post('/api/order-requests', refuseUnprovenRelay, orderRequestLimiter, async (req, res) => {
@@ -2223,6 +2249,10 @@ app.post('/api/order-requests', refuseUnprovenRelay, orderRequestLimiter, async 
     });
   } catch (error) {
     console.error('Error creating order request:', describeError(error), error.code || '');
+    // The same words as the website's relay uses when it gets no answer: the request may have been saved.
+    if (error.outcomeUnknown) {
+      return res.status(503).json({ error: 'We could not confirm that your request was received. If you do not hear from us, please send it again later.', code: 'UNCONFIRMED' });
+    }
     res.status(500).json({ error: 'Failed to submit order request' });
   }
 });
@@ -2284,7 +2314,9 @@ app.patch('/api/admin/order-requests/:id/status', authenticateToken, async (req,
     res.json(orderRequest);
   } catch (error) {
     if (error.code === 'ORDER_ON_SALE' || error.code === 'SALE_REQUIRED') {
-      return res.status(409).json({ error: error.message, code: error.code, ...(error.saleId ? { sale_id: error.saleId } : {}) });
+      const off = error.code === 'SALE_REQUIRED' && !recordingOn()
+        ? ' Recording sales is switched off on this system, so no sale can be recorded until it is switched on.' : '';
+      return res.status(409).json({ error: `${error.message}${off}`, code: error.code, ...(error.saleId ? { sale_id: error.saleId } : {}) });
     }
     // The database guard answering where the owner turned sales recording on while this was being fulfilled.
     if (error.code === '23514' && /POS01: record a sale to fulfil/.test(error.message || '')) {
@@ -2747,11 +2779,13 @@ app.delete('/api/admin/shipments/:id/items/:item_id', authenticateToken, async (
 registerInvoicingRoutes(app, { authenticateToken, pool, multer });
 
 // ARCH-POS-01: sales (owner or staff; answers 503 until its migration is applied).
-registerSalesRoutes(app, { authenticateToken, authenticateAccount, pool, db,
+// ARCH-POS-14: nothing under sales or accounts can be written unless POS_RECORDING=on (recordingSwitch.js).
+const posApp = recordingGuard(app);
+registerSalesRoutes(posApp, { authenticateToken, authenticateAccount, pool, db,
   sendEmail: (message, options) => getResend().emails.send(message, options) });
 
 // ARCH-POS-01 (POS-10): costs, expenses and profitability (owner only; 503 until the sales migration is applied).
-registerFinanceRoutes(app, { authenticateToken, pool, db });
+registerFinanceRoutes(posApp, { authenticateToken, pool, db });
 
 // 404 handler
 app.use((req, res) => {
@@ -2780,6 +2814,7 @@ const startServer = async () => {
       mailSetupNotes({ env: process.env, isValidEmail: validateEmail }).forEach(({ level, text }) => console[level](text));
       console.log(pricingModeNote());
       console.log(accessNote());
+      console.log(recordingNote());
       console.log(`✅ Server running on port ${PORT}`);
       console.log(`API available at http://localhost:${PORT}/api`);
       console.log(`Uploads available at http://localhost:${PORT}/uploads`);

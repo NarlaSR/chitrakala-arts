@@ -8,7 +8,6 @@ const { launch, newPage, goto, shot, layoutHealth, openRequestList } = require('
 const { adminLogin, api } = require('../lib/env');
 
 const WIDTHS = [390, 768, 900, 1440];
-const NARROW_DESKTOP = [820, 1024, 1100]; // the header is checked at these widths too (FIX-09)
 const PUBLIC = [
   ['home', '/'], ['category-dot-mandala', '/category/dot-mandala'], ['category-lippan', '/category/lippan-art'],
   ['category-textile', '/category/textile-design'], ['art-sized-G3R-01', '/art/G3R-01'], ['art-sold-out-G3R-03', '/art/G3R-03'],
@@ -56,22 +55,52 @@ describe('Group H — responsive acceptance', () => {
       });
     }
   };
-  for (const width of [820, 900, 1024, 1100, 1440]) {
-    it(`public header stays on one row and clears the content @${width}px (FIX-09)`, async () => {
+  // The studio's name and the links shared one row and the links ran over the name at 1024px. Up to 1100px they are in
+  // the menu now; on wider screens they are beside the name. Nothing in the header may lie over anything else.
+  const headerState = () => {
+    const box = (e) => e.getBoundingClientRect();
+    const shown = (e) => e.offsetParent && getComputedStyle(e).visibility !== 'hidden';
+    const logo = box(document.querySelector('header .logo'));
+    const items = [...document.querySelectorAll('header .nav > a, header .nav > .request-cart-btn, header .request-cart-btn--mobile, header .mobile-menu-toggle')].filter(shown).map(box);
+    const header = box(document.querySelector('header'));
+    return { over: items.filter((r) => r.left < logo.right - 0.5 && r.right > logo.left && r.top < logo.bottom && r.bottom > logo.top).length,
+      count: items.length, headerBottom: Math.round(header.bottom), contentTop: Math.round(box(document.querySelector('.main-content > *')).top),
+      right: Math.round(Math.max(...items.map((r) => r.right))), vw: document.documentElement.clientWidth };
+  };
+  for (const width of [320, 768, 820, 1024, 1100, 1101, 1200, 1280, 1366, 1439, 1440]) {
+    it(`public header: nothing over the studio's name, links reachable, content clear @${width}px`, async () => {
       const { page, context } = await newPage(browser, { width, height: 900 });
       try {
         await goto(page, '/about');
-        const m = await page.evaluate(() => {
-          const items = [...document.querySelectorAll('.nav > a, .nav > .request-cart-btn')].map((e) => e.getBoundingClientRect());
-          const header = document.querySelector('header').getBoundingClientRect();
-          const first = document.querySelector('.main-content > *').getBoundingClientRect();
-          return { rows: (() => { const c = items.map((r) => r.top + r.height / 2); return Math.max(...c) - Math.min(...c) > 20 ? 2 : 1; })(), count: items.length, headerBottom: Math.round(header.bottom), contentTop: Math.round(first.top),
-                   navRight: Math.round(Math.max(...items.map((r) => r.right))), vw: document.documentElement.clientWidth };
-        });
+        const m = await page.evaluate(headerState);
         await shot(page, 'H-responsive/header', `header-${width}`);
-        assert.equal(m.rows, 1, `nav links and cart are on ${m.rows} rows`);
-        assert.ok(m.navRight <= m.vw, 'nav reaches past the right edge');
+        assert.equal(m.over, 0, 'something lies over the name or logo');
+        assert.ok(m.right <= m.vw, 'the header reaches past the right edge');
         assert.ok(m.contentTop >= m.headerBottom - 1, `content starts at ${m.contentTop} under a header ending at ${m.headerBottom}`);
+        const menu = page.locator('header .mobile-menu-toggle');
+        assert.equal(await menu.isVisible(), width <= 1100, 'the menu button is there up to 1100px');
+        if (width <= 1100) {
+          assert.equal(m.count, 2, 'the request list and the menu button');
+          await menu.click();
+          await page.locator('header .nav.active a[href="/contact"]').waitFor({ state: 'visible' });
+          // The menu slides in: wait until it has arrived, then every link is on screen, under the header, and can be pressed.
+          await page.waitForFunction(() => { const s = getComputedStyle(document.querySelector('header .nav.active')); return s.opacity === '1' && /^(none|matrix\(1, 0, 0, 1, 0, 0\))$/.test(s.transform); });
+          const links = await page.evaluate(() => {
+            const under = document.querySelector('header').getBoundingClientRect().bottom;
+            return [...document.querySelectorAll('header .nav.active > a')].map((a) => { const r = a.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return { name: a.textContent.trim(), ok: r.top >= under - 1 && r.bottom <= window.innerHeight && !!hit && a.contains(hit) }; });
+          });
+          assert.equal(links[0].name, 'Home');
+          assert.deepEqual(links.filter((l) => !l.ok).map((l) => l.name), [], 'menu links hidden or covered');
+          await shot(page, 'H-responsive/header', `header-${width}-menu`);
+        } else {
+          assert.ok(m.count > 3, 'the links are beside the name');
+          const rows = await page.evaluate(() => {
+            const c = [...document.querySelectorAll('header .nav > a, header .nav > .request-cart-btn')].map((e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; });
+            return Math.max(...c) - Math.min(...c) > 20 ? 2 : 1;
+          });
+          assert.equal(rows, 1, 'the links are on one row');
+        }
       } finally { await context.close(); }
     });
   }

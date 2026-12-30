@@ -97,7 +97,7 @@ describe('POS-11 screens', () => {
     ({ token: ownerToken } = await adminLogin());
     ({ today } = (await pool.query("SELECT (now() AT TIME ZONE 'America/New_York')::date::text AS today")).rows[0]);
     us = `${today.slice(5, 7)}/${today.slice(8, 10)}/${today.slice(0, 4)}`;
-    const place = await post('/api/admin/tax/locations', { name: `POS12 synthetic fair ${RUN}`, kind: 'VENUE', state: 'ZZ', county_code: '995', delivery_taxable: false, delivery_exception_note: 'Synthetic: checked for tests' });
+    const place = await post('/api/admin/tax/locations', { name: `POS12 synthetic fair ${RUN}`, kind: 'VENUE', state: 'WY', county_code: '995', delivery_taxable: false, delivery_exception_note: 'Synthetic: checked for tests' });
     await post(`/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '0', local_rate_percent: '0', effective_from: '2020-01-01', source_note: 'invented for testing' });
     placeId = place.id;
     for (const method of ['CASH', 'ZELLE']) {

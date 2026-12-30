@@ -47,7 +47,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 async function startServer() {
   const port = await freePort();
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', POS_RECORDING: 'on', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   let log = '';
   await new Promise((res, rej) => {

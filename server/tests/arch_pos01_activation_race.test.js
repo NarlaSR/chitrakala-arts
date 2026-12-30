@@ -49,7 +49,7 @@ async function scenario(n, work) {
 
     const port = await freePort();
     const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-      DATABASE_URL: url, PORT: String(port), JWT_SECRET: crypto.randomBytes(24).toString('hex'), NODE_ENV: 'test', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+      DATABASE_URL: url, PORT: String(port), JWT_SECRET: crypto.randomBytes(24).toString('hex'), NODE_ENV: 'test', POS_RECORDING: 'on', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
     child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
     let log = '';
     await new Promise((res, rej) => {

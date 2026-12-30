@@ -15,6 +15,33 @@ describe('Admin screens (browser)', () => {
   const q = async (sql, p = []) => (await pool.query(sql, p)).rows;
   const isLogin = (url) => /\/ckk-secure-admin\/?$/.test(url);
 
+  // ── Artwork form and list (ARCH-POS-14) ─────────────────────────────────────────────────────────────────────────
+  it('A0 a refused artwork save says why, goes to the field, and the list never shows a blank price as zero', async () => {
+    const before = (await q('SELECT count(*)::int AS n FROM artworks'))[0].n;
+    for (const width of [1280, 390]) {
+      await withPage({ width, admin: true }, async ({ page }) => {
+        await goto(page, '/ckk-secure-admin/dashboard');
+        await page.getByRole('button', { name: '+ Add New Artwork' }).click();
+        await page.fill('#title', 'Synthetic refused artwork');
+        await page.fill('#description', 'test');
+        await page.fill('#materials', 'Paint');
+        await page.fill('.size-price-row input[type=text]', '12 inch');
+        await page.fill('.size-price-row input[type=number]', '1000');
+        // A new artwork needs a picture: without one the browser itself stops the save, before the form's own checks.
+        await page.setInputFiles('#image', { name: 'synthetic.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+        await page.getByRole('button', { name: 'Create Artwork' }).click();
+        await page.getByRole('alert').filter({ hasText: 'The artwork was not saved. Correct the fields marked above.' }).waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'description');
+        assert.match(await page.innerText('form.artwork-form'), /Description must be at least 15 characters\./);
+        await shot(page, 'A-artwork-form', `refused-save-${width}`);
+        const cells = await page.locator('.artworks-table tbody tr').evaluateAll((rows) => rows.flatMap((tr) => [tr.cells[3].textContent, tr.cells[4].textContent]));
+        assert.ok(cells.length > 0, 'the artwork list has rows');
+        assert.deepEqual(cells.filter((t) => /^[₹$]0(\.00)?$|—$/.test(t.trim())), []);
+      });
+    }
+    assert.equal((await q('SELECT count(*)::int AS n FROM artworks'))[0].n, before, 'nothing was created');
+  });
+
   // ── Group G ────────────────────────────────────────────────────────────────────────────────────────────────────
   it('G1 logged out: every admin URL shows the login page and no admin data', async () => {
     await withPage({ width: 1280 }, async ({ page }) => {

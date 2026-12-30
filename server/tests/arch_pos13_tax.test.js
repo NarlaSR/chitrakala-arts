@@ -47,7 +47,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 async function startServer() {
   const port = await freePort();
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', POS_RECORDING: 'on', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   let log = '';
   await new Promise((res, rej) => {
@@ -192,7 +192,7 @@ describe('POS-12: sales and use tax, filings and exports', () => {
     };
     P.north = await place('Synthetic north venue', 'GA', '901', '3');
     P.south = await place('Synthetic south venue', 'GA', '902', '4');
-    P.outside = await place('Synthetic out-of-state venue', 'ZZ', '999', '1');
+    P.outside = await place('Synthetic out-of-state venue', 'WY', '999', '1');
     await ok('POST', '/api/sales/activation', { confirm: true, note: 'Synthetic: rates verified' }, 201);
     await ok('POST', '/api/admin/payments/fee-rates', { method: 'CASH', percent: '0', fixed_amount: '0', effective_from: '2020-01-01', source_note: 'Synthetic: cash carries no fee' }, 201);
     artwork = `pos13-art-${next()}`;

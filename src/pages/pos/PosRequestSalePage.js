@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { salesAPI } from '../../services/api';
 import { handleImageError, PLACEHOLDER_IMAGE } from '../../utils/imageFallback';
 import { formatPrice } from '../../utils/priceUtils';
-import { POS, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller } from './posShared';
+import { POS, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller, countryName } from './posShared';
 import { suggestPlan, countItem, priceOfItem } from './requestPlan';
 
 const PLACE_KEY = 'posLocation';
@@ -121,6 +121,7 @@ export default function PosRequestSalePage() {
   const [delivery, setDelivery] = useState({ on: false, charge: '', state: '', postal: '' });
   const [exempt, setExempt] = useState({ on: false, reference: '', document: '' });
   const [past, setPast] = useState(NO_PAST);
+  const [usSale, setUsSale] = useState(false);
   const [error, setError] = useState(null);
   const [busy, run] = useAction();
   const request = useRef(null);
@@ -173,6 +174,9 @@ export default function PosRequestSalePage() {
   const pastTotal = Math.max(itemsCents, 0) + (delivery.on ? toCents(delivery.charge) : 0) + toCents(past.stateTax) + toCents(past.localTax);
   const pastPaid = past.payments.reduce((a, p) => a + toCents(p.amount), 0);
   const needsOwner = !owner && items.some((i) => i.quoted_price === null || !i.in_catalogue);
+  const outsideUs = asked.outside_us === true;
+  const unknownPlace = asked.location_unknown === true;
+  const confirmUs = outsideUs || unknownPlace; // only a connection known to be in the United States needs no tick
   const place = places.find((p) => String(p.id) === placeId);
 
   // The first thing still to be decided, said beside the button.
@@ -196,6 +200,7 @@ export default function PosRequestSalePage() {
     const unpriced = chosen.find((c) => c.sold > 0 && c.item.quoted_price === null && !(Number(c.choice.price) > 0));
     if (unpriced) return `Enter the US dollar price for ${unpriced.item.title}.`;
     if (!placeId) return 'Choose the sales location.';
+    if (confirmUs && !usSale) return 'Confirm that this sale is being made in the United States.';
     if (delivery.on && delivery.state.length !== 2) return 'Enter the state the delivery goes to.';
     if (past.on) {
       if (!past.date) return 'Enter the date the sale really happened.';
@@ -211,6 +216,7 @@ export default function PosRequestSalePage() {
     setError(null);
     const body = {
       tax_location_id: Number(placeId),
+      ...(confirmUs && usSale ? { confirm_us_sale: true } : {}),
       ...(past.on ? {
         historical: {
           sale_date: past.date, already_reported: past.reported, state_tax: past.stateTax || '0', local_tax: past.localTax || '0',
@@ -277,6 +283,18 @@ export default function PosRequestSalePage() {
               <h2>{asked.customer_name}</h2>
               <p className="pos-muted">{[asked.customer_phone, asked.customer_email].filter(Boolean).join(' · ')}</p>
               {asked.customer_message && <p>“{asked.customer_message}”</p>}
+              {confirmUs && (
+                <>
+                  <Notice kind="warning">
+                    {unknownPlace ? 'Location not confirmed: it is not known where this request came from.'
+                      : `This request came from a connection ${countryName(asked.access_country) ? `in ${countryName(asked.access_country)}` : 'outside the United States'}.`}
+                    {items.some((i) => i.quoted_price === null) ? ' No price was quoted to the customer.' : ''}
+                    {outsideUs && items.some((i) => i.quoted_price !== null) ? ' The quoted price is the international price, which is higher than the United States price.' : ''}
+                    {' '}Sales are recorded here only for sales made in the United States.
+                  </Notice>
+                  <label className="pos-check"><input type="checkbox" checked={usSale} onChange={(e) => setUsSale(e.target.checked)} /> This sale is being made in the United States</label>
+                </>
+              )}
             </section>
             <section className="pos-card" aria-label="Requested items">
               <h2>Pieces</h2>

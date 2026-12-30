@@ -9,7 +9,7 @@ import axios from 'axios';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import { RequestCartProvider } from '../context/RequestCartContext';
 import { HomeViewProvider } from '../context/HomeViewContext';
-import { resetRelayState, UNCONFIRMED_REQUEST } from '../services/storefront';
+import { resetRelayState, sendContactMessage, UNCONFIRMED_REQUEST } from '../services/storefront';
 import PricingNote from '../components/PricingNote';
 import RouteChange from '../components/RouteChange';
 import ArtCard from '../components/ArtCard';
@@ -355,6 +355,62 @@ describe('a change of network while the site is open', () => {
     expect(seen.at(-1)).toBe(PRICES_UPDATED);
     expect(linePrices(container)).toEqual(['$45.00']);
     await unmount();
+  });
+});
+
+describe('a visitor is told when the prices they were looking at change', () => {
+  const notice = (c) => c.querySelector('[data-testid=price-change-notice]');
+  const screen = <><PricingNote />{artPage}</>;
+  test.each([
+    ['another priced country', 'GB', /Prices have been updated because your internet connection is now in a different location/],
+    ['India', 'IN', /Prices are no longer shown because of the location of your internet connection/],
+  ])('moving to %s: said in a status region, until dismissed', async (label, country, text) => {
+    const { container, unmount } = await mount(screen, ['/art/A1']);
+    expect(notice(container)).toBeNull(); // nothing has changed on arrival
+    expect(container.querySelector('[role=status]')).not.toBeNull(); // there before it has anything to say
+    network = country;
+    await hidden(true); await hidden(false);
+    expect(container.querySelector('[role=status]').textContent).toMatch(text);
+    await click(notice(container).querySelector('button'));
+    expect(notice(container)).toBeNull();
+    await unmount();
+  });
+
+  test('coming back on the same network says nothing', async () => {
+    const { container, unmount } = await mount(screen, ['/art/A1']);
+    await hidden(true); await hidden(false);
+    expect(notice(container)).toBeNull();
+    await unmount();
+  });
+});
+
+describe('the contact form and the relay', () => {
+  const message = { name: 'Synthetic' };
+  const directly = `${DIRECT}/contact/send-message`;
+  const posted = () => axios.post.mock.calls.map((c) => c[0]);
+
+  test('goes through the website host, so that the studio learns the connection country', async () => {
+    axios.post.mockImplementation(() => ok({ message: 'Message sent successfully!' }));
+    expect((await sendContactMessage(message)).status).toBe(200);
+    expect(posted()).toEqual(['/api/store/contact-messages']);
+  });
+
+  test.each([
+    ['the host cannot vouch for the visitor', 503, { code: 'USE_DIRECT' }],
+    ['the server refuses the proof', 503, { code: 'RELAY_REFUSED' }],
+    ['the host has no such function', 200, '<!doctype html>'],
+  ])('is sent directly when %s', async (label, status, data) => {
+    axios.post.mockImplementationOnce(() => ok(data, status)).mockImplementationOnce(() => ok({ message: 'sent' }));
+    expect((await sendContactMessage(message)).status).toBe(200);
+    expect(posted()).toEqual(['/api/store/contact-messages', directly]);
+  });
+
+  test('is not sent a second time when nothing answered or the backend did not', async () => {
+    axios.post.mockImplementationOnce(() => Promise.reject(new Error('timeout')));
+    await expect(sendContactMessage(message)).rejects.toThrow('timeout');
+    axios.post.mockImplementationOnce(() => ok({ code: 'UPSTREAM' }, 502));
+    expect((await sendContactMessage(message)).status).toBe(502);
+    expect(posted()).toEqual(['/api/store/contact-messages', '/api/store/contact-messages']);
   });
 });
 

@@ -383,3 +383,11 @@ div.admin-header .admin-actions {
 div.admin-header h1 {
   color: var(--white);
 }
+
+/* A refused save must be seen: its messages stand out from the ordinary text around them. */
+.admin-dashboard .form-error {
+  color: #8a1f1f;
+  font-weight: 600;
+  font-size: 0.9rem;
+  margin-top: 0.25rem;
+}

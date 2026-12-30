@@ -82,6 +82,7 @@ async function withServer(settings, fn) {
     const r = await fetch(`http://127.0.0.1:${port}${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text });
     return { status: r.status, text: await r.text() };
   };
+  box.url = `http://127.0.0.1:${port}`;
   box.send = (over = {}) => box.post('/api/contact/send-message',
     { name: 'Synthetic Visitor', email: VISITOR, subject: 'Synthetic subject', message: TEXT, honeypot: '', timestamp: Date.now() - 10000, ...over });
   try { await fn(box); } finally {
@@ -293,6 +294,52 @@ describe('website contact form delivery', () => {
       assert.equal((await s.send()).status, 429);
     });
     assert.equal(mail.sent.length, 3);
+  });
+
+  it('the message to the studio gives the time in US Eastern time and says what the connection country does not show', async () => {
+    mail.reset(); await saveContact([SAVED]);
+    await withServer({ INQUIRY_EMAIL: CONFIGURED }, async (s) => { assert.equal((await s.send()).status, 200); });
+    assert.match(mail.sent[0].html, /Received \(US Eastern time\): [^<]*\bE[SD]T\b/);
+    assert.match(mail.sent[0].html, /Country of the sender's connection: not confirmed \(not proof of where the sender is\)/);
+  });
+
+  it('a message passed on by the website host names the connection country; a wrong proof sends nothing', async () => {
+    mail.reset(); await saveContact([SAVED]);
+    const relay = require(path.join(SERVER, '..', 'edge', 'relay'));
+    const secret = crypto.randomBytes(32).toString('hex');
+    await withServer({ INQUIRY_EMAIL: CONFIGURED, PRICING_EDGE_SECRET: secret }, async (s) => {
+      const pass = async (proof) => {
+        const handler = relay.contactMessagesHandler({ VERCEL: '1', API_ORIGIN: s.url, PRICING_EDGE_SECRET: proof });
+        const host = http.createServer((req, res) => handler(req, res));
+        await new Promise((r) => host.listen(0, '127.0.0.1', r));
+        try {
+          const res = await fetch(`http://127.0.0.1:${host.address().port}/api/store/contact-messages`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-real-ip': '203.0.113.9', 'x-vercel-ip-country': 'IN' },
+            body: JSON.stringify({ name: 'Synthetic Visitor', email: VISITOR, subject: 'Synthetic subject', message: TEXT, honeypot: '', timestamp: Date.now() - 10000 }),
+          });
+          return { status: res.status, body: await res.json(), cache: res.headers.get('cache-control') };
+        } finally { host.closeAllConnections(); host.close(); }
+      };
+      const refused = await pass('w'.repeat(64));
+      assert.deepEqual([refused.status, refused.body.code], [503, 'RELAY_REFUSED']);
+      assert.equal(mail.sent.length, 0);
+      const sent = await pass(secret);
+      assert.deepEqual([sent.status, sent.body], [200, { message: SENT }]);
+      assert.match(sent.cache, /no-store/);
+    });
+    assert.equal(mail.sent.length, 1);
+    assert.match(mail.sent[0].html, /Country of the sender's connection: India \(not proof/);
+  });
+
+  it('a page of another website is refused as not allowed, not as a server error, and nothing is sent', async () => {
+    mail.reset(); await saveContact([SAVED]);
+    const log = await withServer({ INQUIRY_EMAIL: CONFIGURED }, async (s) => {
+      const res = await fetch(`${s.url}/api/contact/send-message`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://elsewhere.example.invalid' }, body: '{}' });
+      assert.deepEqual([res.status, await res.json()], [403, { error: 'Not allowed.' }]);
+    });
+    assert.equal(mail.sent.length, 0);
+    assert.doesNotMatch(log, /Global error handler/);
   });
 
   it('the server holds no built-in personal address', () => {

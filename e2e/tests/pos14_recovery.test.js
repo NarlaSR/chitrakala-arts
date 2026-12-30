@@ -109,11 +109,11 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
     await pool.query("INSERT INTO users (id, username, password, role) VALUES ($1, $2, 'not-used-here', 'staff')", [STAFF.id, STAFF.username]);
     staffToken = jwt.sign({ id: STAFF.id, username: STAFF.username, role: 'staff' }, state.jwt, { expiresIn: '1h' });
     ({ today } = (await pool.query("SELECT (now() AT TIME ZONE 'America/New_York')::date::text AS today")).rows[0]);
-    const place = await post('/api/admin/tax/locations', { name: `POS14 synthetic fair ${RUN}`, kind: 'VENUE', state: 'ZZ', county_code: '994', delivery_taxable: true });
+    const place = await post('/api/admin/tax/locations', { name: `POS14 synthetic fair ${RUN}`, kind: 'VENUE', state: 'WY', county_code: '994', delivery_taxable: true });
     await post(`/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '4', local_rate_percent: '3', effective_from: '2020-01-01', source_note: 'invented for testing' });
     placeId = place.id;
     // A second place, so that none is chosen for the seller.
-    await post('/api/admin/tax/locations', { name: `POS14 synthetic hall ${RUN}`, kind: 'VENUE', state: 'ZZ', county_code: '993', delivery_taxable: true });
+    await post('/api/admin/tax/locations', { name: `POS14 synthetic hall ${RUN}`, kind: 'VENUE', state: 'WY', county_code: '993', delivery_taxable: true });
     browser = await launch();
   });
 

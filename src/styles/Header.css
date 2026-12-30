@@ -147,31 +147,9 @@
   transition: 0.3s;
 }
 
-@media (max-width: 1100px) and (min-width: 769px) {
-  .header-container {
-    padding: 0 1.25rem;
-  }
-
-  .nav {
-    gap: 0.3rem;
-  }
-
-  .nav a {
-    padding: 0.5rem 0.5rem;
-    font-size: 0.85rem;
-  }
-
-  .logo h1 {
-    font-size: 1.15rem;
-  }
-
-  .logo-image {
-    height: 64px;
-    max-width: 130px;
-  }
-}
-
-@media (max-width: 768px) {
+/* Up to 1100px the links are in the menu, as on a phone. In a row beside the studio's name they did not fit: they ran over
+   it (seen at 1024px), and how many there are depends on the categories that have artworks. */
+@media (max-width: 1100px) {
   .header-container {
     padding: 0 1rem;
   }
@@ -241,9 +219,9 @@
   }
 }
 
-/* Gate 3A (W10 nav overflow): on desktop widths let the links wrap onto a second line instead of showing
-   a horizontal scrollbar inside the header. Mobile (<= 768px) keeps its existing dropdown menu. */
-@media (min-width: 769px) {
+/* Gate 3A (W10 nav overflow): on wide screens the links wrap onto a second line instead of showing a horizontal scrollbar
+   inside the header. */
+@media (min-width: 1101px) {
   .nav {
     flex-wrap: wrap;
     justify-content: flex-end;
@@ -252,41 +230,23 @@
   }
 }
 
-/* FIX-09: between 769px and 1100px the nav used to wrap, dropping the cart icon onto a second line under the links.
-   Keep one tidy row instead: no divider bars, slightly tighter links, and a smaller logo/title near the narrow end. */
 @media (min-width: 769px) and (max-width: 1100px) {
-  .nav {
-    flex-wrap: nowrap;
-    justify-content: flex-end;
-  }
-
-  .nav-divider {
-    display: none;
-  }
-}
-
-@media (min-width: 769px) and (max-width: 920px) {
   .logo h1 {
-    font-size: 1rem;
+    font-size: 1.25rem;
   }
 
   .logo-image {
-    height: 52px;
-    max-width: 100px;
-  }
-
-  .nav a {
-    padding: 0.5rem 0.4rem;
-    font-size: 0.8rem;
+    height: 60px;
+    max-width: 120px;
   }
 }
 
-/* FIX-09: the cart button next to the menu toggle exists for phones only; the one inside the links is hidden there. */
+/* FIX-09: the cart button next to the menu toggle exists where the links are in the menu; the one among the links is hidden there. */
 .request-cart-btn--mobile {
   display: none;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1100px) {
   .request-cart-btn--mobile {
     display: flex;
     margin-left: auto;
@@ -321,5 +281,29 @@
 
   .mobile-menu-toggle {
     flex-shrink: 0;
+  }
+}
+
+/* Narrow desktop windows: tighter links, so that they stay on one row beside the full name. */
+@media (min-width: 1101px) and (max-width: 1439px) {
+  .header-container {
+    padding: 0 1.25rem;
+  }
+
+  .logo h1 {
+    font-size: 1.2rem;
+  }
+
+  .nav {
+    gap: 0.25rem;
+  }
+
+  .nav a {
+    padding: 0.5rem 0.4rem;
+    font-size: 0.9rem;
+  }
+
+  .nav-divider {
+    display: none;
   }
 }

@@ -2,6 +2,7 @@
 // ARCH-POS-01: strict reading of sale requests. The server derives everything it can (titles, list prices, tax rates);
 // only what a person decides is taken from the request.
 const V = require('../invoicing/validate');
+const { usState } = require('./usStates');
 const { toMinor, fromMinor } = require('../invoicing/money');
 const { chaseChannel } = require('./fees');
 
@@ -79,7 +80,7 @@ function customer(value) {
 function shipTo(value) {
   const s = value && typeof value === 'object' ? value : {};
   const state = V.text(s.state, 'Delivery state', 2);
-  return { state: state ? state.toUpperCase() : null, postal: V.text(s.postal, 'Delivery postal code', 12) };
+  return { state: state ? usState(state.toUpperCase(), 'Delivery state', 'delivery_state') : null, postal: V.text(s.postal, 'Delivery postal code', 12) };
 }
 
 // An identifier for where the document is filed. Links and paths are refused, so nothing here opens or exposes a file.
@@ -155,6 +156,7 @@ function requestSale(body) {
     tax_location_id: locationId(body, { required: true }),
     ship_to: shipTo(body.ship_to),
     exemption: exemption(body),
+    confirm_us_sale: flag(body.confirm_us_sale, 'confirm_us_sale'),
     deliveryMinor: cents(body.delivery_charge, 'Delivery charge'),
     historical: body.historical === undefined || body.historical === null ? null : pastDetails(body.historical),
     items,

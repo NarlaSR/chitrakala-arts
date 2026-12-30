@@ -46,7 +46,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 async function startServer() {
   const port = await freePort();
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', POS_RECORDING: 'on', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   let log = '';
   await new Promise((res, rej) => {
@@ -126,7 +126,7 @@ async function confirmCosts(shipment, body, extra) {
 
 const unitLine = (id, extra = {}) => ({ line_type: 'UNIT', physical_inventory_id: id, unit_price: '100.00', ...extra });
 const draft = async (lines) => ok('POST', '/api/sales', { client_request_id: requestId(), channel: 'EXHIBITION', tax_location_id: venue, lines,
-  ...(lines.some((l) => l.line_type === 'DELIVERY') ? { ship_to: { state: 'ZZ' } } : {}) }, 201);
+  ...(lines.some((l) => l.line_type === 'DELIVERY') ? { ship_to: { state: 'WY' } } : {}) }, 201);
 const hold = async (lines) => ok('POST', `/api/sales/${(await draft(lines)).id}/hold`, {});
 const pay = async (sale, extra = {}) => {
   const made = await ok('POST', `/api/sales/${sale.id}/payments`, { client_request_id: requestId(), method: 'CASH', amount: sale.total, ...extra }, 201);
@@ -180,7 +180,7 @@ describe('POS-10: costs, expenses and profitability', () => {
     ownerToken = (await send('POST', '/api/auth/login', OWNER)).body.token;
     staffToken = (await send('POST', '/api/auth/login', STAFF)).body.token;
     assert.ok(ownerToken && staffToken);
-    const place = await ok('POST', '/api/admin/tax/locations', { name: 'Synthetic venue', kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests' }, 201);
+    const place = await ok('POST', '/api/admin/tax/locations', { name: 'Synthetic venue', kind: 'VENUE', state: 'WY', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests' }, 201);
     await ok('POST', `/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented' }, 201);
     venue = place.id;
     await ok('POST', '/api/sales/activation', { confirm: true, note: 'Synthetic: rates verified' }, 201);

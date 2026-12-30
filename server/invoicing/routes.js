@@ -4,6 +4,7 @@ const V = require('./validate');
 const { InvError } = V;
 const { createRepository } = require('./repository');
 const { createSchemaProbe } = require('./schema');
+const { requireRecording } = require('../recordingSwitch');
 
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 const TYPES = [
@@ -58,6 +59,10 @@ function registerInvoicingRoutes(app, { authenticateToken, pool, multer }) {
         return res.status(409).json({ error: 'The change conflicts with the saved records. Reload and try again.', code: 'CONFLICT' });
       }
       if (error.code === '22003') return res.status(400).json({ error: 'A number is too large.', code: 'INVALID_INPUT' });
+      if (error.outcomeUnknown) {
+        console.error(`Invoicing outcome unknown on ${method.toUpperCase()} ${url}:`, error.code || error.message);
+        return res.status(503).json({ error: 'The connection to the database was lost while saving, so it is not known whether this was saved. Reload the page and check before trying again.', code: 'UNCONFIRMED' });
+      }
       console.error(`Invoicing error on ${method.toUpperCase()} ${url}:`, error);
       return res.status(500).json({ error: 'The invoicing request failed.', code: 'SERVER_ERROR' });
     }
@@ -75,11 +80,14 @@ function registerInvoicingRoutes(app, { authenticateToken, pool, multer }) {
   route('put', '/expenses/:expenseId', async (req, res, { actor, body }) => res.json(await repo.updateExpense(expenseId(req), body, actor)));
   route('post', '/expenses/:expenseId/void', async (req, res, { actor, body }) => res.json(await repo.voidExpense(expenseId(req), body, actor)));
   route('post', '/expenses/:expenseId/recoveries', async (req, res, { actor, body }) => {
+    requireRecording(); // money got back is an accounts record (ARCH-POS-14)
     const out = await repo.recordRecovery(expenseId(req), body, actor);
     res.status(out.created ? 201 : 200).json(out);
   });
-  route('post', '/recoveries/:recoveryId/reverse', async (req, res, { actor, body }) =>
-    res.json(await repo.reverseRecovery(V.id(req.params.recoveryId, 'entry id'), body, actor)));
+  route('post', '/recoveries/:recoveryId/reverse', async (req, res, { actor, body }) => {
+    requireRecording();
+    res.json(await repo.reverseRecovery(V.id(req.params.recoveryId, 'entry id'), body, actor));
+  });
   route('post', '/expenses/:expenseId/allocation/preview', async (req, res, { body }) => res.json(await repo.previewAllocation(expenseId(req), body)));
   route('post', '/expenses/:expenseId/allocation', async (req, res, { actor, body }) => res.status(201).json(await repo.saveAllocation(expenseId(req), body, actor)));
   route('get', '/expenses/:expenseId/allocation/history', async (req, res) => res.json(await repo.allocationHistory(expenseId(req))));

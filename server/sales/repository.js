@@ -14,6 +14,7 @@ const BUSINESS_TIME_ZONE = 'America/New_York';
 // Why the accountant has to look at a finished sale. `s` needs channel, tax_location_id, county_code and rate_accepted.
 const RATE_ACCEPTED = "EXISTS (SELECT 1 FROM sales_audit a WHERE a.sale_id = s.id AND a.action = 'TAX_RATE_CHANGE_ACCEPTED')";
 const { estimateFee } = require('./fees');
+const { commit } = require('../dbCommit');
 const RATE_APPLIED = "EXISTS (SELECT 1 FROM sales_audit a WHERE a.sale_id = s.id AND a.action = 'SALE_REPRICED')";
 const taxFlags = (s) => [
   s.channel === 'HISTORICAL' && !s.tax_location_id && 'MISSING_LOCATION',
@@ -36,6 +37,10 @@ const ownerPriced = (l) => toMinor(l.discount_amount) > 0 || (l.list_price !== n
   || l.line_type === 'CUSTOM' || (l.line_type === 'DELIVERY' && l.title !== 'Delivery')
   || ((l.line_type === 'UNIT' || l.line_type === 'MADE_TO_ORDER') && l.list_price === null);
 
+// What the audit history keeps of each discount. A draft's lines are rewritten on every change, so the line itself does
+// not show what was given before.
+const givenDiscounts = (lines) => lines.filter((l) => l.discountMinor > 0).map((l) => ({ line: l.title, amount: fromMinor(l.discountMinor), reason: l.discountReason }));
+
 function createRepository(pool, db) {
   async function transaction(work) {
     const client = await pool.connect();
@@ -46,7 +51,7 @@ function createRepository(pool, db) {
     try {
       await client.query('BEGIN');
       const out = await work(client);
-      await client.query('COMMIT');
+      await commit(client);
       return out;
     } catch (error) {
       try { await client.query('ROLLBACK'); } catch (rollbackError) { broken = rollbackError; }
@@ -489,7 +494,7 @@ function createRepository(pool, db) {
       [saleId, input.tax_location_id, input.customer.name, input.customer.email, input.customer.phone, input.ship_to.state, input.ship_to.postal,
         input.exemption.exempt, input.exemption.reference, input.exemption.document]);
     await setTotals(executor, saleId, t);
-    return { total: fromMinor(t.total), price_changes: t.lines.filter((l) => l.listMinor !== null && l.unitMinor !== l.listMinor).map((l) => ({ line: l.title, list: fromMinor(l.listMinor), charged: fromMinor(l.unitMinor) })) };
+    return { total: fromMinor(t.total), price_changes: t.lines.filter((l) => l.listMinor !== null && l.unitMinor !== l.listMinor).map((l) => ({ line: l.title, list: fromMinor(l.listMinor), charged: fromMinor(l.unitMinor) })), discounts: givenDiscounts(t.lines) };
   }
 
   // ─── repeating a request ───────────────────────────────────────────────
@@ -878,7 +883,7 @@ function createRepository(pool, db) {
     await moveUnits(c, units, 'SOLD', 'SOLD', id, `Past sale #${id} dated ${input.sale_date}`, actor);
     await captureCosts(c, id);
     await c.query("UPDATE sales SET status = 'COMPLETED', completed_by = $2, completed_at = now() WHERE id = $1", [id, actor.username]);
-    await audit(c, 'HISTORICAL_SALE', id, actor, { request_hash: hash, total: fromMinor(t.total), sale_date: input.sale_date, units: units.map((u) => u.id), ...(requestId ? { order_request_id: requestId } : {}) });
+    await audit(c, 'HISTORICAL_SALE', id, actor, { request_hash: hash, total: fromMinor(t.total), discounts: givenDiscounts(t.lines), sale_date: input.sale_date, units: units.map((u) => u.id), ...(requestId ? { order_request_id: requestId } : {}) });
     if (requestId) {
       await audit(c, 'REQUEST_CONVERTED', id, actor, { ...converted, order_request_id: requestId, past_sale: true, sale_date: input.sale_date });
       await finishRequest(c, requestId, t.lines, id, actor, new Map(((converted && converted.reserved_decisions) || []).map((d) => [d.item_id, d.decision])));

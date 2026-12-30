@@ -95,7 +95,9 @@
 
 .submit-status {
   padding: 1rem;
-  margin-bottom: 1.5rem;
+  margin-top: 1rem;
+  margin-bottom: 0;
+  scroll-margin-bottom: 1rem;
   border-radius: 4px;
   font-weight: 500;
 }

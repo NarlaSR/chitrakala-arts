@@ -33,8 +33,8 @@ describe('request-time availability helper', () => {
     expect(r.tone).not.toBe('ok');
   });
   test('the catalog snapshot is labelled as catalog-level', () => {
-    expect(getCatalogStatusLabel({ snapshot_availability: 'IN_STOCK' })).toBe('Catalog: in stock');
-    expect(getCatalogStatusLabel({ snapshot_availability: 'MADE_TO_ORDER' })).toBe('Catalog: made to order');
+    expect(getCatalogStatusLabel({ snapshot_availability: 'IN_STOCK' })).toBe('Listing type: sold from stock');
+    expect(getCatalogStatusLabel({ snapshot_availability: 'MADE_TO_ORDER' })).toBe('Listing type: made to order');
     expect(getCatalogStatusLabel({})).toBeNull();
   });
 });
@@ -71,7 +71,7 @@ describe('admin order detail (request #7 as reported)', () => {
     expect(xlCell.querySelector('.or-avail-ok, .or-avail-instock')).toBeNull();
     expect(xlCell.textContent).not.toMatch(/^IN STOCK/i);
     expect(xlCell.querySelector('[data-testid=line-availability-request]').textContent).toMatch(/not a reservation/i);
-    expect(xlCell.querySelector('[data-testid=line-catalog-status]').textContent).toBe('Catalog: in stock');
+    expect(xlCell.querySelector('[data-testid=line-catalog-status]').textContent).toBe('Listing type: sold from stock');
     // the genuinely stocked line keeps its green badge; the old line is neutral, not green
     expect(cells[0].className).toMatch(/or-avail-ok/);
     expect(cells[2].className).toMatch(/or-avail-unknown/);

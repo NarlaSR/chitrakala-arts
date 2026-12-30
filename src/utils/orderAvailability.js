@@ -25,9 +25,9 @@ export const getRequestTimeAvailability = (item) => {
   return { key: 'NOT_RECORDED', label: 'Not recorded (older request)', tone: 'unknown' };
 };
 
-/** The catalog-level status snapshot, labelled as such ("Catalog: In stock"). */
+/** How the artwork was listed when the request was made. It is not stock, so it is not worded as stock. */
 export const getCatalogStatusLabel = (item) => {
   const s = item && item.snapshot_availability;
   if (!s) return null;
-  return `Catalog: ${s === 'MADE_TO_ORDER' ? 'made to order' : s === 'IN_STOCK' ? 'in stock' : s.replace(/_/g, ' ').toLowerCase()}`;
+  return `Listing type: ${s === 'MADE_TO_ORDER' ? 'made to order' : s === 'IN_STOCK' ? 'sold from stock' : s.replace(/_/g, ' ').toLowerCase()}`;
 };

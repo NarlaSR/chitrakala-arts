@@ -130,7 +130,8 @@ async function jsonBody(req) {
   }
 }
 
-const orderRequestsHandler = (env = process.env) => async (req, res) => {
+/** POST: a visitor's JSON, passed on once to the one path given here, with the proof of where it came from. */
+const passOn = (env, path, unconfirmed) => async (req, res) => {
   if (req.method !== 'POST') return notAllowed(res, 'POST');
   const origin = backend(env);
   const proof = origin && proofHeaders(req, env, origin);
@@ -139,7 +140,14 @@ const orderRequestsHandler = (env = process.env) => async (req, res) => {
   if (!/^application\/json\b/i.test(header(req, 'content-type'))) return send(res, 415, { error: 'Send the request as JSON' });
   const body = await jsonBody(req);
   if (body === null) return send(res, 400, { error: 'The request could not be read' });
-  return forward(res, `${origin}/api/order-requests`, { method: 'POST', headers: { ...proof, 'Content-Type': 'application/json' }, body }, UNCONFIRMED_REQUEST);
+  return forward(res, `${origin}${path}`, { method: 'POST', headers: { ...proof, 'Content-Type': 'application/json' }, body }, unconfirmed);
 };
 
-module.exports = { accessHandler, artworksHandler, orderRequestsHandler, proofHeaders, backend };
+const orderRequestsHandler = (env = process.env) => passOn(env, '/api/order-requests', UNCONFIRMED_REQUEST);
+
+// The contact form, relayed for one reason: so that the business can see which country a message came from. Without
+// that proof the browser sends the message to the backend itself, as it did before.
+const UNCONFIRMED_MESSAGE = 'We could not confirm that your message was sent. If you do not hear from us, please try again later.';
+const contactMessagesHandler = (env = process.env) => passOn(env, '/api/contact/send-message', UNCONFIRMED_MESSAGE);
+
+module.exports = { accessHandler, artworksHandler, orderRequestsHandler, contactMessagesHandler, proofHeaders, backend };

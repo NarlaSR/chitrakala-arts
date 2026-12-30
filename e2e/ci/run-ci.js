@@ -176,7 +176,7 @@ function writeReport({ jsonl, gate, phases, startedAt }) {
     log('starting the backend under the CI database guard');
     const backend = startDetached('backend', process.execPath, ['server.js'], { cwd: SERVER, env: {
       ...childEnvBase(), DATABASE_URL: e2eUrl, PORT: String(BACK_PORT), JWT_SECRET: s.jwt, DEFAULT_ADMIN_PASSWORD: s.adminPassword,
-      NODE_ENV: 'test', CONTACT_FORM_DRY_RUN: 'true', PRICING_EDGE_SECRET: s.edge,
+      NODE_ENV: 'test', POS_RECORDING: 'on', CONTACT_FORM_DRY_RUN: 'true', PRICING_EDGE_SECRET: s.edge,
       // the email service is a mock on this machine (the receipt tests run it): nothing is ever delivered
       RESEND_API_KEY: 're_synthetic_mock_only', RESEND_BASE_URL: 'http://127.0.0.1:5109', FRONTEND_URL: `http://localhost:${FRONT_PORT}`,
       BASE_URL: `http://localhost:${BACK_PORT}`, GIT_COMMIT_SHA: COMMIT, NODE_OPTIONS: guardOptions } });

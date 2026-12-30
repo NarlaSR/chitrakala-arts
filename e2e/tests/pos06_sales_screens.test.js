@@ -93,7 +93,7 @@ describe('POS-6 screens', () => {
     dates = (await pool.query("SELECT d::text AS today, (d - 1)::text AS yesterday FROM (SELECT (now() AT TIME ZONE 'America/New_York')::date AS d) x")).rows[0];
     const rate = (state_, local, from) => ({ state_rate_percent: state_, local_rate_percent: local, effective_from: from, source_note: 'invented for testing' });
     const venue = async (name, delivered = false) => {
-      const place = await post('/api/admin/tax/locations', { name, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: delivered, ...(delivered ? {} : { delivery_exception_note: 'Invented: rule checked for the test' }) });
+      const place = await post('/api/admin/tax/locations', { name, kind: 'VENUE', state: 'WY', county_code: '999', delivery_taxable: delivered, ...(delivered ? {} : { delivery_exception_note: 'Invented: rule checked for the test' }) });
       const rated = await post(`/api/admin/tax/locations/${place.id}/rates`, rate('5', '2', '2020-01-01'));
       return { id: place.id, rateId: rated.rates[0].id };
     };
@@ -194,7 +194,7 @@ describe('POS-6 screens', () => {
           await page.getByLabel('Sales location').selectOption({ label: DELIVERED });
           await page.getByLabel('To be delivered').check();
           await page.getByLabel('Delivery charge ($)').fill('10');
-          await page.getByLabel('State (2 letters)').fill('ZZ');
+          await page.getByLabel('State (2 letters)').fill('WY');
           await page.getByText('where the customer receives the artwork', { exact: false }).waitFor();
           assert.match(await page.locator('.pos-total').innerText(), /\$40\.00/);
           await picture(page, 'phone-15-delivery-cart');
@@ -256,6 +256,7 @@ describe('POS-6 screens', () => {
       for (const w of works) assert.equal((await unitOf(w)).status, 'SOLD');
       await page.getByRole('button', { name: 'Show history' }).click();
       await page.getByRole('region', { name: 'History' }).getByText('Sale completed').waitFor();
+      await page.getByRole('region', { name: 'History' }).getByText(/Discount \$20\.00 on .+: synthetic exhibition offer/).first().waitFor();
       await picture(page, 'phone-6-three-works-completed-history');
       clean(made);
     } finally { await context.close(); }

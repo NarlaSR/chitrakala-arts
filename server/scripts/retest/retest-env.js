@@ -145,7 +145,7 @@ async function startBackend() {
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
     DATABASE_URL: dbUrl(DB_NAME), PORT: String(BACKEND_PORT), JWT_SECRET: s.jwt, DEFAULT_ADMIN_PASSWORD: s.adminPassword,
-    NODE_ENV: 'test', CONTACT_FORM_DRY_RUN: 'true', PRICING_EDGE_SECRET: s.edge,
+    NODE_ENV: 'test', POS_RECORDING: 'on', CONTACT_FORM_DRY_RUN: 'true', PRICING_EDGE_SECRET: s.edge,
     FRONTEND_URL: `http://localhost:${FRONTEND_PORT}`, // lets the (non-default) frontend port of an automated profile pass CORS
   };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER_DIR, env, detached: true, stdio: ['ignore', out, out], windowsHide: true });

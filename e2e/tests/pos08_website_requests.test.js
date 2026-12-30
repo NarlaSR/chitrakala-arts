@@ -45,7 +45,7 @@ describe('POS-8 screens', () => {
   const saleFor = (requestId) => one("SELECT * FROM sales WHERE order_request_id = $1 AND status <> 'CANCELLED'", [requestId]);
   const orderStatus = async (id) => (await one('SELECT status FROM order_requests WHERE id = $1', [id])).status;
 
-  async function request(customer, lines, message = null) {
+  async function request(customer, lines, message = null, country = 'US') {
     const { id } = await one("INSERT INTO order_requests (customer_name, customer_email, customer_phone, customer_message, status, quote_currency, quote_total) VALUES ($1, 'buyer@example.invalid', '555-0100', $2, 'CONFIRMED', $3, $4) RETURNING id",
       [customer, message, lines.every((l) => l.quoted) ? 'USD' : null, lines.every((l) => l.quoted) ? lines.reduce((t, l) => t + Number(l.quoted) * (l.quantity || 1), 0) : null]);
     const items = [];
@@ -56,6 +56,8 @@ describe('POS-8 screens', () => {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ORDER') RETURNING id`,
         [id, l.work.id, l.quantity || 1, l.work.title, l.work.sku, l.work.price, l.work.status,
           l.quoted ? 'USD' : l.currency || null, l.quoted || l.other || null, l.quoted || l.other ? Number(l.quoted || l.other) * (l.quantity || 1) : null]);
+      // Where the visitor connected from, as the website records it.
+      await pool.query('UPDATE order_request_items SET quote_country_code = $2 WHERE id = $1', [item.id, country]);
       items.push(item.id);
     }
     return { id, items };
@@ -98,11 +100,11 @@ describe('POS-8 screens', () => {
       for (let i = 0; i < pieces; i += 1) await pool.query("INSERT INTO physical_inventory (artwork_id, status) VALUES ($1, 'AVAILABLE')", [w.id]);
     }
     // Our policy: delivery is taxed with the artwork, so a location says nothing and is taxed. 5% + 2% = 7% (invented).
-    const place = await post('/api/admin/tax/locations', { name: PLACE, kind: 'VENUE', state: 'ZZ', county_code: '999' });
+    const place = await post('/api/admin/tax/locations', { name: PLACE, kind: 'VENUE', state: 'WY', county_code: '999' });
     await post(`/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing' });
     placeId = place.id;
     // An exception the owner has verified for one place (invented), with the note that proves it.
-    const hall = await post('/api/admin/tax/locations', { name: EXCEPTION_PLACE, kind: 'VENUE', state: 'ZZ', county_code: '998', delivery_taxable: false, delivery_exception_note: 'Invented for testing: delivery is outside the tax here' });
+    const hall = await post('/api/admin/tax/locations', { name: EXCEPTION_PLACE, kind: 'VENUE', state: 'WY', county_code: '998', delivery_taxable: false, delivery_exception_note: 'Invented for testing: delivery is outside the tax here' });
     await post(`/api/admin/tax/locations/${hall.id}/rates`, { state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing' });
     hallId = hall.id;
     browser = await launch();
@@ -290,7 +292,7 @@ describe('POS-8 screens', () => {
       await page.getByLabel('US dollar price each').fill('65');
       await page.getByLabel('To be delivered').check();
       await page.getByLabel('Delivery charge ($)').fill('10');
-      await page.getByLabel('State (2 letters)').fill('zz');
+      await page.getByLabel('State (2 letters)').fill('wy');
       await page.getByLabel('Postal code').fill('00000');
       assert.match(await page.locator('.pos-total').innerText(), /\$75\.00/);
       await page.getByText('Delivery is taxed with the artwork here.').waitFor();
@@ -314,7 +316,7 @@ describe('POS-8 screens', () => {
       await page.getByLabel('Sales location').selectOption({ label: EXCEPTION_PLACE });
       await page.getByLabel('To be delivered').check();
       await page.getByLabel('Delivery charge ($)').fill('10');
-      await page.getByLabel('State (2 letters)').fill('zz');
+      await page.getByLabel('State (2 letters)').fill('wy');
       await page.getByLabel('Postal code').fill('00000');
       await page.getByText('Delivery is not taxed at this location. The owner recorded: Invented for testing', { exact: false }).waitFor();
       await picture(page, 'phone-8b-delivery-exception');
@@ -493,6 +495,47 @@ describe('POS-8 screens', () => {
       await page.getByRole('button', { name: reserve }).dblclick();
       await page.getByRole('form', { name: 'Take payment' }).waitFor();
       assert.equal((await pool.query('SELECT 1 FROM sales WHERE order_request_id = $1', [r.id])).rowCount, 1);
+      clean(made);
+    } finally { await context.close(); }
+  });
+
+  it('a request from an unconfirmed location asks for the United States statement, and the history keeps it (phone, desktop)', async () => {
+    const r = await request('Synthetic Noor', [{ work: DANCE, quoted: null }], null, 'ZZ');
+    const phone = await open('owner', PHONE, `${POS}/requests`);
+    try {
+      await phone.page.getByText('Location not confirmed: record only a sale made in the United States').first().waitFor();
+      await picture(phone.page, 'phone-20-list-location-not-confirmed');
+    } finally { await phone.context.close(); }
+    for (const [width, name] of [[PHONE, 'phone'], [DESKTOP, 'desktop']]) {
+      const made = await open('owner', width, `${POS}/requests/${r.id}`);
+      const { page, context } = made;
+      try {
+        await page.getByText('Location not confirmed: it is not known where this request came from.', { exact: false }).waitFor();
+        await choosePlace(page);
+        await page.getByLabel(/price/i).first().fill('300.00');
+        assert.equal(await page.getByRole('button', { name: reserve }).isDisabled(), true, 'the statement comes first');
+        await page.getByText('Confirm that this sale is being made in the United States.').waitFor();
+        await picture(page, `${name}-21-location-not-confirmed`);
+        if (name === 'desktop') {
+          await page.getByLabel('This sale is being made in the United States').check();
+          await page.getByRole('button', { name: reserve }).click();
+          await page.getByRole('form', { name: 'Take payment' }).waitFor();
+          await page.getByRole('button', { name: 'Show history' }).click();
+          await page.getByText('Confirmed as a United States sale (website connection: location not confirmed)', { exact: false }).waitFor();
+          await picture(page, 'desktop-22-history-keeps-the-statement');
+        }
+        clean(made);
+      } finally { await context.close(); }
+    }
+  });
+
+  it('a request quoted for another country says that the price is the international one (desktop)', async () => {
+    const r = await request('Synthetic Elin', [{ work: DANCE, quoted: '345.00' }], null, 'GB');
+    const made = await open('owner', DESKTOP, `${POS}/requests/${r.id}`);
+    const { page, context } = made;
+    try {
+      await page.getByText('The quoted price is the international price, which is higher than the United States price.', { exact: false }).waitFor();
+      await picture(page, 'desktop-23-quoted-outside-the-united-states');
       clean(made);
     } finally { await context.close(); }
   });

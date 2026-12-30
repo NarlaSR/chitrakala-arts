@@ -341,11 +341,15 @@ describe('Group F — customer-facing pages', () => {
       await submit.click();
       await page.waitForSelector('.submit-status', { timeout: 10000 });
       assert.match(await page.innerText('.submit-status'), /Thank you for your message/);
+      // W-18: the answer is in view, beside the button, and announced.
+      assert.equal(await page.getAttribute('.submit-status', 'role'), 'status');
+      const box = await page.locator('.submit-status').boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height, `answer in view: ${JSON.stringify(box)}`);
       await shot(page, 'F-customer', 'contact-form-submitted');
     });
     // a server-side failure shows an understandable message
     await withPage({ width: 768 }, async ({ page, context }) => {
-      await context.route('**/api/contact/send-message', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"Message must be between 20 and 5000 characters"}' }));
+      await context.route(/\/api\/(store\/contact-messages|contact\/send-message)$/, (r) => r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"Message must be between 20 and 5000 characters"}' }));
       await goto(page, '/contact');
       await page.fill('#name', 'E2E Tester'); await page.fill('#email', 'e2e@example.invalid'); await page.fill('#subject', 'Synthetic subject');
       await page.fill('#message', 'A synthetic message that is long enough to submit.');

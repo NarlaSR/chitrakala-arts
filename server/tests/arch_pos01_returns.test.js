@@ -42,7 +42,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 async function startServer() {
   const port = await freePort();
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', POS_RECORDING: 'on', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   let log = '';
   await new Promise((res, rej) => {
@@ -91,7 +91,7 @@ const agreement = (amount, extra = {}) => ({ agreed_on: today, channel: 'EMAIL',
 const withAgreement = (sent) => (sent.override_terms && !('customer_agreement' in sent) ? { ...sent, customer_agreement: agreement(sent.amount) } : sent);
 const rateBody = (extra = {}) => ({ state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing', ...extra });
 async function mkVenue(location = {}) {
-  const place = is(await owner('POST', '/api/admin/tax/locations', { name: `Synthetic venue ${next()}`, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests', ...location }), 201);
+  const place = is(await owner('POST', '/api/admin/tax/locations', { name: `Synthetic venue ${next()}`, kind: 'VENUE', state: 'WY', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests', ...location }), 201);
   return is(await owner('POST', `/api/admin/tax/locations/${place.id}/rates`, rateBody()), 201);
 }
 const custom = (price, extra = {}) => ({ line_type: 'CUSTOM', title: 'Synthetic work', unit_price: price, ...extra });
@@ -255,7 +255,7 @@ describe('POS-9: returns, refunds and corrections', () => {
   });
 
   it('a delivery charge is returned only when the owner chooses it, with its own tax', async () => {
-    const { sale, payment } = await completed([custom('10.00'), { line_type: 'DELIVERY', unit_price: '5.00' }], { ship_to: { state: 'ZZ' } }, delivering);
+    const { sale, payment } = await completed([custom('10.00'), { line_type: 'DELIVERY', unit_price: '5.00' }], { ship_to: { state: 'WY' } }, delivering);
     assert.deepEqual([sale.total, sale.tax_total], ['16.05', '1.05']);
     const [work, delivery] = sale.lines;
     const goods = is(await giveBack(sale, [{ line_id: work.id, quantity: 1 }]), 201);

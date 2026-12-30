@@ -57,7 +57,7 @@ async function start(settings = {}) {
   await stop();
   const port = await freePort(); base = `http://127.0.0.1:${port}`; log = '';
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: process.env.DATABASE_URL, PORT: String(port), JWT_SECRET: JWT, DEFAULT_ADMIN_PASSWORD: PASSWORD, NODE_ENV: 'test',
+    DATABASE_URL: process.env.DATABASE_URL, PORT: String(port), JWT_SECRET: JWT, DEFAULT_ADMIN_PASSWORD: PASSWORD, NODE_ENV: 'test', POS_RECORDING: 'on',
     RESEND_API_KEY: 're_synthetic_mock_only', RESEND_BASE_URL: mail.url, INQUIRY_EMAIL: 'inbox@example.invalid',
     INQUIRY_EMAIL_FALLBACK: '', CONTACT_FORM_DRY_RUN: '', PUBLIC_PRICING_INQUIRY_ONLY: '', PRICING_EDGE_SECRET: RELAY_SECRET,
     ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}), ...settings };
@@ -376,6 +376,22 @@ describe('public catalogue by access location', () => {
         assert.ok(!/4321/.test((await get(path, { Authorization: 'Bearer not-a-token' })).text), 'a bad token is not an administrator');
       }
       assert.match((await call('GET', `/api/categories/${keep.id}`, undefined, true)).text, /From Rs 4321 or \$54/);
+      // Only the owner, as the account stands now, reads typed amounts: a staff sign-in and a demoted owner do not.
+      const bcrypt = require('bcryptjs');
+      const signIn = async (username, role) => {
+        await q('INSERT INTO users (id, username, password, role) VALUES ($1, $1, $2, $3) ON CONFLICT (id) DO UPDATE SET password = $2, role = $3', [username, await bcrypt.hash(PASSWORD, 10), role]);
+        return (await call('POST', '/api/auth/login', { username, password: PASSWORD })).body.token;
+      };
+      const seller = await signIn('pos14seller', 'staff');
+      const demoted = await signIn('pos14demoted', 'admin');
+      await q("UPDATE users SET role = 'staff' WHERE id = 'pos14demoted'");
+      for (const [who, held] of [['staff', seller], ['a demoted owner', demoted]]) {
+        assert.ok(held, `${who} could not sign in`);
+        assert.ok(!/4321|\$54/.test((await get(`/api/categories/${keep.id}`, { Authorization: `Bearer ${held}` })).text), who);
+      }
+      await q("DELETE FROM users WHERE id IN ('pos14seller', 'pos14demoted')");
+      // A country stated in the address changes nothing.
+      assert.deepEqual((await get('/api/config/public-pricing?country=US', fromNetwork('IN'))).body, (await get('/api/config/public-pricing', fromNetwork('IN'))).body);
     } finally {
       await q('UPDATE categories SET description = $2 WHERE id = $1', [keep.id, keep.description]);
     }
@@ -426,11 +442,12 @@ describe('requests', () => {
     assert.deepEqual([await count(), mail.sent.length], [before, 0]);
   });
 
-  for (const [country, unit] of [['US', USD_SMALL], ['GB', INTERNATIONAL(USD_SMALL)]]) {
+  for (const [country, unit] of [['US', USD_SMALL], ['GB', INTERNATIONAL(USD_SMALL)], ['CA', INTERNATIONAL(USD_SMALL)],
+    ...['PR', 'GU', 'VI', 'AS', 'MP', 'UM'].map((territory) => [territory, USD_SMALL])]) { // territories: the US price (D1-TERRITORY)
     it(`${country}: quoted at what was shown, whatever destination is claimed; no base price or pricing basis returned`, async () => {
       const hasSizeUsd = (await q(`SELECT 1 FROM information_schema.columns WHERE table_name = 'artwork_sizes' AND column_name = 'price_usd'`)).length === 1;
       const published = (await get(`/api/artworks/${artwork}`, fromNetwork(country))).body.sizes[0].price_usd;
-      const shown = hasSizeUsd ? unit : (country === 'US' ? published : INTERNATIONAL(published));
+      const shown = hasSizeUsd ? unit : (unit === USD_SMALL ? published : INTERNATIONAL(published));
       const r = await ask(`priced-${country}`, fromNetwork(country), { country_code: 'IN' }, { displayed_unit_price: shown, displayed_currency: 'USD' });
       assert.equal(r.status, 201, r.text);
       assert.ok(!/snapshot_price|quote_basis|USD_INTL|₹|"INR"/.test(r.text), r.text);
@@ -517,7 +534,7 @@ describe('emergency setting (PUBLIC_PRICING_INQUIRY_ONLY=true)', () => {
     for (const network of [{}, fromNetwork('US'), fromNetwork('GB'), fromNetwork('IN')]) {
       for (const [where, r] of await catalogue('', network)) assertNoAmounts(r.text, `emergency, ${where}`);
     }
-    for (const [who, network, heading] of [['strictus', fromNetwork('US'), /Inquiry from US: no price was quoted/], ['strictnone', {}, /visitor location not confirmed/]]) {
+    for (const [who, network, heading] of [['strictus', fromNetwork('US'), /Inquiry from United States: no price was quoted/], ['strictnone', {}, /visitor location not confirmed/]]) {
       mail.sent.length = 0;
       const r = await call('POST', '/api/order-requests', { name: `Synthetic ${who}`, email: `${TAG.toLowerCase()}-${who}@example.invalid`,
         items: [{ artwork_id: artwork, artwork_size_id: size, quantity: 1 }] }, false, network);

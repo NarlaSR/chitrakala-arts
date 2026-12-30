@@ -13,7 +13,7 @@ import '../styles/AdminOrderRequests.css';
 const POS = '/ckk-secure-admin/pos';
 const SALE_STATUS = { DRAFT: 'draft', OPEN: 'held', COMPLETED: 'completed', REFUNDED: 'refunded' };
 
-const QUOTE_BASIS_LABELS = { INR_BASE: 'India (INR)', USD_BASE: 'USA (USD)', USD_INTL_15: 'International (USD + 15%)' };
+const QUOTE_BASIS_LABELS = { INR_BASE: 'India (INR)', USD_BASE: 'United States price (USD)', USD_INTL_15: 'International (USD + 15%)' };
 
 const STATUS_OPTIONS = ['NEW', 'REVIEWING', 'QUOTE_SENT', 'CONFIRMED', 'CANCELLED', 'FULFILLED'];
 const FILTER_LABELS = {
@@ -521,9 +521,17 @@ const AdminOrderRequests = () => {
                                               {(() => {
                                                 const av = getRequestTimeAvailability(item);
                                                 return (
-                                                  <span className={`or-avail-badge or-avail-${av.tone}`} data-testid="line-availability" data-availability={av.key}>
-                                                    {av.label}
-                                                  </span>
+                                                  <>
+                                                    <span className={`or-avail-badge or-avail-${av.tone}`} data-testid="line-availability" data-availability={av.key}>
+                                                      {av.label}
+                                                    </span>
+                                                    {/* What was found then, not what is in stock today. */}
+                                                    {av.key !== 'NOT_RECORDED' && detail.created_at && (
+                                                      <div className="or-avail-catalog" data-testid="line-availability-date">
+                                                        As of {new Date(detail.created_at).toLocaleDateString('en-US', { dateStyle: 'medium' })}
+                                                      </div>
+                                                    )}
+                                                  </>
                                                 );
                                               })()}
                                               {item.inquiry_type === 'AVAILABILITY' && (
@@ -532,7 +540,7 @@ const AdminOrderRequests = () => {
                                                 </span>
                                               )}
                                               {getCatalogStatusLabel(item) && (
-                                                <div className="or-avail-catalog" data-testid="line-catalog-status" title="The artwork's catalog status when the request was made. It is not stock for the chosen size.">
+                                                <div className="or-avail-catalog" data-testid="line-catalog-status" title="How the artwork was listed when the request was made. It is not stock for the chosen size.">
                                                   {getCatalogStatusLabel(item)}
                                                 </div>
                                               )}

@@ -133,7 +133,7 @@ describe('ARCH-POS-14 Profit, Books, Tax and the accountant files show the same 
   }
 
   async function scenario() {
-    venue = await location('Synthetic venue', 'ZZ');
+    venue = await location('Synthetic venue', 'WY');
     await ok('POST', '/api/sales/activation', { confirm: true, note: 'Synthetic: rates verified' });
     const cash = await sell('100.00');
     await sell('80.00', { method: 'ZELLE', reference: 'SYN-RC-Z1' });
@@ -474,7 +474,7 @@ describe('ARCH-POS-14 Profit, Books, Tax and the accountant files show the same 
     to = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).toISOString().slice(0, 10);
 
     const port = await new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
-    backend = spawn(process.execPath, ['server.js'], { cwd: SERVER, env: { ...process.env, ...guarded, PORT: String(port), JWT_SECRET: crypto.randomBytes(24).toString('hex'), NODE_ENV: 'test',
+    backend = spawn(process.execPath, ['server.js'], { cwd: SERVER, env: { ...process.env, ...guarded, PORT: String(port), JWT_SECRET: crypto.randomBytes(24).toString('hex'), NODE_ENV: 'test', POS_RECORDING: 'on',
       FRONTEND_URL: FRONT, GIT_COMMIT_SHA: BUILD, CONTACT_FORM_DRY_RUN: 'true', RESEND_API_KEY: '', INQUIRY_EMAIL: '', INQUIRY_EMAIL_FALLBACK: '' } });
     let log = '';
     await new Promise((res, rej) => {

@@ -43,7 +43,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 async function startServer() {
   const port = await freePort();
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', POS_RECORDING: 'on', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   let log = '';
   await new Promise((res, rej) => {
@@ -71,7 +71,7 @@ const is = (response, status, code, what) => {
 };
 
 // ─── synthetic configuration, inventory and sales ──────────────────────────
-const locationBody = (extra = {}) => ({ name: `Synthetic venue ${next()}`, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests', ...extra });
+const locationBody = (extra = {}) => ({ name: `Synthetic venue ${next()}`, kind: 'VENUE', state: 'WY', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests', ...extra });
 const rateBody = (extra = {}) => ({ state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing', ...extra });
 const mkLocation = async (extra) => is(await owner('POST', '/api/admin/tax/locations', locationBody(extra)), 201);
 const addRate = async (location, extra) => is(await owner('POST', `/api/admin/tax/locations/${location.id}/rates`, rateBody(extra)), 201);
@@ -147,7 +147,7 @@ describe('POS-5: sales tax locations and rates', () => {
     }
     assert.deepEqual([await count('tax_locations'), await count('tax_rates'), await count('sales_audit')], before);
     const offered = is(await api('GET', '/api/tax-locations'), 200).locations.find((l) => l.id === place.id);
-    assert.deepEqual(offered, { id: place.id, name: place.name, kind: 'VENUE', state: 'ZZ', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests',
+    assert.deepEqual(offered, { id: place.id, name: place.name, kind: 'VENUE', state: 'WY', county_code: '999', delivery_taxable: false, delivery_exception_note: 'Synthetic: rule checked for tests',
       rate_today: { state_rate_percent: '5', local_rate_percent: '2' } });
     is(await api('GET', '/api/tax-locations', undefined, null), 401);
     is(await api('POST', '/api/sales', cart(place, [custom('10.00')], { tax_exempt: true, exempt_reference: 'SYN', exempt_document_ref: 'SYN-DOC' })), 403, 'OWNER_ONLY');
@@ -211,7 +211,7 @@ describe('POS-5: sales tax locations and rates', () => {
     const sale = await held(place, [
       unitLine(units[0], { discount_amount: '3.34', discount_reason: 'synthetic' }), unitLine(units[1]), unitLine(units[2]),
       custom('0.05', { quantity: 3 }), { line_type: 'DELIVERY', unit_price: '12.00' },
-    ], { ship_to: { state: 'ZZ' } }, ownerToken);
+    ], { ship_to: { state: 'WY' } }, ownerToken);
     // taxable 100.00 - 3.34 + 0.15 = 96.81; at 6.5% = 6.29265 -> 6.29; state 5.125% = 4.9615… -> 4.96; local is the rest
     assert.deepEqual(figures(sale), ['96.81', '4.96', '1.33', '6.29', '115.10']);
     assert.equal(sale.lines.reduce((t, l) => t + Math.round(Number(l.tax_amount) * 100), 0), 629);
@@ -220,7 +220,7 @@ describe('POS-5: sales tax locations and rates', () => {
     assert.equal(sale.tax_rate_id, place.rates[0].id);
 
     const taxedDelivery = await mkRated({ delivery_taxable: true });
-    const delivered = await held(taxedDelivery, [custom('10.00'), { line_type: 'DELIVERY', unit_price: '5.00' }], { ship_to: { state: 'ZZ' } });
+    const delivered = await held(taxedDelivery, [custom('10.00'), { line_type: 'DELIVERY', unit_price: '5.00' }], { ship_to: { state: 'WY' } });
     assert.deepEqual(figures(delivered), ['15.00', '0.75', '0.30', '1.05', '16.05']);
 
     // Half a cent goes up, and a sale discounted to nothing carries no tax.
@@ -281,7 +281,8 @@ describe('POS-5: sales tax locations and rates', () => {
     await assert.rejects(q('UPDATE tax_rates SET state_rate = 0.01 WHERE id = $1', [rate.id]), /POS01: sales have used this rate/);
 
     const moved = (extra) => owner('PUT', `/api/admin/tax/locations/${place.id}`, { ...locationBody({ name: place.name }), active: true, ...extra });
-    for (const extra of [{ state: 'YY' }, { county_code: '111' }, { kind: 'STORE' }]) is(await moved(extra), 409, 'LOCATION_IN_USE', JSON.stringify(extra));
+    for (const extra of [{ state: 'ZZ' }, { state: 'ON' }]) is(await moved(extra), 400, 'INVALID_INPUT', JSON.stringify(extra)); // United States only
+    for (const extra of [{ state: 'VT' }, { county_code: '111' }, { kind: 'STORE' }]) is(await moved(extra), 409, 'LOCATION_IN_USE', JSON.stringify(extra));
     assert.equal(is(await moved({ name: 'Synthetic renamed', delivery_taxable: true }), 200).name, 'Synthetic renamed');
     assert.deepEqual(figures(await read(sale)), figures(sale));
     await assert.rejects(q('UPDATE sales SET state_rate = 0.01 WHERE id = $1', [sale.id]), /POS01: the tax basis of a held sale cannot change/);
@@ -321,14 +322,23 @@ describe('POS-5: sales tax locations and rates', () => {
     assert.equal((await completeSale(sale)).tax_total, '0.00');
   });
 
+  it('a location saved earlier with a code that is not a US state can still be retired, but no new one can be made', async () => {
+    const place = await mkLocation();
+    await q("UPDATE tax_locations SET state = 'ZZ' WHERE id = $1", [place.id]);
+    const kept = locationBody({ name: place.name, state: 'ZZ' });
+    assert.equal(is(await owner('PUT', `/api/admin/tax/locations/${place.id}`, { ...kept, active: false }), 200).active, false);
+    is(await owner('POST', '/api/admin/tax/locations', locationBody({ state: 'ZZ' })), 400, 'INVALID_INPUT');
+    is(await owner('PUT', `/api/admin/tax/locations/${place.id}`, { ...kept, state: 'ON', active: false }), 400, 'INVALID_INPUT');
+  });
+
   it('a delivery is taxed at its destination: the state must be given and match, and a delivery rate needs a delivery', async () => {
     const venue = await mkRated();
-    const elsewhere = await mkRated({ kind: 'DELIVERY', state: 'YY', delivery_taxable: true }, { state_rate_percent: '1', local_rate_percent: '0' });
+    const elsewhere = await mkRated({ kind: 'DELIVERY', state: 'VT', delivery_taxable: true }, { state_rate_percent: '1', local_rate_percent: '0' });
     const delivery = [custom('100.00'), { line_type: 'DELIVERY', unit_price: '10.00' }];
     is(await hold(await draft(venue, delivery)), 409, 'DELIVERY_DESTINATION_REQUIRED');
-    is(await hold(await draft(venue, delivery, { ship_to: { state: 'yy' } })), 409, 'DELIVERY_STATE_MISMATCH');
+    is(await hold(await draft(venue, delivery, { ship_to: { state: 'vt' } })), 409, 'DELIVERY_STATE_MISMATCH');
     is(await hold(await draft(elsewhere, [custom('100.00')])), 409, 'DELIVERY_LOCATION_WITHOUT_DELIVERY');
-    const sale = await held(elsewhere, delivery, { ship_to: { state: 'yy', postal: '00000' } });
+    const sale = await held(elsewhere, delivery, { ship_to: { state: 'vt', postal: '00000' } });
     assert.deepEqual(figures(sale), ['110.00', '1.10', '0.00', '1.10', '111.10']);
   });
 

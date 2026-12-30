@@ -87,7 +87,7 @@ describe('POS-9 screens', () => {
     await pool.query("INSERT INTO users (id, username, password, role) VALUES ($1, $2, 'not-used-here', 'staff')", [STAFF.id, STAFF.username]);
     staffToken = jwt.sign({ id: STAFF.id, username: STAFF.username, role: 'staff' }, state.jwt, { expiresIn: '1h' });
     // 5% + 2% = 7% (invented).
-    const place = await post('/api/admin/tax/locations', { name: PLACE, kind: 'VENUE', state: 'ZZ', county_code: '997' });
+    const place = await post('/api/admin/tax/locations', { name: PLACE, kind: 'VENUE', state: 'WY', county_code: '997' });
     await post(`/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing' });
     placeId = place.id;
     browser = await launch();
@@ -112,6 +112,9 @@ describe('POS-9 screens', () => {
       await picture(page, 'desktop-1-completed-sale-with-returns-form');
       const see = page.getByRole('button', { name: 'Preview refund' });
       assert.equal(await see.isDisabled(), true, 'nothing to preview until something is chosen');
+      // Two pieces of one artwork carry the same title: the form says which is which before anything is chosen.
+      const which = await page.getByRole('form', { name: 'Record a return' }).innerText();
+      for (const piece of [a, b]) assert.match(which, new RegExp(`piece #${piece} · \\$\\d+\\.\\d{2} each`));
       await page.getByLabel(/How many come back/).first().fill('1');
       await page.getByLabel(/^Why \(kept in the record/).fill('Synthetic: the customer changed their mind');
       await see.click();

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useFieldErrors } from '../../utils/fieldErrors';
+import { salesAPI } from '../../services/api';
 import '../../styles/Pos.css';
 
 export const POS = '/ckk-secure-admin/pos';
@@ -25,6 +26,12 @@ export const nextStepName = {
   COMPLETE: 'Complete the sale',
   RETURN_MONEY: 'Money to return (owner)',
   CANCEL_KEPT_DEPOSIT: 'Deposit retained: cancel the sale',
+};
+
+// The country a website request's connection came from, in words. "ZZ" is stored when the location was not confirmed.
+export const countryName = (code) => {
+  if (!code || code === 'ZZ') return null;
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code); } catch { return code; }
 };
 
 // Unique per action, so a repeated tap or a retry after a lost connection is recognised by the server.
@@ -109,6 +116,21 @@ export function useRequireSeller({ ownerOnly = false } = {}) {
   return { ready: !loading && allowed, owner, user };
 }
 
+// Said on every sales and accounts screen while the server refuses to save (POS_RECORDING is not on), before anything is
+// typed in. If the server cannot say, nothing is claimed: a refused save says so itself.
+function RecordingOff() {
+  const [off, setOff] = useState(false);
+  useEffect(() => {
+    let current = true;
+    Promise.resolve()
+      .then(() => salesAPI.recording())
+      .then((answer) => { if (current) setOff(answer?.recording === 'off'); })
+      .catch(() => {});
+    return () => { current = false; };
+  }, []);
+  return off ? <Notice kind="warning">Recording is switched off. You can look at records, but nothing can be saved.</Notice> : null;
+}
+
 export function PosShell({ title, children }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -132,6 +154,7 @@ export function PosShell({ title, children }) {
         <button type="button" className="pos-link" onClick={signOut}>Sign out</button>
       </nav>
       <h1>{title}</h1>
+      <RecordingOff />
       {turnedAway && <Notice kind="info">That screen is for the owner only, so you are on this one instead.</Notice>}
       {children}
     </div>

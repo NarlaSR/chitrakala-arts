@@ -44,7 +44,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 async function startServer() {
   const port = await freePort();
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', PRICING_EDGE_SECRET: RELAY_SECRET, ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', POS_RECORDING: 'on', PRICING_EDGE_SECRET: RELAY_SECRET, ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   let log = '';
   await new Promise((res, rej) => {
@@ -105,6 +105,8 @@ async function mkRequest(lines, { status = 'CONFIRMED' } = {}) {
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
       [order, l.artwork, l.sizeId || null, l.quantity || 1, l.title || `Requested ${l.artwork}`, l.quoted === undefined ? '100.00' : l.quoted, l.availability || 'IN_STOCK'])).id;
     const quoted = l.quoted === undefined ? '100.00' : l.quoted;
+    // These requests came from the United States, priced or not.
+    if (quoting) await q("UPDATE order_request_items SET quote_country_code = 'US' WHERE id = $1", [item]);
     if (quoting && quoted !== null) {
       await q("UPDATE order_request_items SET quoted_currency = $2, quoted_unit_price = $3, quoted_line_total = $3::numeric * quantity, quote_country_code = 'US', quote_basis = 'USD_BASE' WHERE id = $1",
         [item, l.currency || 'USD', quoted]);
@@ -123,7 +125,8 @@ const give = (item_id, { reserved = false, units = [], mto = 0, notSold = 0, pri
   ...(price !== undefined ? { unit_price: price } : quoting || reserved + units.length + mto === 0 ? {} : { unit_price: '100.00' }),
   ...(discount ? { discount_amount: discount, discount_reason: 'synthetic goodwill' } : {}),
 });
-const body = (items, extra = {}) => ({ client_request_id: requestId(), tax_location_id: venue, items, ...extra });
+// Where the order items have no quote columns, no request's location is known, so each conversion states the US sale (D2).
+const body = (items, extra = {}) => ({ client_request_id: requestId(), tax_location_id: venue, items, ...(quoting ? {} : { confirm_us_sale: true }), ...extra });
 // Whoever may convert the request: a seller when it is quoted in US dollars, otherwise only the owner.
 const seller = (method, url, payload) => (quoting ? api : owner)(method, url, payload);
 const convert = async (request, items, extra) => is(await seller('POST', `/api/sales/requests/${request.id}`, body(items, extra)), 201);
@@ -877,6 +880,86 @@ describe('POS-8: a website request becomes a sale', () => {
     assert.equal(is(await owner('GET', `/api/admin/order-requests/${half.id}`), 200).sales_required, true, 'one blank item makes the whole request US');
     // The same rule counts what the owner is warned about at activation.
     assert.equal(await one('SELECT pos01_request_is_us($1) AS us', [half.id]).then((x) => x.us), true);
+  });
+
+  it('an India website inquiry stays unpriced and becomes a sale only when a United States sale is stated', async () => {
+    if (!quoting) return;
+    const art = await mkArtwork('120.00');
+    // Sent from a connection in India, as the website's relay reports it: no price is recorded, whatever the body says.
+    const sent = is(await api('POST', '/api/order-requests', {
+      name: 'Synthetic India Visitor', email: 'india@example.invalid', country_code: 'IN', items: [{ artwork_id: art, quantity: 1 }],
+    }, null), 201).orderRequest;
+    const stored = await one('SELECT quoted_unit_price, quoted_currency, quote_country_code FROM order_request_items WHERE order_request_id = $1', [sent.id]);
+    assert.deepEqual([stored.quoted_unit_price, stored.quoted_currency, stored.quote_country_code], [null, null, 'IN']);
+    is(await owner('PATCH', `/api/admin/order-requests/${sent.id}/status`, { status: 'CONFIRMED' }), 200);
+    assert.equal(await count('sales', 'order_request_id = $1', [sent.id]), 0, 'confirming it records no sale');
+
+    const preview = is(await api('GET', `/api/sales/requests/${sent.id}`), 200);
+    assert.deepEqual([preview.request.outside_us, preview.request.access_country, preview.items[0].quoted_price], [true, 'IN', null]);
+    const listed = is(await api('GET', '/api/sales/requests'), 200).requests.find((r) => r.id === sent.id);
+    assert.deepEqual([listed.outside_us, listed.access_country], [true, 'IN']);
+
+    const unit = await mkUnit(art);
+    const item = sent.items[0].id;
+    const asked = () => body([give(item, { units: [unit], price: '120.00' })]);
+    for (const extra of [{}, { confirm_us_sale: false }]) {
+      is(await owner('POST', `/api/sales/requests/${sent.id}`, { ...asked(), ...extra }), 409, 'US_SALE_NOT_CONFIRMED');
+    }
+    const past = { historical: { sale_date: (await one("SELECT ((now() AT TIME ZONE 'America/New_York')::date - 3)::text AS d")).d, state_tax: '0', local_tax: '0', already_reported: false, payments: [] } };
+    is(await owner('POST', `/api/sales/requests/${sent.id}`, { ...asked(), ...past }), 409, 'US_SALE_NOT_CONFIRMED', 'the past-sale entry asks the same');
+    assert.deepEqual([await count('sales', 'order_request_id = $1', [sent.id]), await unitStatus(unit)], [0, 'AVAILABLE']);
+
+    const sale = is(await owner('POST', `/api/sales/requests/${sent.id}`, { ...asked(), confirm_us_sale: true }), 201);
+    assert.equal(sale.status, 'OPEN');
+    const written = await one("SELECT details FROM sales_audit WHERE action = 'SALE_CREATED' AND sale_id = $1", [sale.id]);
+    assert.equal(written.details.us_sale_confirmed_for_connection_in, 'IN');
+  });
+
+  it('only a request known to come from the United States needs no such statement', async () => {
+    if (!quoting) return;
+    const art = await mkArtwork();
+    // [stored country, outside the United States, location unknown]
+    for (const [code, outside, unknown] of [['US', false, false], ['PR', false, false], ['GB', true, false], ['XK', true, false], ['ZZ', false, true], [null, false, true], ['', false, true]]) {
+      const r = await mkRequest([{ artwork: art }]);
+      await q('UPDATE order_request_items SET quote_country_code = $2 WHERE order_request_id = $1', [r.id, code]);
+      const seen = is(await api('GET', `/api/sales/requests/${r.id}`), 200).request;
+      assert.deepEqual([seen.outside_us, seen.location_unknown], [outside, unknown], String(code));
+      const listed = is(await api('GET', '/api/sales/requests'), 200).requests.find((x) => x.id === r.id);
+      assert.deepEqual([listed.outside_us, listed.location_unknown], [outside, unknown], `list: ${code}`);
+      const answer = await owner('POST', `/api/sales/requests/${r.id}`, body([give(r.items[0], { units: [await mkUnit(art)] })]));
+      if (outside || unknown) is(answer, 409, 'US_SALE_NOT_CONFIRMED', String(code));
+      else is(answer, 201, null, String(code));
+    }
+  });
+
+  it('a request from an unconfirmed location is recorded once it is stated to be a United States sale, and the history says so', async () => {
+    if (!quoting) return;
+    const art = await mkArtwork();
+    const r = await mkRequest([{ artwork: art }]);
+    await q("UPDATE order_request_items SET quote_country_code = 'ZZ' WHERE order_request_id = $1", [r.id]);
+    const sale = is(await owner('POST', `/api/sales/requests/${r.id}`, { ...body([give(r.items[0], { units: [await mkUnit(art)] })]), confirm_us_sale: true }), 201);
+    assert.equal((await one("SELECT details FROM sales_audit WHERE action = 'SALE_CREATED' AND sale_id = $1", [sale.id])).details.us_sale_confirmed_for_connection_in, 'unknown');
+  });
+
+  it('where no quote country is stored, the location is never assumed to be the United States', async () => {
+    if (quoting) return;
+    const art = await mkArtwork();
+    const r = await mkRequest([{ artwork: art }]);
+    const seen = is(await api('GET', `/api/sales/requests/${r.id}`), 200).request;
+    assert.deepEqual([seen.outside_us, seen.location_unknown, seen.access_country], [false, true, null]);
+    const unit = await mkUnit(art);
+    is(await owner('POST', `/api/sales/requests/${r.id}`, body([give(r.items[0], { units: [unit] })], { confirm_us_sale: false })), 409, 'US_SALE_NOT_CONFIRMED');
+    assert.deepEqual([await count('sales', 'order_request_id = $1', [r.id]), await unitStatus(unit)], [0, 'AVAILABLE']);
+  });
+
+  it('each discount is kept in the history with its amount and reason, and the quote itself is not rewritten', async () => {
+    const art = await mkArtwork('120.00');
+    const r = await mkRequest([{ artwork: art }]);
+    const sale = is(await owner('POST', `/api/sales/requests/${r.id}`, body([give(r.items[0], { units: [await mkUnit(art)], discount: '10.00' })])), 201);
+    const written = await one("SELECT created_by, details FROM sales_audit WHERE action = 'SALE_CREATED' AND sale_id = $1", [sale.id]);
+    assert.deepEqual(written.details.discounts.map((d) => [d.amount, d.reason]), [['10.00', 'synthetic goodwill']]);
+    assert.ok(written.created_by, 'who gave it');
+    if (quoting) assert.equal((await one('SELECT quoted_unit_price FROM order_request_items WHERE id = $1', [r.items[0]])).quoted_unit_price, '100.00');
   });
 
   it('returned money is its own record, distinct from a payment voided as a mistake', async () => {

@@ -28,7 +28,11 @@ const unitWords = {
 const remainingOn = (sale, p) => toCents(p.amount) - sale.payments
   .filter((x) => x.kind === 'REFUND' && x.status !== 'VOID' && x.refunds_payment_id === p.id).reduce((a, x) => a + toCents(x.amount), 0);
 
-function Preview({ shown }) {
+// Which piece a line is. Two sizes, or two pieces of one artwork, carry the same title.
+const whichPiece = (l) => (!l || l.line_type === 'DELIVERY' ? ''
+  : [l.sku, l.size_label, l.physical_inventory_id ? `piece #${l.physical_inventory_id}` : null, toCents(l.discount_amount) > 0 ? `${money(l.unit_price)} each before discount` : `${money(l.unit_price)} each`].filter(Boolean).join(' · '));
+
+function Preview({ shown, sold }) {
   return (
     <div className="pos-card" aria-label="Refund summary">
       <h3>This comes to</h3>
@@ -36,7 +40,7 @@ function Preview({ shown }) {
         {shown.lines.map((l) => (
           <li key={l.line_id}>
             <div className="pos-line-head">
-              <span>{l.title}<small>{l.quantity === 0 ? 'price refund only: nothing comes back' : `${l.quantity} back${l.is_piece ? ' · the piece goes to inspection' : ''}`} · price {money(l.goods)} · sales tax {money(l.tax)}</small></span>
+              <span>{l.title}<small>{whichPiece(sold.find((x) => x.id === l.line_id))}</small><small>{l.quantity === 0 ? 'price refund only: nothing comes back' : `${l.quantity} back${l.is_piece ? ' · the piece goes to inspection' : ''}`} · price {money(l.goods)} · sales tax {money(l.tax)}</small></span>
               <strong>{money(centsToText(toCents(l.goods) + toCents(l.tax)))}</strong>
             </div>
           </li>
@@ -117,10 +121,11 @@ function ReturnForm({ sale, busy, run, reload, say, settle }) {
           {lines.map((l) => (
             <li key={l.id}>
               <div className="pos-line-head">
-                <span>{l.title}<small>{l.line_type === 'DELIVERY' ? 'Delivery charge: return it only if it is also being refunded' : `${left(l)} of ${l.quantity} with the customer`}{l.returned_quantity ? ` · ${l.returned_quantity} already back` : ''}</small></span>
+                <span>{l.title}{whichPiece(l) && <small id={`return-line-${l.id}`}>{whichPiece(l)}</small>}<small>{l.line_type === 'DELIVERY' ? 'Delivery charge: return it only if it is also being refunded' : `${left(l)} of ${l.quantity} with the customer`}{l.returned_quantity ? ` · ${l.returned_quantity} already back` : ''}</small></span>
               </div>
               <label className="pos-field">{kind === 'ALLOWANCE' ? 'Price to refund, before tax ($)' : `How many come back (up to ${left(l)})`}
                 <input type="number" inputMode={kind === 'ALLOWANCE' ? 'decimal' : 'numeric'} min="0" step={kind === 'ALLOWANCE' ? '0.01' : '1'} max={kind === 'ALLOWANCE' ? undefined : left(l)}
+                  aria-describedby={whichPiece(l) ? `return-line-${l.id}` : undefined}
                   value={amounts[l.id] || ''} onChange={change((e) => setAmounts({ ...amounts, [l.id]: e.target.value }))} />
               </label>
             </li>
@@ -142,7 +147,7 @@ function ReturnForm({ sale, busy, run, reload, say, settle }) {
         <input required minLength={5} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       {problem && <Notice>{problem.message}</Notice>}
-      {shown && <Preview shown={shown} />}
+      {shown && <Preview shown={shown} sold={sale.lines} />}
       {!shown && kind !== 'CORRECTION' && <button type="submit" className="pos-button primary wide" disabled={busy || !ready}>Preview refund</button>}
       {(shown || kind === 'CORRECTION') && (
         <button type="submit" className="pos-button primary wide" disabled={busy || !ready || reason.trim().length < 5}>
@@ -207,16 +212,22 @@ function RefundForm({ sale, busy, run, reload, say, settle }) {
     await reload();
   });
 
+  const paymentWords = (p) => `${methodLabel(p)}${p.reference ? ` ${p.reference}` : ''} · ${money(p.amount)} paid · ${money(centsToText(remainingOn(sale, p)))} can still go back`;
+
   return (
     <form className="pos-card" aria-label="Record a refund" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <h3>Record a refund</h3>
       <p>Refund due to customer for the returns above: {money(m.refund_still_owed)}. Record a refund only after you have paid the customer (cash, Zelle or Chase). This action does not send money.</p>
       {payments.length > 1 && (
-        <label className="pos-field">Returned against
-          <select value={chosen.id} onChange={(e) => { setPaymentId(e.target.value); setTyped(null); }}>
-            {payments.map((p) => <option key={p.id} value={p.id}>{methodLabel(p)}{p.reference ? ` ${p.reference}` : ''} · {money(p.amount)} paid · {money(centsToText(remainingOn(sale, p)))} can still go back</option>)}
-          </select>
-        </label>
+        <>
+          <label className="pos-field">Returned against
+            <select value={chosen.id} onChange={(e) => { setPaymentId(e.target.value); setTyped(null); }}>
+              {payments.map((p) => <option key={p.id} value={p.id}>{paymentWords(p)}</option>)}
+            </select>
+          </label>
+          {/* A phone cuts the closed list short: the chosen payment is also written out. */}
+          <p className="pos-muted">{paymentWords(chosen)}</p>
+        </>
       )}
       <div className="pos-methods" role="group" aria-label="How it was returned">
         {METHODS.map((k) => (

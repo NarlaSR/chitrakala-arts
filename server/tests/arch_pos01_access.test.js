@@ -29,7 +29,7 @@ const PUBLIC_ROUTES = [
   'post /api/contact/send-message', 'get /api/settings', 'get /api/about', 'get /api/user/location', 'post /api/order-requests',
 ].sort();
 const STAFF_ROUTES = [
-  'get /api/auth/verify', 'get /api/receipts/:id', 'get /api/receipts/:id/pdf', 'get /api/sales', 'get /api/sales/:id', 'get /api/sales/:id/payments/outcome', 'get /api/sales/:id/receipts', 'get /api/sales/activation', 'get /api/sales/catalogue', 'get /api/sales/requests', 'get /api/sales/requests/:id', 'get /api/sales/unfinished', 'get /api/tax-locations',
+  'get /api/auth/verify', 'get /api/receipts/:id', 'get /api/receipts/:id/pdf', 'get /api/sales', 'get /api/sales/:id', 'get /api/sales/:id/payments/outcome', 'get /api/sales/:id/receipts', 'get /api/sales/activation', 'get /api/sales/catalogue', 'get /api/sales/recording', 'get /api/sales/requests', 'get /api/sales/requests/:id', 'get /api/sales/unfinished', 'get /api/tax-locations',
   'post /api/payments/:id/verify', 'post /api/payments/:id/void', 'post /api/receipts/:id/email', 'post /api/receipts/:id/wording', 'post /api/sales', 'post /api/sales/:id/cancel',
   'post /api/sales/:id/complete', 'post /api/sales/:id/hold', 'post /api/sales/:id/payments', 'post /api/sales/:id/receipts', 'post /api/sales/requests/:id', 'put /api/sales/:id',
 ];
@@ -54,7 +54,7 @@ async function startServer(extraEnv = {}) {
   const port = await freePort();
   let log = '';
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: process.env.DATABASE_URL, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', ...extraEnv };
+    DATABASE_URL: process.env.DATABASE_URL, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', POS_RECORDING: 'on', ...extraEnv };
   if (process.env.NODE_OPTIONS) env.NODE_OPTIONS = process.env.NODE_OPTIONS;
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   await new Promise((res, rej) => {

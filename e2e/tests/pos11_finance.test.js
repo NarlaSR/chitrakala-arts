@@ -81,7 +81,7 @@ describe('POS-10 screens', () => {
     await pool.query("INSERT INTO users (id, username, password, role) VALUES ($1, $2, 'not-used-here', 'staff')", [STAFF.id, STAFF.username]);
     staffToken = jwt.sign({ id: STAFF.id, username: STAFF.username, role: 'staff' }, state.jwt, { expiresIn: '1h' });
     ({ today } = await one("SELECT (now() AT TIME ZONE 'America/New_York')::date::text AS today"));
-    const place = await post('/api/admin/tax/locations', { name: `POS11 synthetic fair ${RUN}`, kind: 'VENUE', state: 'ZZ', county_code: '996' });
+    const place = await post('/api/admin/tax/locations', { name: `POS11 synthetic fair ${RUN}`, kind: 'VENUE', state: 'WY', county_code: '996' });
     await post(`/api/admin/tax/locations/${place.id}/rates`, { state_rate_percent: '5', local_rate_percent: '2', effective_from: '2020-01-01', source_note: 'invented for testing' });
     placeId = place.id;
 

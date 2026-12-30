@@ -42,7 +42,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 async function startServer() {
   const port = await freePort();
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
+    DATABASE_URL: URL_, PORT: String(port), JWT_SECRET: JWT, NODE_ENV: 'test', POS_RECORDING: 'on', ...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}) };
   const child = spawn(process.execPath, ['server.js'], { cwd: SERVER, env });
   let log = '';
   await new Promise((res, rej) => {
@@ -206,6 +206,22 @@ describe('POS-3: the sales core', () => {
     is(await owner('PUT', `/api/sales/${sale.id}`, { version: sale.version, tax_location_id: venue, lines: [unitLine(a)] }), 409, 'STALE_SALE');
     await hold(edited);
     is(await owner('PUT', `/api/sales/${sale.id}`, { version: edited.version + 1, tax_location_id: venue, lines: [unitLine(a)] }), 409, 'NOT_A_DRAFT');
+  });
+
+  it('the history keeps each discount with its amount and reason, and its removal, on a draft and on a past sale', async () => {
+    const a = await mkUnit();
+    const given = { discount_amount: '10.00', discount_reason: 'synthetic offer' };
+    const discounts = async (id, action) => (await q('SELECT details FROM sales_audit WHERE sale_id = $1 AND action = $2 ORDER BY id', [id, action])).map((r) => r.details.discounts.map((d) => [d.amount, d.reason]));
+    const sale = is(await owner('POST', '/api/sales', cart([unitLine(a, given)])), 201);
+    assert.deepEqual(await discounts(sale.id, 'SALE_CREATED'), [[['10.00', 'synthetic offer']]]);
+    is(await owner('PUT', `/api/sales/${sale.id}`, { version: sale.version, tax_location_id: venue, lines: [unitLine(a)] }), 200);
+    assert.deepEqual(await discounts(sale.id, 'SALE_UPDATED'), [[]]);
+    const b = await mkUnit();
+    const past = is(await owner('POST', '/api/sales/historical', {
+      client_request_id: requestId(), sale_date: '2026-05-17', already_reported: true, tax_location_id: venue, state_tax: '0', local_tax: '0',
+      lines: [unitLine(b, { unit_price: '80.00', ...given })], payments: [{ method: 'CASH', amount: '70.00' }],
+    }), 201);
+    assert.deepEqual(await discounts(past.id, 'HISTORICAL_SALE'), [[['10.00', 'synthetic offer']]]);
   });
 
   it('staff cannot set prices or exemptions, or enter past sales; the owner can', async () => {

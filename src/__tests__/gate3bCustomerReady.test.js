@@ -34,7 +34,14 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 // The simulated NETWORK country of the visitor; the server's answer depends only on it.
 let mockNetwork = 'US';
 const mockAnswer = () => (mockNetwork && mockNetwork !== 'IN' ? { mode: 'shown', country: mockNetwork } : { mode: 'inquiry', country: mockNetwork });
-jest.mock('../services/storefront', () => ({ fetchAccess: () => Promise.resolve(mockAnswer()) }));
+// The contact form's send (relay first, then direct) has its own tests; here it is the one call the page makes.
+jest.mock('../services/storefront', () => ({
+  fetchAccess: () => Promise.resolve(mockAnswer()),
+  sendContactMessage: async (payload) => {
+    const response = await global.fetch('http://localhost:5000/api/contact/send-message', { method: 'POST', body: JSON.stringify(payload) });
+    return { status: response.ok ? 200 : response.status, data: await response.json() };
+  },
+}));
 const answered = (record) => ({ ...record, public_pricing: mockAnswer().mode, pricing_for: mockNetwork });
 beforeEach(() => { window.scrollTo = () => {}; });
 
