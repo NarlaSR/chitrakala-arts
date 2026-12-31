@@ -413,6 +413,23 @@ describe('ARCH-POS-14 Profit, Books, Tax and the accountant files show the same 
     await page.setViewportSize({ width: 1440, height: 900 });
   }
 
+  // Presses one file button and waits for the file. If none arrives, says what the server and the screen answered.
+  async function downloadFrom(button) {
+    const answers = [];
+    const note = (r) => { if (r.url().includes('/export/')) answers.push(`${r.request().method()} ${r.status()} ${new URL(r.url()).pathname}`); };
+    page.on('response', note);
+    try {
+      const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button, exact: true }).click()]);
+      return download;
+    } catch (error) {
+      const notices = await page.locator('.pos-notice').allInnerTexts().catch(() => []);
+      const found = await page.getByRole('button', { name: button, exact: true }).count().catch(() => -1);
+      throw new Error(`No file from "${button}". Export answers: ${answers.join(', ') || 'none'}. Buttons with that name: ${found}. Screen notices: ${notices.join(' | ').slice(0, 400) || 'none'}.\n${error.message}`);
+    } finally {
+      page.off('response', note);
+    }
+  }
+
   async function capture(label) {
     fs.mkdirSync(path.join(OUT, label), { recursive: true });
     const before_ = await sourceNow();
@@ -433,7 +450,7 @@ describe('ARCH-POS-14 Profit, Books, Tax and the accountant files show the same 
       await picture(label, name);
       if (name === 'books') {
         for (const [file, button] of Object.entries(FILES)) {
-          const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button, exact: true }).click()]);
+          const download = await downloadFrom(button);
           const saved = path.join(OUT, label, `${file}.csv`);
           await download.saveAs(saved);
           surfaces.push(await stamp(readFile(file, fs.readFileSync(saved, 'utf8'))));
