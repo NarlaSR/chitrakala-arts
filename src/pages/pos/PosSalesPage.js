@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { salesAPI } from '../../services/api';
-import { POS, PosShell, Notice, money, toCents, failure, useRequireSeller, statusName, nextStepName } from './posShared';
+import { POS, PosShell, Notice, money, toCents, failure, useRequireSeller, statusName, nextStepName, dayText } from './posShared';
 
 const VIEWS = [['unfinished', 'Unfinished'], ['all', 'All sales'], ['COMPLETED', 'Completed'], ['CANCELLED', 'Cancelled']];
 
@@ -67,7 +67,7 @@ export default function PosSalesPage() {
                 <span>
                   #{s.id} · {s.customer_name || 'No customer name'}
                   {s.items && <small>{s.items}</small>}
-                  <small>{[s.sale_date, `by ${s.created_by}`].filter(Boolean).join(' · ')}</small>
+                  <small>{[dayText(s.sale_date), `by ${s.created_by}`].filter(Boolean).join(' · ')}</small>
                 </span>
                 <strong>{money(s.total)}</strong>
               </div>

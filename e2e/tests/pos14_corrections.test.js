@@ -17,6 +17,13 @@ const POS = `${ADMIN}/pos`;
 const RUN = `${process.pid}-${Date.now()}`;
 const STAFF = { id: `e2e-pos14-${RUN}`, username: `e2e-pos14-seller-${RUN}` };
 const STOP = 'Do not charge the customer again.';
+const CHECK_MONEY = 'Check whether you already have the money.';
+// The return form is closed until it is asked for; after an attempt that was not recorded it is still open.
+async function openReturn(page) {
+  const button = page.getByRole('button', { name: 'Record a return or correction' });
+  await button.or(page.getByRole('form', { name: 'Record a return' })).first().waitFor();
+  if (await button.count()) await button.click();
+}
 const PHONE = 390;
 const ACCOUNT_NAME = 'Synthetic mapping account';
 // A statement line may not carry a long number, so this run is told apart by letters.
@@ -170,7 +177,8 @@ describe('ARCH-POS-14 corrections', () => {
           const result = page.getByRole('region', { name: 'Payment result' });
           await result.getByText(/Not recorded so far: \$53\.50 Cash/).waitFor();
           await inView(page, result, 'the result');
-          await inView(page, result.getByText(STOP), 'the warning');
+          await inView(page, result.getByText(CHECK_MONEY), 'the warning');
+          assert.equal(await result.getByText(STOP).count(), 0);
           assert.equal(await focusedLabel(page), 'Payment result');
           assert.equal(await payments(sale.id), 0);
           await noSideways(page, 'absent');
@@ -282,6 +290,7 @@ describe('ARCH-POS-14 corrections', () => {
       const made = await session(width, { route: `${POS}/sales/${saleId}` });
       const { page, context } = made;
       try {
+        await page.getByRole('button', { name: 'Record a return or correction' }).click();
         await page.getByLabel(/How many come back/).first().fill('1');
         const banner = page.getByText(/Sale completed\. \$214\.00 received\./);
         await page.getByLabel(/^Why \(kept in the record/).fill('Synthetic: changed their mind');
@@ -310,6 +319,7 @@ describe('ARCH-POS-14 corrections', () => {
   const refundUrl = '**/api/payments/*/refund';
 
   async function returnOne(page) {
+    await openReturn(page);
     await page.getByLabel(/How many come back/).first().fill('1');
     await page.getByLabel(/^Why \(kept in the record/).fill('Synthetic: changed their mind');
     await page.getByRole('button', { name: 'Preview refund' }).click();

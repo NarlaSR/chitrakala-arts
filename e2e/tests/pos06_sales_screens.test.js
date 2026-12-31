@@ -290,7 +290,7 @@ describe('POS-6 screens', () => {
       page = await seller.context.newPage();
       await goto(page, `${POS}/sales/${id}`);
       await page.getByText('Not recorded so far: $20.00 Cash.', { exact: false }).waitFor();
-      await page.getByRole('region', { name: 'Payment result' }).getByText('Do not charge the customer again.', { exact: true }).waitFor();
+      await page.getByRole('region', { name: 'Payment result' }).getByText('Check whether you already have the money.', { exact: true }).waitFor();
       // Staff type a different amount; the retry lands first.
       await page.getByLabel(/Amount \(to collect/).fill('25');
       await page.getByRole('button', { name: 'Record cash payment' }).click();
@@ -347,7 +347,7 @@ describe('POS-6 screens', () => {
       await page.getByLabel(/Amount \(to collect/).fill('20');
       await page.getByRole('button', { name: 'Record cash payment' }).click();
       await page.getByText('Not recorded so far: $20.00 Cash.', { exact: false }).waitFor();
-      await page.getByRole('region', { name: 'Payment result' }).getByText('Do not charge the customer again.', { exact: true }).waitFor();
+      await page.getByRole('region', { name: 'Payment result' }).getByText('Check whether you already have the money.', { exact: true }).waitFor();
       assert.equal((await paymentsOf(id)).length, 0);
       await picture(page, 'phone-7a-not-saved');
       await page.reload({ waitUntil: 'networkidle' });

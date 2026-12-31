@@ -17,6 +17,12 @@ const POS = `${ADMIN}/pos`;
 const RUN = `${process.pid}-${Date.now()}`;
 const STAFF = { id: `e2e-pos14-${RUN}`, username: `e2e-pos14-seller-${RUN}` };
 const STOP = 'Do not charge the customer again.';
+// The return form is closed until it is asked for; after an attempt that was not recorded it is still open.
+async function openReturn(page) {
+  const button = page.getByRole('button', { name: 'Record a return or correction' });
+  await button.or(page.getByRole('form', { name: 'Record a return' })).first().waitFor();
+  if (await button.count()) await button.click();
+}
 const PHONE = 390;
 const ACCOUNT_NAME = 'Synthetic mapping account';
 // A statement line may not carry a long number, so this run is told apart by letters.
@@ -142,6 +148,7 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
   const refundUrl = '**/api/payments/*/refund';
 
   async function returnOne(page) {
+    await openReturn(page);
     await page.getByLabel(/How many come back/).first().fill('1');
     await page.getByLabel(/^Why \(kept in the record/).fill('Synthetic: changed their mind');
     await page.getByRole('button', { name: 'Preview refund' }).click();
@@ -504,10 +511,27 @@ describe('ARCH-POS-14 recovery of unanswered money entries', () => {
       await page.reload({ waitUntil: 'networkidle' });
       const result = page.getByRole('region', { name: 'Payment result' });
       await result.getByText(/Not recorded: \$10\.00 Cash\. .*can no longer arrive/).waitFor();
-      await result.getByText('Do not charge the customer again.').waitFor();
+      await result.getByText('Check whether you already have the money.').waitFor();
       assert.deepEqual(await storedAttempts(page), {});
       const late = await slow.deliver();
       assert.deepEqual([late.status, late.body.code], [409, 'PAYMENTS_CHANGED']);
+    } finally { await context.close(); }
+  });
+
+  it('a lost payment on a sale paid in full meanwhile says not to take it again', async () => {
+    const { sale } = await unitSale();
+    const made = await session(PHONE, { route: `${POS}/sales/${sale.id}` });
+    const { page, context } = made;
+    try {
+      await delayed(page, payUrl(sale.id));
+      await sendCash(page, '10.00');
+      await page.getByRole('region', { name: 'Payment result' }).getByText(/Not recorded so far/).waitFor();
+      await post(`/api/sales/${sale.id}/payments`, { client_request_id: id(), method: 'CASH', amount: sale.money.to_collect, entries_seen: 0 });
+      await page.reload({ waitUntil: 'networkidle' });
+      const result = page.getByRole('region', { name: 'Payment result' });
+      await result.getByText(/Nothing is left to collect on this sale, so do not collect it/).waitFor();
+      await result.getByText(STOP).waitFor();
+      assert.equal(await result.getByText('Check whether you already have the money.').count(), 0);
     } finally { await context.close(); }
   });
 

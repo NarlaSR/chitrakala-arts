@@ -8,8 +8,7 @@ import { SaleReceipts } from './PosReceipt';
 import { ReturnsPanel, DepositPanel } from './PosReturns';
 import {
   POS, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller,
-  methodName, methodLabel, chaseChannelName, statusName, uncertain, Outcome, countryName,
-} from './posShared';
+  methodName, methodLabel, chaseChannelName, statusName, uncertain, Outcome, countryName, dayText } from './posShared';
 import { pendingStore, beginAttempt, askAfter, attemptMessage, attemptName, replacedBy, referenceMark, ONE_SAVED } from './pendingMoney';
 
 const METHODS = ['CASH', 'ZELLE', 'CHASE'];
@@ -59,6 +58,8 @@ function notThere({ state, sent }, held, kept, toCollect) {
 const hasReturnsPanel = (sale) => sale.status === 'COMPLETED' || sale.returns.length > 0;
 const EARLIER = 'An earlier submission was recorded. This entry was not added. Review the payment list.';
 const STOP = 'Do not charge the customer again.';
+// Heads the answer "not recorded" while money is still to be collected: it may or may not have changed hands.
+const CHECK_MONEY = 'Check whether you already have the money.';
 const OUTCOME = {
   RECORDED: 'The payment was saved. Do not take it again. Check it in the list below and confirm it was received.',
   WAITING_FOR_OWNER: 'It was sent to the owner to decide. Do not take it again.',
@@ -592,7 +593,7 @@ export default function PosSalePage() {
         {held && sale.payment_state && <span className="pos-badge">{paymentState[sale.payment_state]}</span>}
         <span className="pos-muted">
           {[sale.channel === 'EXHIBITION' ? 'Exhibition' : sale.channel === 'STORE' ? 'Store' : sale.channel === 'WEBSITE' ? null : 'Past sale', sale.channel !== 'WEBSITE' && place && place.name,
-            sale.channel === 'WEBSITE' && place && place.name, sale.sale_date, `by ${sale.created_by}`].filter(Boolean).join(' · ')}
+            sale.channel === 'WEBSITE' && place && place.name, dayText(sale.sale_date), `by ${sale.created_by}`].filter(Boolean).join(' · ')}
           {sale.order_request_id && <> · <Link to={owner ? `/ckk-secure-admin/order-requests?open=${sale.order_request_id}` : `${POS}/requests/${sale.order_request_id}`}>Website request #{sale.order_request_id}</Link></>}
         </span>
       </p>
@@ -609,7 +610,7 @@ export default function PosSalePage() {
       {status === 'REFUNDED' && <Notice kind="info">Everything on this sale was returned and refunded. {money(m.refunded_for_returns)} went back to the customer, including {money(m.tax_refunded)} sales tax. The original records and receipts are unchanged.</Notice>}
       {status === 'OPEN' && sale.reopened_at && (
         <Notice kind="warning">
-          This sale was completed on {sale.sale_date} and is held again because a payment was entered by mistake. It keeps that date and its sales tax.
+          This sale was completed on {dayText(sale.sale_date)} and is held again because a payment was entered by mistake. It keeps that date and its sales tax.
           Collect the right payment and complete it. If the customer still has the artwork, leave the sale held: it is cancelled only after the artwork is back.
         </Notice>
       )}
@@ -727,7 +728,7 @@ export default function PosSalePage() {
             <Outcome
               kind={outcome.state === 'recorded' ? 'success' : 'warning'}
               label="Payment result"
-              lead={outcome.state === 'absent' || outcome.state === 'gone' ? STOP : outcome.lead}
+              lead={outcome.state === 'absent' || outcome.state === 'gone' ? (held && !kept && toCents(m.to_collect) > 0 ? CHECK_MONEY : STOP) : outcome.lead}
               watch={outcome}
             >
               {outcome.state === 'absent' || outcome.state === 'gone' ? (

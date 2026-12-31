@@ -167,6 +167,15 @@ describe('an India network is shown no price, whatever the browser says', () => 
     const { container, unmount } = await mount(<><Header /><Footer /></>);
     expect(container.querySelector('header h1').textContent).toBe('Chitrakala Sanskriti');
     expect(container.querySelector('footer h3').textContent).toBe('Chitrakala Sanskriti');
+    expect(document.title).toBe('Chitrakala Sanskriti - Art Portfolio');
+    await unmount();
+  });
+
+  test('a United States network sees the United States name in the header and the browser tab', async () => {
+    network = 'US';
+    const { container, unmount } = await mount(<Header />);
+    expect(container.querySelector('header h1').textContent).toBe('Sainar Chitrakala Ventures');
+    expect(document.title).toBe('Sainar Chitrakala Ventures - Art Portfolio');
     await unmount();
   });
 });

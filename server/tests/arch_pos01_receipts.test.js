@@ -224,7 +224,8 @@ describe('POS-7: receipts', () => {
     for (const token of [staffToken, ownerToken]) {
       const receipt = (await issue(sale, token)).body;
       const everything = JSON.stringify(receipt) + pdfText((await pdfOf(receipt, token)).buffer);
-      assert.ok(!/fee_|7\.77|8\.88|secret-|pos7seller|pos7owner|cost|margin/i.test(everything), everything);
+      // Timestamps are set aside: a payment recorded at 06:02:38.885 contains one of the figures looked for.
+      assert.ok(!/fee_|7\.77|8\.88|secret-|pos7seller|pos7owner|cost|margin/i.test(everything.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '')), everything);
     }
   });
 

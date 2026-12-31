@@ -509,7 +509,10 @@ describe('requests', () => {
       for (const network of [fromNetwork('IN'), fromNetwork('US'), {}]) {
         for (const path of ['/api/artworks', `/api/artworks/${artwork}`]) {
           const r = await get(path, network);
-          assert.ok(!r.text.includes('6200') && !r.text.includes('7777') && !r.text.includes('₹'), `${path}: ${r.text.slice(0, 200)}`);
+          // The list also holds other suites' artworks: their random run tags and times are not typed prices.
+          const words = r.text.replace(/\bG\d[A-Z]?[0-9a-f]{6}\b|\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '');
+          const found = /.{0,80}(6200|7777|₹).{0,40}/.exec(words);
+          assert.equal(found, null, `${path}: ${found && found[0]}`);
         }
       }
       const asked = await ask('typedprice', fromNetwork('IN'));

@@ -3,7 +3,7 @@
 // Every figure is the server's: a preview before a return is recorded, the sale as the server has it afterwards.
 import React, { useEffect, useRef, useState } from 'react';
 import { salesAPI } from '../../services/api';
-import { Notice, Outcome, money, toCents, centsToText, failure, uncertain, requestIdFor, methodName, methodLabel } from './posShared';
+import { Notice, Outcome, money, toCents, centsToText, failure, uncertain, requestIdFor, methodName, methodLabel, dayText } from './posShared';
 import { pendingStore, beginAttempt, askAfter, attemptMessage, attemptName, replacedBy } from './pendingMoney';
 
 const METHODS = ['CASH', 'ZELLE', 'CHASE'];
@@ -14,7 +14,6 @@ const KINDS = {
 };
 const businessDay = (value) => new Date(value).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const businessToday = () => businessDay(Date.now());
-const dayText = (value) => (value ? new Date(`${String(value).slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' }) : '');
 const kindWords = { RETURN: 'Return', ALLOWANCE: 'Price adjustment (no return)', CORRECTION: 'Whole sale reversed' };
 const unitWords = {
   INSPECTION_REQUIRED: 'waiting for inspection: not for sale',
@@ -55,7 +54,7 @@ function Preview({ shown, sold }) {
   );
 }
 
-function ReturnForm({ sale, busy, run, reload, say, settle }) {
+function ReturnForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
   const lines = sale.lines.filter((l) => !l.returned_at);
   const [kind, setKind] = useState('RETURN');
   const [amounts, setAmounts] = useState({});
@@ -64,6 +63,20 @@ function ReturnForm({ sale, busy, run, reload, say, settle }) {
   const [confirmed, setConfirmed] = useState(false);
   const [shown, setShown] = useState(null);
   const [problem, setProblem] = useState(null);
+  // Focus follows the button that was pressed: to the form when it opens, back to the button when it is closed.
+  const heading = useRef(null);
+  const opener = useRef(null);
+  const moveTo = useRef(null);
+  useEffect(() => {
+    moveTo.current?.current?.focus();
+    moveTo.current = null;
+  }, [open]);
+  const show = () => { moveTo.current = heading; setOpen(true); };
+  const close = () => {
+    moveTo.current = opener;
+    setKind('RETURN'); setAmounts({}); setDate(businessToday()); setReason(''); setConfirmed(false); setShown(null); setProblem(null);
+    setOpen(false);
+  };
 
   const left = (l) => l.quantity - (l.returned_quantity || 0);
   const items = kind === 'CORRECTION' ? [] : lines
@@ -104,9 +117,10 @@ function ReturnForm({ sale, busy, run, reload, say, settle }) {
   });
 
   if (!lines.length) return null;
+  if (!open) return <button type="button" ref={opener} className="pos-button wide" onClick={show}>Record a return or correction</button>;
   return (
-    <form className="pos-card" aria-label="Record a return" onSubmit={(e) => { e.preventDefault(); if (shown || kind === 'CORRECTION') record(); else look(); }}>
-      <h3>Record a return</h3>
+    <form className="pos-card" aria-label="Record a return or correction" onSubmit={(e) => { e.preventDefault(); if (shown || kind === 'CORRECTION') record(); else look(); }}>
+      <h3 ref={heading} tabIndex={-1}>Record a return or correction</h3>
       <p className="pos-muted">{kind === 'ALLOWANCE'
         ? 'This records a refund of part of the price. Nothing comes back: the customer keeps the piece. The refund is owed until the money has really been sent; record the money below afterwards.'
         : 'This records what came back. The money is returned afterwards, below, once it has really been sent.'}</p>
@@ -156,6 +170,7 @@ function ReturnForm({ sale, busy, run, reload, say, settle }) {
       )}
       {shown && kind !== 'ALLOWANCE' && <p className="pos-muted">Pieces that come back are held for inspection. They are never offered for sale until the owner has inspected them.</p>}
       {shown && kind === 'ALLOWANCE' && <p className="pos-muted">No piece moves and no stock changes: the customer keeps what they bought.</p>}
+      <button type="button" className="pos-link" disabled={busy} onClick={close}>Close without recording</button>
     </form>
   );
 }
@@ -354,6 +369,9 @@ export function ReturnsPanel({ sale, owner, busy, run, reload }) {
   const [pending, setPending] = useState(() => (owner ? pendingStore.read(sale.id, 'refund') : null));
   const [pendingReturn, setPendingReturn] = useState(() => (owner ? pendingStore.read(sale.id, 'return') : null));
   const now = stateOf(sale);
+  // Kept here, so that the form is still open when an attempt that got no answer turns out not to be recorded.
+  const [returning, setReturning] = useState(false);
+  useEffect(() => { setReturning(false); }, [sale.returns.length]);
   useEffect(() => {
     say((d) => {
       if (!d || !d.mark) return d;
@@ -412,7 +430,7 @@ export function ReturnsPanel({ sale, owner, busy, run, reload }) {
       )}
       {done && <Outcome kind={done.kind || 'success'} label="Returns result" lead={done.lead} watch={done}><p>{done.text}</p></Outcome>}
       {owner && owing && !pending && <RefundForm key={sale.entry_count} sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settle} />}
-      {owner && may && !pendingReturn && <ReturnForm key={`return-${sale.returns.length}`} sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settleReturn} />}
+      {owner && may && !pendingReturn && <ReturnForm key={`return-${sale.returns.length}`} sale={sale} busy={busy} run={run} reload={reload} say={say} settle={settleReturn} open={returning} setOpen={setReturning} />}
       {owner && sale.status === 'REFUNDED' && <p className="pos-muted">Everything on this sale has been returned and refunded. The records and the receipts stay as they were.</p>}
       {owner && may && sale.returns.length > 0 && !anyLive && <p className="pos-muted">Every return recorded on this sale has been reversed. Nothing is owed to the customer.</p>}
     </section>

@@ -23,6 +23,10 @@ export const CurrencyProvider = ({ children }) => {
   const lastTier = useRef(null);
   const current = useRef(CHECKING);
   current.current = access;
+  // The browser tab names the business as the page header does (D-3).
+  useEffect(() => {
+    document.title = `${access.countryCode === 'IN' ? 'Chitrakala Sanskriti' : 'Sainar Chitrakala Ventures'} - Art Portfolio`;
+  }, [access.countryCode]);
   const turn = useRef(0);
   const lastKey = useRef(null);
   const retriedKey = useRef(null);

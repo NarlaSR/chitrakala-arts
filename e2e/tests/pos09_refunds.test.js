@@ -109,7 +109,15 @@ describe('POS-9 screens', () => {
     try {
       await page.getByRole('region', { name: 'Returns and refunds' }).waitFor();
       await page.getByText('Sale completed. $214.00 received.').waitFor();
+      // F-1: nothing is open for filling in until it is asked for; closing it records nothing and returns to the button.
+      assert.equal(await page.getByRole('form', { name: 'Record a return' }).count(), 0);
       await picture(page, 'desktop-1-completed-sale-with-returns-form');
+      await page.getByRole('button', { name: 'Record a return or correction' }).click();
+      await page.getByRole('button', { name: 'Close without recording' }).click();
+      assert.equal(await page.getByRole('form', { name: 'Record a return' }).count(), 0);
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Record a return or correction');
+      await page.getByRole('button', { name: 'Record a return or correction' }).click();
+      assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H3', 'focus follows to the form');
       const see = page.getByRole('button', { name: 'Preview refund' });
       assert.equal(await see.isDisabled(), true, 'nothing to preview until something is chosen');
       // Two pieces of one artwork carry the same title: the form says which is which before anything is chosen.
@@ -123,6 +131,7 @@ describe('POS-9 screens', () => {
       await picture(page, 'desktop-2-return-preview');
       assert.equal(await count('SELECT count(*)::int AS n FROM sale_returns WHERE sale_id = $1', [id]), 0, 'a preview records nothing');
       await page.getByRole('button', { name: 'Record the return' }).click();
+      await page.getByRole('form', { name: 'Record a return or correction' }).waitFor({ state: 'detached' });
       await page.locator('dt.due', { hasText: 'Refund due to customer' }).waitFor();
       await page.getByText(/waiting for inspection, not for sale/).first().waitFor();
       assert.equal((await one('SELECT status FROM physical_inventory WHERE id = $1', [a])).status, 'INSPECTION_REQUIRED');
@@ -166,6 +175,7 @@ describe('POS-9 screens', () => {
     const { page, context } = made;
     try {
       await page.getByRole('region', { name: 'Returns and refunds' }).waitFor();
+      await page.getByRole('button', { name: 'Record a return or correction' }).click();
       await page.getByRole('button', { name: /Price adjustment/ }).click();
       await page.getByText(/Nothing comes back: the customer keeps the piece/).waitFor();
       await page.getByLabel(/Price to refund, before tax/).fill('10');
@@ -260,6 +270,7 @@ describe('POS-9 screens', () => {
       await page.getByText(/Only the owner records returns and refunds/).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Preview refund' }).count(), 0);
       assert.equal(await page.getByRole('form', { name: 'Record a return' }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Record a return or correction' }).count(), 0);
       await picture(page, 'phone-6-staff-view');
       clean(made);
     } finally { await context.close(); }
@@ -315,10 +326,12 @@ describe('POS-9 screens', () => {
     const { page, context } = made;
     try {
       await page.getByRole('region', { name: 'Returns and refunds' }).waitFor();
+      await page.getByRole('button', { name: 'Record a return or correction' }).click();
       await page.getByLabel(/How many come back/).first().fill('1');
       await page.getByLabel(/^Why \(kept in the record/).fill('Synthetic: the customer brought it back');
       await page.getByRole('button', { name: 'Preview refund' }).click();
       await page.getByRole('button', { name: 'Record the return' }).click();
+      await page.getByRole('form', { name: 'Record a return or correction' }).waitFor({ state: 'detached' });
       await page.getByText(/waiting for inspection, not for sale/).first().waitFor();
       assert.equal((await one('SELECT status FROM physical_inventory WHERE id = $1', [a])).status, 'INSPECTION_REQUIRED');
       await page.getByRole('button', { name: /This return was entered by mistake: reverse it/ }).click();
