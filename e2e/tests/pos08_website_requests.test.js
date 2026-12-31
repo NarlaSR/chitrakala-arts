@@ -513,12 +513,12 @@ describe('POS-8 screens', () => {
         await page.getByText('Location not confirmed: it is not known where this request came from.', { exact: false }).waitFor();
         await choosePlace(page);
         await page.getByLabel(/price/i).first().fill('300.00');
-        assert.equal(await page.getByRole('button', { name: reserve }).isDisabled(), true, 'the statement comes first');
+        assert.equal(await page.getByRole('button', { name: 'Record the sale and take payment' }).isDisabled(), true, 'the statement comes first');
         await page.getByText('Confirm that this sale is being made in the United States.').waitFor();
         await picture(page, `${name}-21-location-not-confirmed`);
         if (name === 'desktop') {
           await page.getByLabel('This sale is being made in the United States').check();
-          await page.getByRole('button', { name: reserve }).click();
+          await page.getByRole('button', { name: 'Record the sale and take payment' }).click();
           await page.getByRole('form', { name: 'Take payment' }).waitFor();
           await page.getByRole('button', { name: 'Show history' }).click();
           await page.getByText('Confirmed as a United States sale (website connection: location not confirmed)', { exact: false }).waitFor();

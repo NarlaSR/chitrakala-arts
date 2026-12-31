@@ -349,7 +349,8 @@ export default function FinanceReport({ openCosts }) {
                     refunds ? counted(refunds, list.length > refunds ? 'refund' : `${methodName[method]} refund`) : null].filter(Boolean).join(' and ');
                   return list.length ? (
                     <li key={method}>{list.length === 1 ? `The processing fee is unknown for ${what}, dated` : `Processing fees are unknown for ${what}, the first dated`} {list[0].paid_on}.
-                      <small>{[...new Set(list.map((p) => p.sale_id))].slice(0, 10).map((id) => <Link key={id} className="pos-link" to={`${POS}/sales/${id}`}>Sale #{id} </Link>)}</small>
+                      <small>{[...new Set(list.map((p) => p.sale_id))].slice(0, 10).map((id) => <Link key={id} className="pos-link" to={`${POS}/sales/${id}`}>Sale #{id} </Link>)}
+                        {new Set(list.map((p) => p.sale_id)).size > 10 && `and ${counted(new Set(list.map((p) => p.sale_id)).size - 10, 'more sale')}`}</small>
                       <small>If {methodName[method]} costs you nothing, add a {methodName[method]} rate of 0% with no fixed fee on the <Link className="pos-link" to={`${POS}/owner`}>Owner screen</Link>, starting on or before that date. Otherwise record the fee on each sale.</small></li>
                   ) : null;
                 })}

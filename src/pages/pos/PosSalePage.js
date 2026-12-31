@@ -280,7 +280,7 @@ function Payment({ p, sale, owner, user, busy, act, held }) {
         <small className="pos-muted">
           {canVoid && 'Void is only for an entry made by mistake: no money moved. '}
           {canReturn && 'If money was given back to the customer, use Record refund.'}
-          {canVoid && heldPaid && ' This sale was paid in full, so a void also needs what shows that no money arrived.'}
+          {canVoid && heldPaid && ' This sale was paid in full, so voiding the entry also requires evidence that no money arrived.'}
         </small>
       )}
       <div className="pos-row">
@@ -646,7 +646,7 @@ export default function PosSalePage() {
                 <div className="pos-line-head">
                   <span>{l.title}
                     <small>{[l.size_label, l.physical_inventory_id ? `piece #${l.physical_inventory_id}` : null, l.quantity > 1 ? `${l.quantity} × ${money(l.unit_price)}` : null, l.line_type === 'MADE_TO_ORDER' ? 'made to order' : null].filter(Boolean).join(' · ')}</small>
-                    {l.order_request_item_id && l.list_price !== null && l.list_price !== l.unit_price && <small>Website request price; catalogue price {money(l.list_price)}</small>}
+                    {l.order_request_item_id && l.list_price !== null && l.list_price !== l.unit_price && <small>Agreed price; catalogue price {money(l.list_price)}</small>}
                     {l.line_type === 'DELIVERY' && !sale.tax_exempt && <small>{l.taxable ? 'Delivery is taxed with the artwork' : 'Delivery is not taxed at this location (a recorded exception)'}</small>}
                     {toCents(l.discount_amount) > 0 && <small>Discount {money(l.discount_amount)}: {l.discount_reason}</small>}
                     {(l.returned_quantity > 0 || toCents(l.returned_goods) > 0) && (

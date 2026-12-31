@@ -206,7 +206,7 @@ export default function FinanceBooks() {
               <Row label="Charged on Georgia sales of these months" value={signedMoney(books.tax_bridge.charged_in_records)} />
               <Row label="On sales reversed as entered wrongly" value={signedMoney(books.tax_bridge.less_reversed_sales)} />
               <Row label="Collected on those reversed sales, stays due" value={signedMoney(books.tax_bridge.add_tax_collected_on_reversed_sales)} />
-              <Row label="Inside refunds paid in these months" value={signedMoney(books.tax_bridge.less_refunded_in_period)} />
+              <Row label="Sales tax inside refunds paid in these months" value={signedMoney(books.tax_bridge.less_refunded_in_period)} />
               <Row label="Refunds not deducted: returned after 90 days" value={signedMoney(books.tax_bridge.add_refunds_not_deducted_late)} />
               <Row className="due" label="Net sales tax in the worksheet" value={signedMoney(books.tax_bridge.worksheet_tax_collected)} />
               <Row label="Unexplained sales tax difference" value={signedMoney(books.tax_bridge.unexplained)} />

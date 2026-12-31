@@ -746,7 +746,7 @@ describe('ARCH-POS-14 corrections', () => {
       const { page, context } = made;
       try {
         await page.getByRole('button', { name: `Void: no money was received: $40.00 Cash, payment #${taken[1]}` }).click();
-        await page.getByText(/This sale was paid in full, so a void also needs what shows that no money arrived/).first().waitFor();
+        await page.getByText(/This sale was paid in full, so voiding the entry also requires evidence that no money arrived/).first().waitFor();
         const form = page.locator('form.pos-ask');
         await form.getByLabel('What was wrong with this entry?').fill('Synthetic: entered twice');
         await form.getByRole('button', { name: 'Void this payment' }).click();

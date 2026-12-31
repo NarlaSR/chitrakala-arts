@@ -217,7 +217,8 @@ function Activation({ state, busy, act, said }) {
       <p>Once on, a confirmed US website request can be fulfilled only by recording its sale.</p>
       {!state.tax_ready && <Notice kind="warning">First set up a sales location with a tax rate in force today.</Notice>}
       <p><Link className="pos-link" to="/ckk-secure-admin/sales-tax">Set up sales tax locations and rates</Link></p>
-      <p className="pos-muted">{state.open_us_requests} confirmed US {state.open_us_requests === 1 ? 'request is' : 'requests are'} still open. Each will need its sale recorded (or a past sale entered) once this is on.</p>
+      <p className="pos-muted">{state.open_us_requests === 0 ? 'No confirmed US request is open.'
+        : `${state.open_us_requests} confirmed US ${state.open_us_requests === 1 ? 'request is still open. It' : 'requests are still open. Each'} will need its sale recorded (or a past sale entered) once this is on.`}</p>
       <label className="pos-field">What you checked before turning it on
         <input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="For example: tax rates and payment methods verified" />
       </label>

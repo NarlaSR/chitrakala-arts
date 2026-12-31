@@ -72,7 +72,7 @@ export default function PosSalesPage() {
                 <strong>{money(s.total)}</strong>
               </div>
               <span className={`pos-badge ${s.status}`}>{statusName[s.status]}</span>
-              {s.next_step && <span className="pos-next">{nextStepName[s.next_step]}{s.next_step === 'COLLECT_PAYMENT' ? `: ${money(s.money.to_collect)}` : ''}</span>}
+              {s.next_step && <span className="pos-next">{s.next_step === 'COLLECT_PAYMENT' ? `${toCents(s.money.to_collect) < toCents(s.total) ? nextStepName.COLLECT_PAYMENT : 'Collect payment'}: ${money(s.money.to_collect)}` : nextStepName[s.next_step]}</span>}
               {s.money && toCents(s.money.owed_back) > 0 && <span className="pos-next">{money(s.money.owed_back)} owed to the customer</span>}
             </Link>
           </li>

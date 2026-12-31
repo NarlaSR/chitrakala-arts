@@ -47,7 +47,7 @@ export function Downloads({ params, onError }) {
       <h2>Files for your accountant</h2>
       <p className="pos-muted">CSV files of these dates as the records stand now. A file name ending PROVISIONAL has something unresolved. They have no customer columns and no bank statement text. Descriptions, notes, reasons and custom titles you typed are left out; each row has its entry number to look them up here.</p>
       <p><strong>Read each file before you send it to anyone.</strong> The seller and reference columns keep what you typed there. Email addresses, telephone numbers and customers’ names are taken out where they are recognised, which is not certain: a nickname or a misspelled name can remain.</p>
-      <p className="pos-muted">In the Reconciliation file, cogs is only the cost that is known (UNKNOWN when no sold work has one): missing_cost_lines counts the sold lines with none, and the Cost of goods sold file marks each as UNKNOWN.</p>
+      <p className="pos-muted">In the Reconciliation file, the row named cogs is the cost of goods sold that is known (UNKNOWN when no sold work has a cost). The row named missing_cost_lines counts the sold items with no cost, and the Cost of goods sold file marks each of them UNKNOWN.</p>
       <p className="pos-muted">In the Payments file, an empty fee is unknown, not zero: COMPLETE there means every payment is verified, not that every fee is known.</p>
       <div className="tax-downloads">
         {exportNames.map(([name, label]) => (

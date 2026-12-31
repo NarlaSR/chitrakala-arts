@@ -168,7 +168,9 @@ function ReturnForm({ sale, busy, run, reload, say, settle, open, setOpen }) {
           {kind === 'CORRECTION' ? 'Reverse the whole sale' : kind === 'ALLOWANCE' ? 'Record price adjustment' : 'Record the return'}
         </button>
       )}
-      {shown && kind !== 'ALLOWANCE' && <p className="pos-muted">Pieces that come back are held for inspection. They are never offered for sale until the owner has inspected them.</p>}
+      {shown && kind !== 'ALLOWANCE' && shown.lines.some((l) => l.is_piece) && <p className="pos-muted">Pieces that come back are held for inspection. They are never offered for sale until the owner has inspected them.</p>}
+      {shown && kind !== 'ALLOWANCE' && shown.lines.some((l) => ['MADE_TO_ORDER', 'CUSTOM'].includes(sale.lines.find((x) => x.id === l.line_id)?.line_type))
+        && <p className="pos-muted">Made-to-order and custom work is not added to stock when it comes back. If you sell it again, record the new sale, then on the Costs tab under <strong>Returned work sold again?</strong> choose it, so its cost is not counted twice.</p>}
       {shown && kind === 'ALLOWANCE' && <p className="pos-muted">No piece moves and no stock changes: the customer keeps what they bought.</p>}
       <button type="button" className="pos-link" disabled={busy} onClick={close}>Close without recording</button>
     </form>

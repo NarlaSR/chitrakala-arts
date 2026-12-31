@@ -165,6 +165,8 @@ export default function PosRequestSalePage() {
   const change = (itemId) => (patch) => { setError(null); setPlan((p) => ({ ...p, [itemId]: { ...p[itemId], ...patch } })); };
   const chosen = items.filter((i) => plan[i.item_id]).map((item) => ({ item, choice: plan[item.item_id], ...countItem(item, plan[item.item_id]) }));
   const soldTotal = chosen.reduce((a, c) => a + c.sold, 0);
+  // Made-to-order work has no piece in stock, so the button does not promise to reserve one.
+  const nothingToReserve = soldTotal > 0 && chosen.every((c) => !c.choice.reserved && !c.choice.units.length);
   const itemsCents = chosen.reduce((a, c) => (c.sold > 0 ? a + toCents(priceOfItem(c.item, c.choice)) * c.sold - (owner ? toCents(c.choice.discount) : 0) : a), 0);
   // A figure that leaves out an unpriced piece would look like the price of the whole sale.
   const unpricedPiece = chosen.some((c) => c.sold > 0 && !(Number(priceOfItem(c.item, c.choice)) > 0));
@@ -390,7 +392,7 @@ export default function PosRequestSalePage() {
             </p>
             {needsOwner && <Notice kind="warning">Only the owner can record this request: it has an item without a US dollar quote or no longer in the catalogue.</Notice>}
             <button type="button" className="pos-button primary wide" disabled={busy || needsOwner || !!blocked} onClick={submit}>
-              {busy ? 'Working…' : past.on ? 'Record the past sale' : followOn ? 'Sell the kept piece and take payment' : 'Reserve pieces and take payment'}
+              {busy ? 'Working…' : past.on ? 'Record the past sale' : followOn ? 'Sell the kept piece and take payment' : nothingToReserve ? 'Record the sale and take payment' : 'Reserve pieces and take payment'}
             </button>
             {blocked && <p className="pos-muted pos-hint">{blocked}</p>}
           </section>
