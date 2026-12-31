@@ -418,13 +418,32 @@ describe('ARCH-POS-14 Profit, Books, Tax and the accountant files show the same 
     const answers = [];
     const note = (r) => { if (r.url().includes('/export/')) answers.push(`${r.request().method()} ${r.status()} ${new URL(r.url()).pathname}`); };
     page.on('response', note);
+    // How many times the screen itself asked the browser to save a file.
+    await page.evaluate(() => {
+      window.__asked = [];
+      if (window.__counting) return;
+      window.__counting = true;
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { if (this.download) window.__asked.push(this.download); return click.call(this); };
+    });
+    const again = async () => {
+      try { await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.getByRole('button', { name: button, exact: true }).click()]); return 'a file arrived'; }
+      catch { return 'no file'; }
+    };
     try {
       const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button, exact: true }).click()]);
       return download;
     } catch (error) {
       const notices = await page.locator('.pos-notice').allInnerTexts().catch(() => []);
       const found = await page.getByRole('button', { name: button, exact: true }).count().catch(() => -1);
-      throw new Error(`No file from "${button}". Export answers: ${answers.join(', ') || 'none'}. Buttons with that name: ${found}. Screen notices: ${notices.join(' | ').slice(0, 400) || 'none'}.\n${error.message}`);
+      const asked = await page.evaluate(() => window.__asked.join(', ')).catch(() => 'unknown');
+      const second = await again();
+      await page.reload({ waitUntil: 'networkidle' });
+      await open('Books');
+      await page.getByRole('button', { name: button, exact: true }).waitFor({ timeout: 20000 }).catch(() => {});
+      const third = await again();
+      const tries = `The screen asked to save: ${asked || 'nothing'}. Pressed again: ${second}. After reloading: ${third}. Chrome ${browser.version()}.`;
+      throw new Error(`No file from "${button}". ${tries} Export answers: ${answers.join(', ') || 'none'}. Buttons with that name: ${found}. Screen notices: ${notices.join(' | ').slice(0, 400) || 'none'}.\n${error.message}`);
     } finally {
       page.off('response', note);
     }
