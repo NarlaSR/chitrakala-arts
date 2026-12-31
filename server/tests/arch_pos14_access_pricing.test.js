@@ -89,7 +89,9 @@ function assertNoAmounts(text, label, keys = AMOUNT_KEYS) {
     const key = at.split('.').pop();
     if (keys.includes(key) && v !== null) found.push(`${at}=${v}`);
     if (typeof v === 'number' && [INR, INR_SMALL, USD, USD_SMALL].includes(v)) found.push(`${at}=${v}`);
-    if (typeof v === 'string' && new RegExp(`(^|[^\\d])(${INR}|${INR_SMALL}|${USD}|${USD_SMALL})(\\.0+)?($|[^\\d])|₹`).test(v) && !/(^|\.)(id|artwork_id|customer_\w+|created_at|updated_at|updatedAt|image)$/.test(at)) found.push(`${at}=${v}`);
+    // Another suite leaves artworks titled with a random run tag, which can end in one of the figures (G147d877).
+    const words = typeof v === 'string' ? v.replace(/\bG\d[A-Z]?[0-9a-f]{6}\b/g, '') : '';
+    if (typeof v === 'string' && new RegExp(`(^|[^\\d])(${INR}|${INR_SMALL}|${USD}|${USD_SMALL})(\\.0+)?($|[^\\d])|₹`).test(words) && !/(^|\.)(id|artwork_id|customer_\w+|created_at|updated_at|updatedAt|image)$/.test(at)) found.push(`${at}=${v}`);
   })(JSON.parse(text), '$');
   assert.deepEqual(found, [], `${label} carries an amount`);
 }

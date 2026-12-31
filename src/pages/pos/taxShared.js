@@ -29,8 +29,7 @@ export async function saveFile(request, onError) {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    // The browser may still be reading the file when click() returns, so its address is released later, not at once.
-    window.setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+    window.URL.revokeObjectURL(url);
   } catch (e) {
     onError(failure(e).code === 'NO_ANSWER' ? 'No answer from the server, so no file was saved.' : 'The file could not be made. Nothing was saved.');
   }
