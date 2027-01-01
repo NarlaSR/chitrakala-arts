@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 const { launch, newPage, goto, shot, layoutHealth } = require('../lib/browser');
 const { connect, requireDisposable } = require('../lib/db');
 const { adminLogin, BACK } = require('../lib/env');
+// A date as the screens write it (Dec 30, 2026).
+const inWords = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 
 const SCREEN = '/ckk-secure-admin/sales-tax';
 const NAME = `POS5 synthetic venue ${process.pid}-${Date.now()}`;
@@ -48,7 +50,7 @@ describe('POS-5 screens', () => {
         await page.fill('#tax-from', from);
         await page.fill('#tax-source', 'invented for testing');
         await section(page).locator('form').getByRole('button', { name: 'Add rate' }).click();
-        await section(page).getByRole('cell', { name: from, exact: true }).waitFor();
+        await section(page).getByRole('cell', { name: inWords(from), exact: true }).waitFor();
       }
       assert.match(await section(page).innerText(), /WY · delivery charges not taxable \(exception\)/);
       assert.match(await section(page).innerText(), /Today: 5\.125% state \+ 1\.375% local = 6\.5%/);
@@ -90,7 +92,7 @@ describe('POS-5 screens', () => {
     try {
       await goto(page, SCREEN);
       const row = page.locator('section.tax-review tr', { has: page.getByRole('cell', { name: `#${id}`, exact: true }) });
-      assert.match(await row.innerText(), /2025-11-02.*No sales location recorded/s);
+      assert.match(await row.innerText(), /Nov 2, 2025.*No sales location recorded/s);
       await shot(page, 'POS5', 'sales-tax-reconciliation');
     } finally { await context.close(); }
   });

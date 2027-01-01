@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
-import { Notice, failure, useAction, requestIdFor } from './posShared';
+import { Notice, failure, useAction, requestIdFor, dayText } from './posShared';
 import { signedMoney, inCurrency, categoryName, natureName, Field, RateFields, RangeButtons } from './financeShared';
 
 const blankExpense = (today) => ({
@@ -67,7 +67,7 @@ export default function FinanceExpenses() {
       const request = { ...sent, client_request_id: requestIdFor(ids, { fixing: fixing?.id || null, sent }) };
       try {
         const done = fixing ? await financeAPI.correctExpense(fixing.id, request) : await financeAPI.addExpense(request);
-        const what = `${natureName[sent.nature]}, ${inCurrency(sent.amount, sent.currency)} on ${sent.expense_date}`;
+        const what = `${natureName[sent.nature]}, ${inCurrency(sent.amount, sent.currency)} on ${dayText(sent.expense_date)}`;
         setNotice({ kind: 'success', text: done.created === false ? 'This was already recorded; nothing was added twice.' : fixing ? `Corrected: the old entry is reversed and the new one recorded (${what}).` : `Recorded. ${what}.` });
         ids.current = null;
         setForm(blankExpense(today));
@@ -108,7 +108,7 @@ export default function FinanceExpenses() {
   return (
     <>
       <form className="pos-card" onSubmit={save} data-testid="expense-form">
-        <h2>{fixing ? `Correct the entry of ${fixing.expense_date}` : putIn ? 'Record money you put in' : 'Record money spent'}</h2>
+        <h2>{fixing ? `Correct the entry of ${dayText(fixing.expense_date)}` : putIn ? 'Record money you put in' : 'Record money spent'}</h2>
         <div className="pos-row">
           <Field label="Transaction type" wide><select value={form.nature} onChange={set('nature')}>{Object.entries(natureName).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
           {form.nature === 'OPERATING' && (
@@ -153,15 +153,15 @@ export default function FinanceExpenses() {
           <button type="submit" className="pos-button">Show</button>
         </form>
         <RangeButtons today={today} onPick={(p) => { setPeriod(p); load(p); }} />
-        <p className="pos-muted">Entries dated {listed.from} to {listed.to}.</p>
+        <p className="pos-muted">Entries dated {dayText(listed.from)} to {dayText(listed.to)}.</p>
         {entries && !entries.length && <p className="pos-muted">Nothing recorded in these dates.</p>}
         <ul className="pos-lines">
           {(entries || []).map((e) => (
             <li key={e.id} className={e.reversed_by_id ? 'pos-void' : ''}>
               <div className="pos-line-head">
                 <span>{e.description}
-                  <small>{e.expense_date} · {e.nature === 'OPERATING' ? categoryName[e.category] : natureName[e.nature]}{e.nature === 'OWNER_FUNDING' ? ' · money coming in' : ''}{e.vendor ? ` · ${e.vendor}` : ''}{e.reference ? ` · ref ${e.reference}` : ''}{e.paid_from === 'OWNER_PERSONAL' ? ' · from my own money' : ''}</small>
-                  {e.original_currency === 'INR' && <small>{inCurrency(e.original_amount, 'INR')}{e.fx_rate ? ` at ${Number(e.fx_rate)} on ${e.fx_date}, ${e.fx_source}` : ' · exchange rate not yet known'}</small>}
+                  <small>{dayText(e.expense_date)} · {e.nature === 'OPERATING' ? categoryName[e.category] : natureName[e.nature]}{e.nature === 'OWNER_FUNDING' ? ' · money coming in' : ''}{e.vendor ? ` · ${e.vendor}` : ''}{e.reference ? ` · ref ${e.reference}` : ''}{e.paid_from === 'OWNER_PERSONAL' ? ' · from my own money' : ''}</small>
+                  {e.original_currency === 'INR' && <small>{inCurrency(e.original_amount, 'INR')}{e.fx_rate ? ` at ${Number(e.fx_rate)} on ${dayText(e.fx_date)}, ${e.fx_source}` : ' · exchange rate not yet known'}</small>}
                   {e.duplicate_reason && <small>Said to be a separate payment: {e.duplicate_reason}</small>}
                   {e.reversed_by_id && <small>Reversed: {e.reversal_reason}</small>}
                 </span>
@@ -182,8 +182,8 @@ export default function FinanceExpenses() {
                 )
                 : (
                   <div className="pos-row">
-                    <button type="button" className="pos-link" aria-label={`Correct: ${e.description}, ${e.expense_date}`} onClick={() => startFix(e)}>Correct</button>
-                    <button type="button" className="pos-link danger" aria-label={`Reverse: ${e.description}, ${e.expense_date}`} onClick={() => setReversing({ id: e.id, reason: '' })}>Reverse</button>
+                    <button type="button" className="pos-link" aria-label={`Correct: ${e.description}, ${dayText(e.expense_date)}`} onClick={() => startFix(e)}>Correct</button>
+                    <button type="button" className="pos-link danger" aria-label={`Reverse: ${e.description}, ${dayText(e.expense_date)}`} onClick={() => setReversing({ id: e.id, reason: '' })}>Reverse</button>
                   </div>
                 ))}
             </li>

@@ -206,8 +206,9 @@ describe('ARCH-POS-14 Profit, Books, Tax and the accountant files show the same 
     const surface = { name: `screen ${name}`, kind: 'screen', basis: 'ACCRUAL', requires: [], figures: {}, records: {} };
     if (name === 'profit') {
       const whole = await text(page.locator('body'));
-      const [, a, b] = /(\d{4}-\d\d-\d\d) to (\d{4}-\d\d-\d\d) \(New York time\)/.exec(whole) || [];
-      Object.assign(surface, { from: a, to: b, timeZone: /\(New York time\)/.test(whole) ? 'America/New_York' : undefined });
+      const [, a, b] = /([A-Z][a-z]{2} \d{1,2}, \d{4}) to ([A-Z][a-z]{2} \d{1,2}, \d{4}) \(New York time\)/.exec(whole) || [];
+      const iso = (words) => words && new Date(`${words} 12:00 UTC`).toISOString().slice(0, 10);
+      Object.assign(surface, { from: iso(a), to: iso(b), timeZone: /\(New York time\)/.test(whole) ? 'America/New_York' : undefined });
       const rows = await pairs(page.locator('body'));
       surface.figures = { ...profitRows(rows),
         gross_sales: amount(rows, /^Gross sales$/), returns_and_allowances: taken_(rows, /^Returns and allowances$/),

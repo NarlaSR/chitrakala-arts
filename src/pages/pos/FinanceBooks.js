@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
-import { POS, Notice, failure, money } from './posShared';
+import { POS, Notice, failure, money, dayText, datesInWords } from './posShared';
 import { signedMoney, minus, natureName, Field, RangeButtons, counted, feeRow, lossRow, cancelledRow, profitLabel, purchaseTaxRow, notes, taxAmount, withoutUseTax } from './financeShared';
 import { classificationName } from './bankShared';
 import { TaxBadge, basisName, periodName, Downloads } from './taxShared';
@@ -62,7 +62,7 @@ export default function FinanceBooks() {
           <div className="pos-card" data-testid="books-status">
             <h2>Books for {periodName(books.period.from, books.period.to)}</h2>
             <p><TaxBadge status={books.status} /> <span className="pos-muted">Tax on the {books.basis.toLowerCase()} basis</span></p>
-            {books.reasons.length > 0 && <Notice kind="warning"><strong>Unresolved:</strong><ul>{books.reasons.map((r) => <li key={r}>{r}</li>)}</ul></Notice>}
+            {books.reasons.length > 0 && <Notice kind="warning"><strong>Unresolved:</strong><ul>{books.reasons.map((r) => <li key={r}>{datesInWords(r)}</li>)}</ul></Notice>}
           </div>
           <div className="pos-columns">
             <div className="pos-card" data-testid="books-profit">
@@ -148,9 +148,9 @@ export default function FinanceBooks() {
               <>
                 <h3>Tax payments to check</h3>
                 <ul className="pos-lines">
-                  {books.tax_bank.unconfirmed_lines.map((l) => <li key={`line-${l.line_id}`}>Statement line of {l.date}, {money(l.amount)}, classified as a tax payment: {l.suggested ? 'possible tax payment match' : 'no matching tax payment found'}</li>)}
-                  {books.tax_bank.unconfirmed_payments.map((x) => <li key={`paid-${x.id}`}>Payment of {x.paid_on}, {money(x.amount)}, confirmation {x.reference}: not matched to a bank transaction{x.suggested ? ' (possible match found)' : ''}</li>)}
-                  {books.tax_bank.unallocated.map((x) => <li key={`part-${x.id}`}>Payment of {x.paid_on}, {money(x.total)}, confirmation {x.reference}: {money(x.unallocated)} is recorded against no period</li>)}
+                  {books.tax_bank.unconfirmed_lines.map((l) => <li key={`line-${l.line_id}`}>Statement line of {dayText(l.date)}, {money(l.amount)}, classified as a tax payment: {l.suggested ? 'possible tax payment match' : 'no matching tax payment found'}</li>)}
+                  {books.tax_bank.unconfirmed_payments.map((x) => <li key={`paid-${x.id}`}>Payment of {dayText(x.paid_on)}, {money(x.amount)}, confirmation {x.reference}: not matched to a bank transaction{x.suggested ? ' (possible match found)' : ''}</li>)}
+                  {books.tax_bank.unallocated.map((x) => <li key={`part-${x.id}`}>Payment of {dayText(x.paid_on)}, {money(x.total)}, confirmation {x.reference}: {money(x.unallocated)} is recorded against no period</li>)}
                 </ul>
                 <p className="pos-muted">Confirm a statement line on the Tax tab, under a period the payment paid. None of this adds an expense.</p>
               </>
@@ -179,7 +179,7 @@ export default function FinanceBooks() {
             {(books.cancelled_shipment_changes || []).length > 0 && (
               <ul className="pos-lines" aria-label="Cancelled-shipment costs revised after the period">
                 {books.cancelled_shipment_changes.map((s) => (
-                  <li key={s.shipment_id}><Link to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {counted(s.changes, 'cost entry', 'cost entries')} made or changed after these months, last on {s.last_changed_on}. The figures show them as they are now.</li>
+                  <li key={s.shipment_id}><Link to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {counted(s.changes, 'cost entry', 'cost entries')} made or changed after these months, last on {dayText(s.last_changed_on)}. The figures show them as they are now.</li>
                 ))}
               </ul>
             )}

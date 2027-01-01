@@ -7,6 +7,7 @@ const { BUSINESS_TIME_ZONE } = require('../sales/repository');
 const { signed } = require('./amounts');
 const { normalReference, isFeeOn } = require('./bankStatement');
 const { explains, disputeText } = require('./lineRules');
+const { dayText } = require('./amounts');
 
 const rowsOf = async (q, sql, params) => (await q.query(sql, params)).rows;
 const LOCAL = (column) => `(${column} AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date::text`;
@@ -162,7 +163,7 @@ function suggestFor(line, lines, records) {
     for (let i = 0; i < cash.length; i += 1) {
       total += cash[i].left;
       const whole = i === cash.length - 1 || cash[i + 1].date !== cash[i].date;
-      if (whole && i > 0 && total === left) offer('LIKELY', `Cash taken from ${cash[i].date} to ${cash[0].date} adds up to it (${i + 1} entries).`, { payments: cash.slice(0, i + 1).map((p) => p.id) });
+      if (whole && i > 0 && total === left) offer('LIKELY', `Cash taken from ${dayText(cash[i].date)} to ${dayText(cash[0].date)} adds up to it (${i + 1} entries).`, { payments: cash.slice(0, i + 1).map((p) => p.id) });
     }
   }
   const bankLine = { source: 'BANK', description: line.description, minor: line.minor.gross };
@@ -177,7 +178,7 @@ function suggestFor(line, lines, records) {
   const card = lines.filter((l) => l.source === 'CHASE' && l.state !== 'EXCLUDED' && l.minor.net_left !== 0 && days(l.date, line.date) >= 0 && days(l.date, line.date) <= 60);
   const groups = new Map();
   for (const l of card) {
-    for (const [key, label] of [[l.batch ? `b:${l.batch}` : null, `batch ${l.batch}`], [days(l.date, line.date) <= 7 ? `d:${l.date}` : null, `transactions of ${l.date}`]]) {
+    for (const [key, label] of [[l.batch ? `b:${l.batch}` : null, `batch ${l.batch}`], [days(l.date, line.date) <= 7 ? `d:${dayText(l.date)}` : null, `transactions of ${dayText(l.date)}`]]) {
       if (!key) continue;
       if (!groups.has(key)) groups.set(key, { label, batch: key[0] === 'b', list: [] });
       groups.get(key).list.push(l);
@@ -215,7 +216,7 @@ function createBankViews(pool) {
     const open = lines.filter((l) => l.state !== 'EXCLUDED' && l.minor.left !== 0);
     const find = V.text(query.find, 'Find', 100);
     const wanted = find ? find.toLowerCase() : '';
-    const found = wanted ? open.filter((l) => `${l.date} ${l.description} ${l.reference || ''} ${l.account} ${l.batch || ''} ${out(l.minor.gross)}`.toLowerCase().includes(wanted)) : open;
+    const found = wanted ? open.filter((l) => `${l.date} ${dayText(l.date)} ${l.description} ${l.reference || ''} ${l.account} ${l.batch || ''} ${out(l.minor.gross)}`.toLowerCase().includes(wanted)) : open;
     // Card payments already matched straight to a bank deposit, which would leave their card line with nothing to pay.
     const straight = await rowsOf(pool,
       `SELECT DISTINCT p.sale_id, p.kind, p.amount, ${LOCAL('p.received_at')} AS date

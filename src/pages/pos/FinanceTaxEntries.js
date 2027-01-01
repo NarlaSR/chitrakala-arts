@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
-import { Notice, failure, money, useAction, requestIdFor } from './posShared';
+import { Notice, failure, money, useAction, requestIdFor, dayText } from './posShared';
 import { signedMoney, Field } from './financeShared';
 
 const sourceName = { OUT_OF_STATE: 'Bought outside Georgia', GEORGIA_LOWER_RATE: 'Bought in Georgia at a lower local rate', INVENTORY_WITHDRAWN: 'Taken from stock for your own use' };
@@ -97,7 +97,7 @@ export default function FinanceTaxEntries({ from, to, reload }) {
           <li key={u.id}>
             <div className="pos-line-head">
               <span>{u.description} · {u.vendor}
-                <small>{sourceName[u.source]} · first used {u.use_date} · price {money(u.purchase_amount)}{u.determination === 'TAXABLE' ? ` · taxed on ${money(u.taxable_amount)} at county ${u.county_code}` : ''}{u.paid_in !== 'NONE' ? ` · ${paidName[u.paid_in].toLowerCase()}: state ${money(u.paid_state_tax)}, local ${money(u.paid_local_tax)}${u.paid_in === 'OTHER_STATE' ? (u.reciprocity_evidence ? ', state part credited' : ', not credited') : u.paid_in === 'FOREIGN' ? ', not credited' : ''}` : ''}</small>
+                <small>{sourceName[u.source]} · first used {dayText(u.use_date)} · price {money(u.purchase_amount)}{u.determination === 'TAXABLE' ? ` · taxed on ${money(u.taxable_amount)} at county ${u.county_code}` : ''}{u.paid_in !== 'NONE' ? ` · ${paidName[u.paid_in].toLowerCase()}: state ${money(u.paid_state_tax)}, local ${money(u.paid_local_tax)}${u.paid_in === 'OTHER_STATE' ? (u.reciprocity_evidence ? ', state part credited' : ', not credited') : u.paid_in === 'FOREIGN' ? ', not credited' : ''}` : ''}</small>
                 <small>{determinationName[u.determination]}: {u.determination_note}</small>
                 {u.reversed_at && <small>Reversed: {u.reversal_reason}</small>}</span>
               <strong>{u.determination !== 'TAXABLE' ? '—' : u.reversed_at ? <s>{money(Number(u.state_tax) + Number(u.local_tax))}</s> : money((Number(u.state_tax) + Number(u.local_tax)).toFixed(2))}</strong>
@@ -114,7 +114,7 @@ export default function FinanceTaxEntries({ from, to, reload }) {
           <h3>A purchase to review</h3>
           <Field label="Expense that paid for it (optional)"><select value={form.finance_entry_id} onChange={(e) => linked(e.target.value)}>
             <option value="">Not linked</option>
-            {data.expenses.map((e) => <option key={e.id} value={e.id}>{e.date} · {e.description} · {money(e.amount)}</option>)}
+            {data.expenses.map((e) => <option key={e.id} value={e.id}>{dayText(e.date)} · {e.description} · {money(e.amount)}</option>)}
           </select></Field>
           <div className="pos-row">
             <Field label="Seller"><input required maxLength={255} value={form.vendor} onChange={set('vendor')} /></Field>
@@ -177,7 +177,7 @@ export default function FinanceTaxEntries({ from, to, reload }) {
         {adjustments.map((a) => (
           <li key={a.id}>
             <div className="pos-line-head">
-              <span>{a.date} · {a.reason}
+              <span>{dayText(a.date)} · {a.reason}
                 <small>Supported by {a.evidence_reference} · {a.county_code ? `county ${a.county_code}${a.location_name ? ` (${a.location_name})` : ''}` : 'tied to no county'}</small>
                 {a.reversed_by_id && <small>Reversed: {a.reversal_reason}</small>}</span>
               <strong>{a.reversed_by_id ? <s>{signedMoney(a.amount)}</s> : signedMoney(a.amount)}</strong>

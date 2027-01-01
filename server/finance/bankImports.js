@@ -7,6 +7,7 @@ const { clientRequestId } = require('../sales/input');
 const { signed } = require('./amounts');
 const S = require('./bankStatement');
 const R = require('./redact');
+const { dayText } = require('./amounts');
 
 const { InvError, invalid } = V;
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
@@ -183,7 +184,7 @@ async function assess(q, input, today) {
     // Looked for among all recorded lines, also those another row of this file stands for.
     const reused = reference && mine.find((x) => S.normalReference(x.reference) === reference && (x.type || '') === (t.type || '')
       && S.isFeeOn(x.description) === S.isFeeOn(t.description) && (x.date !== t.date || x.amount !== t.amount));
-    if (reused) { held('CONFLICT', `The reference is already recorded for $${fromMinor(reused.amount)} on ${reused.date}.`, reused); continue; }
+    if (reused) { held('CONFLICT', `The reference is already recorded for $${fromMinor(reused.amount)} on ${dayText(reused.date)}.`, reused); continue; }
     const before = sameFile.find((x) => !claimed.has(x.id) && x.source_row === r.row && S.isFeeOn(x.description) === S.isFeeOn(t.description));
     if (before) {
       claimed.add(before.id);
@@ -458,7 +459,7 @@ function createImportRepository(core) {
                OR (n.amount = o.amount AND n.raw = o.raw)
                OR (n.amount = o.amount AND coalesce(o.external_reference, '') <> '' AND upper(n.external_reference) = upper(o.external_reference)))
             WHERE o.id = ANY($1) LIMIT 1`, [changed]);
-        if (twin) refuse(409, 'REPLACED_SINCE', `A line in force looks like the same transaction (${twin.date}, $${twin.amount}). Exclude that one first, or say why both are real.`);
+        if (twin) refuse(409, 'REPLACED_SINCE', `A line in force looks like the same transaction (${dayText(twin.date)}, $${twin.amount}). Exclude that one first, or say why both are real.`);
       }
       if (leftRows) await audit(c, 'STATEMENT_FILE_WITHDRAWN', entity, id, actor, { reason, left_out: leftRows, confirmed: true });
       if (changed.length) {

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
-import { POS, Notice, Outcome, failure, useAction, requestIdFor, methodName } from './posShared';
+import { POS, Notice, Outcome, failure, useAction, requestIdFor, methodName, dayText } from './posShared';
 import { signedMoney, natureName, Field } from './financeShared';
 import { LineHead, StateBadge, paymentName, classificationName, settlementName, reviewName } from './bankShared';
 
@@ -92,9 +92,9 @@ function Preview({ seen }) {
     <div className="pos-notice info" role="status" data-testid="match-preview">
       <strong>This is what will be matched:</strong>
       <ul>
-        {seen.lines.map((l) => <li key={`l${l.id}`}>{l.date} · {l.description}: {signedMoney(l.used_now)}{l.face === 'NET' ? ' (net of fee)' : ''}{l.fee ? ` · fee ${signedMoney(l.fee)}` : ''}</li>)}
-        {seen.payments.map((p) => <li key={`p${p.id}`}>{paymentName(p)} of {p.date}: {signedMoney(p.used_now)}{p.fee !== null ? ` · actual fee ${signedMoney(p.fee)}` : ''}</li>)}
-        {seen.expenses.map((e) => <li key={`e${e.id}`}>{e.description} of {e.date}: {signedMoney(e.used_now)}</li>)}
+        {seen.lines.map((l) => <li key={`l${l.id}`}>{dayText(l.date)} · {l.description}: {signedMoney(l.used_now)}{l.face === 'NET' ? ' (net of fee)' : ''}{l.fee ? ` · fee ${signedMoney(l.fee)}` : ''}</li>)}
+        {seen.payments.map((p) => <li key={`p${p.id}`}>{paymentName(p)} of {dayText(p.date)}: {signedMoney(p.used_now)}{p.fee !== null ? ` · actual fee ${signedMoney(p.fee)}` : ''}</li>)}
+        {seen.expenses.map((e) => <li key={`e${e.id}`}>{e.description} of {dayText(e.date)}: {signedMoney(e.used_now)}</li>)}
         {seen.classification && <li>{classificationName[seen.classification]}</li>}
       </ul>
       {seen.left_over.length > 0 && <><strong>Still unresolved afterwards:</strong><ul>{seen.left_over.map((t) => <li key={t}>{t}</li>)}</ul></>}
@@ -127,7 +127,7 @@ function Builder({ line, space, start, onDone, onClose }) {
   const cardLines = space.awaiting_deposit;
   const opposite = space.choices.filter((l) => l.id !== line.id && l.source === line.source && isOut(l.unmatched) !== out && (!card || ['CHARGEBACK', 'ADJUSTMENT'].includes(l.type)));
   const otherLines = choice.kind === 'SETTLEMENT' ? cardLines : choice.kind === 'OFFSET' ? opposite : sameKind;
-  const lineText = (l) => `${l.date} ${l.description} ${l.account} ${l.batch || ''} ${l.reference || ''} ${l.amount} ${l.net_unsettled || ''}`.toLowerCase();
+  const lineText = (l) => `${l.date} ${dayText(l.date)} ${l.description} ${l.account} ${l.batch || ''} ${l.reference || ''} ${l.amount} ${l.net_unsettled || ''}`.toLowerCase();
   const wantedLine = (choice.findLine || '').trim().toLowerCase();
   const matching = otherLines.filter((l) => !wantedLine || lineText(l).includes(wantedLine));
   const listed = otherLines.filter((l) => choice.lines.includes(l.id)).concat(matching.filter((l) => !choice.lines.includes(l.id)).slice(0, 40));
@@ -165,7 +165,7 @@ function Builder({ line, space, start, onDone, onClose }) {
     const sent = { ...body(), expected_hash: seen.hash };
     try {
       const done = await financeAPI.createMatch({ ...sent, client_request_id: requestIdFor(ids, sent) });
-      await onDone(done.created === false ? 'This was already matched; nothing was added twice.' : `Matched. It can be undone on the Matched tab: ${line.date} · ${line.description} (${signedMoney(line.unmatched)}).`);
+      await onDone(done.created === false ? 'This was already matched; nothing was added twice.' : `Matched. It can be undone on the Matched tab: ${dayText(line.date)} · ${line.description} (${signedMoney(line.unmatched)}).`);
     } catch (e) {
       const f = failure(e);
       if (f.code !== 'NO_ANSWER') setSeen(null);
@@ -186,10 +186,10 @@ function Builder({ line, space, start, onDone, onClose }) {
         <>
           <Field label="Find (sale number, name, reference, amount)"><input value={choice.search} onChange={(e) => setChoice({ ...choice, search: e.target.value })} /></Field>
           <Picks title="Payments and refunds" items={payments} chosen={choice.payments} search={choice.search} onToggle={toggle('payments')} onField={field('payments')}
-            used={seen?.payments} label={paymentName} detail={(p) => `${p.date}${p.customer ? ` · ${p.customer}` : ''}${p.reference ? ` · ref ${p.reference}` : ''}${p.partly ? ' · partly matched' : ''}`}
+            used={seen?.payments} label={paymentName} detail={(p) => `${dayText(p.date)}${p.customer ? ` · ${p.customer}` : ''}${p.reference ? ` · ref ${p.reference}` : ''}${p.partly ? ' · partly matched' : ''}`}
             fee={(p) => !card && p.method === 'CHASE'} />
           <Picks title="Expenses and other records" items={expenses} chosen={choice.expenses} search={choice.search} onToggle={toggle('expenses')} onField={field('expenses')}
-            used={seen?.expenses} label={(e) => e.description} detail={(e) => `${e.date} · ${natureName[e.nature]}${e.reference ? ` · ref ${e.reference}` : ''}${e.partly ? ' · partly matched' : ''}`} />
+            used={seen?.expenses} label={(e) => e.description} detail={(e) => `${dayText(e.date)} · ${natureName[e.nature]}${e.reference ? ` · ref ${e.reference}` : ''}${e.partly ? ' · partly matched' : ''}`} />
         </>
       )}
       {choice.kind === 'SETTLEMENT' && <p className="pos-muted">Choose the card transactions this deposit paid out. Their net (amount less fee) is matched to it.</p>}
@@ -222,7 +222,7 @@ function Builder({ line, space, start, onDone, onClose }) {
                 <label className="pos-check">
                   <input type="checkbox" checked={choice.lines.includes(l.id)} onChange={(e) => toggleLine(l.id, e.target.checked)} />
                   <span className="pos-line-head bank-pick">
-                    <span>{l.description}<small>{l.date} · {l.account}{l.batch ? ` · batch ${l.batch}` : ''}</small></span>
+                    <span>{l.description}<small>{dayText(l.date)} · {l.account}{l.batch ? ` · batch ${l.batch}` : ''}</small></span>
                     <strong>{signedMoney(choice.kind === 'SETTLEMENT' ? l.net_unsettled : l.unmatched)}</strong>
                   </span>
                 </label>
@@ -311,7 +311,7 @@ export default function FinanceBankMatch({ onImport }) {
                         <button key={`${s.kind}:${s.lines.join()}:${s.payments.join()}:${s.expenses.join()}`} type="button" className="pos-button bank-suggestion" onClick={() => start(line, fromSuggestion(line, s))}>
                           <strong>{s.strength === 'STRONG' ? 'Strong' : s.strength === 'LIKELY' ? 'Likely' : 'Possible'} match suggested:</strong>
                           <span>{s.why}</span>
-                          <small>{[...s.payments.map((id) => space.payments.find((p) => p.id === id)).filter(Boolean).map((p) => `sale #${p.sale_id} ${methodName[p.method]} ${p.date}`),
+                          <small>{[...s.payments.map((id) => space.payments.find((p) => p.id === id)).filter(Boolean).map((p) => `sale #${p.sale_id} ${methodName[p.method]} ${dayText(p.date)}`),
                             ...s.expenses.map((id) => space.expenses.find((e) => e.id === id)).filter(Boolean).map((e) => e.description)].slice(0, 6).join(' · ')}</small>
                           <span className="pos-link">Review suggested match</span>
                         </button>
@@ -335,7 +335,7 @@ export default function FinanceBankMatch({ onImport }) {
             <ul className="pos-lines">
               {space.payments.map((p) => (
                 <li key={p.id}><div className="pos-line-head">
-                  <span><Link to={`${POS}/sales/${p.sale_id}`}>{paymentName(p)}</Link><small>{p.date}{p.reference ? ` · ref ${p.reference}` : ''}{p.verified ? '' : ' · not verified'}{p.partly ? ' · partly matched' : ''}</small></span>
+                  <span><Link to={`${POS}/sales/${p.sale_id}`}>{paymentName(p)}</Link><small>{dayText(p.date)}{p.reference ? ` · ref ${p.reference}` : ''}{p.verified ? '' : ' · not verified'}{p.partly ? ' · partly matched' : ''}</small></span>
                   <strong>{signedMoney(p.unmatched)}</strong>
                 </div></li>
               ))}
@@ -348,7 +348,7 @@ export default function FinanceBankMatch({ onImport }) {
             <ul className="pos-lines">
               {space.expenses.map((e) => (
                 <li key={e.id}><div className="pos-line-head">
-                  <span>{e.description}<small>{e.date} · {natureName[e.nature]}{e.paid_from === 'OWNER_PERSONAL' ? ' · from my own money' : ''}{e.unmatched === null ? ' · no exchange rate yet' : ''}{e.partly ? ' · partly matched' : ''}</small></span>
+                  <span>{e.description}<small>{dayText(e.date)} · {natureName[e.nature]}{e.paid_from === 'OWNER_PERSONAL' ? ' · from my own money' : ''}{e.unmatched === null ? ' · no exchange rate yet' : ''}{e.partly ? ' · partly matched' : ''}</small></span>
                   <strong>{signedMoney(e.unmatched)}</strong>
                 </div></li>
               ))}
@@ -361,7 +361,7 @@ export default function FinanceBankMatch({ onImport }) {
             <ul className="pos-lines">
               {space.awaiting_deposit.map((l) => (
                 <li key={l.id}><div className="pos-line-head">
-                  <span>{l.description}<small>{l.date} · {l.account}{l.batch ? ` · batch ${l.batch}` : ''} · {settlementName[l.settlement]}</small></span>
+                  <span>{l.description}<small>{dayText(l.date)} · {l.account}{l.batch ? ` · batch ${l.batch}` : ''} · {settlementName[l.settlement]}</small></span>
                   <strong>{signedMoney(l.net_unsettled)}</strong>
                 </div></li>
               ))}

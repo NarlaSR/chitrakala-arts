@@ -145,7 +145,7 @@ test('Profit words unknown fees, unknown write-offs and the cancelled-shipment l
   financeAPI.choices.mockResolvedValue({ artworks: [], categories: [], shipments: [] });
   const text = await shown(<FinanceReport openCosts={() => {}} />, 'profit-summary');
   for (const line of SAME) expect(text).toContain(line);
-  expect(container.textContent).toContain('Processing fees are unknown for 18 cash payments and 2 refunds, the first dated 2026-12-20.');
+  expect(container.textContent).toContain('Processing fees are unknown for 18 cash payments and 2 refunds, the first dated Dec 20, 2026.');
   expect(container.textContent).toContain('amount paid $50.00, amount recovered $30.00, net loss $20.00.');
 });
 

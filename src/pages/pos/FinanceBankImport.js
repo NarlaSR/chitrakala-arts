@@ -2,7 +2,7 @@
 // and approves. Nothing is recorded before that. No bank is connected and no file is sent anywhere but this server.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { financeAPI } from '../../services/api';
-import { Notice, failure, useAction, requestIdFor, Outcome, reveal } from './posShared';
+import { Notice, failure, useAction, requestIdFor, Outcome, reveal, dayText } from './posShared';
 import { signedMoney, Field, counted } from './financeShared';
 import { sourceName } from './bankShared';
 
@@ -36,9 +36,9 @@ function Row({ row, chosen, choose }) {
       <div className="pos-line-head">
         <span>
           <span className={`pos-badge row-${row.state}`}>{rowState[row.state]}</span> Row {row.row}{row.fee_part ? ' (its fee)' : ''}
-          <small>{row.date ? `${row.date} · ${row.description}${row.reference ? ` · ref ${row.reference}` : ''}${row.fee ? ` · fee ${signedMoney(row.fee)}` : ''}` : row.text}</small>
+          <small>{row.date ? `${dayText(row.date)} · ${row.description}${row.reference ? ` · ref ${row.reference}` : ''}${row.fee ? ` · fee ${signedMoney(row.fee)}` : ''}` : row.text}</small>
           {row.why && <small>{row.why}</small>}
-          {row.existing && <small>Recorded line: {row.existing.date} · {signedMoney(row.existing.amount)} · {row.existing.description}</small>}
+          {row.existing && <small>Recorded line: {dayText(row.existing.date)} · {signedMoney(row.existing.amount)} · {row.existing.description}</small>}
         </span>
         {row.amount !== undefined && <strong>{signedMoney(row.amount)}</strong>}
       </div>
@@ -299,14 +299,14 @@ export default function FinanceBankImport() {
       {seen && (
         <div className="pos-card" data-testid="import-preview" ref={shownPreview} tabIndex={-1}>
           <h2>Preview: nothing is recorded yet</h2>
-          {seen.same_file_imported && <Notice kind="warning">This exact file was already approved on {seen.same_file_imported.created_at.slice(0, 10)} under “{seen.same_file_imported.account_ref}”.</Notice>}
+          {seen.same_file_imported && <Notice kind="warning">This exact file was already approved on {dayText(seen.same_file_imported.created_at)} under “{seen.same_file_imported.account_ref}”.</Notice>}
           <p>Account: <strong>{accountName(seen.account)}</strong>{seen.account.is_new ? ' · new' : ''}</p>
           {seen.account.is_new && seen.account.others.length > 0 && (
             <label className="pos-check"><input type="checkbox" checked={newAccount} onChange={(e) => setNewAccount(e.target.checked)} /> This is a different account from {seen.account.others.map(accountName).join(', ')}</label>
           )}
           <dl className="pos-totals">
             <dt>Rows in the file</dt><dd>{seen.summary.rows}</dd>
-            <dt>Dates</dt><dd>{seen.summary.from || '—'} to {seen.summary.to || '—'}</dd>
+            <dt>Dates</dt><dd>{dayText(seen.summary.from) || '—'} to {dayText(seen.summary.to) || '—'}</dd>
             <dt>New lines</dt><dd>{seen.summary.new}</dd>
             <dt>Money in (new)</dt><dd>{signedMoney(seen.summary.money_in)}</dd>
             <dt>Money out (new)</dt><dd>{signedMoney(seen.summary.money_out)}</dd>
@@ -356,7 +356,7 @@ export default function FinanceBankImport() {
           {(imports || []).map((i) => (
             <li key={i.id}>
               <strong>{i.file_name || 'Unnamed file'}</strong>
-              <small>{sourceName[i.source]} · {i.account_ref} (ending {i.account_last4}) · {i.summary.from} to {i.summary.to} · {counted(i.lines, 'line')}{i.excluded ? `, ${i.excluded} excluded` : ''} · approved {i.created_at.slice(0, 10)} by {i.created_by}</small>
+              <small>{sourceName[i.source]} · {i.account_ref} (ending {i.account_last4}) · {dayText(i.summary.from)} to {dayText(i.summary.to)} · {counted(i.lines, 'line')}{i.excluded ? `, ${i.excluded} excluded` : ''} · approved {dayText(i.created_at)} by {i.created_by}</small>
               {(i.excluded < i.lines || (!i.lines && !i.withdrawn && (i.summary.left_out || []).length > 0)) && (setting.id === i.id ? (
                 <div>
                   <div className="pos-row">

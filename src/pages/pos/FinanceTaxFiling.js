@@ -4,7 +4,7 @@ import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
-import { POS, Notice, failure, money, useAction, requestIdFor } from './posShared';
+import { POS, Notice, failure, money, useAction, requestIdFor, dayText } from './posShared';
 import { signedMoney, Field, counted, taxAmount, withoutUseTax } from './financeShared';
 import { TaxBadge, periodName, saveFile } from './taxShared';
 
@@ -102,8 +102,8 @@ export default function FinanceTaxFiling({ report, reload }) {
           ) : <>Settled since the return was recorded, with no change to its figures:</>}
           <ul>
             {report.changes.map((c) => (
-              <li key={c.key}>{changeName[c.change]}: {entryName[c.type]}{c.sale_id ? <> on <Link to={`${POS}/sales/${c.sale_id}`}>sale #{c.sale_id}</Link></> : ''} dated {c.on}
-                {c.changed_on ? `, recorded ${c.changed_on}` : ''} · tax {c.before ? signedMoney(c.before.tax) : '—'} → {c.after ? signedMoney(c.after.tax) : '—'}</li>
+              <li key={c.key}>{changeName[c.change]}: {entryName[c.type]}{c.sale_id ? <> on <Link to={`${POS}/sales/${c.sale_id}`}>sale #{c.sale_id}</Link></> : ''} dated {dayText(c.on)}
+                {c.changed_on ? `, recorded ${dayText(c.changed_on)}` : ''} · tax {c.before ? signedMoney(c.before.tax) : '—'} → {c.after ? signedMoney(c.after.tax) : '—'}</li>
             ))}
           </ul>
         </Notice>
@@ -113,7 +113,7 @@ export default function FinanceTaxFiling({ report, reload }) {
           {report.filings.map((f) => (
             <li key={f.id}>
               <div className="pos-line-head">
-                <span>{f.revision > 1 ? `Amended return (revision ${f.revision})` : 'Return'} filed {f.filed_on}
+                <span>{f.revision > 1 ? `Amended return (revision ${f.revision})` : 'Return'} filed {dayText(f.filed_on)}
                   <small>Confirmation {f.confirmation_reference} · {f.basis.toLowerCase()} basis · worksheet then {taxAmount(f.estimate_when_filed, f.undecided_when_filed)}{f.status_when_filed === 'PROVISIONAL' ? ' (provisional)' : ''} · recorded by {f.created_by}</small>
                   {(Number(f.vendor_compensation) > 0 || Number(f.penalty_interest) > 0) && <small>Vendor’s compensation {money(f.vendor_compensation)} · penalty and interest {money(f.penalty_interest)}</small>}
                   {f.amendment_reason && <small>Why amended: {f.amendment_reason}</small>}
@@ -173,7 +173,7 @@ export default function FinanceTaxFiling({ report, reload }) {
       {report.unconfirmed_bank_lines.length > 0 && (
         <Notice kind="warning">
           <strong>Bank transactions classified as tax payments and not matched:</strong>
-          <ul>{report.unconfirmed_bank_lines.map((l) => <li key={l.line_id}>{l.date} · {money(l.amount)} · {l.suggested ? 'possible tax payment match' : 'no matching tax payment found'}</li>)}</ul>
+          <ul>{report.unconfirmed_bank_lines.map((l) => <li key={l.line_id}>{dayText(l.date)} · {money(l.amount)} · {l.suggested ? 'possible tax payment match' : 'no matching tax payment found'}</li>)}</ul>
           Confirm each match under the period the payment was for. Record a missing payment, or undo the classification. Nothing is added to expenses or to what you owe.
         </Notice>
       )}
@@ -186,17 +186,17 @@ export default function FinanceTaxFiling({ report, reload }) {
             {report.payments.map((p) => (
               <li key={p.id}>
                 <div className="pos-line-head">
-                  <span>{p.paid_on} · confirmation {p.reference}{p.note && <small>{p.note}</small>}
+                  <span>{dayText(p.paid_on)} · confirmation {p.reference}{p.note && <small>{p.note}</small>}
                     {!p.reversed_at && Number(p.total_paid) !== Number(p.amount) && <small>This period’s part of a payment of {money(p.total_paid)}</small>}
                     {!p.reversed_at && Number(p.unallocated) !== 0 && <small>{money(p.unallocated)} of that payment is recorded against no period</small>}
-                    {!p.reversed_at && <small>{p.confirmation ? `Matched to the bank transaction of ${p.confirmation.date}: ${p.confirmation.description}`
+                    {!p.reversed_at && <small>{p.confirmation ? `Matched to the bank transaction of ${dayText(p.confirmation.date)}: ${p.confirmation.description}`
                       : p.suggestions.length ? 'Possible tax payment match, by amount and date:' : 'No matching bank transaction found. Classify the bank transaction as a tax payment first.'}</small>}
                     {p.reversed_at && <small>Reversed: {p.reversal_reason}</small>}</span>
                   <strong>{p.reversed_at ? <s>{money(p.amount)}</s> : money(p.amount)}</strong>
                 </div>
                 {!p.reversed_at && !p.confirmation && p.suggestions.slice(0, 3).map((s) => (
                   <div className="pos-row" key={s.line_id}>
-                    <span>{s.date} · {money(p.total_paid)} · {s.description}</span>
+                    <span>{dayText(s.date)} · {money(p.total_paid)} · {s.description}</span>
                     <button type="button" className="pos-button" disabled={busy} onClick={() => confirmLine(p, s)}>Confirm payment match</button>
                   </div>
                 ))}

@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
-import { Notice, failure, useAction } from './posShared';
+import { Notice, failure, useAction, dayText } from './posShared';
 import { signedMoney, Field, counted } from './financeShared';
 import { LineHead, StateBadge, sourceName, settlementName, reviewName, classificationName } from './bankShared';
 
@@ -94,7 +94,7 @@ export default function FinanceBankSummary() {
           {data.review.length > 0 && (
             <Notice kind="warning">
               <strong>For your review:</strong>
-              <ul>{data.review.map((l) => <li key={l.id}>{l.date} · {l.description} · {signedMoney(l.unmatched)}: {reviewName[l.review]}</li>)}</ul>
+              <ul>{data.review.map((l) => <li key={l.id}>{dayText(l.date)} · {l.description} · {signedMoney(l.unmatched)}: {reviewName[l.review]}</li>)}</ul>
             </Notice>
           )}
           {!data.accounts.length && <p className="pos-muted">No statement lines in these dates.</p>}

@@ -3,6 +3,7 @@
 // they can sell and today's rate. No rate or tax rule is built in: each rate is entered with where it came from.
 const V = require('../invoicing/validate');
 const { usState } = require('./usStates');
+const { dayText } = require('../finance/amounts');
 
 const { InvError, invalid, blank } = V;
 const KINDS = ['VENUE', 'STORE', 'DELIVERY'];
@@ -139,7 +140,7 @@ function createTaxRepository(pool, { transaction, businessDate }) {
         WHERE tax_location_id = $1 AND id <> $4 AND daterange(effective_from, effective_to, '[]') && daterange($2::date, $3::date, '[]')
         ORDER BY effective_from LIMIT 1`, [locationId, input.effective_from, input.effective_to, exceptId]);
     if (other) {
-      refuse(409, 'RATE_OVERLAP', `This location already has a rate from ${other.f}${other.t ? ` to ${other.t}` : ' onwards'}. Two rates cannot cover the same day.`);
+      refuse(409, 'RATE_OVERLAP', `This location already has a rate from ${dayText(other.f)}${other.t ? ` to ${dayText(other.t)}` : ' onwards'}. Two rates cannot cover the same day.`);
     }
   }
 

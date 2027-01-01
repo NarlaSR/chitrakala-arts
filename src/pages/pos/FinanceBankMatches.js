@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
-import { POS, Notice, failure, useAction } from './posShared';
+import { POS, Notice, failure, useAction, dayText } from './posShared';
 import { signedMoney, Field } from './financeShared';
 import { paymentName, classificationName } from './bankShared';
 
@@ -54,13 +54,13 @@ export default function FinanceBankMatches() {
         {(matches || []).map((m) => (
           <li key={m.id} data-testid="match-row" className={m.reversed_at ? 'pos-void' : ''}>
             <strong>{kindName[m.kind]}{m.classification ? `: ${classificationName[m.classification]}` : ''}</strong>
-            <small>{m.created_at.slice(0, 10)} by {m.created_by}{m.note ? ` · ${m.note}` : ''}</small>
-            {m.lines.map((l) => <small key={`l${l.id}${l.face}`}>Statement {l.date} · {l.description} · {signedMoney(l.amount)}{l.face === 'NET' ? ' (net of fee)' : ''}</small>)}
+            <small>{dayText(m.created_at)} by {m.created_by}{m.note ? ` · ${m.note}` : ''}</small>
+            {m.lines.map((l) => <small key={`l${l.id}${l.face}`}>Statement {dayText(l.date)} · {l.description} · {signedMoney(l.amount)}{l.face === 'NET' ? ' (net of fee)' : ''}</small>)}
             {m.payments.map((p) => (
-              <small key={`p${p.id}`}><Link to={`${POS}/sales/${p.sale_id}`}>{paymentName(p)}</Link> of {p.date} · {signedMoney(p.amount)}{p.fee !== null ? ` · fee ${signedMoney(p.fee)}` : ''}</small>
+              <small key={`p${p.id}`}><Link to={`${POS}/sales/${p.sale_id}`}>{paymentName(p)}</Link> of {dayText(p.date)} · {signedMoney(p.amount)}{p.fee !== null ? ` · fee ${signedMoney(p.fee)}` : ''}</small>
             ))}
-            {m.expenses.map((e) => <small key={`e${e.id}`}>{e.description} of {e.date} · {signedMoney(e.amount)}</small>)}
-            {m.reversed_at && <small>Match undone {m.reversed_at.slice(0, 10)} by {m.reversed_by}: {m.reversal_reason}</small>}
+            {m.expenses.map((e) => <small key={`e${e.id}`}>{e.description} of {dayText(e.date)} · {signedMoney(e.amount)}</small>)}
+            {m.reversed_at && <small>Match undone {dayText(m.reversed_at)} by {m.reversed_by}: {m.reversal_reason}</small>}
             {!m.reversed_at && (undo.id === m.id ? (
               <div className="pos-row">
                 <Field label="Reason for undoing the match"><input maxLength={1000} value={undo.reason} onChange={(e) => setUndo({ id: m.id, reason: e.target.value })} /></Field>

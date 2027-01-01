@@ -77,7 +77,7 @@ it('sends percentages as typed, and keeps the form with the reason when the serv
 
 it('a rate that sales have used cannot have its percentages or start date edited', async () => {
   await show([place({ rates: [rate({ used_by_sales: 2 })] })]);
-  await click('Edit rate from 2020-01-01');
+  await click('Edit rate from Jan 1, 2020');
   expect(['#tax-state-rate', '#tax-local-rate', '#tax-from', '#tax-to'].map((s) => container.querySelector(s).disabled)).toEqual([true, true, true, false]);
   expect(container.textContent).toContain('Used by 2 sales');
 });

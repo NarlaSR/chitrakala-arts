@@ -7,6 +7,8 @@ const assert = require('node:assert/strict');
 const { launch, newPage, goto, shot, layoutHealth } = require('../lib/browser');
 const { connect, requireDisposable } = require('../lib/db');
 const { adminLogin, BACK } = require('../lib/env');
+// A date as the screens write it (Dec 30, 2026).
+const inWords = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 
 const ADMIN = '/ckk-secure-admin';
 const RUN = `${process.pid}-${Date.now()}`;
@@ -82,7 +84,7 @@ describe('ARCH-POS-14 cancelled shipment costs', () => {
     const { page, context } = made;
     try {
       const section = await expensesSection(page);
-      assert.match(await textOf(section.getByTestId('sinv-cancelled-costs')), new RegExp(`cancelled on ${today}`));
+      assert.match(await textOf(section.getByTestId('sinv-cancelled-costs')), new RegExp(`cancelled on ${inWords(today)}`));
       assert.equal(await section.getByTestId('sinv-expense-form').count(), 0, 'no form for an ordinary new cost');
       assert.equal(await section.getByText('Counted as a loss').count(), 2);
       await picture(page, 'desktop-30-cancelled-shipment-expenses');
@@ -101,7 +103,7 @@ describe('ARCH-POS-14 cancelled shipment costs', () => {
       await picture(page, 'desktop-31-late-cost-form');
       await record.click();
       await section.getByTestId('sinv-recorded-late').waitFor();
-      assert.match(await textOf(section.getByTestId('sinv-recorded-late')), new RegExp(`incurred ${today}\\. Synthetic: the carrier billed`));
+      assert.match(await textOf(section.getByTestId('sinv-recorded-late')), new RegExp(`incurred ${inWords(today)}\\. Synthetic: the carrier billed`));
       const audit = await rows("SELECT details FROM shipment_invoicing_audit WHERE shipment_id = $1 AND action = 'EXPENSE_ADDED_AFTER_CANCELLATION'", [shipment]);
       assert.equal(audit.length, 1);
       assert.equal(audit[0].details.incurred_on, today);

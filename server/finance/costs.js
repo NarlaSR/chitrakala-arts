@@ -13,6 +13,7 @@ const { BUSINESS_TIME_ZONE } = require('../sales/repository');
 const { readShipment, figuresDiffer, staleCosts } = require('./stale');
 const { signed, out } = require('./amounts');
 const { countedShipment, hasShipmentMoney } = require('./cancelled');
+const { dayText } = require('./amounts');
 
 const rowsOf = async (q, sql, params) => (await q.query(sql, params)).rows;
 const first = async (q, sql, params) => (await rowsOf(q, sql, params))[0];
@@ -371,13 +372,13 @@ function createCostRepository(core, pool) {
         `SELECT max(r.returned_on)::text AS day FROM sale_return_lines_live x JOIN sale_returns_live r ON r.id = x.return_id
            JOIN sale_lines l ON l.id = x.sale_line_id WHERE l.physical_inventory_id = $1 AND x.quantity > 0 AND r.kind <> 'CORRECTION'`, [unit.id]);
       if (back.day && input.written_off_on < back.day) {
-        refuse(400, 'DATE_BEFORE_RETURN', `This piece came back on ${back.day}. It cannot be written off before that date.`, { returned_on: back.day });
+        refuse(400, 'DATE_BEFORE_RETURN', `This piece came back on ${dayText(back.day)}. It cannot be written off before that date.`, { returned_on: back.day });
       }
       const recovered = await first(c,
         `SELECT max((reversed_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date)::text AS day FROM inventory_write_offs
           WHERE physical_inventory_id = $1 AND reversal_kind = 'RECOVERED'`, [unit.id]);
       if (recovered.day && input.written_off_on < recovered.day) {
-        refuse(400, 'DATE_BEFORE_RECOVERY', `This piece was recovered on ${recovered.day}. A new write-off cannot be dated before that.`, { recovered_on: recovered.day });
+        refuse(400, 'DATE_BEFORE_RECOVERY', `This piece was recovered on ${dayText(recovered.day)}. A new write-off cannot be dated before that.`, { recovered_on: recovered.day });
       }
       const { id } = await first(c,
         `INSERT INTO inventory_write_offs (physical_inventory_id, client_request_id, request_hash, written_off_on, reason, created_by)

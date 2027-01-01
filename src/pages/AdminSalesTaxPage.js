@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useRequireAdmin } from '../utils/useRequireAdmin';
 import { taxAPI } from '../services/api';
 import { useFieldErrors } from '../utils/fieldErrors';
-import { failure } from './pos/posShared';
+import { failure, dayText } from './pos/posShared';
 import '../styles/AdminSalesTax.css';
 
 // ARCH-POS-01 (POS-5): where sales take place and the tax rates in force there, for the owner. No rate is built in.
@@ -165,15 +165,15 @@ const AdminSalesTaxPage = () => {
                       <tbody>
                         {place.rates.map((r) => (
                           <tr key={r.id}>
-                            <td>{r.effective_from}</td>
-                            <td>{r.effective_to || 'open'}</td>
+                            <td>{dayText(r.effective_from)}</td>
+                            <td>{dayText(r.effective_to) || 'open'}</td>
                             <td>{r.state_rate_percent}%</td>
                             <td>{r.local_rate_percent}%</td>
                             <td>{total(r)}%</td>
                             <td>{r.source_note}</td>
                             <td>{r.used_by_sales}</td>
                             <td>
-                              <button type="button" className="tax-button" aria-label={`Edit rate from ${r.effective_from}`} onClick={() => open({
+                              <button type="button" className="tax-button" aria-label={`Edit rate from ${dayText(r.effective_from)}`} onClick={() => open({
                                 mode: 'rate', locationId: place.id, rateId: r.id, used: r.used_by_sales,
                                 values: {
                                   state_rate_percent: r.state_rate_percent, local_rate_percent: r.local_rate_percent,
@@ -220,7 +220,7 @@ const AdminSalesTaxPage = () => {
                       {review.map((s) => (
                         <tr key={s.id}>
                           <td>#{s.id}</td>
-                          <td>{s.sale_date}</td>
+                          <td>{dayText(s.sale_date)}</td>
                           <td>${s.total}</td>
                           <td>${s.tax_total}</td>
                           <td>{s.reasons.map((r) => REASONS[r] || r).join('; ')}</td>

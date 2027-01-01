@@ -7,7 +7,7 @@ import {
 import { Amounts, Field, Notices, Table, WarningList } from './shared';
 import { confirmDiscard, useUnsaved } from './unsaved';
 import { businessToday } from '../../pages/AdminSalesTaxPage';
-import { newRequestId } from '../../pages/pos/posShared';
+import { newRequestId, dayText } from '../../pages/pos/posShared';
 import { RECOVERY_DATE_RULE } from '../../pages/pos/financeShared';
 
 const EMPTY_EXPENSE = { category: 'FREIGHT', description: '', amount: '', currency: 'INR', treatment: 'UNCONFIRMED', inr_per_usd: '', payment_date: '', paid_by: '', reference: '' };
@@ -112,7 +112,7 @@ const ExpenseForm = ({ shipmentId, expense, expenses, hidden, cancelledOn, onDon
       {isLate && (
         <div className="sinv-box sinv-box--confirm" data-testid="sinv-late-cost">
           <p className="sinv-note">
-            This shipment was cancelled on {cancelledOn}. Only include charges incurred on or before {cancelledOn}. This entry is kept in the history
+            This shipment was cancelled on {dayText(cancelledOn)}. Only include charges incurred on or before {dayText(cancelledOn)}. This entry is kept in the history
             with what you write here.
           </p>
           <div className="sinv-grid">
@@ -250,7 +250,7 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
       <p className="sinv-note">Expenses are kept apart from the invoice. They never change website prices.</p>
       {cancelledOn ? (
         <p className="sinv-note sinv-missing" data-testid="sinv-cancelled-costs">
-          This shipment was cancelled on {cancelledOn}. {RECOVERY_DATE_RULE} Profit counts these amounts (a rupee amount only once it has an exchange rate), so do not enter them again
+          This shipment was cancelled on {dayText(cancelledOn)}. {RECOVERY_DATE_RULE} Profit counts these amounts (a rupee amount only once it has an exchange rate), so do not enter them again
           under Profit, then Expenses. If goods paid for here are sent on another shipment, void the payment here with that reason and record it there.
         </p>
       ) : (
@@ -278,12 +278,12 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
                 )}
                 {e.recorded_late && (
                   <div className="sinv-muted" data-testid="sinv-recorded-late">
-                    Recorded after the cancellation by {e.recorded_late.by}: incurred {e.recorded_late.incurred_on}. {e.recorded_late.reason}
+                    Recorded after the cancellation by {e.recorded_late.by}: incurred {dayText(e.recorded_late.incurred_on)}. {e.recorded_late.reason}
                   </div>
                 )}
                 {(e.recoveries || []).map((r) => (
                   <div key={r.id} className="sinv-muted" data-testid="sinv-recovery">
-                    Recovered {money(r.amount, r.currency)} on {r.received_on} · {r.reference}{r.note ? ` · ${r.note}` : ''}{' '}
+                    Recovered {money(r.amount, r.currency)} on {dayText(r.received_on)} · {r.reference}{r.note ? ` · ${r.note}` : ''}{' '}
                     <button type="button" className="sinv-link sinv-link--danger" aria-label={`Reverse recovery of ${money(r.amount, r.currency)}`}
                       onClick={() => { setUndoing(r); setVoiding(null); setReason(''); }}>Reverse recovery</button>
                   </div>

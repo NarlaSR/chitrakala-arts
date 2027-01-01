@@ -159,7 +159,7 @@ const AdminContactPage = () => {
         {/* Email Addresses Section */}
         <div className="form-section">
           <h2>Email Addresses</h2>
-          <p className="section-description">Add multiple email addresses to receive contact form submissions</p>
+          <p className="section-description">These addresses are shown to visitors on the Contact page. The first two are printed on receipts, and replies to emailed receipts go to the first. Website messages are sent to the business inbox set on the server, not to these addresses.</p>
           {contactData.emails.map((email, index) => (
             <div key={index} className="email-group">
               <input

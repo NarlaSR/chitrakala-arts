@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { salesAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import Comparison from './Comparison';
-import { POS, PosShell, Notice, Outcome, recordingInto, money, toCents, failure, useAction, useRequireSeller, methodName, methodLabel, chaseChannelName } from './posShared';
+import { POS, PosShell, Notice, Outcome, recordingInto, money, toCents, failure, useAction, useRequireSeller, methodName, methodLabel, chaseChannelName, dayText } from './posShared';
 
 const when = (value) => new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 const noRate = { method: 'CHASE', chase_channel: '', percent: '', fixed_amount: '', effective_from: '', source_note: '' };
@@ -148,7 +148,7 @@ function RefundReport() {
           {report.reopened_sales.some((x) => x.status !== 'COMPLETED' && x.status !== 'REFUNDED') && (
             <Notice kind="warning">
               Sales dated in these days that were reopened and are not completed again, so they are not in the figures above:{' '}
-              {report.reopened_sales.filter((x) => x.status !== 'COMPLETED' && x.status !== 'REFUNDED').map((x) => `#${x.sale_id} (${x.sale_date}, ${money(x.total)}, tax ${money(x.tax_total)}, ${x.status === 'CANCELLED' ? 'cancelled' : 'held'})`).join('; ')}.
+              {report.reopened_sales.filter((x) => x.status !== 'COMPLETED' && x.status !== 'REFUNDED').map((x) => `#${x.sale_id} (${dayText(x.sale_date)}, ${money(x.total)}, tax ${money(x.tax_total)}, ${x.status === 'CANCELLED' ? 'cancelled' : 'held'})`).join('; ')}.
             </Notice>
           )}
           {report.totals.tax_adjustment_reviews_pending > 0 && <Notice kind="warning">{report.totals.tax_adjustment_reviews_pending} reversed {report.totals.tax_adjustment_reviews_pending === 1 ? 'deposit needs its' : 'deposits need their'} tax adjustment reviewed again.</Notice>}
@@ -157,7 +157,7 @@ function RefundReport() {
             {report.refunds.map((r) => (
               <li key={r.id} className="pos-card">
                 <div className="pos-line-head">
-                  <span>{r.refunded_on} · <Link to={`${POS}/sales/${r.sale_id}`}>Sale #{r.sale_id}</Link>{r.customer_name ? ` · ${r.customer_name}` : ''}
+                  <span>{dayText(r.refunded_on)} · <Link to={`${POS}/sales/${r.sale_id}`}>Sale #{r.sale_id}</Link>{r.customer_name ? ` · ${r.customer_name}` : ''}
                     <small>{[methodName[r.method], r.reference, r.for_return ? 'goods returned' : r.against === 'OVERPAYMENT' ? 'overpayment' : 'deposit', r.receipt_number, `sales tax ${money(r.tax)}`].filter(Boolean).join(' · ')}{r.bank_expected ? (r.bank_matched ? ' · matched to the bank' : ' · not yet matched to the bank') : ' · cash'}{r.method_exception ? ' · returned another way: owner’s exception' : ''}</small>
                     <small>{r.reason}</small></span>
                   <strong>{money(r.amount)}</strong>
@@ -177,7 +177,7 @@ function RefundReport() {
             {report.kept.map((k) => (
               <li key={`kept-${k.id}`} className={`pos-card${k.reversed ? ' pos-void' : ''}`}>
                 <div className="pos-line-head">
-                  <span>{k.forfeited_on} · <Link to={`${POS}/sales/${k.sale_id}`}>Sale #{k.sale_id}</Link> · deposit retained{k.reversed ? ' · reversed' : ''}
+                  <span>{dayText(k.forfeited_on)} · <Link to={`${POS}/sales/${k.sale_id}`}>Sale #{k.sale_id}</Link> · deposit retained{k.reversed ? ' · reversed' : ''}
                     <small>{k.reason} · approved by {k.approved_by} · tax review {k.tax_review === 'PENDING' ? 'not done' : 'done'}{k.tax_adjustment_review === 'PENDING' ? ' · reversed: tax adjustment to be reviewed again' : ''}</small></span>
                   <strong>{money(k.amount)}</strong>
                 </div>
@@ -305,7 +305,7 @@ export default function PosOwnerPage() {
         {(rates || []).map((r) => (
           <li key={r.id} className="pos-card">
             <div className="pos-line-head">
-              <span>{methodLabel(r)} {r.in_force ? <span className="pos-badge COMPLETED">In force</span> : null}<small>From {r.effective_from} · {r.source_note}</small></span>
+              <span>{methodLabel(r)} {r.in_force ? <span className="pos-badge COMPLETED">In force</span> : null}<small>From {dayText(r.effective_from)} · {r.source_note}</small></span>
               <strong>{r.percent}%{toCents(r.fixed_amount) ? ` + ${money(r.fixed_amount)}` : ''}</strong>
             </div>
           </li>

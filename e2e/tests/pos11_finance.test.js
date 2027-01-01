@@ -148,7 +148,7 @@ describe('POS-10 screens', () => {
         assert.match(summary, /operating expenses[\s\S]*processing fees/i); // what is known is still listed
         await page.getByText('Valuation review needed:').waitFor();
         // ARCH-POS-14 (F-01): was "... cash payment(s) from <date> are not known to be free of fees".
-        await page.getByText(/(The processing fee is|Processing fees are) unknown for \d+ cash payments?.*dated \d{4}-\d{2}-\d{2}/).waitFor();
+        await page.getByText(/(The processing fee is|Processing fees are) unknown for \d+ cash payments?.*dated [A-Z][a-z]{2} \d{1,2}, \d{4}/).waitFor();
         await page.getByText(/Each figure counts on its own date/).waitFor();
         await picture(page, `${label}-1-report-provisional`);
         clean(session);
@@ -311,7 +311,7 @@ describe('POS-10 screens', () => {
       await phone.page.getByTestId('profit-summary').waitFor();
       await picture(phone.page, 'phone-4-report');
       await tab(phone.page, 'Losses');
-      await phone.page.getByText(/written off \d{4}/).first().waitFor();
+      await phone.page.getByText(/written off [A-Z][a-z]{2} \d{1,2}, \d{4}/).first().waitFor();
       await picture(phone.page, 'phone-5-losses');
       clean(phone);
     } finally { await phone.context.close(); }

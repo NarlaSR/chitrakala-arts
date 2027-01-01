@@ -11,6 +11,7 @@ const { sha } = require('./bankStatement');
 const { lockReconciliation } = require('./bankImports');
 const { explains, says, disputeText } = require('./lineRules');
 const { maskNote } = require('./redact');
+const { dayText } = require('./amounts');
 
 const { InvError, invalid } = V;
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
@@ -82,7 +83,7 @@ async function loadLines(q, input) {
     const used = signed(net ? t.used_net : t.used_gross);
     return {
       id: t.id, source: t.source, account: t.account_ref, date: t.date, description: t.description, type: t.line_type, face: net ? 'NET' : 'GROSS',
-      total, used, remaining: total - used, fee: signed(t.fee_amount), fee_used: signed(t.fee_used), asked: asked.amount, label: `line of ${t.date} (${money(gross)})`,
+      total, used, remaining: total - used, fee: signed(t.fee_amount), fee_used: signed(t.fee_used), asked: asked.amount, label: `line of ${dayText(t.date)} (${money(gross)})`,
     };
   });
 }

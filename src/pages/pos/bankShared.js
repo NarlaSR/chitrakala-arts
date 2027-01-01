@@ -1,7 +1,7 @@
 // ARCH-POS-01 (POS-11): what the bank screens share. The server works out every state and figure.
 import React from 'react';
 import { signedMoney } from './financeShared';
-import { methodName } from './posShared';
+import { methodName, dayText } from './posShared';
 
 export const sourceName = { BANK: 'Bank', CHASE: 'Card processing' };
 export const typeName = { SALE: 'card sale', REFUND: 'card refund', CHARGEBACK: 'chargeback', FEE: 'card fee', ADJUSTMENT: 'adjustment' };
@@ -31,7 +31,7 @@ export function LineHead({ line }) {
     <div className="pos-line-head">
       <span>
         {line.description || '(no description)'}
-        <small>{line.date} · {sourceName[line.source]} · {line.account}{line.type ? ` · ${typeName[line.type]}` : ''}{line.reference ? ` · ref ${line.reference}` : ''}{line.batch ? ` · batch ${line.batch}` : ''}</small>
+        <small>{dayText(line.date)} · {sourceName[line.source]} · {line.account}{line.type ? ` · ${typeName[line.type]}` : ''}{line.reference ? ` · ref ${line.reference}` : ''}{line.batch ? ` · batch ${line.batch}` : ''}</small>
         {line.fee !== null && line.fee !== undefined && <small>Fee {signedMoney(line.fee)} · net {signedMoney(line.net)}</small>}
         {line.note && <small>Recorded as a separate transaction: {line.note}</small>}
       </span>

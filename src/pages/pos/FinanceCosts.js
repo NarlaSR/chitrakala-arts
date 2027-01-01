@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
-import { POS, Notice, failure, useAction, requestIdFor, reveal } from './posShared';
+import { POS, Notice, failure, useAction, requestIdFor, reveal, dayText, datesInWords } from './posShared';
 import { signedMoney, inCurrency, CostBadge, Field, RateFields } from './financeShared';
 
 // One amount typed for a piece or for a made-to-order line.
@@ -48,7 +48,7 @@ function CostEntry({ title, version, save, allowWithdraw, onDone, onDirty, works
       {works.length > 0 && (
         <Field label="Returned work sold again?"><select value={again} onChange={(e) => { setAgain(e.target.value); setError(null); }}>
           <option value="">No, this has its own cost</option>
-          {works.map((w) => <option key={w.line_id} value={w.line_id}>Yes: “{w.title}” from sale #{w.sale_id}, returned {w.returned_on}</option>)}
+          {works.map((w) => <option key={w.line_id} value={w.line_id}>Yes: “{w.title}” from sale #{w.sale_id}, returned {dayText(w.returned_on)}</option>)}
         </select></Field>
       )}
       {again ? <p className="pos-muted">Its cost stays on the first sale, so none is added here.</p> : (
@@ -179,7 +179,7 @@ function ShipmentCosts({ id, onSaved, onDirty, onClose, seek }) {
                   <small key={p.unit_id}>Piece #{p.unit_id}: {p.amount === null ? `unknown (known so far ${signedMoney(p.known_amount)})` : signedMoney(p.amount)}{p.changes && p.current ? `, now ${p.current.amount === null ? 'unknown' : signedMoney(p.current.amount)}` : ''}</small>
                 ))}
                 {l.pieces_without_record > 0 && <small>{l.pieces_without_record} piece(s) of this line have no inventory record.</small>}
-                {l.reasons.map((r) => <small key={r}>{r}</small>)}
+                {l.reasons.map((r) => <small key={r}>{datesInWords(r)}</small>)}
               </span>
               <strong>{l.total === null ? 'Unknown' : signedMoney(l.total)}</strong>
             </div>
@@ -193,7 +193,7 @@ function ShipmentCosts({ id, onSaved, onDirty, onClose, seek }) {
           <h3>Sales already made that will be adjusted</h3>
           <ul className="pos-lines">
             {view.adjustments.map((a) => (
-              <li key={`${a.sale_id}-${a.unit_id}`}><Link to={`${POS}/sales/${a.sale_id}`}>Sale #{a.sale_id}</Link> of {a.sale_date}: {a.title}, cost {a.status_before === 'INCOMPLETE' ? 'unknown' : signedMoney(a.before)} → {a.status === 'INCOMPLETE' ? 'unknown' : signedMoney(a.after)}</li>
+              <li key={`${a.sale_id}-${a.unit_id}`}><Link to={`${POS}/sales/${a.sale_id}`}>Sale #{a.sale_id}</Link> of {dayText(a.sale_date)}: {a.title}, cost {a.status_before === 'INCOMPLETE' ? 'unknown' : signedMoney(a.before)} → {a.status === 'INCOMPLETE' ? 'unknown' : signedMoney(a.after)}</li>
             ))}
           </ul>
         </>
@@ -238,7 +238,7 @@ function PieceCost({ id, onSaved, onDirty, works }) {
           <li key={v.id}>
             <div className="pos-line-head">
               <span><CostBadge status={v.cost_status} /> {v.source === 'MANUAL' ? v.basis.reason : `Shipment ${v.basis.shipment_reference || ''}`}
-                <small>Version {v.version} · {v.created_by}, {new Date(v.created_at).toLocaleDateString('en-US', { dateStyle: 'medium' })}{v.basis.currency === 'INR' ? ` · ${inCurrency(v.basis.original_amount, 'INR')} at ${v.basis.rate} on ${v.basis.rate_date}, ${v.basis.rate_source}` : ''}</small>
+                <small>Version {v.version} · {v.created_by}, {new Date(v.created_at).toLocaleDateString('en-US', { dateStyle: 'medium' })}{v.basis.currency === 'INR' ? ` · ${inCurrency(v.basis.original_amount, 'INR')} at ${v.basis.rate} on ${dayText(v.basis.rate_date)}, ${v.basis.rate_source}` : ''}</small>
               </span>
               <strong>{v.amount === null ? 'Unknown' : signedMoney(v.amount)}</strong>
             </div>
@@ -306,7 +306,7 @@ export default function FinanceCosts({ unrecorded }) {
           {(missing || []).map((m) => (
             <li key={m.line_id}>
               <div className="pos-line-head">
-                <span><Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> · {m.sale_date} · {m.title}
+                <span><Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> · {dayText(m.sale_date)} · {m.title}
                   <small>{m.unit_id ? `Piece #${m.unit_id}${m.reference_number ? ` from ${m.reference_number}` : ''}` : `Made to order or custom, quantity ${m.quantity}`}</small></span>
                 {m.unit_id
                   ? <button type="button" className="pos-button" aria-label={`${m.costed_with_shipment ? 'Open shipment' : 'Enter cost'} for ${m.title}, sale #${m.sale_id}`}
@@ -326,7 +326,7 @@ export default function FinanceCosts({ unrecorded }) {
             {recorded.map((m) => (
               <li key={m.line_id}>
                 <div className="pos-line-head">
-                  <span><Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> · {m.sale_date} · {m.title} <CostBadge status={m.cost_status} />
+                  <span><Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> · {dayText(m.sale_date)} · {m.title} <CostBadge status={m.cost_status} />
                     <small>Cost {signedMoney(m.cost)}</small></span>
                   <button type="button" className="pos-button" onClick={() => openLine(line === m.line_id ? null : m.line_id)}>{line === m.line_id ? 'Close' : 'Change'}</button>
                 </div>

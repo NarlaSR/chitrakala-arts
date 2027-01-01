@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
-import { POS, Notice, money, failure, useAction, requestIdFor } from './posShared';
+import { POS, Notice, money, failure, useAction, requestIdFor, dayText, datesInWords } from './posShared';
 import { signedMoney, minus, inCurrency, categoryName, natureName, Field, RangeButtons, counted, feeRow, lossRow, cancelledRow, shipmentAmounts, profitLabel, purchaseTaxRow, RECOVERY_DATE_RULE } from './financeShared';
 import { reviewName, leftAsName } from './bankShared';
 
@@ -180,7 +180,7 @@ export default function FinanceReport({ openCosts }) {
 
       {report && (
         <>
-          <p className="pos-muted">{report.period.from} to {report.period.to} (New York time). Each figure counts on its own date.{report.filter ? ' Narrowed report.' : ''}</p>
+          <p className="pos-muted">{dayText(report.period.from)} to {dayText(report.period.to)} (New York time). Each figure counts on its own date.{report.filter ? ' Narrowed report.' : ''}</p>
           <details className="pos-muted">
             <summary>How figures are dated</summary>
             <ul>
@@ -197,7 +197,7 @@ export default function FinanceReport({ openCosts }) {
             : (
               <Notice kind="warning">
                 <strong>Provisional. These figures can still change.</strong>
-                <ul>{report.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+                <ul>{report.reasons.map((r) => <li key={r}>{datesInWords(r)}</li>)}</ul>
               </Notice>
             )}
           {review && review.damaged > 0 && (
@@ -209,7 +209,7 @@ export default function FinanceReport({ openCosts }) {
           )}
           <Summary report={report} />
           {Number(report.costs_recorded_after_period) !== 0 && (
-            <p className="pos-muted">Includes {signedMoney(report.costs_recorded_after_period)} of cost recorded after {report.period.to} for sales, write-offs and cancelled shipments dated in this period.</p>
+            <p className="pos-muted">Includes {signedMoney(report.costs_recorded_after_period)} of cost recorded after {dayText(report.period.to)} for sales, write-offs and cancelled shipments dated in this period.</p>
           )}
 
           {report.missing_costs.length > 0 && (
@@ -218,7 +218,7 @@ export default function FinanceReport({ openCosts }) {
               <ul className="pos-lines">
                 {report.missing_costs.map((m) => (
                   <li key={m.line_id}>
-                    <Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> · {m.sale_date} · {m.title}{m.unit_id ? ` (piece #${m.unit_id})` : ''}
+                    <Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> · {dayText(m.sale_date)} · {m.title}{m.unit_id ? ` (piece #${m.unit_id})` : ''}
                     {Number(m.known_part) !== 0 && <small>Known so far: {signedMoney(m.known_part)} (not counted)</small>}
                   </li>
                 ))}
@@ -235,7 +235,7 @@ export default function FinanceReport({ openCosts }) {
                   <dl className="pos-totals">
                     {o.expenses_by_category.map((c) => <Row key={c.category} label={categoryName[c.category] || c.category} value={signedMoney(c.amount)} />)}
                   </dl>
-                  {o.expenses_without_rate.map((e) => <p key={e.id} className="pos-muted">Not counted, no exchange rate: {inCurrency(e.original_amount, e.original_currency)} on {e.expense_date}, {e.description}</p>)}
+                  {o.expenses_without_rate.map((e) => <p key={e.id} className="pos-muted">Not counted, no exchange rate: {inCurrency(e.original_amount, e.original_currency)} on {dayText(e.expense_date)}, {e.description}</p>)}
                   {report.not_counted_spending.length > 0 && (
                     <>
                       <h3>Recorded, not an operating expense</h3>
@@ -266,7 +266,7 @@ export default function FinanceReport({ openCosts }) {
             <Notice kind="warning">
               <strong>Cancelled-shipment costs revised after the period.</strong> The figures show them as they are now.
               <ul>{report.operating.cancelled_shipments.late_changes.map((s) => (
-                <li key={s.shipment_id}><Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {counted(s.changes, 'cost entry', 'cost entries')} made or changed after {report.period.to}, last on {s.last_changed_on}</li>
+                <li key={s.shipment_id}><Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link>: {counted(s.changes, 'cost entry', 'cost entries')} made or changed after {dayText(report.period.to)}, last on {dayText(s.last_changed_on)}</li>
               ))}</ul>
             </Notice>
           )}
@@ -276,7 +276,7 @@ export default function FinanceReport({ openCosts }) {
               <ul className="pos-lines">
                 {report.operating.cancelled_shipments.shipments.map((s) => (
                   <li key={s.shipment_id}>
-                    <Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link> · cancelled {s.cancelled_on}:
+                    <Link className="pos-link" to={`/ckk-secure-admin/shipments/${s.shipment_id}`}>Shipment {s.reference}</Link> · cancelled {dayText(s.cancelled_on)}:
                     {' '}in this period, {shipmentAmounts(s)}
                     {s.without_rate > 0 && <small>{counted(s.without_rate, 'rupee amount has', 'rupee amounts have')} no exchange rate and {s.without_rate === 1 ? 'is' : 'are'} not in these figures. Add the rate on the shipment.</small>}
                     {s.unconfirmed > 0 && <small>Provisional: {counted(s.unconfirmed, 'cost is', 'costs are')} not confirmed as paid apart from the supplier’s price.</small>}
@@ -292,14 +292,14 @@ export default function FinanceReport({ openCosts }) {
             <div className="pos-card" data-testid="statement-open">
               <h2>From your bank and card statements</h2>
               <ul>
-                {report.statements.review.map((x) => <li key={x.line_id}>{x.date} · {x.description} · {signedMoney(x.amount)}: {reviewName[x.review]}</li>)}
+                {report.statements.review.map((x) => <li key={x.line_id}>{dayText(x.date)} · {x.description} · {signedMoney(x.amount)}: {reviewName[x.review]}</li>)}
                 {report.statements.unexplained.lines > 0 && (
                   <li>{counted(report.statements.unexplained.lines, 'other statement line in this period is', 'other statement lines in this period are')} not explained yet ({signedMoney(report.statements.unexplained.money_in)} in, {signedMoney(report.statements.unexplained.money_out)} out). A charge among them is not counted until it is recorded as an expense.</li>
                 )}
                 {report.statements.set_aside_deductions > 0 && (
                   <li>
                     {counted(report.statements.set_aside_deductions, 'line of money out in this period is', 'lines of money out in this period are')} not counted as a cost:
-                    <ul>{report.statements.set_aside.map((x) => <li key={`${x.line_id}-${x.how}`}>{x.date} · {x.description} · {signedMoney(x.amount)} · {leftAsName(x.how)}: {x.reason}</li>)}</ul>
+                    <ul>{report.statements.set_aside.map((x) => <li key={`${x.line_id}-${x.how}`}>{dayText(x.date)} · {x.description} · {signedMoney(x.amount)} · {leftAsName(x.how)}: {x.reason}</li>)}</ul>
                   </li>
                 )}
                 {report.statements.left_out_rows > 0 && (
@@ -326,7 +326,7 @@ export default function FinanceReport({ openCosts }) {
                     <small>Its cost may be counted twice. On the Costs tab, {w.unit_id ? `open piece #${w.unit_id}` : 'change its cost'} and say whether it is the returned work.</small></li>
                 ))}
                 {(report.possible_double_counts || []).map((e) => (
-                  <li key={e.id}>Operating expense “{e.description}” of {inCurrency(e.original_amount, e.original_currency)} on {e.expense_date} looks like {e.kind === 'SHIPMENT'
+                  <li key={e.id}>Operating expense “{e.description}” of {inCurrency(e.original_amount, e.original_currency)} on {dayText(e.expense_date)} looks like {e.kind === 'SHIPMENT'
                     ? <>a cost on a <Link to={`/ckk-secure-admin/shipments/${e.shipment_id}`}>shipment</Link></>
                     : e.kind === 'TAX_PAYMENT' ? 'tax paid to the state, which is recorded with its filing,'
                       : <>a processing fee already recorded on {e.sale_id ? <Link to={`${POS}/sales/${e.sale_id}`}>sale #{e.sale_id}</Link> : 'payments'}</>} too.
@@ -348,7 +348,7 @@ export default function FinanceReport({ openCosts }) {
                   const what = [list.length > refunds ? counted(list.length - refunds, `${methodName[method]} payment`) : null,
                     refunds ? counted(refunds, list.length > refunds ? 'refund' : `${methodName[method]} refund`) : null].filter(Boolean).join(' and ');
                   return list.length ? (
-                    <li key={method}>{list.length === 1 ? `The processing fee is unknown for ${what}, dated` : `Processing fees are unknown for ${what}, the first dated`} {list[0].paid_on}.
+                    <li key={method}>{list.length === 1 ? `The processing fee is unknown for ${what}, dated` : `Processing fees are unknown for ${what}, the first dated`} {dayText(list[0].paid_on)}.
                       <small>{[...new Set(list.map((p) => p.sale_id))].slice(0, 10).map((id) => <Link key={id} className="pos-link" to={`${POS}/sales/${id}`}>Sale #{id} </Link>)}
                         {new Set(list.map((p) => p.sale_id)).size > 10 && `and ${counted(new Set(list.map((p) => p.sale_id)).size - 10, 'more sale')}`}</small>
                       <small>If {methodName[method]} costs you nothing, add a {methodName[method]} rate of 0% with no fixed fee on the <Link className="pos-link" to={`${POS}/owner`}>Owner screen</Link>, starting on or before that date. Otherwise record the fee on each sale.</small></li>

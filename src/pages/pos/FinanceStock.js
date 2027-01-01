@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
-import { Notice, failure, useAction, requestIdFor } from './posShared';
+import { Notice, failure, useAction, requestIdFor, dayText } from './posShared';
 import { signedMoney, CostBadge, Field } from './financeShared';
 
 export default function FinanceStock() {
@@ -46,7 +46,7 @@ export default function FinanceStock() {
           <li key={p.unit_id}>
             <div className="pos-line-head">
               <span>Piece #{p.unit_id} · {p.title}{p.size_label ? ` · ${p.size_label}` : ''} <CostBadge status={p.cost_status} />{p.status === 'DAMAGED' && !p.write_off_id && <span className="pos-badge cost-ESTIMATED">Valuation review needed</span>}
-                <small>{p.status === 'DAMAGED' ? 'Damaged' : p.status === 'ARCHIVED' ? 'Archived' : p.status}{p.write_off_id ? ` · written off ${p.written_off_on} by ${p.created_by}: ${p.reason}` : ''}</small></span>
+                <small>{p.status === 'DAMAGED' ? 'Damaged' : p.status === 'ARCHIVED' ? 'Archived' : p.status}{p.write_off_id ? ` · written off ${dayText(p.written_off_on)} by ${p.created_by}: ${p.reason}` : ''}</small></span>
               <strong>{p.amount === null || p.amount === undefined ? 'Cost unknown' : signedMoney(p.amount)}</strong>
             </div>
             {open === p.unit_id ? (

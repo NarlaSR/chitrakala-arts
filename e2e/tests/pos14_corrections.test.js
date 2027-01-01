@@ -10,6 +10,8 @@ const path = require('node:path');
 const { launch, newPage, goto, shot, layoutHealth } = require('../lib/browser');
 const { connect, requireDisposable } = require('../lib/db');
 const { adminLogin, BACK } = require('../lib/env');
+// A date as the screens write it (Dec 30, 2026).
+const inWords = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 
 const jwt = require(path.join(__dirname, '..', '..', 'server', 'node_modules', 'jsonwebtoken'));
 const ADMIN = '/ckk-secure-admin';
@@ -1177,7 +1179,7 @@ describe('ARCH-POS-14 corrections', () => {
       await form.getByLabel('Who put it in').fill('Synthetic owner');
       await shot(page, 'POS14', '390-e-owner-money-form');
       await form.getByRole('button', { name: 'Record', exact: true }).click();
-      await form.getByText(`Recorded. Owner contribution, $61.37 on ${today}.`).waitFor();
+      await form.getByText(`Recorded. Owner contribution, $61.37 on ${inWords(today)}.`).waitFor();
       await page.getByText(/money coming in/).first().waitFor();
       const { rows: [entry] } = await pool.query('SELECT id, nature, category, paid_from FROM finance_entries WHERE description = $1', [`Synthetic owner money ${RUN}`]);
       assert.deepEqual([entry.nature, entry.category, entry.paid_from], ['OWNER_FUNDING', null, 'BUSINESS']);

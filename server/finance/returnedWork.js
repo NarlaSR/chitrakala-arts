@@ -5,6 +5,7 @@
 const { InvError } = require('../invoicing/validate');
 const { ON_THE_SALE, SOLD_SALE } = require('./capture');
 const { signed } = require('./amounts');
+const { dayText } = require('./amounts');
 
 const rowsOf = async (q, sql, params) => (await q.query(sql, params)).rows;
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
@@ -60,7 +61,7 @@ async function check(q, target, { resaleOf, notResaleReason }) {
       refuse(409, 'RETURNED_WORK_NOT_AVAILABLE', 'That returned work is not available: it was not returned, or it is already recorded as sold again.');
     }
     if (target.sale_date && target.sale_date < source.returned_on) {
-      refuse(409, 'RETURNED_WORK_NOT_AVAILABLE', `This sale is dated before that work came back on ${source.returned_on}, so it is not the same work sold again.`);
+      refuse(409, 'RETURNED_WORK_NOT_AVAILABLE', `This sale is dated before that work came back on ${dayText(source.returned_on)}, so it is not the same work sold again.`);
     }
     return { sale_id: source.sale_id, title: source.title };
   }

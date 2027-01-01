@@ -11,6 +11,7 @@ const { stable } = require('./capture');
 const { signed, out, sum } = require('./amounts');
 const tax = require('./taxReport');
 const { maskNote, maskText } = require('./redact');
+const { dayText } = require('./amounts');
 
 const { invalid, InvError } = V;
 const refuse = (status, code, message, extra) => { throw new InvError(status, code, message, extra); };
@@ -381,7 +382,7 @@ function createTaxRecords(core, pool) {
         refuse(409, 'FREQUENCY_APPROVAL', 'Returns are monthly unless the Department of Revenue approved another frequency in writing. Give the reference of that approval.');
       }
       const reused = all.find((f) => !(f.period_start === x.from && f.period_end === x.to) && reference(f.confirmation_reference) === reference(x.confirmation_reference));
-      if (reused) refuse(409, 'DUPLICATE_CONFIRMATION', `That confirmation is already recorded for the return of ${reused.period_start} to ${reused.period_end}.`);
+      if (reused) refuse(409, 'DUPLICATE_CONFIRMATION', `That confirmation is already recorded for the return of ${dayText(reused.period_start)} to ${dayText(reused.period_end)}.`);
       const figures = tax.compute(data, x);
       if (tax.figuresHash(figures) !== x.expected_hash) {
         refuse(409, 'WORKSHEET_CHANGED', 'The figures of this period changed since they were shown. Look at them again before recording the filing.');
@@ -419,7 +420,7 @@ function createTaxRecords(core, pool) {
       if (same.length) {
         const [other] = same;
         if (signed(other.total_paid) !== toMinor(x.total_paid) || other.paid_on !== x.paid_on) {
-          refuse(409, 'CONFIRMATION_REUSED', `That confirmation is recorded for the period ${other.period_start} to ${other.period_end}, as part of a payment of $${other.total_paid} on ${other.paid_on}. If that same payment also paid this period, give that date and that amount as the whole payment.`, { field: 'total_paid' });
+          refuse(409, 'CONFIRMATION_REUSED', `That confirmation is recorded for the period ${dayText(other.period_start)} to ${dayText(other.period_end)}, as part of a payment of $${other.total_paid} on ${dayText(other.paid_on)}. If that same payment also paid this period, give that date and that amount as the whole payment.`, { field: 'total_paid' });
         }
         const taken = sum(same, (p) => signed(p.amount));
         if (taken + toMinor(x.amount) > toMinor(x.total_paid)) {
@@ -490,7 +491,7 @@ function createTaxRecords(core, pool) {
       const whole = (await bankCheck(c)).payments.get(part.key);
       if (whole.confirmation) {
         if (whole.confirmation.line_id === x.line_id) return { created: false, id: whole.confirmation.id };
-        refuse(409, 'ALREADY_CONFIRMED', `This payment is already confirmed with the statement line of ${whole.confirmation.date}. Take that back first.`);
+        refuse(409, 'ALREADY_CONFIRMED', `This payment is already confirmed with the statement line of ${dayText(whole.confirmation.date)}. Take that back first.`);
       }
       if (!whole.suggestions.some((s) => s.line_id === x.line_id)) {
         refuse(409, 'NOT_THIS_PAYMENT', 'That statement line is not classified as a tax payment of this whole amount within a month of it, or it already stands for another payment.');

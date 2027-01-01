@@ -13,4 +13,7 @@ function signed(value) {
 const out = (minor) => (minor === null || minor === undefined ? null : fromMinor(minor));
 const sum = (list, pick) => list.reduce((total, item) => total + pick(item), 0);
 
-module.exports = { signed, out, sum };
+// A stored date (2026-12-30) as the screens write it (Dec 30, 2026). Files for the accountant keep the stored form.
+const dayText = (value) => (value ? new Date(`${String(value).slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' }) : '');
+
+module.exports = { dayText, signed, out, sum };

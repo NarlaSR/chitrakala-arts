@@ -16,6 +16,7 @@ const { lockShipment, issuedCustomsInvoice, lockedMessage } = require('./manifes
 const { businessDay, cancellationOf, liveRecoveries, lateCosts } = require('./cancellation');
 const { requireRecording } = require('../recordingSwitch');
 const { commit } = require('../dbCommit');
+const { dayText } = require('../finance/amounts');
 
 const CATEGORIES = ['SUPPLIER_PURCHASE', 'FREIGHT', 'PACKAGING', 'INSURANCE', 'CUSTOMS_DUTY', 'BROKERAGE', 'OTHER'];
 const TREATMENTS = ['SEPARATE', 'INCLUDED_IN_SUPPLIER_PRICE', 'UNCONFIRMED'];
@@ -319,7 +320,7 @@ function createRepository(pool) {
     const { on } = await cancellationOf(q, shipmentId);
     const incurred_on = V.date(input.incurred_on, 'Date the cost was incurred', { required: true });
     if (incurred_on > on) {
-      throw new InvError(409, 'INCURRED_AFTER_CANCELLATION', `This shipment was cancelled on ${on}. Only a cost incurred on or before that day can be added.`, { cancelled_on: on });
+      throw new InvError(409, 'INCURRED_AFTER_CANCELLATION', `This shipment was cancelled on ${dayText(on)}. Only a cost incurred on or before that day can be added.`, { cancelled_on: on });
     }
     const reason = V.text(input.reason, 'Why it is recorded after the cancellation', 1000, { required: true });
     if (!expense.reference) throw V.invalid('A receipt or reference number is required for a cost recorded after the cancellation.', 'reference');

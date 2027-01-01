@@ -14,6 +14,8 @@ export const money = (value) => `$${Number(value || 0).toLocaleString('en-US', {
 export const centsToText = (cents) => (cents / 100).toFixed(2);
 /** A business date (YYYY-MM-DD) as the receipt writes it: Dec 30, 2026. */
 export const dayText = (value) => (value ? new Date(`${String(value).slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' }) : '');
+// Only the two places where the server puts a date into a reason: a date the owner typed in a description is left as typed.
+export const datesInWords = (text) => String(text).replace(/\b(first dated |payment date of )(\d{4}-\d{2}-\d{2})\b/g, (m, lead, d) => lead + dayText(d));
 export const methodName = { CASH: 'Cash', ZELLE: 'Zelle', CHASE: 'Chase' };
 // How Chase takes a card. Each has its own processing fee rate.
 export const chaseChannelName = { TAP_TO_PAY: 'Tap to Pay', CARD_READER: 'Card reader', PAYMENT_LINK: 'Payment link', MANUAL_ENTRY: 'Manually keyed' };

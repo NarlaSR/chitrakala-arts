@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
-import { POS, Notice, failure, money } from './posShared';
+import { POS, Notice, failure, money, dayText, datesInWords } from './posShared';
 import { signedMoney, minus, Field, counted, taxAmount, withoutUseTax } from './financeShared';
 import { TaxBadge, basisName, periodName, monthEnd, percentOf, Downloads } from './taxShared';
 import FinanceTaxFiling from './FinanceTaxFiling';
@@ -28,8 +28,8 @@ function Worksheet({ report }) {
   return (
     <div className="pos-card" data-testid="tax-worksheet">
       <h2>Worksheet for {periodName(report.period.from, report.period.to)}</h2>
-      <p><TaxBadge status={report.status} /> <span className="pos-muted">{basisName[report.basis]} · a return for this period is due on {report.period.due_on}{report.period.due_next_weekday !== report.period.due_on && `, a weekend, so by ${report.period.due_next_weekday}`}. A Georgia state holiday moves it to the next business day; holidays are not worked out here.</span></p>
-      {report.reasons.length > 0 && <Notice kind="warning"><strong>Not settled yet:</strong><ul>{report.reasons.map((r) => <li key={r}>{r}</li>)}</ul></Notice>}
+      <p><TaxBadge status={report.status} /> <span className="pos-muted">{basisName[report.basis]} · a return for this period is due on {dayText(report.period.due_on)}{report.period.due_next_weekday !== report.period.due_on && `, a weekend, so by ${dayText(report.period.due_next_weekday)}`}. A Georgia state holiday moves it to the next business day; holidays are not worked out here.</span></p>
+      {report.reasons.length > 0 && <Notice kind="warning"><strong>Not settled yet:</strong><ul>{report.reasons.map((r) => <li key={r}>{datesInWords(r)}</li>)}</ul></Notice>}
       {report.notes.map((n) => <p key={n} className="pos-muted">{n}</p>)}
       <dl className="pos-totals">
         <Row label={`Gross sales (${counted(s.sales_count, 'sale')}, Georgia)`} value={signedMoney(s.gross_sales)}
@@ -101,7 +101,7 @@ function Worksheet({ report }) {
           <h3>Overpayments and corrections</h3>
           <ul className="pos-lines">
             {report.customer_money.map((m) => (
-              <li key={m.sale_id}><Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> of {m.date} · unapplied amount {money(m.amount)}
+              <li key={m.sale_id}><Link to={`${POS}/sales/${m.sale_id}`}>Sale #{m.sale_id}</Link> of {dayText(m.date)} · unapplied amount {money(m.amount)}
                 {m.reversed && ` · reversed sale${Number(m.tax_in_it) ? `, ${money(m.tax_in_it)} of it sales tax still counted as due` : ''}${Number(m.tax_not_counted) ? `, ${money(m.tax_not_counted)} of it tax on a sale this worksheet does not count` : ''}`}</li>
             ))}
           </ul>
@@ -118,7 +118,7 @@ function Worksheet({ report }) {
               <li key={h.sale_id}><Link to={`${POS}/sales/${h.sale_id}`}>Sale #{h.sale_id}</Link> · {money(h.amount)} held · {h.terms === 'REFUNDABLE' ? 'refundable' : h.terms === 'NON_REFUNDABLE' ? 'non-refundable: tax not verified' : 'terms not recorded'}</li>
             ))}
             {report.deposits.kept.map((k) => (
-              <li key={`kept-${k.sale_id}-${k.forfeited_on}`}><Link to={`${POS}/sales/${k.sale_id}`}>Sale #{k.sale_id}</Link> · {money(k.amount)} retained on {k.forfeited_on} · {k.tax_review === 'REVIEWED' ? `tax reviewed${k.tax_noted ? `, ${money(k.tax_noted)} noted` : ''}` : 'waiting for your tax review'}</li>
+              <li key={`kept-${k.sale_id}-${k.forfeited_on}`}><Link to={`${POS}/sales/${k.sale_id}`}>Sale #{k.sale_id}</Link> · {money(k.amount)} retained on {dayText(k.forfeited_on)} · {k.tax_review === 'REVIEWED' ? `tax reviewed${k.tax_noted ? `, ${money(k.tax_noted)} noted` : ''}` : 'waiting for your tax review'}</li>
             ))}
           </ul>
         </>
@@ -126,13 +126,13 @@ function Worksheet({ report }) {
       {report.left_out.reopened.length > 0 && (
         <>
           <h3>Left out: reopened sales</h3>
-          <ul className="pos-lines">{report.left_out.reopened.map((x) => <li key={x.sale_id}><Link to={`${POS}/sales/${x.sale_id}`}>Sale #{x.sale_id}</Link> of {x.sale_date} · {money(x.total)}, tax {money(x.tax_total)} · {x.status === 'OPEN' ? 'not completed again' : 'cancelled'}</li>)}</ul>
+          <ul className="pos-lines">{report.left_out.reopened.map((x) => <li key={x.sale_id}><Link to={`${POS}/sales/${x.sale_id}`}>Sale #{x.sale_id}</Link> of {dayText(x.sale_date)} · {money(x.total)}, tax {money(x.tax_total)} · {x.status === 'OPEN' ? 'not completed again' : 'cancelled'}</li>)}</ul>
         </>
       )}
       {report.left_out.late_refunds.length > 0 && (
         <>
           <h3>Not deducted: goods returned after 90 days</h3>
-          <ul className="pos-lines">{report.left_out.late_refunds.map((x) => <li key={x.key}><Link to={`${POS}/sales/${x.sale_id}`}>Sale #{x.sale_id}</Link> · refunded {x.on} · tax {signedMoney(x.tax)}</li>)}</ul>
+          <ul className="pos-lines">{report.left_out.late_refunds.map((x) => <li key={x.key}><Link to={`${POS}/sales/${x.sale_id}`}>Sale #{x.sale_id}</Link> · refunded {dayText(x.on)} · tax {signedMoney(x.tax)}</li>)}</ul>
         </>
       )}
     </div>
@@ -200,8 +200,8 @@ export default function FinanceTax() {
               <li key={`${p.period_start}-${p.period_end}`}>
                 <div className="pos-line-head">
                   <span>{periodName(p.period_start, p.period_end)} <TaxBadge status={p.status} />{p.changed_since_filing > 0 && <TaxBadge status="CHANGED" label="Changed since filed" />}
-                    <small>{p.filed ? `Filed ${p.filed_on}${p.revision > 1 ? `, amended (revision ${p.revision})` : ''} · paid ${money(p.paid)} · outstanding ${signedMoney(p.outstanding)}`
-                      : `Due ${p.due_next_weekday}${p.due_next_weekday !== p.due_on ? ` (the ${Number(p.due_on.slice(8))}th is a weekend)` : ''}${p.overdue ? ' (past)' : ''}${p.provisional ? ' · worksheet provisional' : ''}${p.undecided ? ` · ${withoutUseTax(p.undecided).toLowerCase()}` : ''}`}</small></span>
+                    <small>{p.filed ? `Filed ${dayText(p.filed_on)}${p.revision > 1 ? `, amended (revision ${p.revision})` : ''} · paid ${money(p.paid)} · outstanding ${signedMoney(p.outstanding)}`
+                      : `Due ${dayText(p.due_next_weekday)}${p.due_next_weekday !== p.due_on ? ` (the ${Number(p.due_on.slice(8))}th is a weekend)` : ''}${p.overdue ? ' (past)' : ''}${p.provisional ? ' · worksheet provisional' : ''}${p.undecided ? ` · ${withoutUseTax(p.undecided).toLowerCase()}` : ''}`}</small></span>
                   <strong>{p.filed ? money(p.reported_amount) : taxAmount(p.estimate_now, p.undecided)}</strong>
                 </div>
                 <button type="button" className="pos-link" onClick={() => open(p)}>Open {periodName(p.period_start, p.period_end)}</button>
