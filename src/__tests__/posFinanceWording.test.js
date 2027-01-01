@@ -7,8 +7,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { feeRow, lossRow, cancelledRow, shipmentAmounts, profitLabel, purchaseTaxRow } from '../pages/pos/financeShared';
 import FinanceReport from '../pages/pos/FinanceReport';
 import FinanceBooks from '../pages/pos/FinanceBooks';
+import { RefundReport } from '../pages/pos/PosOwnerPage';
 
-jest.mock('../services/api', () => ({ financeAPI: { report: jest.fn(), books: jest.fn(), choices: jest.fn(), reverseExpense: jest.fn() } }));
+jest.mock('../services/api', () => ({ financeAPI: { report: jest.fn(), books: jest.fn(), choices: jest.fn(), reverseExpense: jest.fn() }, salesAPI: { refundReport: jest.fn() } }));
 const { financeAPI } = require('../services/api');
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -166,4 +167,20 @@ test('use tax waiting for a decision is unknown, and a known part is named as su
   expect(purchaseTaxRow({ total: '0.00', undecided: 1 })).toEqual({ label: 'Use tax', value: 'Unknown', note: '1 purchase is waiting for your use tax decision' });
   expect(purchaseTaxRow({ total: '8.00', undecided: 2 })).toEqual({ label: 'Known use tax', value: '−$8.00', note: 'Does not include 2 purchases waiting for your use tax decision' });
   expect(purchaseTaxRow({ total: '8.00', undecided: 0 })).toEqual({ label: 'Use tax', value: '−$8.00', note: null });
+});
+
+// Found at the turn of the year: "From" followed the device's clock and "To" the business's, so a device already in the
+// next month asked for a period that ended before it began.
+test('the refunds report covers the business month when the device is already in the next one', async () => {
+  jest.useFakeTimers('modern');
+  jest.setSystemTime(new Date('2027-01-01T00:30:00Z'));
+  const box = document.createElement('div');
+  const root = createRoot(box);
+  try {
+    await act(async () => { root.render(<RefundReport />); });
+    expect([...box.querySelectorAll('input[type="date"]')].map((i) => i.value)).toEqual(['2026-12-01', '2026-12-31']);
+  } finally {
+    act(() => root.unmount());
+    jest.useRealTimers();
+  }
 });

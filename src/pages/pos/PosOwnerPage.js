@@ -93,8 +93,8 @@ function ReturnedPieces({ pieces }) {
   );
 }
 
-function RefundReport() {
-  const [from, setFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toLocaleDateString('en-CA'); });
+export function RefundReport() {
+  const [from, setFrom] = useState(() => `${businessToday().slice(0, 7)}-01`); // the business’s month, as "To" is
   const [to, setTo] = useState(() => businessToday());
   const [report, setReport] = useState(null);
   const [error, setError] = useState(null);
