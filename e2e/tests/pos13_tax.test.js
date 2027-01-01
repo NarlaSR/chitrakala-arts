@@ -307,8 +307,17 @@ describe('POS-12 screens', () => {
       await tab(page, 'Books');
       const tie = page.getByTestId('books-tie');
       await tie.waitFor();
+      // The books open on the current year. In January last month belongs to the year before, so the period is chosen to hold it.
+      const booksFrom = [`${today.slice(0, 4)}-01-01`, last].sort()[0];
+      if (booksFrom === last) {
+        await page.getByLabel('From', { exact: true }).fill(last);
+        const shown = page.waitForResponse((r) => r.url().includes('/api/admin/finance/books?') && r.url().includes(`from=${last}`));
+        await page.getByRole('button', { name: 'Show', exact: true }).click();
+        await shown;
+        await page.getByRole('button', { name: 'Show', exact: true }).waitFor();
+      }
       assert.match(await tie.innerText(), /Unexplained difference\s*\$0\.00/);
-      const books = await call('GET', `/api/admin/finance/books?from=${today.slice(0, 4)}-01-01&to=${new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).toISOString().slice(0, 10)}&basis=ACCRUAL`);
+      const books = await call('GET', `/api/admin/finance/books?from=${booksFrom}&to=${new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).toISOString().slice(0, 10)}&basis=ACCRUAL`);
       const profit = await page.getByTestId('books-profit').innerText();
       for (const figure of [books.profit.net_sales, books.profit.use_tax, books.profit.operating_profit, books.profit.overall_profit]) assert.ok(profit.includes(usd(figure)), `the books show ${figure}`);
       const tax = await page.getByTestId('books-tax').innerText();

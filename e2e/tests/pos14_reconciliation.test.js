@@ -585,7 +585,8 @@ describe('ARCH-POS-14 Profit, Books, Tax and the accountant files show the same 
     expectFinding('an unknown use tax shown as $0.00', [{ ...books, figures: { ...books.figures, use_tax: 0 } }], 'REPORT', 'VALUE_MISMATCH');
     expectFinding('one cent of profit', [{ ...books, figures: { ...books.figures, operating_profit: books.figures.operating_profit + 1 } }], 'REPORT', 'VALUE_MISMATCH');
     expectFinding('a figure no longer on the screen', [{ ...books, figures: { ...books.figures, fees: null } }], 'REPORT', 'MISSING_VALUE');
-    expectFinding('a report for the whole year', [{ ...books, from: `${today.slice(0, 4)}-01-01` }], 'CAPTURE', 'FROM_MISMATCH');
+    // From the year before: in January the start of this year is the start of this month, which is the correct period.
+    expectFinding('a report for a longer period', [{ ...books, from: `${Number(today.slice(0, 4)) - 1}-01-01` }], 'CAPTURE', 'FROM_MISMATCH');
     expectFinding('a capture from another build', [{ ...books, build: 'another' }], 'CAPTURE', 'BUILD_MISMATCH');
     // A surface that keeps a record but drops what it says about it, or drops a figure and no longer says it requires it.
     const file = good('file payments.csv');
