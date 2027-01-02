@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useRequireAdmin } from '../utils/useRequireAdmin';
 import { calculateUsdPrice } from '../utils/priceUtils';
 import '../styles/AdminSettings.css';
+import { businessDateTime } from '../utils/businessTime';
 
 const AdminSettingsPage = () => {
   const navigate = useNavigate();
@@ -229,7 +230,7 @@ const AdminSettingsPage = () => {
           ...prev,
           fx_rate: data.fx_rate
         }));
-        alert(`Latest FX rate fetched: ${data.fx_rate} INR/USD\nFetched from: ${data.source}\nLast updated: ${new Date(data.last_updated).toLocaleString()}`);
+        alert(`Latest FX rate fetched: ${data.fx_rate} INR/USD\nFetched from: ${data.source}\nLast updated: ${businessDateTime(data.last_updated)}`);
       } else {
         alert('Failed to fetch latest FX rate');
       }
@@ -558,7 +559,7 @@ const AdminSettingsPage = () => {
           </p>
           {maintenanceInfo.updatedAt && (
             <small>
-              Last changed: {new Date(maintenanceInfo.updatedAt).toLocaleString()}
+              Last changed: {businessDateTime(maintenanceInfo.updatedAt)}
               {maintenanceInfo.updatedBy ? ` by ${maintenanceInfo.updatedBy}` : ''}
             </small>
           )}

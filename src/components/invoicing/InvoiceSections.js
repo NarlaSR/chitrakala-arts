@@ -3,6 +3,7 @@ import { invoicingAPI } from '../../services/api';
 import { CATEGORY_LABELS, INVOICE_STATUS_LABELS, ISSUER_LABELS, money, dateTime, useAction, saveBlob } from './invoicingUtils';
 import { Field, Notices, Table } from './shared';
 import InvoiceEditor, { PartyFields } from './InvoiceEditor';
+import { businessDate } from '../../utils/businessTime';
 import { confirmDiscard, useUnsaved } from './unsaved';
 
 const title = (i) => `${i.invoice_number || `Draft #${i.id}`}${i.revision > 0 ? ` · revision ${i.revision}` : ''}`;
@@ -223,7 +224,7 @@ export function InvoiceSection({ shipmentId, shipmentStatus, invoices, costing, 
             <tr key={i.id} data-testid="sinv-invoice-row">
               <td>{title(i)}<span className="sinv-muted">{ISSUER_LABELS[i.issuer_type]}</span></td>
               <td><StatusBadge invoice={i} /></td>
-              <td className="sinv-nowrap">{i.issue_date || '—'}</td>
+              <td className="sinv-nowrap">{businessDate(i.issue_date) || '—'}</td>
               <td className="sinv-nowrap">{i.total_amount === null ? 'incomplete' : money(i.total_amount, i.currency)}</td>
               <td>
                 <div className="sinv-actions">
@@ -411,7 +412,7 @@ export function HistorySection({ shipmentId, invoices }) {
             <tr key={i.id} data-testid="sinv-history-row">
               <td>{title(i)}</td>
               <td><StatusBadge invoice={i} /></td>
-              <td className="sinv-nowrap">{i.issue_date || '—'}</td>
+              <td className="sinv-nowrap">{businessDate(i.issue_date) || '—'}</td>
               <td className="sinv-nowrap">{i.total_amount === null ? '—' : money(i.total_amount, i.currency)}</td>
               <td>{[i.revision_reason, i.additional_reason, i.void_reason ? `Void: ${i.void_reason}` : null].filter(Boolean).join(' · ') || '—'}</td>
               <td>

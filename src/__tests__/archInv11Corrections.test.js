@@ -240,7 +240,7 @@ const withdrawal = { run_no: 1, method: 'UNITS', allocated_amount: '70.00', curr
 test('D5: a withdrawn allocation shows its reason, who, when and what, also when none is current', async () => {
   const view = { current: baseView({ expenses: [{ id: 4, category: 'FREIGHT', amount: '1.00', currency: 'USD', treatment: 'SEPARATE', status: 'ACTIVE', state: 'NOT_ALLOCATED', state_reasons: [], documents: [], allocation: null, allocation_versions: 1, last_withdrawal: withdrawal, version: 3 }] }) };
   await render(view);
-  const expected = `Allocation version 1 (by saleable artworks / sets, INR 70.00) was withdrawn by admin on ${new Date(withdrawal.at).toLocaleString()}. Reason: synthetic: paid in USD`;
+  const expected = `Allocation version 1 (by saleable artworks / sets, INR 70.00) was withdrawn by admin on Jan 2, 2030, 5:00 AM ET. Reason: synthetic: paid in USD`;
   await section('4. Shipping and import expenses');
   expect(text()).toContain(expected);
   await section('5. Expense allocation');

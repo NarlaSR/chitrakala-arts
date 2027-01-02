@@ -6,16 +6,13 @@ import { salesAPI } from '../../services/api';
 import {
   POS, PosShell, Notice, money, toCents, failure, requestIdFor, useAction, useRequireSeller, methodName, chaseChannelName,
 } from './posShared';
+import { businessDate, businessDateTime } from '../../utils/businessTime';
 
 const LOGO = `${process.env.PUBLIC_URL || ''}/assets/images/sainar-receipt-logo.jpg`;
 const kindName = (kind) => (kind === 'DEPOSIT' ? 'Partial payment receipt' : kind === 'REFUND' ? 'Refund receipt' : 'Sales receipt');
-const when = (value) => (value ? new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '');
+const when = businessDateTime;
 // A calendar date as it is; a moment as the business's day.
-const day = (value) => {
-  if (!value) return '';
-  const plain = /^\d{4}-\d{2}-\d{2}$/.test(value);
-  return new Date(plain ? `${value}T12:00:00Z` : value).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: plain ? 'UTC' : 'America/New_York' });
-};
+const day = businessDate;
 // The e-mail service taking a message is not the same as it arriving, and nothing here learns whether it arrived.
 const sentName = {
   ACCEPTED: 'Accepted by the email service, delivery unconfirmed', FAILED: 'Not accepted by the email service',

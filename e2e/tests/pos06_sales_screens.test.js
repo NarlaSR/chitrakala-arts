@@ -168,6 +168,8 @@ describe('POS-6 screens', () => {
       await page.getByText('Sale completed.').waitFor();
       assert.equal((await unitOf(work)).status, 'SOLD');
       assert.doesNotMatch(await page.innerText('.pos-page'), /\bfee|\bcost|profit/i);
+      // L5: the sale's own date and time, in business time, whatever the device's time zone.
+      assert.match(await page.getByTestId('sale-dates').innerText(), /^Sold [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M ET$/);
       await picture(page, 'phone-3-completed');
       clean(made);
     } finally { await context.close(); }
@@ -500,6 +502,7 @@ describe('POS-6 screens', () => {
       await page.getByText('This sale was cancelled', { exact: false }).waitFor();
       assert.match(await page.getByRole('region', { name: 'Items' }).innerText(), new RegExp(`${work.title}[\\s\\S]*\\$95\\.00[\\s\\S]*Total\\s+\\$101\\.65`));
       assert.equal((await unitOf(work)).status, 'AVAILABLE');
+      assert.match(await page.getByTestId('sale-dates').innerText(), /Cancelled [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M ET$/);
       await picture(page, 'desktop-5-cancelled-items-kept');
       clean(made);
     } finally { await context.close(); }

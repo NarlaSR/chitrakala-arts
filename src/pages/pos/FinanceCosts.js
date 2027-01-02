@@ -5,6 +5,7 @@ import { financeAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import { POS, Notice, failure, useAction, requestIdFor, reveal, dayText, datesInWords } from './posShared';
 import { signedMoney, inCurrency, CostBadge, Field, RateFields } from './financeShared';
+import { businessDate } from '../../utils/businessTime';
 
 // One amount typed for a piece or for a made-to-order line.
 function CostEntry({ title, version, save, allowWithdraw, onDone, onDirty, works = [] }) {
@@ -151,7 +152,7 @@ function ShipmentCosts({ id, onSaved, onDirty, onClose, seek }) {
   return (
     <section className="pos-card" data-testid="shipment-costs" ref={card} tabIndex={-1} aria-label={`Costs of ${view.shipment.reference_number}`}>
       <h2>{view.shipment.reference_number}: costs</h2>
-      <p className="pos-muted">{view.confirmed ? `Last recorded by ${view.confirmed.by} on ${new Date(view.confirmed.at).toLocaleDateString('en-US', { dateStyle: 'medium' })}.` : view.components.length ? 'Cost per piece is not recorded yet: the amounts below are on the shipment, but no piece has a cost until you record it here.' : 'No cost is recorded on this shipment yet.'} Supplier cost and expenses are entered on the <Link to={`/ckk-secure-admin/shipments/${id}`}>shipment</Link>.</p>
+      <p className="pos-muted">{view.confirmed ? `Last recorded by ${view.confirmed.by} on ${businessDate(view.confirmed.at)}.` : view.components.length ? 'Cost per piece is not recorded yet: the amounts below are on the shipment, but no piece has a cost until you record it here.' : 'No cost is recorded on this shipment yet.'} Supplier cost and expenses are entered on the <Link to={`/ckk-secure-admin/shipments/${id}`}>shipment</Link>.</p>
 
       <h3>What makes up the cost</h3>
       {!view.components.length && <p className="pos-muted">No supplier cost or allocated expense is recorded on this shipment.</p>}
@@ -238,7 +239,7 @@ function PieceCost({ id, onSaved, onDirty, works }) {
           <li key={v.id}>
             <div className="pos-line-head">
               <span><CostBadge status={v.cost_status} /> {v.source === 'MANUAL' ? v.basis.reason : `Shipment ${v.basis.shipment_reference || ''}`}
-                <small>Version {v.version} · {v.created_by}, {new Date(v.created_at).toLocaleDateString('en-US', { dateStyle: 'medium' })}{v.basis.currency === 'INR' ? ` · ${inCurrency(v.basis.original_amount, 'INR')} at ${v.basis.rate} on ${dayText(v.basis.rate_date)}, ${v.basis.rate_source}` : ''}</small>
+                <small>Version {v.version} · {v.created_by}, {businessDate(v.created_at)}{v.basis.currency === 'INR' ? ` · ${inCurrency(v.basis.original_amount, 'INR')} at ${v.basis.rate} on ${dayText(v.basis.rate_date)}, ${v.basis.rate_source}` : ''}</small>
               </span>
               <strong>{v.amount === null ? 'Unknown' : signedMoney(v.amount)}</strong>
             </div>

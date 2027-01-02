@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { inventoryAPI } from '../services/api';
 import ArtworkSearchSelect from '../components/ArtworkSearchSelect';
 import '../styles/AdminInventoryMovements.css';
+import { businessDateTime } from '../utils/businessTime';
 
 const ADMIN = '/ckk-secure-admin';
 const PAGE_SIZE = 100;
@@ -26,7 +27,7 @@ const MOVEMENT_LABELS = {
 
 const FILTER_KEYS = ['artwork_id', 'physical_inventory_id', 'movement_type', 'date_from', 'date_to'];
 
-const fmtDateTime = (val) => (val ? new Date(val).toLocaleString() : '—');
+const fmtDateTime = (val) => businessDateTime(val) || '—';
 
 // Human-readable "related reference" built only from what the database actually recorded.
 const Reference = ({ m }) => {

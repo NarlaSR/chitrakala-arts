@@ -6,8 +6,9 @@ import { salesAPI } from '../../services/api';
 import { businessToday } from '../AdminSalesTaxPage';
 import Comparison from './Comparison';
 import { POS, PosShell, Notice, Outcome, recordingInto, money, toCents, failure, useAction, useRequireSeller, methodName, methodLabel, chaseChannelName, dayText } from './posShared';
+import { businessDateTime } from '../../utils/businessTime';
 
-const when = (value) => new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+const when = businessDateTime;
 const noRate = { method: 'CHASE', chase_channel: '', percent: '', fixed_amount: '', effective_from: '', source_note: '' };
 
 function Duplicate({ r, busy, act }) {
@@ -109,7 +110,7 @@ export function RefundReport() {
   return (
     <section aria-label="Refunds report">
       <h2>Refunds and returns report</h2>
-      <p className="pos-muted">Refunds paid, by the day each was sent, with the sales tax in it. Voided refunds were not paid: they are listed separately below. Returns and retained deposits that were reversed are marked and no longer count.</p>
+      <p className="pos-muted">Refunds paid, by the day each was sent, with the sales tax in it. A voided refund was not paid. It is not counted in any total, and is listed below for the date it was recorded for and the date it was voided. Returns and retained deposits that were reversed are marked and no longer count.</p>
       <form data-filter className="pos-row" onSubmit={show}>
         <label className="pos-field">From<input type="date" required value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="pos-field">To<input type="date" required value={to} onChange={(e) => setTo(e.target.value)} /></label>
@@ -125,6 +126,13 @@ export function RefundReport() {
             {Object.entries(report.totals.by_method).map(([k, v]) => <React.Fragment key={k}><dt>{methodName[k] || k}</dt><dd>{money(v)}</dd></React.Fragment>)}
             <dt>Deposits retained (not reversed)</dt><dd>{money(report.totals.kept)}</dd>
           </dl>
+          {report.totals.voided_from_period > 0 && (
+            <Notice kind="warning">
+              {report.totals.voided_from_period === 1
+                ? `A refund of ${money(report.totals.voided_from_period_amount)} recorded for these dates was voided later because no money moved. It is not in the totals. A total you saw before it was voided may have included it.`
+                : `${report.totals.voided_from_period} refunds totalling ${money(report.totals.voided_from_period_amount)} recorded for these dates were voided later because no money moved. They are not in the totals. A total you saw before they were voided may have included them.`}
+            </Notice>
+          )}
           <h3>Bank matching</h3>
           <dl className="pos-totals" aria-label="Bank matching">
             <dt>Cash refunds (no bank transaction expected)</dt><dd>{report.totals.cash_refunds}</dd>
@@ -168,8 +176,10 @@ export function RefundReport() {
               <li key={`void-${v.id}`} className="pos-card pos-void">
                 <div className="pos-line-head">
                   <span>Voided refund · <Link to={`${POS}/sales/${v.sale_id}`}>Sale #{v.sale_id}</Link> · no money moved
+                    <small>Recorded for {dayText(v.refunded_on)} · voided {dayText(v.voided_on)}</small>
                     <small>{[methodName[v.method], v.reference, v.receipt_number ? `receipt ${v.receipt_number} kept, not for the customer` : null].filter(Boolean).join(' · ')}</small>
-                    <small>{v.reason} · evidence: {v.evidence} · by {v.voided_by}</small></span>
+                    <small>Refund reason: {v.refund_reason || 'not recorded'} · recorded by {v.created_by}</small>
+                    <small>Voided by {v.voided_by}: {v.reason} · evidence: {v.evidence}</small></span>
                   <strong><s>{money(v.amount)}</s></strong>
                 </div>
               </li>

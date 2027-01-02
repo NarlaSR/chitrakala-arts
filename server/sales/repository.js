@@ -281,6 +281,10 @@ function createRepository(pool, db) {
       // D-1: whether retaining money on this held sale needs the customer's recorded agreement to the amount.
       keep_needs_agreement: s.status === 'OPEN' && (s.deposit_terms !== 'NON_REFUNDABLE' || await agreedAfterPayment(executor, s)),
       payment_state: paymentState,
+      // L5: when it was first completed. Reopening clears completed_at and completing again writes a new one, so the
+      // original time comes from the audit. A past sale has none: only its date is known, even if it is completed again.
+      first_completed_at: s.channel === 'HISTORICAL' ? null
+        : (await first(executor, "SELECT min(created_at) AS at FROM sales_audit WHERE sale_id = $1 AND action = 'SALE_COMPLETED'", [saleId])).at,
       pending_approvals: pendingApprovals,
       entry_count: payments.length + paymentChanges + entries + returns.length + forfeitures.length + Number(reversals) + termsHistory.length,
       // recorded: entered and not voided; verified: seen; to_collect: still to take; balance_due: not yet verified.

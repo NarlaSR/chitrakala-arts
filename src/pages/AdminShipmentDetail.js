@@ -9,6 +9,7 @@ import { isTerminalShipment, getShipmentStatusOptions, describeShipmentDate, get
 import { getPiTransitions } from '../utils/physicalInventoryTransitions';
 import '../styles/AdminShipmentDetail.css';
 import labelCells from '../utils/cellLabels';
+import { auditNotes, businessDate, businessDateTime } from '../utils/businessTime';
 
 const STATUS_LABELS = {
   DRAFT: 'Draft',
@@ -58,11 +59,9 @@ const PI_STATUS_COLORS = {
   ARCHIVED: 'pi-status-archived',
 };
 
-const fmtDate = (val) =>
-  val ? new Date(val).toLocaleDateString() : '—';
+const fmtDate = (val) => businessDate(val) || '—';
 
-const fmtDateTime = (val) =>
-  val ? new Date(val).toLocaleString() : '—';
+const fmtDateTime = (val) => businessDateTime(val) || '—';
 
 const AdminShipmentDetail = () => {
   const { id } = useParams();
@@ -370,7 +369,7 @@ const AdminShipmentDetail = () => {
             {shipment.notes && (
               <div className="asd-meta-item asd-meta-full">
                 <span className="asd-meta-label">Notes</span>
-                <span className="asd-meta-value">{shipment.notes}</span>
+                <span className="asd-meta-value">{auditNotes(shipment.notes)}</span>
               </div>
             )}
           </div>

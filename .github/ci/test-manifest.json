@@ -86,6 +86,8 @@
       "src/__tests__/archInv11Invoicing.test.js",
       "src/__tests__/archInv11Corrections.test.js",
       "src/__tests__/posAccess.test.js",
+      "src/__tests__/posBusinessTime.screen.test.js",
+      "src/__tests__/posBusinessTime.test.js",
       "src/__tests__/posSalesTax.test.js",
       "src/__tests__/posRequestPlan.test.js",
       "src/__tests__/posCellLabels.test.js",

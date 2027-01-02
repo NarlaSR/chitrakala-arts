@@ -72,7 +72,8 @@ function inZone(tz, dates) {
     rows: ${JSON.stringify(dates)}.map((v) => {
       const [y, mo, d] = v.split('-').map(Number);
       return { value: v, shown: m.formatCalendarDate(v), arrival: m.describeUnitArrival({ shipment_delivered_date: v }),
-        expected: new Date(y, mo - 1, d).toLocaleDateString(), naive: new Date(v).toLocaleDateString() };
+        expected: new Date(Date.UTC(y, mo - 1, d)).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' }),
+        naive: new Date(v).toLocaleDateString('en-US', { dateStyle: 'medium' }) };
     }),
   })))`;
   const r = spawnSync(process.execPath, ['-e', code], { env: { ...process.env, TZ: tz }, encoding: 'utf8', timeout: 20000 });
@@ -84,14 +85,14 @@ describe('B1 dates on screen', () => {
   test('an unknown departure is "Not recorded" once shipped; the arrival shows its calendar date', () => {
     const s = { status: 'DELIVERED', shipped_date: null, delivered_date: '2026-11-09' };
     expect(describeShipmentDate(s, 'shipped')).toBe('Not recorded');
-    expect(describeShipmentDate(s, 'delivered')).toBe(new Date(2026, 10, 9).toLocaleDateString());
+    expect(describeShipmentDate(s, 'delivered')).toBe('Nov 9, 2026');
     expect(describeShipmentDate({ status: 'CLOSED', shipped_date: null }, 'shipped')).toBe('Not recorded');
   });
 
   test('in this process too, the arrival shows its calendar date (whatever zone the test run started in)', () => {
-    expect(formatCalendarDate('2026-11-09')).toBe(new Date(2026, 10, 9).toLocaleDateString());
-    expect(describeUnitArrival({ shipment_delivered_date: '2026-11-09' })).toBe(new Date(2026, 10, 9).toLocaleDateString());
-    expect(describeUnitArrival({ shipment_delivered_date: '2026-11-07' })).toBe(new Date(2026, 10, 7).toLocaleDateString());
+    expect(formatCalendarDate('2026-11-09')).toBe('Nov 9, 2026');
+    expect(describeUnitArrival({ shipment_delivered_date: '2026-11-09' })).toBe('Nov 9, 2026');
+    expect(describeUnitArrival({ shipment_delivered_date: '2026-11-07' })).toBe('Nov 7, 2026');
   });
 
   test.each(Object.keys(ZONE_OFFSETS))(
@@ -118,7 +119,7 @@ describe('B1 dates on screen', () => {
     expect(r.offset).toBe(720);
     expect(r.naiveDay).toBe(8);
     expect(r.rows[0].shown).toBe(r.rows[0].expected);
-    expect(formatCalendarDate('2026-11-09')).toBe(new Date(2026, 10, 9).toLocaleDateString());
+    expect(formatCalendarDate('2026-11-09')).toBe('Nov 9, 2026');
   });
 
   test('units without a delivered shipment show "—"; the recording moment is a real timestamp', () => {
@@ -127,7 +128,8 @@ describe('B1 dates on screen', () => {
     expect(formatRecordedDate(null)).toBe('—');
     expect(formatRecordedDate('not a date')).toBe('—');
     const ts = '2026-12-02T15:04:05.000Z';
-    expect(formatRecordedDate(ts)).toBe(new Date(ts).toLocaleDateString());
+    expect(formatRecordedDate(ts)).toBe('Dec 2, 2026');
+    expect(formatRecordedDate('2026-12-03T03:00:00.000Z')).toBe('Dec 2, 2026'); // 10 PM the evening before in New York
   });
 });
 
@@ -159,8 +161,8 @@ describe('Physical Inventory — arrival versus receipt recorded (whole screen)'
       const td = [...row.querySelectorAll('td')].map((x) => x.textContent.trim());
       return [td[iArr], td[iRec]];
     };
-    expect(cells(1)).toEqual([new Date(2026, 10, 9).toLocaleDateString(), new Date('2026-12-02T15:00:00.000Z').toLocaleDateString()]);
-    expect(cells(2)).toEqual([new Date(2026, 10, 7).toLocaleDateString(), new Date('2026-12-02T15:05:00.000Z').toLocaleDateString()]);
+    expect(cells(1)).toEqual(['Nov 9, 2026', 'Dec 2, 2026']);
+    expect(cells(2)).toEqual(['Nov 7, 2026', 'Dec 2, 2026']);
     expect(cells(3)).toEqual(['—', '—']);
   });
 });

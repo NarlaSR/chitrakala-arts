@@ -7,6 +7,7 @@ import {
 import { Amounts, Field, Notices, Table, WarningList } from './shared';
 import { confirmDiscard, useUnsaved } from './unsaved';
 import { businessToday } from '../../pages/AdminSalesTaxPage';
+import { businessDate } from '../../utils/businessTime';
 import { newRequestId, dayText } from '../../pages/pos/posShared';
 import { RECOVERY_DATE_RULE } from '../../pages/pos/financeShared';
 
@@ -291,7 +292,7 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
                 {e.status === 'VOID' && <div className="sinv-muted">{e.void_reason}</div>}
                 {!e.allocation && e.last_withdrawal && <div className="sinv-muted" data-testid="sinv-withdrawal"><Withdrawal withdrawal={e.last_withdrawal} /></div>}
               </td>
-              <td>{e.payment_date || 'Not recorded'}{e.paid_by ? <div className="sinv-muted">Paid by {e.paid_by}</div> : null}</td>
+              <td>{businessDate(e.payment_date) || 'Not recorded'}{e.paid_by ? <div className="sinv-muted">Paid by {e.paid_by}</div> : null}</td>
               <td>{e.reference || '—'}</td>
               <td>
                 {e.documents.map((d) => <button key={d.id} type="button" className="sinv-link" onClick={() => download(d)}>{d.filename}</button>)}
@@ -330,7 +331,7 @@ export function ExpensesSection({ shipmentId, view, refresh }) {
       )}
       {undoing && (
         <div className="sinv-box sinv-box--danger">
-          <h4 className="sinv-subtitle">Reverse recovery: {money(undoing.amount, undoing.currency)} received on {undoing.received_on}</h4>
+          <h4 className="sinv-subtitle">Reverse recovery: {money(undoing.amount, undoing.currency)} received on {businessDate(undoing.received_on)}</h4>
           <p className="sinv-note">Only for an entry made by mistake. It stays in the history.</p>
           <Field label="Reason (required)" wide><input className="asd-input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           <div className="sinv-actions">

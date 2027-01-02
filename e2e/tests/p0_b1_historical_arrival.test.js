@@ -136,8 +136,9 @@ describe('B1 historical arrival with an unknown departure date', () => {
   for (const tz of ['Pacific/Kiritimati', 'Etc/GMT+12']) {
     it(`5. whole-screen review at ${tz}: departure "Not recorded", arrival dates unshifted, receipt recorded today`, async () => {
       await withPage({ admin: true, timezoneId: tz }, async ({ page, consoleErrors }) => {
-        const local = (y, m, d) => page.evaluate(([a, b, c]) => new Date(a, b, c).toLocaleDateString(), [y, m, d]);
-        const nov9 = await local(2026, 10, 9); const nov7 = await local(2026, 10, 7);
+        // The same words at every device time zone: a calendar day is that day, a moment is its New York day.
+        const businessDay = (value) => new Date(value).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'America/New_York' });
+        const nov9 = 'Nov 9, 2026'; const nov7 = 'Nov 7, 2026';
 
         await goto(page, `/ckk-secure-admin/shipments/${S.courier}`);
         const meta = await metaOf(page);
@@ -158,7 +159,7 @@ describe('B1 historical arrival with an unknown departure date', () => {
           for (const u of await units(id)) {
             const cells = (await page.locator('.pi-table tbody tr', { has: page.locator(`td:text-is("#${u.id}")`) }).locator('td').allInnerTexts()).map((t) => t.trim());
             assert.equal(cells[iArr], expectArrival[id], `unit #${u.id} arrival`);
-            const recorded = await page.evaluate((iso) => new Date(iso).toLocaleDateString(), u.received_date.toISOString());
+            const recorded = businessDay(u.received_date);
             assert.equal(cells[iRec], recorded, `unit #${u.id} receipt recorded`);
             assert.notEqual(cells[iRec], expectArrival[id], 'the recording day is not the historical arrival day');
           }

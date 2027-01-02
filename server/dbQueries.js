@@ -2484,8 +2484,9 @@ async function getInventoryMovementsAdmin(filtersOrPiId = null) {
   if (f.physicalInventoryId) add('im.physical_inventory_id = $?', f.physicalInventoryId);
   if (f.artworkId)           add('im.artwork_id = $?', f.artworkId);
   if (f.movementType)        add('im.movement_type = $?', f.movementType);
-  if (f.dateFrom)            add('im.created_at >= $?::date', f.dateFrom);
-  if (f.dateTo)              add("im.created_at < ($?::date + 1)", f.dateTo);
+  // L3: the filter days are business days (New York), as the screen shows them. created_at holds the session's clock time.
+  if (f.dateFrom)            add("im.created_at >= (($?::date)::timestamp AT TIME ZONE 'America/New_York')::timestamp", f.dateFrom);
+  if (f.dateTo)              add("im.created_at < (($?::date + 1)::timestamp AT TIME ZONE 'America/New_York')::timestamp", f.dateTo);
 
   const limit = f.limit || 500;
   const offset = f.offset || 0;

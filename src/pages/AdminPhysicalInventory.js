@@ -6,6 +6,7 @@ import InventoryAlertsPanel from '../components/InventoryAlertsPanel';
 import { getUnitOfferability, summariseAvailable, OFFERABILITY_LABELS, OFFERABILITY_HELP } from '../utils/unitEligibility';
 import { describeUnitArrival, formatRecordedDate } from '../utils/shipmentStatus';
 import '../styles/AdminPhysicalInventory.css';
+import { businessDate } from '../utils/businessTime';
 
 const PI_STATUSES = [
   'PENDING_SHIPMENT', 'IN_TRANSIT', 'RECEIVED', 'INSPECTION_REQUIRED',
@@ -233,9 +234,7 @@ const AdminPhysicalInventory = () => {
                     <td className="pi-td-date">{describeUnitArrival(item)}</td>
                     <td className="pi-td-date">{formatRecordedDate(item.received_date)}</td>
                     <td className="pi-td-date">
-                      {item.inspected_date
-                        ? new Date(item.inspected_date).toLocaleDateString()
-                        : '—'}
+                      {businessDate(item.inspected_date) || '—'}
                     </td>
                     <td>{item.source || '—'}</td>
                     <td className="pi-td-notes">

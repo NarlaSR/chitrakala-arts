@@ -4,6 +4,8 @@
 // (see server/shipmentTransitions.js). FALLBACK_TRANSITIONS only exists so an admin page deployed
 // before the matching backend still behaves; a unit test keeps it identical to the server map.
 
+import { businessDate } from './businessTime.js';
+
 export const FALLBACK_TRANSITIONS = {
   DRAFT: ['READY_TO_SHIP', 'SHIPPED', 'CANCELLED'],
   READY_TO_SHIP: ['SHIPPED', 'CANCELLED'],
@@ -38,12 +40,12 @@ export const getShipmentStatusOptions = (shipment) =>
 const SHIPPED_STATUSES = ['SHIPPED', 'IN_TRANSIT', 'CUSTOMS', 'DELIVERED', 'CLOSED'];
 const DELIVERED_STATUSES = ['DELIVERED', 'CLOSED'];
 
-/** "2026-11-30" (or an ISO timestamp) -> locale date text for that calendar day; blank/invalid -> null. */
+/** "2026-11-30" (or an ISO timestamp) -> "Nov 30, 2026", the calendar day as written; blank/invalid -> null. */
 export const formatCalendarDate = (value) => {
   if (!value) return null;
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value));
   if (!m) return null;
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString();
+  return businessDate(`${m[1]}-${m[2]}-${m[3]}`);
 };
 
 /**
@@ -83,11 +85,9 @@ export const buildShipmentStatusFields = (form, currentStatus) => {
  */
 export const describeUnitArrival = (unit) => formatCalendarDate(unit && unit.shipment_delivered_date) || '—';
 
-/** The moment an inventory event was recorded (a real timestamp), as a local date; blank -> "—". */
+/** The moment an inventory event was recorded (a real timestamp), as the business day; blank -> "—". */
 export const formatRecordedDate = (value) => {
-  if (!value) return '—';
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString();
+  return businessDate(value) || '—';
 };
 
 // ── Wording for statuses that accept no further shipment changes (FIX-01) ────────────────────────

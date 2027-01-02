@@ -139,12 +139,13 @@ async function orderItem(orderId, artworkId, sizeId = null) {
   return rows[0];
 }
 
-// Raw movement insert with an explicit timestamp (history fixtures, incl. NULL-PI orphans).
+// Raw movement insert with an explicit New York time (history fixtures, incl. NULL-PI orphans), stored as the session's
+// clock time, as the application stores it. In a UTC session the late-evening rows fall on the next UTC day.
 async function movement({ piId = null, artworkId, type = 'CREATED', refType = 'shipment', refId = null, at, notes = null, by = 'cp2-test' }) {
   const rows = await query(
     `INSERT INTO inventory_movements
        (physical_inventory_id, artwork_id, movement_type, quantity_change, reference_type, reference_id, notes, created_by, created_at)
-     VALUES ($1, $2, $3, 0, $4, $5, $6, $7, COALESCE($8::timestamp, CURRENT_TIMESTAMP)) RETURNING *`,
+     VALUES ($1, $2, $3, 0, $4, $5, $6, $7, COALESCE(($8::timestamp AT TIME ZONE 'America/New_York')::timestamp, CURRENT_TIMESTAMP)) RETURNING *`,
     [piId, mustBeFixture(artworkId), type, refType, refId, notes, by, at || null]
   );
   return rows[0];

@@ -495,10 +495,15 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
               (SELECT r.receipt_number FROM receipts r WHERE r.payment_id = p.id AND r.corrects_receipt_id IS NULL) AS receipt_number
          FROM payments p JOIN payments o ON o.id = p.refunds_payment_id JOIN sales s ON s.id = p.sale_id
         WHERE p.kind = 'REFUND' AND p.status = 'VERIFIED' AND ${day} BETWEEN $1 AND $2 ORDER BY p.received_at, p.id`, [from, to]);
+    // L1: a voided refund leaves the totals of the days it was recorded for, so it is listed there as well as on the day
+    // it was voided, with both dates: a past total never changes without the screen saying why.
+    const voidDay = `(p.voided_at AT TIME ZONE '${tz}')::date`;
     const voided = await rows(pool,
-      `SELECT p.id, p.sale_id, p.method, p.reference, p.amount, p.void_reason AS reason, p.void_evidence AS evidence, p.voided_by, p.voided_at,
+      `SELECT p.id, p.sale_id, ${day}::text AS refunded_on, ${voidDay}::text AS voided_on, p.method, p.chase_channel, p.reference, p.amount,
+              p.refund_reason, p.created_by, p.void_reason AS reason, p.void_evidence AS evidence, p.voided_by, p.voided_at,
               (SELECT r.receipt_number FROM receipts r WHERE r.payment_id = p.id AND r.corrects_receipt_id IS NULL) AS receipt_number
-         FROM payments p WHERE p.kind = 'REFUND' AND p.status = 'VOID' AND (p.voided_at AT TIME ZONE '${tz}')::date BETWEEN $1 AND $2 ORDER BY p.voided_at, p.id`, [from, to]);
+         FROM payments p WHERE p.kind = 'REFUND' AND p.status = 'VOID' AND (${day} BETWEEN $1 AND $2 OR ${voidDay} BETWEEN $1 AND $2)
+        ORDER BY p.received_at, p.id`, [from, to]);
     // Sales dated in these days that were held again after a mistaken payment. While one is not completed again its revenue
     // and tax are not in the totals below; shown so that a change to a past period is never silent.
     const reopened = await rows(pool,
@@ -527,6 +532,7 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
     const byMethod = {};
     for (const r of refunds) byMethod[r.method] = fromMinor((byMethod[r.method] ? toMinor(byMethod[r.method]) : 0) + toMinor(r.amount));
     const standing = kept.filter((k) => !k.reversed);
+    const voidedFromThese = voided.filter((v) => v.refunded_on >= from && v.refunded_on <= to);
     const bankRefunds = refunds.filter((r) => r.bank_expected);
     return {
       from, to, refunds, voided_refunds: voided, returns, kept, reopened_sales: reopened,
@@ -537,7 +543,10 @@ function createReturnRepository(core, { rows, first, audit, moveUnits, lockUnits
         bank_expected: bankRefunds.length, matched_to_bank: bankRefunds.filter((r) => r.bank_matched).length,
         unmatched_to_bank: bankRefunds.filter((r) => !r.bank_matched).length, cash_refunds: refunds.length - bankRefunds.length,
         other_method_refunds: refunds.filter((r) => r.other_method).length,
-        voided: voided.length, returns_reversed: returns.filter((r) => r.reversed).length, kept_reversed: kept.filter((k) => k.reversed).length,
+        voided: voided.length,
+        // Recorded for these days and voided since: what the totals above no longer count.
+        voided_from_period: voidedFromThese.length, voided_from_period_amount: sum(voidedFromThese, 'amount'),
+        returns_reversed: returns.filter((r) => r.reversed).length, kept_reversed: kept.filter((k) => k.reversed).length,
         tax_reviews_pending: standing.filter((k) => k.tax_review === 'PENDING').length,
         // A reversed deposit whose tax had been reviewed: the owner reviews the tax adjustment again.
         tax_adjustment_reviews_pending: kept.filter((k) => k.tax_adjustment_review === 'PENDING').length,

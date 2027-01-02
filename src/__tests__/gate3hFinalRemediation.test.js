@@ -51,7 +51,7 @@ describe('FIX-01 wording for statuses that accept no more shipment changes', () 
 describe('FIX-02 shipment dates', () => {
   const realOffset = Date.prototype.getTimezoneOffset;
   test('a calendar date is shown as written, whatever the timezone (no day-early shift)', () => {
-    const expected = new Date(2026, 10, 30).toLocaleDateString();
+    const expected = 'Nov 30, 2026';
     expect(formatCalendarDate('2026-11-30')).toBe(expected);
     expect(formatCalendarDate('2026-11-30T00:00:00.000Z')).toBe(expected);
     expect(formatCalendarDate('')).toBeNull();
@@ -65,8 +65,8 @@ describe('FIX-02 shipment dates', () => {
     expect(describeShipmentDate({ status: 'IN_TRANSIT', delivered_date: null }, 'delivered')).toBe('—');
     expect(describeShipmentDate({ status: 'CLOSED', delivered_date: null }, 'delivered')).toBe('Not recorded');
     expect(describeShipmentDate({ status: 'CANCELLED', shipped_date: null }, 'shipped')).toBe('—');
-    expect(describeShipmentDate({ status: 'CLOSED', shipped_date: '2026-11-20', delivered_date: '2026-11-28' }, 'delivered')).toBe(new Date(2026, 10, 28).toLocaleDateString());
-    expect(describeShipmentDate({ status: 'DRAFT', expected_ship_date: '2026-12-01' }, 'expected')).toBe(new Date(2026, 11, 1).toLocaleDateString());
+    expect(describeShipmentDate({ status: 'CLOSED', shipped_date: '2026-11-20', delivered_date: '2026-11-28' }, 'delivered')).toBe('Nov 28, 2026');
+    expect(describeShipmentDate({ status: 'DRAFT', expected_ship_date: '2026-12-01' }, 'expected')).toBe('Dec 1, 2026');
   });
 });
 

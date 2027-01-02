@@ -9,6 +9,7 @@ import { getRequestTimeAvailability, getCatalogStatusLabel } from '../utils/orde
 
 import { formatCalendarDate, formatRecordedDate } from '../utils/shipmentStatus';
 import '../styles/AdminOrderRequests.css';
+import { businessDate, businessDateTime } from '../utils/businessTime';
 
 const POS = '/ckk-secure-admin/pos';
 const SALE_STATUS = { DRAFT: 'draft', OPEN: 'held', COMPLETED: 'completed', REFUNDED: 'refunded' };
@@ -406,7 +407,7 @@ const AdminOrderRequests = () => {
                             : <span className="or-quote-none">Not recorded</span>}
                         </td>
                         <td className="or-td-date">
-                          {request.created_at ? new Date(request.created_at).toLocaleString() : '—'}
+                          {businessDateTime(request.created_at) || '—'}
                         </td>
                         <td className="or-td-actions">
                           <button className="or-btn or-btn-view" onClick={() => toggleExpand(request)}>
@@ -528,7 +529,7 @@ const AdminOrderRequests = () => {
                                                     {/* What was found then, not what is in stock today. */}
                                                     {av.key !== 'NOT_RECORDED' && detail.created_at && (
                                                       <div className="or-avail-catalog" data-testid="line-availability-date">
-                                                        As of {new Date(detail.created_at).toLocaleDateString('en-US', { dateStyle: 'medium' })}
+                                                        As of {businessDate(detail.created_at)}
                                                       </div>
                                                     )}
                                                   </>

@@ -1,3 +1,4 @@
+import { businessDateTime } from '../../utils/businessTime';
 import { useState, useCallback } from 'react';
 
 export const CATEGORY_LABELS = {
@@ -76,7 +77,7 @@ export const trimDecimals = (record, ...keys) => {
   });
   return copy;
 };
-export const dateTime =(value) => (value ? new Date(value).toLocaleString() : '—');
+export const dateTime = (value) => businessDateTime(value) || '—';
 
 export async function errorBody(error) {
   const body = error?.response?.data;

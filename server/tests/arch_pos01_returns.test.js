@@ -423,6 +423,50 @@ describe('POS-9: returns, refunds and corrections', () => {
     assert.deepEqual([undone.status, undone.money.refund_still_owed], ['COMPLETED', '107.00']);
   });
 
+  it('L1: a voided refund stays listed for the days it was recorded for, with the day it was voided, and no total counts it', async () => {
+    const earlier = (await one('SELECT ($1::date - 40)::text AS d', [today])).d;
+    const unit = await mkUnit();
+    const sale = await held([{ line_type: 'UNIT', physical_inventory_id: unit }]);
+    const payment = await paid(sale, { received_date: earlier });
+    is(await complete(sale), 200);
+    is(await giveBack(sale, [{ line_id: lineOf(sale).id, quantity: 1 }]), 201);
+    const entry = is(await refundOf(payment, '50.00', { refunded_date: earlier }), 201).payments.at(-1);
+    const report = async (from, to) => is(await owner('GET', `/api/admin/refunds/report?from=${from}&to=${to}`), 200);
+    const before = await report(earlier, earlier);
+    assert.deepEqual([before.refunds.map((r) => r.id), before.totals.refunded, before.totals.voided_from_period], [[entry.id], '50.00', 0]);
+    is(await api('POST', `/api/payments/${entry.id}/void`, { reason: 'Synthetic: never sent', evidence: 'Synthetic: the statement shows nothing', confirm_no_money_moved: true }, ownerToken), 200);
+    const after = await report(earlier, earlier);
+    assert.deepEqual([after.refunds, after.totals.refunded, after.net.money_returned], [[], '0.00', '0.00']);
+    assert.deepEqual([after.totals.voided_from_period, after.totals.voided_from_period_amount], [1, '50.00']);
+    const row = after.voided_refunds.find((v) => v.id === entry.id);
+    assert.deepEqual([row.refunded_on, row.voided_on, row.amount, row.refund_reason, row.reason, row.evidence, row.created_by, row.voided_by],
+      [earlier, today, '50.00', 'Synthetic: money handed back', 'Synthetic: never sent', 'Synthetic: the statement shows nothing', OWNER.username, OWNER.username]);
+    const onVoidDay = await report(today, today);
+    assert.ok(onVoidDay.voided_refunds.some((v) => v.id === entry.id), 'listed on the day it was voided');
+    assert.equal(onVoidDay.totals.voided_from_period, onVoidDay.voided_refunds.filter((v) => v.refunded_on === today).length, 'only those recorded for the day are counted as taken from it');
+    assert.ok(!(await report(yesterday, yesterday)).voided_refunds.some((v) => v.id === entry.id), 'not listed for other days');
+    const both = await report(earlier, today);
+    assert.equal(both.voided_refunds.filter((v) => v.id === entry.id).length, 1, 'listed once when both days are inside the dates');
+  });
+
+  it('L5: a sale keeps the time it was first completed; a past sale has none', async () => {
+    const { sale, payment } = await pieceSale();
+    const done = await read(sale);
+    assert.ok(done.first_completed_at);
+    assert.equal(done.first_completed_at, done.completed_at);
+    const reopened = is(await api('POST', `/api/payments/${payment.id}/void`, { reason: 'Synthetic: wrong entry', evidence: 'Synthetic: no money came', confirm_no_money_moved: true }, ownerToken), 200);
+    assert.deepEqual([reopened.status, reopened.completed_at, reopened.first_completed_at], ['OPEN', null, done.first_completed_at]);
+    await paid(reopened);
+    const again = is(await complete(reopened), 200);
+    assert.equal(again.first_completed_at, done.first_completed_at);
+    assert.notEqual(again.completed_at, done.completed_at);
+    const past = is(await owner('POST', '/api/sales/historical', {
+      client_request_id: requestId(), sale_date: '2026-05-17', already_reported: true, tax_location_id: venue.id, state_tax: '0', local_tax: '0',
+      lines: [custom('40.00')], payments: [{ method: 'CASH', amount: '40.00' }],
+    }), 201);
+    assert.deepEqual([past.sale_date, past.first_completed_at, past.status], ['2026-05-17', null, 'COMPLETED']);
+  });
+
   it('money paid before a sale is finished: refundable and non-refundable terms, and a deposit the owner keeps', async () => {
     // Refundable: the deposit goes back, with no tax, a reason, a reference and the day it was sent.
     const a = await held([custom('100.00')]);

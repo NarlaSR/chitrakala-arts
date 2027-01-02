@@ -213,6 +213,7 @@
 .pos-notice.info { background: #eef4fb; border-color: #bcd3ee; }
 .pos-notice.success { background: #eaf6ec; border-color: #b7dfbf; color: #1d5c2b; }
 
+.pos-sale-date { font-size: 1.05rem; font-weight: 600; margin: 0.25rem 0; }
 .pos-badges { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.25rem 0; }
 .pos-badge { display: inline-block; margin-right: 0.4rem; padding: 0.1rem 0.5rem; border-radius: 4px; background: #eee; color: #444; font-size: 0.8rem; }
 .pos-badge.OPEN { background: #fff0c2; }

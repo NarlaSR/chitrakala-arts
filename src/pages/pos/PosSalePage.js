@@ -10,9 +10,10 @@ import {
   POS, PosShell, Notice, money, toCents, centsToText, failure, requestIdFor, useAction, useRequireSeller,
   methodName, methodLabel, chaseChannelName, statusName, uncertain, Outcome, countryName, dayText } from './posShared';
 import { pendingStore, beginAttempt, askAfter, attemptMessage, attemptName, replacedBy, referenceMark, ONE_SAVED } from './pendingMoney';
+import { businessDateTime, saleDates } from '../../utils/businessTime';
 
 const METHODS = ['CASH', 'ZELLE', 'CHASE'];
-const when = (value) => (value ? new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '');
+const when = businessDateTime;
 const paymentState = {
   UNPAID: 'Not paid', PARTIALLY_PAID: 'Partial payment', AWAITING_VERIFICATION: 'Waiting to be verified', PAID: 'Paid in full',
 };
@@ -588,12 +589,13 @@ export default function PosSalePage() {
 
   return (
     <PosShell title={`Sale #${sale.id}`}>
+      <p className="pos-sale-date" data-testid="sale-dates">{saleDates(sale)}</p>
       <p className="pos-badges">
         <span className={`pos-badge ${status}`}>{statusName[status]}</span>
         {held && sale.payment_state && <span className="pos-badge">{paymentState[sale.payment_state]}</span>}
         <span className="pos-muted">
           {[sale.channel === 'EXHIBITION' ? 'Exhibition' : sale.channel === 'STORE' ? 'Store' : sale.channel === 'WEBSITE' ? null : 'Past sale', sale.channel !== 'WEBSITE' && place && place.name,
-            sale.channel === 'WEBSITE' && place && place.name, dayText(sale.sale_date), `by ${sale.created_by}`].filter(Boolean).join(' · ')}
+            sale.channel === 'WEBSITE' && place && place.name, `by ${sale.created_by}`].filter(Boolean).join(' · ')}
           {sale.order_request_id && <> · <Link to={owner ? `/ckk-secure-admin/order-requests?open=${sale.order_request_id}` : `${POS}/requests/${sale.order_request_id}`}>Website request #{sale.order_request_id}</Link></>}
         </span>
       </p>

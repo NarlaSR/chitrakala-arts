@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { artworksAPI, inventoryAPI } from '../services/api';
 import '../styles/AdminReviewQueue.css';
+import { businessDate } from '../utils/businessTime';
 
 const STATUS_OPTIONS = ['NEEDS_REVIEW', 'IN_STOCK', 'MADE_TO_ORDER', 'OUT_OF_STOCK', 'SOLD', 'ARCHIVED'];
 const FILTER_LABELS  = {
@@ -338,7 +339,7 @@ const AdminReviewQueue = () => {
                         {artwork.image && (artwork.image.startsWith('http') || artwork.image.startsWith('/api/')) ? '✅' : '—'}
                       </td>
                       <td className="rq-td-date">
-                        {artwork.created_at ? new Date(artwork.created_at).toLocaleDateString() : '—'}
+                        {businessDate(artwork.created_at) || '—'}
                       </td>
                       <td className="rq-td-actions">
                         <div className="rq-actions">
